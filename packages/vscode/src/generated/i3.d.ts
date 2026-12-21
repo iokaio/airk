@@ -20,18 +20,10 @@ export type AdminCode = "admin_host_refused" | "admin_origin_refused" | "admin_b
 export type AgentCatalogRow = {
     aliases: Array<string>;
     connect_client?: ConnectClient | null;
-    detect_installed: boolean;
     display_name: string;
-    executable_candidates: Array<string>;
     hook_client?: HookClient | null;
     id: AgentId;
-    launch_workbench: boolean;
-    manage_permissions: boolean;
     manage_skills: boolean;
-    sign_in_check: boolean;
-    sign_in_command?: string | null;
-    workbench_modes: Array<EditMode>;
-    workbench_unavailable_reason?: string | null;
 };
 
 /**
@@ -73,8 +65,6 @@ export type Confirmation = "catalog_target" | "plan_id" | "storage_target";
 export type Conformance = "P1" | "P2" | "P3" | "P4" | "P5" | "P6" | "P7" | "P8" | "P9";
 
 export type ConnectClient = "claude" | "codex" | "vscode";
-
-export type EditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
 
 export type Effect = "read" | "mutation" | "destructive";
 

@@ -112,12 +112,10 @@ pub(super) struct ReadGrant {
     lease: WindowLease,
     sequence: u64,
     pub(super) grant: WindowGrant,
-    pub(super) one_shot: bool,
 }
 
 struct Window {
     id: Incarnation,
-    label: String,
     lease: WindowLease,
     renewed_at_ms: u64,
     active_reads: Vec<Arc<u64>>,
@@ -274,7 +272,8 @@ impl WindowPlane {
         ))
     }
 
-    /// The live grant for a window read or a window-bound record disposition.
+    /// Inspect the live grant after a test transition.
+    #[cfg(test)]
     pub(super) fn scope(
         &self,
         window_id: &Incarnation,
@@ -329,7 +328,6 @@ impl WindowPlane {
         let lease = (self.leases)();
         self.windows.push(Window {
             id,
-            label: label.to_owned(),
             lease: lease.clone(),
             renewed_at_ms: now,
             active_reads: Vec::new(),
@@ -487,7 +485,6 @@ impl WindowPlane {
             lease: lease.clone(),
             sequence: window.grant_sequence,
             grant,
-            one_shot: window.label == airk_core::service::ONE_SHOT_SCOPE_WINDOW_LABEL,
         }))
     }
 

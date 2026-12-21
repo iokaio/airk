@@ -161,7 +161,7 @@ async fn read(
         .settle()
         .map_err(|code| refused(code.code()))?;
     let listing = within(context, async {
-        open_reads::listing_before_query(state, true)
+        open_reads::listing_before_query(state)
             .await
             .map_err(stopped)
     })

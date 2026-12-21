@@ -96,17 +96,8 @@
             }
           ]
         },
-        "detect_installed": {
-          "type": "boolean"
-        },
         "display_name": {
           "type": "string"
-        },
-        "executable_candidates": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
         },
         "hook_client": {
           "anyOf": [
@@ -121,48 +112,15 @@
         "id": {
           "$ref": "#/$defs/AgentId"
         },
-        "launch_workbench": {
-          "type": "boolean"
-        },
-        "manage_permissions": {
-          "type": "boolean"
-        },
         "manage_skills": {
           "type": "boolean"
-        },
-        "sign_in_check": {
-          "type": "boolean"
-        },
-        "sign_in_command": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "workbench_modes": {
-          "items": {
-            "$ref": "#/$defs/EditMode"
-          },
-          "type": "array"
-        },
-        "workbench_unavailable_reason": {
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [
         "id",
         "display_name",
         "aliases",
-        "executable_candidates",
-        "detect_installed",
-        "launch_workbench",
-        "manage_permissions",
-        "manage_skills",
-        "sign_in_check",
-        "workbench_modes"
+        "manage_skills"
       ],
       "type": "object"
     },
@@ -310,15 +268,6 @@
         "claude",
         "codex",
         "vscode"
-      ],
-      "type": "string"
-    },
-    "EditMode": {
-      "enum": [
-        "full_access",
-        "automatic",
-        "ask_before_editing",
-        "read_only"
       ],
       "type": "string"
     },
@@ -2043,173 +1992,78 @@
           "claude_code"
         ],
         "connect_client": "claude",
-        "detect_installed": true,
         "display_name": "Claude Code",
-        "executable_candidates": [
-          "claude"
-        ],
         "hook_client": "claude-code",
         "id": "claude",
-        "launch_workbench": true,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": true,
-        "sign_in_command": "claude auth login",
-        "workbench_modes": [
-          "full_access",
-          "automatic",
-          "ask_before_editing",
-          "read_only"
-        ]
+        "manage_skills": true
       },
       {
         "aliases": [
           "vscode"
         ],
         "connect_client": "vscode",
-        "detect_installed": true,
         "display_name": "GitHub Copilot",
-        "executable_candidates": [
-          "copilot"
-        ],
         "hook_client": "copilot",
         "id": "copilot",
-        "launch_workbench": true,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": false,
-        "sign_in_command": "copilot login",
-        "workbench_modes": [
-          "full_access",
-          "ask_before_editing",
-          "read_only"
-        ]
+        "manage_skills": true
       },
       {
         "aliases": [],
         "connect_client": null,
-        "detect_installed": true,
         "display_name": "Grok",
-        "executable_candidates": [
-          "grok"
-        ],
         "hook_client": null,
         "id": "grok",
-        "launch_workbench": false,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": false,
-        "sign_in_command": "grok login",
-        "workbench_modes": [],
-        "workbench_unavailable_reason": "Workbench cannot start this agent."
+        "manage_skills": true
       },
       {
         "aliases": [
           "antigravity"
         ],
         "connect_client": null,
-        "detect_installed": true,
         "display_name": "Google Antigravity",
-        "executable_candidates": [
-          "agy"
-        ],
         "hook_client": null,
         "id": "agy",
-        "launch_workbench": false,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": false,
-        "sign_in_command": "agy acp --login",
-        "workbench_modes": [],
-        "workbench_unavailable_reason": "Workbench cannot start this agent."
+        "manage_skills": true
       },
       {
         "aliases": [],
         "connect_client": "codex",
-        "detect_installed": true,
         "display_name": "Codex",
-        "executable_candidates": [
-          "codex"
-        ],
         "hook_client": "codex",
         "id": "codex",
-        "launch_workbench": true,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": true,
-        "sign_in_command": "codex login",
-        "workbench_modes": [
-          "full_access",
-          "automatic",
-          "ask_before_editing",
-          "read_only"
-        ]
+        "manage_skills": true
       },
       {
         "aliases": [],
         "connect_client": null,
-        "detect_installed": true,
         "display_name": "Gemini CLI",
-        "executable_candidates": [
-          "gemini"
-        ],
         "hook_client": null,
         "id": "gemini",
-        "launch_workbench": false,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": false,
-        "sign_in_command": null,
-        "workbench_modes": [],
-        "workbench_unavailable_reason": "Workbench does not support starting Gemini CLI. Use Google Antigravity (agy)."
+        "manage_skills": true
       },
       {
         "aliases": [],
         "connect_client": null,
-        "detect_installed": false,
         "display_name": "Cursor",
-        "executable_candidates": [],
         "hook_client": null,
         "id": "cursor",
-        "launch_workbench": false,
-        "manage_permissions": false,
-        "manage_skills": false,
-        "sign_in_check": false,
-        "sign_in_command": null,
-        "workbench_modes": [],
-        "workbench_unavailable_reason": "Workbench cannot start this agent."
+        "manage_skills": false
       },
       {
         "aliases": [],
         "connect_client": null,
-        "detect_installed": false,
         "display_name": "Roo Code",
-        "executable_candidates": [],
         "hook_client": null,
         "id": "roo",
-        "launch_workbench": false,
-        "manage_permissions": false,
-        "manage_skills": false,
-        "sign_in_check": false,
-        "sign_in_command": null,
-        "workbench_modes": [],
-        "workbench_unavailable_reason": "Workbench cannot start this agent."
+        "manage_skills": false
       },
       {
         "aliases": [],
         "connect_client": null,
-        "detect_installed": false,
         "display_name": "JetBrains Junie",
-        "executable_candidates": [],
         "hook_client": null,
         "id": "junie",
-        "launch_workbench": false,
-        "manage_permissions": false,
-        "manage_skills": false,
-        "sign_in_check": false,
-        "sign_in_command": null,
-        "workbench_modes": [],
-        "workbench_unavailable_reason": "Workbench cannot start this agent."
+        "manage_skills": false
       }
     ],
     "macos": [
@@ -2219,173 +2073,78 @@
           "claude_code"
         ],
         "connect_client": "claude",
-        "detect_installed": true,
         "display_name": "Claude Code",
-        "executable_candidates": [
-          "claude"
-        ],
         "hook_client": "claude-code",
         "id": "claude",
-        "launch_workbench": true,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": true,
-        "sign_in_command": "claude auth login",
-        "workbench_modes": [
-          "full_access",
-          "automatic",
-          "ask_before_editing",
-          "read_only"
-        ]
+        "manage_skills": true
       },
       {
         "aliases": [
           "vscode"
         ],
         "connect_client": "vscode",
-        "detect_installed": true,
         "display_name": "GitHub Copilot",
-        "executable_candidates": [
-          "copilot"
-        ],
         "hook_client": "copilot",
         "id": "copilot",
-        "launch_workbench": true,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": false,
-        "sign_in_command": "copilot login",
-        "workbench_modes": [
-          "full_access",
-          "ask_before_editing",
-          "read_only"
-        ]
+        "manage_skills": true
       },
       {
         "aliases": [],
         "connect_client": null,
-        "detect_installed": true,
         "display_name": "Grok",
-        "executable_candidates": [
-          "grok"
-        ],
         "hook_client": null,
         "id": "grok",
-        "launch_workbench": false,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": false,
-        "sign_in_command": "grok login",
-        "workbench_modes": [],
-        "workbench_unavailable_reason": "Workbench cannot start this agent."
+        "manage_skills": true
       },
       {
         "aliases": [
           "antigravity"
         ],
         "connect_client": null,
-        "detect_installed": true,
         "display_name": "Google Antigravity",
-        "executable_candidates": [
-          "agy"
-        ],
         "hook_client": null,
         "id": "agy",
-        "launch_workbench": false,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": false,
-        "sign_in_command": "agy acp --login",
-        "workbench_modes": [],
-        "workbench_unavailable_reason": "Workbench cannot start this agent."
+        "manage_skills": true
       },
       {
         "aliases": [],
         "connect_client": "codex",
-        "detect_installed": true,
         "display_name": "Codex",
-        "executable_candidates": [
-          "codex"
-        ],
         "hook_client": "codex",
         "id": "codex",
-        "launch_workbench": true,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": true,
-        "sign_in_command": "codex login",
-        "workbench_modes": [
-          "full_access",
-          "automatic",
-          "ask_before_editing",
-          "read_only"
-        ]
+        "manage_skills": true
       },
       {
         "aliases": [],
         "connect_client": null,
-        "detect_installed": true,
         "display_name": "Gemini CLI",
-        "executable_candidates": [
-          "gemini"
-        ],
         "hook_client": null,
         "id": "gemini",
-        "launch_workbench": false,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": false,
-        "sign_in_command": null,
-        "workbench_modes": [],
-        "workbench_unavailable_reason": "Workbench does not support starting Gemini CLI. Use Google Antigravity (agy)."
+        "manage_skills": true
       },
       {
         "aliases": [],
         "connect_client": null,
-        "detect_installed": false,
         "display_name": "Cursor",
-        "executable_candidates": [],
         "hook_client": null,
         "id": "cursor",
-        "launch_workbench": false,
-        "manage_permissions": false,
-        "manage_skills": false,
-        "sign_in_check": false,
-        "sign_in_command": null,
-        "workbench_modes": [],
-        "workbench_unavailable_reason": "Workbench cannot start this agent."
+        "manage_skills": false
       },
       {
         "aliases": [],
         "connect_client": null,
-        "detect_installed": false,
         "display_name": "Roo Code",
-        "executable_candidates": [],
         "hook_client": null,
         "id": "roo",
-        "launch_workbench": false,
-        "manage_permissions": false,
-        "manage_skills": false,
-        "sign_in_check": false,
-        "sign_in_command": null,
-        "workbench_modes": [],
-        "workbench_unavailable_reason": "Workbench cannot start this agent."
+        "manage_skills": false
       },
       {
         "aliases": [],
         "connect_client": null,
-        "detect_installed": false,
         "display_name": "JetBrains Junie",
-        "executable_candidates": [],
         "hook_client": null,
         "id": "junie",
-        "launch_workbench": false,
-        "manage_permissions": false,
-        "manage_skills": false,
-        "sign_in_check": false,
-        "sign_in_command": null,
-        "workbench_modes": [],
-        "workbench_unavailable_reason": "Workbench cannot start this agent."
+        "manage_skills": false
       }
     ],
     "windows": [
@@ -2395,175 +2154,78 @@
           "claude_code"
         ],
         "connect_client": "claude",
-        "detect_installed": true,
         "display_name": "Claude Code",
-        "executable_candidates": [
-          "claude"
-        ],
         "hook_client": "claude-code",
         "id": "claude",
-        "launch_workbench": true,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": true,
-        "sign_in_command": "claude auth login",
-        "workbench_modes": [
-          "full_access",
-          "automatic",
-          "ask_before_editing",
-          "read_only"
-        ]
+        "manage_skills": true
       },
       {
         "aliases": [
           "vscode"
         ],
         "connect_client": "vscode",
-        "detect_installed": true,
         "display_name": "GitHub Copilot",
-        "executable_candidates": [
-          "copilot"
-        ],
         "hook_client": "copilot",
         "id": "copilot",
-        "launch_workbench": true,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": false,
-        "sign_in_command": "copilot login",
-        "workbench_modes": [
-          "full_access",
-          "ask_before_editing",
-          "read_only"
-        ]
+        "manage_skills": true
       },
       {
         "aliases": [],
         "connect_client": null,
-        "detect_installed": true,
         "display_name": "Grok",
-        "executable_candidates": [
-          "grok"
-        ],
         "hook_client": null,
         "id": "grok",
-        "launch_workbench": true,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": false,
-        "sign_in_command": "grok login",
-        "workbench_modes": [
-          "full_access"
-        ]
+        "manage_skills": true
       },
       {
         "aliases": [
           "antigravity"
         ],
         "connect_client": null,
-        "detect_installed": true,
         "display_name": "Google Antigravity",
-        "executable_candidates": [
-          "agy"
-        ],
         "hook_client": null,
         "id": "agy",
-        "launch_workbench": true,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": false,
-        "sign_in_command": "agy acp --login",
-        "workbench_modes": [
-          "full_access"
-        ]
+        "manage_skills": true
       },
       {
         "aliases": [],
         "connect_client": "codex",
-        "detect_installed": true,
         "display_name": "Codex",
-        "executable_candidates": [
-          "codex"
-        ],
         "hook_client": "codex",
         "id": "codex",
-        "launch_workbench": true,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": true,
-        "sign_in_command": "codex login",
-        "workbench_modes": [
-          "full_access",
-          "automatic",
-          "ask_before_editing",
-          "read_only"
-        ]
+        "manage_skills": true
       },
       {
         "aliases": [],
         "connect_client": null,
-        "detect_installed": true,
         "display_name": "Gemini CLI",
-        "executable_candidates": [
-          "gemini"
-        ],
         "hook_client": null,
         "id": "gemini",
-        "launch_workbench": false,
-        "manage_permissions": true,
-        "manage_skills": true,
-        "sign_in_check": false,
-        "sign_in_command": null,
-        "workbench_modes": [],
-        "workbench_unavailable_reason": "Workbench does not support starting Gemini CLI. Use Google Antigravity (agy)."
+        "manage_skills": true
       },
       {
         "aliases": [],
         "connect_client": null,
-        "detect_installed": false,
         "display_name": "Cursor",
-        "executable_candidates": [],
         "hook_client": null,
         "id": "cursor",
-        "launch_workbench": false,
-        "manage_permissions": false,
-        "manage_skills": false,
-        "sign_in_check": false,
-        "sign_in_command": null,
-        "workbench_modes": [],
-        "workbench_unavailable_reason": "Workbench cannot start this agent."
+        "manage_skills": false
       },
       {
         "aliases": [],
         "connect_client": null,
-        "detect_installed": false,
         "display_name": "Roo Code",
-        "executable_candidates": [],
         "hook_client": null,
         "id": "roo",
-        "launch_workbench": false,
-        "manage_permissions": false,
-        "manage_skills": false,
-        "sign_in_check": false,
-        "sign_in_command": null,
-        "workbench_modes": [],
-        "workbench_unavailable_reason": "Workbench cannot start this agent."
+        "manage_skills": false
       },
       {
         "aliases": [],
         "connect_client": null,
-        "detect_installed": false,
         "display_name": "JetBrains Junie",
-        "executable_candidates": [],
         "hook_client": null,
         "id": "junie",
-        "launch_workbench": false,
-        "manage_permissions": false,
-        "manage_skills": false,
-        "sign_in_check": false,
-        "sign_in_command": null,
-        "workbench_modes": [],
-        "workbench_unavailable_reason": "Workbench cannot start this agent."
+        "manage_skills": false
       }
     ]
   },

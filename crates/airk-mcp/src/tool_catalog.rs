@@ -65,17 +65,6 @@ fn project_schema() -> Value {
 /// Scope selectors an agent never needs (user decision, 27 November 2026):
 /// a call reads its connection's own scope, so MCP leaves these out of the
 /// schemas it advertises. The CLI catalog keeps them.
-const CONNECTION_SCOPE_FIELDS: [&str; 8] = [
-    "project",
-    "project_ids",
-    "index_ids",
-    "index_set_ids",
-    "workspace",
-    "member_availability",
-    "origin_publication",
-    CONFIGURED_SCOPE,
-];
-
 /// The schema an MCP agent sees: the tool without connection-scope selectors.
 /// Apply transport-only schema decoration to the root and the closed argument
 /// objects referenced by a union. Nested payload objects keep their own schema.
@@ -97,44 +86,6 @@ pub(crate) fn argument_objects(
             if let Some(object) = definitions.get_mut(&branch).and_then(Value::as_object_mut) {
                 decorate(object);
             }
-        }
-    }
-}
-
-/// Project a backend tool name onto the public MCP surface.
-pub(crate) fn public_mcp_name(name: &str) -> Option<&str> {
-    use airk_core::tool_names::{MCP_TOOLS, mcp_name, public_name_of_native};
-
-    let projected = mcp_name(public_name_of_native(name).unwrap_or(name));
-    MCP_TOOLS.contains(&projected).then_some(projected)
-}
-
-pub(crate) fn public_mcp_tool(mut tool: Tool) -> Option<Tool> {
-    tool.name = public_mcp_name(&tool.name)?.to_owned().into();
-    Some(agent_view(tool))
-}
-
-pub(crate) fn agent_view(mut tool: Tool) -> Tool {
-    argument_objects(Arc::make_mut(&mut tool.input_schema), hide_connection_scope);
-    tool
-}
-
-fn hide_connection_scope(schema: &mut serde_json::Map<String, Value>) {
-    if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
-        for field in CONNECTION_SCOPE_FIELDS {
-            properties.remove(field);
-        }
-    }
-    if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
-        required.retain(|field| !CONNECTION_SCOPE_FIELDS.iter().any(|scope| field == scope));
-    }
-    if let Some(dependent) = schema
-        .get_mut("dependentRequired")
-        .and_then(Value::as_object_mut)
-    {
-        dependent.retain(|field, _| !CONNECTION_SCOPE_FIELDS.contains(&field.as_str()));
-        if dependent.is_empty() {
-            schema.remove("dependentRequired");
         }
     }
 }

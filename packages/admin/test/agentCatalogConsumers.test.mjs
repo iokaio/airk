@@ -19,12 +19,8 @@ const agentTokens = new Set([
 const install = ['claude', 'copilot', 'grok', 'agy', 'codex', 'gemini'];
 const connect = [['claude', 'claude'], ['copilot', 'vscode'], ['codex', 'codex']];
 const hooks = [['claude', 'claude-code'], ['copilot', 'copilot'], ['codex', 'codex']];
-const signIn = ['claude', 'codex'];
-const portableLaunch = ['claude', 'copilot', 'codex'];
-const windowsLaunch = ['claude', 'copilot', 'grok', 'agy', 'codex'];
-const other = ['cursor', 'roo', 'junie'];
 
-test('the generated inventory, connection, recording and sign-in menus have the reviewed agent capabilities', async () => {
+test('the generated catalog preserves reviewed connection, hook and skill capabilities', async () => {
   const bundled = await build({
     entryPoints: [path.join(root, 'packages/contracts-gen/i3.agent-catalog.ts')],
     bundle: true, write: false, platform: 'node', format: 'esm',
@@ -36,28 +32,9 @@ test('the generated inventory, connection, recording and sign-in menus have the 
   const pairs = (rows, capability) => rows.filter(row => row[capability]).map(row => [row.id, row[capability]]);
   for (const [platform, rows] of Object.entries(AGENT_CATALOG)) {
     assert.deepEqual(rows.map(row => [row.id, row.display_name]), names, platform);
-    assert.deepEqual(ids(rows, 'detect_installed'), install, platform);
     assert.deepEqual(pairs(rows, 'connect_client'), connect, platform);
     assert.deepEqual(pairs(rows, 'hook_client'), hooks, platform);
     assert.deepEqual(ids(rows, 'manage_skills'), install, platform);
-    assert.deepEqual(ids(rows, 'manage_permissions'), install, platform);
-    assert.deepEqual(ids(rows, 'sign_in_check'), signIn, platform);
-    assert.deepEqual(ids(rows, 'launch_workbench'), platform === 'windows' ? windowsLaunch : portableLaunch, platform);
-    assert.deepEqual(pairs(rows, 'sign_in_command'), [
-      ['claude', 'claude auth login'], ['copilot', 'copilot login'], ['grok', 'grok login'],
-      ['agy', 'agy acp --login'], ['codex', 'codex login'],
-    ], platform);
-    assert.deepEqual(rows.filter(row => !row.detect_installed && !row.launch_workbench).map(row => row.id), other, platform);
-
-    const cannotStart = 'Workbench cannot start this agent.';
-    assert.deepEqual(rows.filter(row => row.workbench_unavailable_reason)
-      .map(row => [row.id, row.workbench_unavailable_reason]), [
-      ...(platform === 'windows' ? [] : [['grok', cannotStart], ['agy', cannotStart]]),
-      ['gemini', 'Workbench does not support starting Gemini CLI. Use Google Antigravity (agy).'],
-      ['cursor', cannotStart],
-      ['roo', cannotStart],
-      ['junie', cannotStart],
-    ], platform);
   }
 });
 

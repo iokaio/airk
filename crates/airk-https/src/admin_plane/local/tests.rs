@@ -79,11 +79,6 @@ async fn the_web_policy_gate_refuses_before_dispatch_and_names_the_owner_channel
     let plane = plane();
     for (operation, status, code) in [
         ("agents.settings_apply", 409, "settings_owner_required"),
-        (
-            "workbench.record.disclosure",
-            409,
-            "settings_owner_required",
-        ),
         ("workbench.not_an_operation", 404, "admin_operation_unknown"),
     ] {
         let request = post(

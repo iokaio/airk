@@ -494,21 +494,18 @@ Restore Default on each row and Restore All Defaults for a section.
 **Retired keys.** AIRK 1.10 removed the keys whose reader is gone:
 `workbench.scoring.*`, `hooks.*`, `sessions.*`, `trace.*`, `tools.map.enabled`, every
 `map.*` key except `map.entryNames`, `workbench.childLimit` and
-`workbench.childLimitCautionAcceptedFor`. A file that still has such a key loads
-and stays usable. The key is reported in `problems` as `unknown_key`.
+`workbench.childLimitCautionAcceptedFor`, `workbench.records.*`,
+`workbench.permissions.*` and `workbench.readWork.loopbackFullText`. A file that
+still has such a key loads and reports it in `problems` as `unknown_key`.
 
 - On every route that applies changes, one that names a key that does not exist is
   refused with `settings_unknown_key`. This check comes before the owner check.
-  The browser is not such a route: it refuses the whole operation with
-  `settings_owner_required`. A key below `workbench.permissions.` always needs the
-  owner.
+  The browser refuses settings apply with `settings_owner_required`.
 - An ordinary change keeps every retired key and its value. The write renders the
   document again, so comments and layout are not kept.
-- Restore All deletes the retired keys of its section with the rest, except the keys
-  that the route protects: `workbench.readWork.loopbackFullText` and
-  `workbench.permissions.*` on every route and, on a route without owner authority,
-  every `workbench.*`, `tools.coveringTests.enabled` and `tools.related.enabled` key.
-  Removing a section deletes all of its keys.
+- Restore All clears the section's keys. Routes without owner authority preserve
+  the Workbench namespace and the two owner-only tool flags. Removing a section
+  deletes its keys.
 
 The resolved digest covers the remaining settings in their declared order, so it
 differs from the digest of AIRK 1.9 for the same file. Tests:
@@ -541,26 +538,11 @@ default is compiled into every setting reader.
 | `tools.coveringTests.enabled` | Boolean for `airk_covering_tests` | false |
 | `tools.related.enabled` | Boolean for `related_code` and `airk_related_code` | false |
 | `workbench.review.testPathPattern` | Nonempty Rust regex, at most 512 UTF-8 bytes, without control characters, subject to a bounded regex compile | Match test directories and common test file names |
-| `workbench.records.activity.capture` | Choice `outline` or `full_text` | outline |
-| `workbench.records.conversation.capture` | Choice `outline` or `full_text` | outline |
-| `workbench.records.conversation.retention` | Choice `days_90` or `until_removed` | days_90 |
-| `workbench.records.brief.retention` | Same retention choices | days_90 |
-| `workbench.records.decision.retention` | Same retention choices | days_90 |
-| `workbench.records.selectedEvidence.retention` | Same retention choices | days_90 |
-| `workbench.records.changeReport.retention` | Same retention choices | days_90 |
-| `workbench.records.reviewNote.retention` | Same retention choices | days_90 |
-| `workbench.records.activity.retention` | Same retention choices | days_90 |
-| `workbench.readWork.loopbackFullText` | Retired storage key preserved during settings updates | — |
 
 Workbench review captures the effective test-path pattern in each result. The
 pattern controls review classification and stays outside the retrieval
 settings digest. Use the revision-checked owner settings operation to change
 it. A rejected pattern leaves the prior revision in place.
-
-The six keys `workbench.permissions.<agent>`, the acknowledgement
-`workbench.permissions.fullAccessAcknowledgedV1` and the counter
-`workbench.permissions.generation` belonged to the agent host. Nothing writes them
-any more. They leave the catalog with the browser routes of the old Workbench.
 
 Use the authenticated owner I1 channel for every write to the keys of this section:
 `AgentSettingsApplyOwner` with the revision-checked `SettingsApply` body. The
@@ -568,41 +550,13 @@ cookieless Admin `agents.settings_apply` operation and every generic
 `AgentSettingsApply` request refuse an explicit change to such a key with
 `settings_owner_required`, and restoring all defaults on those routes preserves
 them. Those routes can still apply the other settings. Administrator HTTP origins
-and the native Admin broker convey no owner authority. An agent client and a frozen
-packet can supply none of these values.
+and the native Admin broker convey no owner authority. Agent clients have no settings write authority.
 
 The tool flags gate the explicit canonical operation across the surfaces
 and aliases that serve it. A disabled invocation returns `tool_disabled`
 in the existing error response for that transport. The service takes a
 settings snapshot at admission, together with the native scope.
-Covering tests is a native catalog operation. Public MCP
-advertises `related_code` and reports a disabled call explicitly. Trail reads
-attach no related leads and report unavailable lead coverage.
-
-The service takes one current global settings observation for capture
-and retention at each record write. Apply both within the admitted write
-alongside the class recording gate. Activity policies apply to trail
-events and Activity records. Conversation capture projects prompt, reply,
-attachment and attachment hash to null under outline. On-demand tools
-confer no capture authority. An absent or invalid capture selection uses
-outline. An absent or invalid retention selection uses days_90. Stamp
-retention and admitted capture on the accepted row through the record
-format owner. **Keep until I remove it** selects until_removed. A change
-applies to new writes. Retained rows and retries use their original
-acceptance metadata and the narrower capture rule. The resident service
-takes capture and retention from AgentSettings, including when old
-Workbench Store class-policy fields contain different values.
-[Core Workbench record contract](../workbench_records/CONTRACT.md)
-
-No operation writes `workbench.readWork.loopbackFullText` any more, and nothing
-reads a value that an older AIRK stored: saved work is no agent tool. Generic
-AgentSettings documents omit the entry and its stored value. Generic
-AgentSettingsApply refuses explicit changes to the key and preserves it during
-restore-all.
-
-T15 retired the saved-work loopback reader and its cursor policy. The
-[saved-work read contract](../workbench_records/READ_CONTRACT.md#read_work)
-describes the retained native reader.
+Covering tests and related code remain native catalog operations.
 
 The A14 settings digest is the first 16 lowercase hex characters of
 SHA-256 over the compact UTF-8 JSON of the typed, resolved AssistSettings

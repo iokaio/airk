@@ -309,13 +309,12 @@ the owner-private raw log. Generic failures in the preceding catalog detail,
 catalog page and request epoch reads record their failing operation there.
 Private busy diagnostics record queue time and dispatch budget.
 
-## Catalog source resolution
+## Catalog source change observation
 
-A fresh Store observation for the exact source-change begin operation can
-settle a resolver error when it contains the validated completion receipt.
-`CatalogSourceChangeResolved` carries the complete observation. If that
-receipt is absent and resolution fails, the response remains
-`SourceChangeResolutionOutcomeUnknown` and carries any saved observation.
+The reviewed-source qualification reads the accepted begin and its exact
+completion through `CatalogSourceChangeObservation`. The saved registry
+read can observe the configure job and validated completion while the live
+owner reconciles the source change.
 
 ## Likely omissions in a setup draft
 

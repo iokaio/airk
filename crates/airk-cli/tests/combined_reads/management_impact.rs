@@ -357,18 +357,14 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
                     })),
                 "{covering}"
             );
+            assert_eq!(
+                receipts.last().context("live window receipt")?.pointer(
+                    "/native/structuredContent/scope_observation/selection/scope_identity"
+                ),
+                Some(&json!(read.window.scope_identity))
+            );
         }
     }
-    let covering = read
-        .observe(
-            "covering_tests",
-            json!({"path":"api/probe.rs","symbol":"wb_probe","response_mode":"full"}),
-            false,
-            receipts,
-        )
-        .await?;
-    verify_screen_context(fixture, &read, &body(&covering)?, receipts).await?;
-
     let mut public = McpSession::start_scope(fixture, http::Scope::indexes([fixture.indexes[2]]))?;
     let catalog = public.request(71, "tools/list", json!({}))?;
     let mut tools = listed_tools(&catalog)?;
@@ -464,29 +460,6 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
             if offset == 0 { 16 } else { 2 }
         );
     }
-    let owner = airk_service::workbench_records::bind(&fixture.control)?;
-    let mut event = airk_core::workbench_records::TrailEvent::decode(
-        include_str!("../../../airk-core/tests/fixtures/workbench_records/trail-event-v1.jsonl")
-            .lines()
-            .next()
-            .context("independent trail fixture")?
-            .as_bytes(),
-    )?
-    .draft();
-    event.index_id = fixture.indexes[2];
-    let selection = airk_service::workbench_records::RecordScope::new(event.index_id, []);
-    let session = event.session_id;
-    assert!(matches!(
-        owner.append(&selection, event)?,
-        airk_service::workbench_records::WriteResult::Accepted(_)
-    ));
-    let trail = read
-        .observe("trail_query", json!({"session":session}), false, receipts)
-        .await?;
-    assert_eq!(
-        body(&trail)?["result"]["events"].as_array().unwrap().len(),
-        1
-    );
     let root = Path::new(&fixture.registrations[2].root);
     assert!(!root.join("test-executed").try_exists()?);
     read.close().await?;
@@ -536,69 +509,4 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
             .push(json!({"open_related_arguments":args,"public":open_mcp,"open_native":open_pipe}));
     }
     partial.close().await
-}
-
-async fn verify_screen_context(
-    fixture: &Fixture,
-    read: &Transports<'_>,
-    screen: &Value,
-    receipts: &mut Vec<Value>,
-) -> Result<()> {
-    use airk_core::workbench_packet::{
-        EvidenceDraft, ScreenOperation, TurnDraft, TurnOutcome, freeze_turn,
-    };
-
-    let editor_scope = read.window.scope_identity;
-    let observation = receipts.last().context("live window receipt")?;
-    assert_eq!(
-        observation.pointer("/native/structuredContent/scope_observation/selection/scope_identity"),
-        Some(&json!(editor_scope))
-    );
-    let item_id = Incarnation::from_bytes([41; 16]);
-    let text = serde_json::to_string_pretty(screen)?;
-    let mut draft = TurnDraft {
-        revision: Incarnation::from_bytes([42; 16]),
-        read_scope_id: editor_scope,
-        destination: "I4 preparation only".into(),
-        prompt: "Inspect the covering tests.".into(),
-        history: vec![],
-        skill: None,
-        context_enabled: true,
-        attachment_budget_bytes: None,
-        evidence: vec![EvidenceDraft::screen(
-            item_id,
-            ScreenOperation::CoveringTests,
-            editor_scope,
-            text.clone(),
-        )?],
-    };
-    let packet_id = Incarnation::from_bytes([43; 16]);
-    let TurnOutcome::Ready { request, receipt } =
-        freeze_turn(&draft, draft.revision, packet_id).outcome
-    else {
-        anyhow::bail!("live window screen scope did not prepare");
-    };
-    request.validate_with_origins(|_| false)?;
-    assert_eq!(receipt.included_item_ids, [item_id]);
-    let attachment: Value = serde_json::from_slice(request.attachment_bytes())?;
-    assert_eq!(
-        attachment["items"][0]["origin"]["screen_context"]["read_scope_id"],
-        json!(editor_scope)
-    );
-    let different = pipe::open_window(
-        read.control,
-        "Superseding screen context scope",
-        vec![fixture.indexes[0]],
-        vec![fixture.projects[0]],
-    )
-    .await?;
-    draft.read_scope_id = different.scope_identity;
-    assert_ne!(draft.read_scope_id, editor_scope);
-    assert!(matches!(
-        freeze_turn(&draft, draft.revision, packet_id).outcome,
-        TurnOutcome::Blocked { .. }
-    ));
-    pipe::close_window(read.control, &different).await?;
-    receipts.push(json!({"screen_context_window_receipt":receipt, "rebound_item":"refused"}));
-    Ok(())
 }

@@ -4,7 +4,7 @@ AIRK supplies optional [evidence guidance](evidence-guidance.md)
 from returned metadata. Advice is bounded and inert; CLI/MCP/Workbench and
 complete/selected exports retain applicable reasons without additional reads.
 
-The current agent catalog publishes `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document`. For their inputs and use, see the [agent tool contract](../../../crates/airk-core/src/agent_assist/CONTRACT.md). The reference below describes the wider native read catalog and the historical 1.8.14 transport. Native CLI callers can inspect supported calls with `airk tools list`. [CLI developer guide](cli-developer-guide.md)
+The current agent catalog publishes `project_overview`, `search`, `read_source` and `airk_help`. For their inputs and use, see the [agent tool contract](../../../crates/airk-core/src/agent_assist/CONTRACT.md). The reference below describes the wider native read catalog and the historical 1.8.14 transport. Native CLI callers can inspect supported calls with `airk tools list`. [CLI developer guide](cli-developer-guide.md)
 
 ## Start with the right layer
 

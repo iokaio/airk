@@ -272,7 +272,6 @@ fn finalize_catalog_response(
             | ControlResponse::CatalogOutcomeUnknown { .. }
             | ControlResponse::CatalogIndexNameConflict { .. }
             | ControlResponse::SourceChangeBusy { .. }
-            | ControlResponse::SourceChangeResolutionOutcomeUnknown { .. }
     ) {
         return response;
     }
@@ -715,51 +714,6 @@ fn catalog_request(
     catalog: Option<&mut CatalogRuntime>,
 ) -> Result<Option<ControlResponse>> {
     match method {
-        ControlMethod::CatalogPolicyResume {
-            index_id,
-            operation_id,
-            caller,
-            key,
-        } => {
-            let snapshot =
-                registry.catalog_resume_policy_job(*index_id, *operation_id, *caller, key)?;
-            // An old resume key may be replayed after another deliberate retry.
-            // Its exact receipt remains the accepted identity; the accompanying
-            // snapshot and job describe current policy state, not that old job.
-            let (accepted, _) = registry.request_receipt(*caller, key)?;
-            let accepted = accepted
-                .ok_or_else(|| anyhow::anyhow!("accepted policy resume receipt unavailable"))?;
-            anyhow::ensure!(
-                accepted.kind == airk_core::service::JobKind::Configure
-                    && accepted.project == snapshot.policy.owner_binding,
-                "accepted policy resume receipt binding changed"
-            );
-            let job = registry.job(snapshot.job)?;
-            Ok(Some(ControlResponse::CatalogPolicyResumed {
-                index_id: *index_id,
-                accepted_job_id: accepted.id,
-                status_basis: airk_core::service::PolicyStatusBasis::CurrentPolicy,
-                snapshot,
-                job,
-            }))
-        }
-        ControlMethod::CatalogPolicyResumeReceipt {
-            index_id,
-            operation_id,
-            caller,
-            key,
-        } => {
-            let (receipt, expired) =
-                registry.catalog_policy_resume_receipt(*index_id, *operation_id, *caller, key)?;
-            Ok(Some(ControlResponse::CatalogPolicyResumeReceipt {
-                index_id: *index_id,
-                operation_id: *operation_id,
-                caller: *caller,
-                key: key.clone(),
-                receipt,
-                expired,
-            }))
-        }
         ControlMethod::CatalogPolicyStatus { index_id } => {
             let snapshot = registry.catalog_policy_status(*index_id)?;
             let job = snapshot
@@ -778,65 +732,9 @@ fn catalog_request(
                 evidence: registry.catalog_index_retirement_evidence(*index_id)?,
             }))
         }
-        ControlMethod::CatalogPendingSourceChange { index_id } => {
-            Ok(Some(ControlResponse::CatalogPendingSourceChange {
-                index_id: *index_id,
-                observation: registry.catalog_pending_source_change(*index_id)?,
-            }))
-        }
         ControlMethod::CatalogSourceChangeObservation { begin_operation } => {
             Ok(Some(ControlResponse::CatalogSourceChangeObservation {
                 observation: registry.catalog_source_change_observation(*begin_operation)?,
-            }))
-        }
-        ControlMethod::CatalogSourceChangeResolve { begin_operation } => {
-            let known = registry
-                .catalog_source_change_observation(*begin_operation)
-                .ok();
-            let gate = catalog.as_ref().map(|native| native.gate.clone());
-            let result = (|| -> Result<_> {
-                let observed = known.clone().ok_or_else(|| {
-                    anyhow::anyhow!("native source begin observation unavailable")
-                })?;
-                if observed.completion.is_some() {
-                    return Ok(observed);
-                }
-                let native =
-                    catalog.ok_or_else(|| anyhow::anyhow!("native source owner unavailable"))?;
-                native.reconcile(registry)?;
-                let airk_core::catalog_management::CatalogOperation::BeginIndexSourceChange {
-                    plan,
-                    ..
-                } = &observed.begin.request.operation
-                else {
-                    anyhow::bail!("native source begin required");
-                };
-                native
-                    .control
-                    .resolve_source_change(plan.registration.binding, *begin_operation)
-            })();
-            let fresh = registry
-                .catalog_source_change_observation(*begin_operation)
-                .ok();
-            if let Some(gate) = gate
-                && let Ok(Some(state)) = registry.catalog_state()
-            {
-                let _ = gate.reconcile_catalog_snapshot(state.namespace, state.revision);
-            }
-            Ok(Some(match (result, fresh.or(known)) {
-                (Ok(observation), _) => {
-                    ControlResponse::CatalogSourceChangeResolved { observation }
-                }
-                // Store validates the saved completion against the exact
-                // begin request. That receipt can settle a resolver error.
-                (Err(_), Some(observation)) if observation.completion.is_some() => {
-                    ControlResponse::CatalogSourceChangeResolved { observation }
-                }
-                (Err(_), observation) => ControlResponse::SourceChangeResolutionOutcomeUnknown {
-                    code: "source_change_resolution_outcome_unknown".into(),
-                    begin_operation: *begin_operation,
-                    observation,
-                },
             }))
         }
         ControlMethod::CatalogSourceMutationDraft { selection } => {
@@ -965,9 +863,6 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::AdminNativeClose { .. } => ControlResponse::Failure {
             code: "native_admin_owner_required".into(),
         },
-        ControlMethod::WorkbenchRegisterHelper { .. } => ControlResponse::Failure {
-            code: "workbench_owner_unverified".into(),
-        },
         ControlMethod::CatalogPage { request } => ControlResponse::CatalogPage {
             page: if request.kind == airk_core::catalog_management::CatalogKind::Memberships
                 && request.project_id.is_some()
@@ -1082,9 +977,6 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
             allow_fallback,
         } => ControlResponse::Plan {
             plan: registry.approve_maintenance_plan(id, preview, allow_fallback, now_ms)?,
-        },
-        ControlMethod::PlanPause { id, paused } => ControlResponse::Plan {
-            plan: registry.pause_maintenance_plan(id, paused, now_ms)?,
         },
         ControlMethod::PlanCancel { id } => ControlResponse::Plan {
             plan: registry.cancel_maintenance_plan(id, now_ms)?,
@@ -1232,9 +1124,6 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         ControlMethod::Job { id } => ControlResponse::Job {
             job: registry.job(id)?,
         },
-        ControlMethod::Retry { id, caller, key } => ControlResponse::Job {
-            job: registry.retry_job(id, caller, &key)?,
-        },
         ControlMethod::Pause { project, paused } => {
             registry.pause(project, paused)?;
             ControlResponse::Registered {
@@ -1262,12 +1151,8 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::CatalogIndexMoveDraft { .. }
         | ControlMethod::CatalogSourceMutationDraft { .. }
         | ControlMethod::CatalogSourceChangeObservation { .. }
-        | ControlMethod::CatalogPendingSourceChange { .. }
         | ControlMethod::CatalogPolicyStatus { .. }
-        | ControlMethod::CatalogPolicyResumeReceipt { .. }
-        | ControlMethod::CatalogPolicyResume { .. }
         | ControlMethod::CatalogIndexRetirementEvidence { .. }
-        | ControlMethod::CatalogSourceChangeResolve { .. }
         | ControlMethod::CatalogIndexSetupApply { .. }
         | ControlMethod::CatalogIndexSetupReceipt { .. }
         | ControlMethod::SourceStatus
@@ -1283,7 +1168,6 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::AgentSettings { .. }
         | ControlMethod::AgentSettingsApply { .. }
         | ControlMethod::AgentSettingsApplyOwner { .. }
-        | ControlMethod::WorkbenchRecordsOwner { .. }
         | ControlMethod::Lifecycle { .. }
         | ControlMethod::LifecycleStatus
         | ControlMethod::RecordClientError { .. }
@@ -1309,8 +1193,7 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::FolderBrowse { .. }
         | ControlMethod::AgentEndpoint {}
         | ControlMethod::WorkspaceScopeDefault(_)
-        | ControlMethod::WorkspaceScopeDefaults {}
-        | ControlMethod::AdminScopeGrant { .. } => {
+        | ControlMethod::WorkspaceScopeDefaults {} => {
             anyhow::bail!("not a registry method")
         }
     })
@@ -1424,21 +1307,16 @@ impl maintenance::RegistryOwner {
             method,
             ControlMethod::ConfigureWatch { .. }
                 | ControlMethod::CatalogIndexSetupApply { .. }
-                | ControlMethod::CatalogSourceChangeResolve { .. }
                 | ControlMethod::Register { .. }
         );
         let changes_catalog = matches!(
             method,
-            ControlMethod::CatalogApply { .. }
-                | ControlMethod::CatalogIndexSetupApply { .. }
-                | ControlMethod::CatalogSourceChangeResolve { .. }
-                | ControlMethod::CatalogPolicyResume { .. }
+            ControlMethod::CatalogApply { .. } | ControlMethod::CatalogIndexSetupApply { .. }
         );
         let plan_changed = matches!(
             method,
             ControlMethod::PlanCreate { .. }
                 | ControlMethod::PlanExecute { .. }
-                | ControlMethod::PlanPause { .. }
                 | ControlMethod::PlanCancel { .. }
         );
         let response = match method {

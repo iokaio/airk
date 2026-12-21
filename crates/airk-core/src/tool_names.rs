@@ -9,8 +9,10 @@
 //! longer a public tool name. Native names, operation names and CLI commands
 //! are unchanged. This table is the single owner of that mapping.
 
-/// The exact document-read tool offered by the Trim agent catalog.
+pub const AGENT_PROJECT_OVERVIEW: &str = "project_overview";
+pub const AGENT_SEARCH: &str = "search";
 pub const AGENT_READ_SOURCE: &str = "read_source";
+pub const AGENT_HELP: &str = "airk_help";
 
 /// `(operation, public)` for every operation whose public MCP name differs
 /// from its operation name.
@@ -46,33 +48,21 @@ pub fn catalog_name(mcp: &str) -> &str {
         .map_or(mcp, |(catalog, _)| catalog)
 }
 
-/// The public tools an MCP client sees and may call: the original two agent tools
-/// (`agent_assist/CONTRACT.md` decision A13). The user's decision on
-/// question 22 of `docs/history/campaigns/arbiter/back-to-rust.md` section 6.10 (28 November
-/// 2026) dropped the seven earlier retrieval tools from MCP outright. Every
-/// other operation, those seven included, stays in the CLI, Admin, Explorer
-/// and Workbench; an MCP call to it is refused as an unknown tool, under its
-/// public or its native name.
-///
-/// The user approved a third, `airk_help`, for Phase 5 (question 29): it answers how AIRK works
-/// from the bundled help documents and retrieves no code. Workbench decision 64 adds
-/// bounded indexed text for one named document.
-pub const MCP_TOOLS: [&str; 6] = [
-    "find_code",
-    "related_code",
-    "airk_help",
-    "trail_query",
-    "read_work",
-    READ_DOCUMENT,
+/// The public agent tools in catalog order. Old native spellings keep their
+/// native handlers and are not aliases on this surface.
+pub const MCP_TOOLS: [&str; 4] = [
+    AGENT_PROJECT_OVERVIEW,
+    AGENT_SEARCH,
+    AGENT_READ_SOURCE,
+    AGENT_HELP,
 ];
 
 /// Exact indexed document read, with the same public and operation spelling.
 pub const READ_DOCUMENT: &str = "read_document";
 
-/// Whether an operation represented by this catalog or native name has a public MCP tool.
+/// Whether this exact name is available on the agent surface.
 pub fn on_mcp(name: &str) -> bool {
     MCP_TOOLS.contains(&name)
-        || public_name_of_native(name).is_some_and(|public| MCP_TOOLS.contains(&public))
 }
 
 /// Native tools whose CLI evidence shorthands may infer a catalog grant.
@@ -166,7 +156,7 @@ mod tests {
             "owner": "airk-core::tool_names::RENAMED_PUBLIC_TOOLS",
             "renamed": renamed,
             "mcp_tools": MCP_TOOLS,
-            "mcp_decision": "Workbench v2 decisions 8 and 64: six advertised tools. Find and Related retain their names, Help retains airk_help, and Workbench adds trail_query, read_work and read_document.",
+            "mcp_decision": "Trim T15 scopes the agent catalog to Project Overview, Search, Read Source and Help. T03c retires saved-work reads.",
         });
         let text = serde_json::to_string_pretty(&value).unwrap() + "\n";
         if std::env::var_os("AIRK_WRITE_PUBLIC_TOOL_NAMES").as_deref()
@@ -196,14 +186,7 @@ mod tests {
         assert!(!on_mcp("help"), "the bare spelling selects nothing on MCP");
         assert_eq!(
             MCP_TOOLS,
-            [
-                "find_code",
-                "related_code",
-                "airk_help",
-                "trail_query",
-                "read_work",
-                "read_document"
-            ]
+            ["project_overview", "search", "read_source", "airk_help"]
         );
     }
 
@@ -250,24 +233,11 @@ mod tests {
 
     #[test]
     fn mcp_offers_exactly_the_agent_tools_and_help_under_their_spellings() {
-        for public in [
-            "airk_help",
-            "find_code",
-            "read_document",
-            "read_work",
-            "related_code",
-            "trail_query",
-        ] {
+        for public in ["project_overview", "search", "read_source", "airk_help"] {
             assert!(on_mcp(public), "{public}");
         }
-        for native in [
-            "airk_find_code",
-            "airk_read_document",
-            "airk_read_work",
-            "airk_related_code",
-            "airk_trail_query",
-        ] {
-            assert!(on_mcp(native), "{native}");
+        for native in ["airk_find_code", "airk_read_document", "airk_related_code"] {
+            assert!(!on_mcp(native), "{native}");
             assert_eq!(mcp_name(native), native);
         }
         for gone in [
@@ -302,7 +272,11 @@ mod tests {
             "airk_diagnostics",
             "airk_explorer_suggest_search",
             "find_references",
-            "search",
+            "find_code",
+            "related_code",
+            "read_document",
+            "read_work",
+            "trail_query",
             "references",
             "status",
             // Removed the same day: the CLI keeps context, file_info and status.

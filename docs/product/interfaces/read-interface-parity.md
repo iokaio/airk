@@ -124,6 +124,10 @@ record selectors, discovery, publication vectors, plan verification and the
 current qualification boundary. Legacy source bindings retain their one-index
 meaning. Use the actual connection catalog for supported inputs.
 
+In the current Workbench, citation and briefing copies are explicit clipboard
+actions. The preview shows the exact Markdown the user copies, and opening
+the preview or copying its text grants no new read access.
+
 P6f keeps single-index scoped reads on the canonical native handlers. CLI tool
 calls/shell and convenience commands, MCP aliases and public names, and Workbench
 complete or explicitly selected JSON/Markdown exports retain scope provenance,

@@ -394,7 +394,6 @@ pub fn is_unknown_outcome_code(code: &str) -> bool {
             | "catalog_apply_outcome_unknown"
             | "catalog_index_setup_outcome_unknown"
             | "catalog_metadata_saved_outcome_unknown"
-            | "source_change_resolution_outcome_unknown"
     )
 }
 

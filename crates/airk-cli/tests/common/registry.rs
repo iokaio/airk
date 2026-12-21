@@ -24,7 +24,6 @@ enum Settlement {
     Status,
     Unknown,
     LoginStatus,
-    OwnerRecords,
 }
 
 /// Source of the Python fixture's settlement table as well. Keep this match
@@ -46,9 +45,7 @@ fn settlement(method: &Method) -> Settlement {
         | Method::CatalogLegacyBinding { .. }
         | Method::CatalogSourceMutationDraft { .. }
         | Method::CatalogSourceChangeObservation { .. }
-        | Method::CatalogPendingSourceChange { .. }
         | Method::CatalogPolicyStatus { .. }
-        | Method::CatalogPolicyResumeReceipt { .. }
         | Method::CatalogIndexRetirementEvidence { .. }
         | Method::CatalogIndexSetupDraft { .. }
         | Method::CatalogIndexMoveDraft { .. }
@@ -92,7 +89,6 @@ fn settlement(method: &Method) -> Settlement {
         Method::PlanCreate { .. }
         | Method::ConfigureProject { .. }
         | Method::Enqueue { .. }
-        | Method::Retry { .. }
         | Method::Lifecycle { .. }
         | Method::ClientRequestPrepare { .. }
         | Method::ClientRequestSubmit { .. } => Settlement::Keyed,
@@ -104,13 +100,10 @@ fn settlement(method: &Method) -> Settlement {
         | Method::Pause { .. }
         | Method::ConfigureWatch { .. }
         | Method::PlanExecute { .. }
-        | Method::PlanPause { .. }
         | Method::PlanCancel { .. }
         | Method::Cancel { .. }
         | Method::CancelPending { .. }
         | Method::ConfigureResources { .. }
-        | Method::CatalogPolicyResume { .. }
-        | Method::CatalogSourceChangeResolve { .. }
         | Method::CatalogIndexSetupApply { .. }
         | Method::CatalogApply { .. }
         | Method::AgentSettingsApply { .. }
@@ -122,7 +115,6 @@ fn settlement(method: &Method) -> Settlement {
         | Method::AdminNativeCancel { .. }
         | Method::AdminNativeClose { .. }
         | Method::ReleaseUpgradeAdmission { .. }
-        | Method::WorkbenchRegisterHelper { .. }
         | Method::Shutdown
         | Method::Connect { .. }
         | Method::RestartProject { .. }
@@ -133,10 +125,8 @@ fn settlement(method: &Method) -> Settlement {
         | Method::ClientRequestForget { .. }
         | Method::WindowOpen { .. }
         | Method::WindowRenew { .. }
-        | Method::WindowScopeGrant { .. }
-        | Method::AdminScopeGrant { .. } => Settlement::Unknown,
+        | Method::WindowScopeGrant { .. } => Settlement::Unknown,
         Method::LoginStartup { .. } => Settlement::LoginStatus,
-        Method::WorkbenchRecordsOwner { .. } => Settlement::OwnerRecords,
     }
 }
 
@@ -164,13 +154,7 @@ impl std::error::Error for CatalogReceiptRecoveryFailed {}
 
 /// Observations retain their original revision, cursor, scope and read budget.
 pub fn observation(method: &Method) -> bool {
-    use airk_core::{
-        storage_admin::LoginStartupAction,
-        workbench_records::{
-            DispositionAction, RecipeMutation,
-            transfer::owner::{ProjectTransfer, Request as Records},
-        },
-    };
+    use airk_core::storage_admin::LoginStartupAction;
 
     match settlement(method) {
         Settlement::Observe => true,
@@ -180,38 +164,6 @@ pub fn observation(method: &Method) -> bool {
                 action: LoginStartupAction::Status
             }
         ),
-        Settlement::OwnerRecords => {
-            let Method::WorkbenchRecordsOwner { request } = method else {
-                unreachable!("owner records classification");
-            };
-            match request {
-                Records::ReopenImport { .. }
-                | Records::TrailSessions { .. }
-                | Records::ReopenReport { .. } => true,
-                Records::ProjectTransfer { request, .. } => matches!(
-                    request.as_ref(),
-                    ProjectTransfer::PreviewExport { .. } | ProjectTransfer::ReopenImport { .. }
-                ),
-                Records::ProjectDisposition { request, .. } => matches!(
-                    request.request,
-                    DispositionAction::Reopen
-                        | DispositionAction::ReadDetail { .. }
-                        | DispositionAction::ReopenCase
-                        | DispositionAction::ReadCaseDetail { .. }
-                        | DispositionAction::ReadCaseRun { .. }
-                ),
-                Records::Recipe { request, .. } => {
-                    matches!(request, RecipeMutation::PreviewRemoval { .. })
-                }
-                Records::Export { .. }
-                | Records::PreviewImport { .. }
-                | Records::ApplyImport { .. }
-                | Records::RemoveImport { .. }
-                | Records::PreviewTrailRemoval { .. }
-                | Records::ApplyTrailRemoval { .. }
-                | Records::SaveReport { .. } => false,
-            }
-        }
         Settlement::Keyed | Settlement::Idempotent | Settlement::Status | Settlement::Unknown => {
             false
         }
@@ -541,81 +493,6 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
         );
     }
 
-    if let Method::CatalogPolicyResume {
-        index_id,
-        operation_id,
-        caller,
-        key,
-    } = &method
-    {
-        let receipt_method = Method::CatalogPolicyResumeReceipt {
-            index_id: *index_id,
-            operation_id: *operation_id,
-            caller: *caller,
-            key: key.clone(),
-        };
-        while next_observation(until).await {
-            let observed = send(until, &mut request, receipt_method.clone()).await?;
-            if transient_observation(&observed) {
-                continue;
-            }
-            let Response::CatalogPolicyResumeReceipt {
-                index_id: received_index,
-                operation_id: received_operation,
-                caller: received_caller,
-                key: received_key,
-                receipt: Some(receipt),
-                expired: false,
-            } = observed
-            else {
-                break;
-            };
-            anyhow::ensure!(
-                (
-                    received_index,
-                    received_operation,
-                    received_caller,
-                    &received_key
-                ) == (*index_id, *operation_id, *caller, key),
-                "crossed fixture policy resume receipt"
-            );
-            let status = send(
-                until,
-                &mut request,
-                Method::CatalogPolicyStatus {
-                    index_id: *index_id,
-                },
-            )
-            .await?;
-            if transient_observation(&status) {
-                continue;
-            }
-            if let Response::CatalogPolicyStatus {
-                index_id: current_index,
-                snapshot: Some(snapshot),
-                job: Some(job),
-            } = status
-            {
-                anyhow::ensure!(
-                    current_index == *index_id
-                        && snapshot.operation_id == *operation_id
-                        && snapshot.policy.owner_binding == receipt.job.project
-                        && snapshot.job == job.id,
-                    "crossed fixture policy status"
-                );
-                return Ok(Some(Response::CatalogPolicyResumed {
-                    index_id: *index_id,
-                    accepted_job_id: receipt.job.id,
-                    status_basis: airk_core::service::PolicyStatusBasis::CurrentPolicy,
-                    snapshot,
-                    job,
-                }));
-            }
-            break;
-        }
-        return Ok(None);
-    }
-
     // The settings revision check, resource status and window roster can
     // establish the requested state. None is a license to resend the write.
     let status = match &method {
@@ -725,12 +602,7 @@ async fn settle_existing_status<Fut: Future<Output = Result<Response>>>(
 ) -> Result<Option<Response>> {
     let status = match method {
         Method::ConfigureWatch { project, .. } => Method::Watch { project },
-        Method::CatalogSourceChangeResolve { begin_operation } => {
-            Method::CatalogSourceChangeObservation { begin_operation }
-        }
-        Method::PlanExecute { id, .. }
-        | Method::PlanPause { id, .. }
-        | Method::PlanCancel { id } => Method::Plan { id },
+        Method::PlanExecute { id, .. } | Method::PlanCancel { id } => Method::Plan { id },
         Method::Cancel { id } | Method::CancelPending { id } => Method::Job { id },
         _ => return Ok(None),
     };
@@ -752,9 +624,6 @@ async fn settle_existing_status<Fut: Future<Output = Result<Response>>>(
                     && plan.preview_digest == Some(*preview)
                     && matches!(plan.phase, PlanPhase::Running | PlanPhase::Finished)
             }
-            (Method::PlanPause { id, paused }, Response::Plan { plan }) => {
-                plan.id == *id && plan.paused == *paused
-            }
             (Method::PlanCancel { id }, Response::Plan { plan }) => {
                 plan.id == *id
                     && (plan.phase == PlanPhase::Canceling
@@ -768,18 +637,6 @@ async fn settle_existing_status<Fut: Future<Output = Result<Response>>>(
         };
         if settled {
             return Ok(Some(current));
-        }
-        if let Method::CatalogSourceChangeResolve { begin_operation } = method
-            && let Response::CatalogSourceChangeObservation { observation } = current
-        {
-            anyhow::ensure!(
-                observation.begin.metadata.operation_id == begin_operation,
-                "crossed fixture source change status"
-            );
-            if observation.completion.is_some() {
-                return Ok(Some(Response::CatalogSourceChangeResolved { observation }));
-            }
-            break;
         }
         if !matches!((&method, current), (Method::Cancel { id }, Response::Job { job }) if job.id == *id && job.state == JobState::Running)
         {

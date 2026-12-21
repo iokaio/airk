@@ -589,7 +589,7 @@ The case-witness dispatch uses the dedicated Orca checkout on local
 The integration ref records decisions through 58. The dispatch gives the
 decision 59 single-index Decision requirement. Proposed decision 60 adds a
 versioned native trail witness because the existing receipt fields cannot
-reopen the tested build, fixture and format. The [contract](../../../crates/airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md)
+reopen the tested build, fixture and format. The [contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md)
 specifies the foreground producer, private admission and output custody,
 refusal reasons, and canonical accept and reopen operations. Its retained
 synthetic vector pins the receipt bytes and hash inputs.
@@ -3580,7 +3580,7 @@ The debug hook changes are in `54ccd7f57`, with `8ea6aa2d4` and `794462237` reta
 
 Focused receipts are in `temp/integrated-suite/browser-20261206T133723.2643379Z/` and `temp/integrated-suite/browser-20261206T134022.3447827Z/`. Both private browser profiles cleared. The second run ended with 257,205,489,664 bytes free on C:, against 269,807,767,552 bytes observed before the incremental build. Service instance `4d79ce7262074e228a5e6c4a36968050` remained healthy.
 
-Case 6.4 now shares the disposable 5.3 index when both are selected and uses that lifecycle when selected alone. The coordinator approved retaining synthetic review note and citation rows in the installation-level `workbench-records/records.sqlite3` after retirement. The runner labels the note, reviewer and cited source with `AIRK integrated suite test note` and records each saved `wb_record` ID and index in the case receipt. Retirement withdraws catalog scope and the runner removes the generated fixture set. [Workbench store](../../../crates/airk-store/src/service/workbench_records/database.rs) · [Disposition admission](../../../crates/airk-service/src/workbench_records/CONTRACT.md#project-disposition-admission-decisions-57-and-58)
+Case 6.4 now shares the disposable 5.3 index when both are selected and uses that lifecycle when selected alone. The coordinator approved retaining synthetic review note and citation rows in the installation-level `workbench-records/records.sqlite3` after retirement. The runner labels the note, reviewer and cited source with `AIRK integrated suite test note` and records each saved `wb_record` ID and index in the case receipt. Retirement withdraws catalog scope and the runner removes the generated fixture set. [Workbench store](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-store/src/service/workbench_records/database.rs) · [Disposition admission](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-service/src/workbench_records/CONTRACT.md#project-disposition-admission-decisions-57-and-58)
 
 Copilot's P2 release-exclusion regression passed against the Windows installer profile with `CARGO_INCREMENTAL=0` using `cargo test --profile release-local --no-default-features --locked --offline --timings --target-dir temp/browser-suite-build/target -p airkctl --test browser_entry_release -- --exact release_client_excludes_browser_fixture_entry`. Cargo took 3m 38s and the one selected test took 1.00 s with none filtered. The test verified rejection of the option and absence of the option and debug-hook markers in the release image. The timing receipt is `cargo-timing-20261206T134721422Z-cfc18fbfdce61cc4.html`, and the audited executable SHA-256 is `e5cdcb6a9239cccbe9d9ed0d2e2b109be2df4c708ff10f305f80bc6b25c230fb`.
 
@@ -5700,7 +5700,7 @@ a typed anonymous marker for a withheld row. The cursor authenticates
 selection, selectors, disclosure and position. It encrypts the storage
 keys because a withheld row may be a page boundary. MCP 1.9 retains
 single-index list /1 under the existing disclosure policy. The
-[records read contract](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
+[records read contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
 records the fields and bounds. Portable transfer has its own Decision
 82 work item.
 
@@ -7415,7 +7415,7 @@ were left to the running gate. No provider calls ran.
 
 | Case | Gate receipt and correction |
 | --- | --- |
-| 6A.6 | Each of five agents had a qualified payout citation, asserted statement and matching host exit in its native Trail. Each of the 20 initial frames showed the first page of the reopened JSON. The renderer check now pages through the complete displayed Trail and checks those three observations. The live payout frame carries the answer and terminal state. Trail withholds unsafe prose under the existing projection contract. The approved deferred issue about stream redaction concerns the full-text capture filter. [Trail disclosure](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md#disclosure-and-comparison) · [Known issue](../../history/campaigns/arbiter/knownissues.md#workbench-agent-answer-stream-is-not-redacted-deferred-after-19) |
+| 6A.6 | Each of five agents had a qualified payout citation, asserted statement and matching host exit in its native Trail. Each of the 20 initial frames showed the first page of the reopened JSON. The renderer check now pages through the complete displayed Trail and checks those three observations. The live payout frame carries the answer and terminal state. Trail withholds unsafe prose under the existing projection contract. The approved deferred issue about stream redaction concerns the full-text capture filter. [Trail disclosure](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/READ_CONTRACT.md#disclosure-and-comparison) · [Known issue](../../history/campaigns/arbiter/knownissues.md#workbench-agent-answer-stream-is-not-redacted-deferred-after-19) |
 | 6.3 | The cited revision was inside the closed Indexed publication disclosure. The runner now opens it and compares its token with the publication for the selected search citation. |
 | 6.5 | The original host-wide snapshot went from 18 to 19 named processes. PID 162036 had no retained ancestry. The probe now anchors both snapshots to the native service instance and PID, and checks descendant creation times. Both I4 snapshots found one `conhost.exe` and zero agents. A separate read-only sample of installed 1.8.221 also found only `conhost.exe` below its service. These samples cover their observed process trees. |
 | 5.8 | The Admin tab correctly showed “Service restarted. Sign in again.” The runner now checks that state, redeems a fresh entry and compares the recovered Admin health instance with native CLI health. |
@@ -8426,8 +8426,8 @@ the Records UI with CPU-only scoring and sealed the resulting bundle as
 `4a9246899b88662432552c4afcd2163a717259b03bb9da1a86e555d51bcae5ce`.
 The generator and the pinned drift check passed.
 
-[Decision 82's Core read contract](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
-and the [MCP catalog contract](../../../crates/airk-mcp/src/workbench_reads/CONTRACT.md)
+[Decision 82's Core read contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
+and the [MCP catalog contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-mcp/src/workbench_reads/CONTRACT.md)
 give the private owner catalog the `project_list` input and list/2
 result alongside the legacy list/1 and detail. Public MCP retains the
 legacy schemas. Both use the same native read owner under their own
@@ -9441,7 +9441,7 @@ omitted the assertion name. A follow-up got HTTP 409
 and scan order identify the second assertion. Case 6.10 now names its
 assertions and checks for an empty terminal page with a null cursor
 when a continuation remains after the second note.
-[Records browse contract](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
+[Records browse contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
 
 **6.11 was a product layout defect.** The implicit grid track dates to
 `a41086a7f`. `505eb13d5` placed Records in that grid, and the later
@@ -9928,7 +9928,7 @@ notification remains visible after the command settles. The read continues
 to associate each retained record with its owning index and can list admitted
 records while search publication is pending. Public MCP keeps its
 single-index listing and its configured disclosure. [CLI and I2 contract](../../../crates/airkctl/src/contract/CONTRACT.md#interface) ·
-[Records snapshot contract](../../../crates/airk-service/src/workbench_records/CONTRACT.md#read-admission) ·
+[Records snapshot contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-service/src/workbench_records/CONTRACT.md#read-admission) ·
 [I3 grant check](../../../crates/airk-service/src/service_runtime/scope_grant.rs)
 
 Execution used Windows `TYAI\tdotn`, SID

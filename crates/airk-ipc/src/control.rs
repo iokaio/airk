@@ -148,9 +148,7 @@ pub async fn observe_health(
 pub fn response_budget(method: &ControlMethod) -> Duration {
     if matches!(
         method,
-        ControlMethod::Health
-            | ControlMethod::ObserveUpgradeCheckpoint { .. }
-            | ControlMethod::WorkbenchRecordsOwner { .. }
+        ControlMethod::Health | ControlMethod::ObserveUpgradeCheckpoint { .. }
     ) {
         Duration::from_secs(30)
     } else if matches!(method, ControlMethod::UpgradeRecoveryProbe { .. }) {

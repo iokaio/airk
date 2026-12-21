@@ -881,7 +881,7 @@ async fn read(
     .transpose()
     .map_err(|invalid| reader.refuse(invalid.into()))?;
     let listing = bounded(context, async {
-        open_reads::listing_before_query(state, true)
+        open_reads::listing_before_query(state)
             .await
             .map_err(from_selection)
     })
@@ -2715,7 +2715,7 @@ impl Reads {
             return Ok(None);
         }
         let listing = bounded(context, async {
-            open_reads::listing_before_query(&self.state, true)
+            open_reads::listing_before_query(&self.state)
                 .await
                 .map_err(from_selection)
         })
@@ -2774,7 +2774,7 @@ pub(super) async fn project_tool(
     context: ReadAttemptContext,
 ) -> Value {
     let listing = match bounded(&context, async {
-        open_reads::listing_before_query(state, true)
+        open_reads::listing_before_query(state)
             .await
             .map_err(from_selection)
     })

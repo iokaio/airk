@@ -15,7 +15,6 @@ pub mod collection;
 pub mod embedded_model;
 pub mod model_files;
 pub mod registry;
-pub mod workbench_records;
 
 pub struct ProjectLease {
     derived: bool,

@@ -96,10 +96,7 @@ pub mod vector_evidence;
 pub mod vector_selection;
 pub mod verification;
 pub mod workbench;
-pub mod workbench_admission;
 pub mod workbench_owner;
-pub mod workbench_packet;
-pub mod workbench_skills;
 pub use code::*;
 pub use read_arguments::SearchNodeFilter;
 
@@ -622,8 +619,6 @@ pub mod inference_provider;
 pub mod install_record;
 pub mod rebuild;
 pub mod usage_page;
-pub mod workbench_export;
-pub mod workbench_records;
 
 #[cfg(test)]
 mod wire_fixture_tests;

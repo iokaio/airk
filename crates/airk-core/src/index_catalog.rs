@@ -125,6 +125,17 @@ impl schemars::JsonSchema for IndexId {
 }
 
 catalog_id!(SourceRootId, "src_");
+
+impl schemars::JsonSchema for SourceRootId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "SourceRootId".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({"type": "string", "pattern": "^src_[0-9a-f]{32}$"})
+    }
+}
+
 catalog_id!(ContextId, "ctx_");
 catalog_id!(DenyId, "deny_");
 

@@ -100,12 +100,6 @@ pub(super) async fn response(
     if let Err(error) = require_live(&context) {
         return failed(&error);
     }
-    // The A2 grant belongs to an admin session; the pipe has none.
-    if selection == ToolSelection::Admin {
-        return ControlResponse::Failure {
-            code: "admin_scope_not_granted".into(),
-        };
-    }
     // Open reads are dispatched to `open_reads::response`, which needs the
     // service's agent plane; a call that reaches here bypassed the dispatch.
     if matches!(selection, ToolSelection::Open { .. }) {
@@ -181,16 +175,10 @@ pub(super) async fn window_response(
         Err(code) => return (ControlResponse::Failure { code }, None),
     };
     let response = async {
-        use crate::workbench_records::reads::Caller;
         let grant = SelectionGrant {
             selection: read.grant.selection.clone(),
             scope_identity: read.grant.scope_identity,
             selection_ref: read.grant.selection_ref,
-        };
-        let caller = if read.one_shot {
-            Caller::Owner
-        } else {
-            Caller::OwnerWindow(grant.selection_ref.grant_nonce)
         };
         let result = match selection_read(
             state,
@@ -200,7 +188,6 @@ pub(super) async fn window_response(
             mode,
             client,
             context.clone(),
-            caller,
         )
         .await
         {
@@ -322,23 +309,10 @@ pub(super) async fn selection_read(
     mode: ToolResponseMode,
     client: airk_core::usage::ClientFamily,
     mut context: ReadAttemptContext,
-    caller: crate::workbench_records::reads::Caller,
 ) -> std::result::Result<Value, SelectionRead> {
     require_live(&context).map_err(SelectionRead::Failed)?;
     if is_local_help(&tool) {
         return local_help(arguments).map_err(SelectionRead::Failed);
-    }
-    if crate::workbench_records::reads::is_read(&tool) {
-        let listing = super::open_reads::listing_before_query(state, true).await?;
-        let admitted = super::workbench_reads::Admission {
-            listing: &listing,
-            indexes: &grant.selection.index_ids,
-            identity: grant.scope_identity,
-            revision: grant.selection.expected_catalog_revision,
-            caller,
-            related: super::workbench_reads::RelatedScope::Private { grant },
-        };
-        return super::workbench_reads::call(state, admitted, tool, arguments, context).await;
     }
     if airk_core::tool_names::operation(&tool) == "search" {
         super::source_delivery::retain_selection(state, &context, grant.selection_ref)
@@ -712,7 +686,7 @@ pub(super) async fn admin_index_status(
         .map_err(setup_refusal)?;
     let namespace = grant.selection.namespace;
     let revision = grant.selection_ref.catalog_revision;
-    let listing = super::open_reads::listing_before_query(state, true).await?;
+    let listing = super::open_reads::listing_before_query(state).await?;
     if listing.namespace != namespace || listing.revision != Some(revision) {
         return Err(setup_refusal(ScopeReadRefused.into()));
     }
@@ -767,7 +741,7 @@ pub(super) async fn project_index_status(
     client: airk_core::usage::ClientFamily,
     context: ReadAttemptContext,
 ) -> std::result::Result<Option<Value>, SelectionRead> {
-    let listing = super::open_reads::listing_before_query(state, true).await?;
+    let listing = super::open_reads::listing_before_query(state).await?;
     let (Some(index), Some(revision)) = (listing.folder_of(binding), listing.revision) else {
         return Ok(None);
     };
@@ -1181,10 +1155,6 @@ async fn run(
         // service's window plane and in-process admission.
         ToolSelection::Window { .. } => {
             anyhow::bail!("window scope reads are served by the service dispatch")
-        }
-        // Answered by `response` before this point.
-        ToolSelection::Admin => {
-            anyhow::bail!("admin scope reads are served only by the admin plane")
         }
         // Dispatched to `open_reads::response` before this point; it needs
         // the service's agent plane and in-process open admission.

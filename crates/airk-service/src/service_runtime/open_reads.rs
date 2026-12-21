@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! U105/U110 open agent reads (`docs/split/open-agent-access.md` step 5,
 //! contracts §2.9): M3 `ToolSelection::Open` and the `list_scopes` tool.
-//! They answer the service's own hooks and recordings and the native pipe. An
-//! agent's tool call is `evidence_read::agent`.
+//! Native pipe reads use this selection. Agents use `evidence_read::agent`.
 //!
 //! The scope decision is `airk_core::agent_scope` over a catalog listing read
 //! here at one revision: the call's named indexes and sets, or else the
 //! stored default of its workspace folder. A resolved scope is leased
 //! through the agent plane. Set scopes use the canonical membership-backed
 //! reader and direct indexes retain whole-index admission.
-use super::{
-    State, agent_plane, revoke_agent_dropped, root_probes::RootProbes, tools_call, workbench_reads,
-};
-use crate::workbench_records::reads::{self, Caller};
+use super::{State, agent_plane, revoke_agent_dropped, root_probes::RootProbes, tools_call};
 use airk_core::{
     agent_scope::{self, CatalogListing},
     agent_workspace::{self, WorkspaceDefaults},
@@ -179,6 +175,13 @@ pub(super) async fn listing(state: &State, sources: bool) -> Result<CatalogListi
 /// Only pre-query setup exposes contention as a retryable scope read.
 pub(super) async fn listing_before_query(
     state: &State,
+) -> Result<CatalogListing, tools_call::SelectionRead> {
+    listing_for_query(state, true).await
+}
+
+// Legacy unscoped name resolution uses the metadata roster alone.
+async fn listing_for_query(
+    state: &State,
     sources: bool,
 ) -> Result<CatalogListing, tools_call::SelectionRead> {
     let control = state.control_root.clone();
@@ -289,14 +292,6 @@ async fn review_places_with(
         }
     }
     Ok(Some(listing))
-}
-
-/// Answer one open read (M3 `ToolSelection::Open`).
-pub(super) async fn response(state: &Arc<State>, call: OpenCall) -> ControlResponse {
-    match tools_call::read_context(&call.tool, None) {
-        Ok(context) => response_with_context(state, call, context).await,
-        Err(error) => tools_call::failed(&error),
-    }
 }
 
 pub(super) async fn response_with_context(
@@ -443,7 +438,6 @@ async fn response_inner(
     call: OpenCall,
     context: ReadAttemptContext,
 ) -> ControlResponse {
-    let caller = Caller::Owner;
     let selection = ToolSelection::Open {
         index_ids: call.index_names.clone(),
         index_set_ids: call.set_names.clone(),
@@ -457,7 +451,7 @@ async fn response_inner(
     if call.tool == airk_mcp::open::LIST_SCOPES {
         return list(state, &call).await;
     }
-    let listing = match listing_before_query(state, reads::is_read(&call.tool)).await {
+    let listing = match listing_for_query(state, false).await {
         Ok(listing) => listing,
         Err(error) => return error.into_response(),
     };
@@ -518,16 +512,6 @@ async fn response_inner(
     }
     let selected = match agent_scope::resolve_scope(&listing, requested) {
         Ok(selected) => selected,
-        Err(airk_core::service_http::open_refusal::SCOPE_NAME_UNKNOWN)
-            if airk_core::tool_names::operation(&call.tool) == "trail_query" =>
-        {
-            return match reads::not_indexed(call.arguments) {
-                Ok(result) => ControlResponse::ToolResult {
-                    result: airk_mcp::unified::success(result),
-                },
-                Err(error) => tools_call::failed(&error),
-            };
-        }
         Err(_) if help => return refused(agent_scope::SCOPE_UNAVAILABLE),
         Err(code) => return refused(code),
     };
@@ -547,25 +531,6 @@ async fn response_inner(
     };
     if help {
         return help_response(call.arguments);
-    }
-    if reads::is_read(&call.tool) {
-        let admitted = workbench_reads::Admission {
-            listing: &listing,
-            indexes: index_ids,
-            identity,
-            revision,
-            caller,
-            related: workbench_reads::RelatedScope::Open {
-                selection: selection_ref,
-                scope: &selected,
-            },
-        };
-        return match workbench_reads::call(state, admitted, call.tool, call.arguments, context)
-            .await
-        {
-            Ok(result) => ControlResponse::ToolResult { result },
-            Err(error) => error.into_response(),
-        };
     }
     let mut arguments = call.arguments;
     // Human workspace reads may request a combined projection while leaving
@@ -614,7 +579,6 @@ async fn response_inner(
             call.mode,
             call.client,
             context,
-            caller,
         )
         .await
         {
@@ -712,7 +676,7 @@ async fn list(state: &State, call: &OpenCall) -> ControlResponse {
             };
         }
     };
-    let listing = match listing_before_query(state, true).await {
+    let listing = match listing_before_query(state).await {
         Ok(listing) => listing,
         Err(error) => return error.into_response(),
     };

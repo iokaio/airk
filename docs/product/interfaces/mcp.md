@@ -1,6 +1,6 @@
 # MCP tools
 
-The resident loopback HTTP service advertises six read tools. Use `find_code` and `related_code` for code evidence, `read_document` for indexed documents, `trail_query` and `read_work` for Workbench records, and `airk_help` for guidance. The service resolves each project read against the connection’s configured scope or the workspace default. The native CLI also accepts per-call selectors. [Agent setup and scope](../setup/agent-integration.md#select-scope-and-provision-the-actual-client)
+The resident loopback HTTP service advertises four tools. Use `project_overview` to see what the scope contains, `search` to find evidence, `read_source` to read cited code or documents, and `airk_help` for guidance. The service resolves each project read against the connection’s configured scope or the workspace default. The native CLI also accepts per-call selectors. [Agent setup and scope](../setup/agent-integration.md#select-scope-and-provision-the-actual-client)
 
 The following sections describe native reads and their earlier transports. The current agent tool schemas are available through `tools/list`.
 

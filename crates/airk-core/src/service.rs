@@ -122,12 +122,6 @@ pub enum ControlMethod {
     },
     /// Owner-authenticated local discovery; never an anonymous HTTP endpoint.
     HttpEndpoint,
-    /// Retain this same-user control connection as a browser Workbench owner.
-    WorkbenchRegisterHelper {
-        project: Option<crate::index_catalog::QueryProjectId>,
-        working_directory: String,
-        owner_id: Incarnation,
-    },
     /// Native administrative read. Runtime consumes its worker credential;
     /// this route never returns a reusable evidence connection.
     NativeRead {
@@ -161,34 +155,16 @@ pub enum ControlMethod {
     CatalogSourceMutationDraft {
         selection: crate::catalog_source_draft::SourceMutationDraftSelection,
     },
+    /// scripts/reviewed-source-fixture.py waits for the exact source change completion by begin operation.
     CatalogSourceChangeObservation {
         begin_operation: Incarnation,
-    },
-    /// Explicit native recovery discovery; None is not completion evidence.
-    CatalogPendingSourceChange {
-        index_id: crate::index_catalog::IndexId,
     },
     CatalogPolicyStatus {
         index_id: crate::index_catalog::IndexId,
     },
-    CatalogPolicyResume {
-        index_id: crate::index_catalog::IndexId,
-        operation_id: Incarnation,
-        caller: Incarnation,
-        key: RequestKey,
-    },
-    /// Read exact accepted retry evidence without replaying the mutation.
-    CatalogPolicyResumeReceipt {
-        index_id: crate::index_catalog::IndexId,
-        operation_id: Incarnation,
-        caller: Incarnation,
-        key: RequestKey,
-    },
+    /// scripts/check-storage-lifecycle.py and reviewed-source-fixture.py compare the retirement receipt with the settled index.
     CatalogIndexRetirementEvidence {
         index_id: crate::index_catalog::IndexId,
-    },
-    CatalogSourceChangeResolve {
-        begin_operation: Incarnation,
     },
     CatalogIndexSetupDraft {
         selection: crate::catalog_setup::IndexSetupSelection,
@@ -233,6 +209,7 @@ pub enum ControlMethod {
         limit: usize,
     },
     RequestEpoch,
+    /// scripts/check-service-clients.py reads the original project removal receipt without replay.
     RequestReceipt {
         caller: Incarnation,
         key: RequestKey,
@@ -256,10 +233,6 @@ pub enum ControlMethod {
         id: Sha256Digest,
         preview: Sha256Digest,
         allow_fallback: bool,
-    },
-    PlanPause {
-        id: Sha256Digest,
-        paused: bool,
     },
     PlanCancel {
         id: Sha256Digest,
@@ -303,11 +276,6 @@ pub enum ControlMethod {
     Job {
         id: Sha256Digest,
     },
-    Retry {
-        id: Sha256Digest,
-        caller: Incarnation,
-        key: RequestKey,
-    },
     Pause {
         project: ProjectBinding,
         paused: bool,
@@ -331,6 +299,7 @@ pub enum ControlMethod {
         revision: Option<u64>,
         limit: usize,
     },
+    /// scripts/check-container.py observes worker admission after a qualification failure.
     Workers {
         projects: Vec<ProjectBinding>,
     },
@@ -342,7 +311,9 @@ pub enum ControlMethod {
         expected: Option<WorkerIdentity>,
     },
     SourceStatus,
+    /// scripts/check-container.py and check-service-clients.py observe resource admission after a failure.
     Resources,
+    /// crates/airk-cli/tests/combined_reads.rs configures the I4 fixture before its reads.
     ConfigureResources {
         configuration: crate::service_resources::ResourceConfiguration,
     },
@@ -522,10 +493,6 @@ pub enum ControlMethod {
     AgentSettingsApplyOwner {
         request: crate::agent_assist::settings::SettingsApply,
     },
-    /// Saved Workbench records and transfers on the direct owner pipe.
-    WorkbenchRecordsOwner {
-        request: crate::workbench_records::transfer::owner::Request,
-    },
     /// W1 (contracts §2.5; split step 3f): the service mints a window for
     /// one session. The lease is returned once and only on this pipe.
     WindowOpen {
@@ -555,11 +522,6 @@ pub enum ControlMethod {
         window_id: Incarnation,
         lease: WindowLease,
     },
-    /// A checked read grant for a private native Admin slot. The browser
-    /// uses explicit project selections on scoped calls.
-    AdminScopeGrant {
-        selection: WindowScopeSelection,
-    },
 }
 
 impl ControlMethod {
@@ -580,7 +542,6 @@ impl ControlMethod {
             | Self::AdminNativeRead { .. }
             | Self::AdminNativeCancel { .. }
             | Self::AdminNativeClose { .. }
-            | Self::WorkbenchRegisterHelper { .. }
             | Self::PrepareUpgradeCheckpoint { .. }
             | Self::ObserveUpgradeCheckpoint { .. }
             | Self::UpgradeRecoveryProbe { .. }
@@ -617,11 +578,9 @@ impl ControlMethod {
             | Self::AgentEndpoint {}
             | Self::WorkspaceScopeDefault(_)
             | Self::WorkspaceScopeDefaults {}
-            | Self::AdminScopeGrant { .. }
             | Self::AgentSettings { .. }
             | Self::AgentSettingsApply { .. }
-            | Self::AgentSettingsApplyOwner { .. }
-            | Self::WorkbenchRecordsOwner { .. } => {
+            | Self::AgentSettingsApplyOwner { .. } => {
                 return Some("console_method_not_reviewed");
             }
             // Exhaustive review: a new service method must be considered here before
@@ -635,12 +594,8 @@ impl ControlMethod {
             | Self::CatalogLegacyBinding { .. }
             | Self::CatalogSourceMutationDraft { .. }
             | Self::CatalogSourceChangeObservation { .. }
-            | Self::CatalogPendingSourceChange { .. }
             | Self::CatalogPolicyStatus { .. }
-            | Self::CatalogPolicyResumeReceipt { .. }
-            | Self::CatalogPolicyResume { .. }
             | Self::CatalogIndexRetirementEvidence { .. }
-            | Self::CatalogSourceChangeResolve { .. }
             | Self::CatalogIndexSetupDraft { .. }
             | Self::CatalogIndexMoveDraft { .. }
             | Self::CatalogIndexSetupApply { .. }
@@ -660,7 +615,6 @@ impl ControlMethod {
             | Self::Plan { .. }
             | Self::PlanItems { .. }
             | Self::PlanExecute { .. }
-            | Self::PlanPause { .. }
             | Self::PlanCancel { .. }
             | Self::Events { .. }
             | Self::Maintenance { .. }
@@ -672,7 +626,6 @@ impl ControlMethod {
             | Self::ConfigurationResult { .. }
             | Self::Enqueue { .. }
             | Self::Job { .. }
-            | Self::Retry { .. }
             | Self::Pause { .. }
             | Self::Cancel { .. }
             | Self::CancelPending { .. }
@@ -740,10 +693,6 @@ pub enum ToolSelection {
         window_id: Incarnation,
         lease: WindowLease,
     },
-    /// The calling admin session's A2 grant. Only the service's admin plane
-    /// resolves it, from the session the request was admitted under; on the
-    /// pipe there is no admin session (`admin_scope_not_granted`).
-    Admin,
     /// U105: an open agent read. `index_ids`/`index_set_ids` are ids or exact names
     /// (union, at most [`crate::index_catalog::MAX_SELECTION`] each); both
     /// empty reads the workspace default.
@@ -794,7 +743,7 @@ impl ToolSelection {
                 crate::index_catalog::encoded_size(self, MAX_OPEN_SELECTION_BYTES)?;
                 Ok(())
             }
-            Self::Unselected | Self::Project { .. } | Self::Window { .. } | Self::Admin => Ok(()),
+            Self::Unselected | Self::Project { .. } | Self::Window { .. } => Ok(()),
         }
     }
 }
@@ -848,9 +797,7 @@ impl ControlMethod {
                 | Self::CatalogHostContext { .. }
                 | Self::CatalogLegacyBinding { .. }
                 | Self::CatalogSourceChangeObservation { .. }
-                | Self::CatalogPendingSourceChange { .. }
                 | Self::CatalogPolicyStatus { .. }
-                | Self::CatalogPolicyResumeReceipt { .. }
                 | Self::CatalogIndexRetirementEvidence { .. }
                 | Self::CatalogIndexSetupDraft { .. }
                 | Self::CatalogIndexMoveDraft { .. }
@@ -878,10 +825,9 @@ impl ControlMethod {
             Self::AdminNativeCall { .. } | Self::AdminNativeRead { .. } => {
                 crate::native_admin::CHUNK_FRAME_BYTES
             }
-            Self::ToolsCall { .. }
-            | Self::AgentTool { .. }
-            | Self::EvidenceRead { .. }
-            | Self::WorkbenchRecordsOwner { .. } => MAX_TOOLS_CALL_RESPONSE_BYTES,
+            Self::ToolsCall { .. } | Self::AgentTool { .. } | Self::EvidenceRead { .. } => {
+                MAX_TOOLS_CALL_RESPONSE_BYTES
+            }
             Self::LocationTree { .. } => MAX_LOCATION_TREE_RESPONSE_BYTES,
             Self::CatalogPreview { .. } => MAX_CATALOG_PREVIEW_RESPONSE_BYTES,
             _ => MAX_FRAME_BYTES,
@@ -970,14 +916,6 @@ pub struct RuntimeProcess {
     pub metadata_error: Option<String>,
 }
 
-/// Qualifies mutable policy/job observations accompanying an exact admitted
-/// request receipt. The current job can differ from that receipt's accepted job.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PolicyStatusBasis {
-    CurrentPolicy,
-}
-
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ControlResponse {
@@ -1004,10 +942,6 @@ pub enum ControlResponse {
     },
     HttpEndpoint {
         endpoint: Option<Box<crate::service_http::EndpointDescriptor>>,
-    },
-    WorkbenchHelperRegistered {
-        project: crate::index_catalog::QueryProjectId,
-        port: u16,
     },
     /// A pre-commit setup or rename refusal with the live name's owner.
     CatalogIndexNameConflict {
@@ -1050,42 +984,14 @@ pub enum ControlResponse {
     CatalogSourceChangeObservation {
         observation: crate::catalog_source_change::SourceChangeObservation,
     },
-    CatalogPendingSourceChange {
-        index_id: crate::index_catalog::IndexId,
-        observation: Option<crate::catalog_source_change::SourceChangeObservation>,
-    },
     CatalogPolicyStatus {
         index_id: crate::index_catalog::IndexId,
         snapshot: Option<crate::catalog_policy::PolicySnapshot>,
         job: Option<JobRecord>,
     },
-    CatalogPolicyResumed {
-        index_id: crate::index_catalog::IndexId,
-        accepted_job_id: Sha256Digest,
-        status_basis: PolicyStatusBasis,
-        snapshot: crate::catalog_policy::PolicySnapshot,
-        job: JobRecord,
-    },
-    CatalogPolicyResumeReceipt {
-        index_id: crate::index_catalog::IndexId,
-        operation_id: Incarnation,
-        caller: Incarnation,
-        key: RequestKey,
-        receipt: Option<crate::catalog_policy::PolicyResumeReceipt>,
-        expired: bool,
-    },
     CatalogIndexRetirementEvidence {
         index_id: crate::index_catalog::IndexId,
         evidence: Option<crate::catalog_fences::NativeIndexRetirementEvidence>,
-    },
-    CatalogSourceChangeResolved {
-        observation: crate::catalog_source_change::SourceChangeObservation,
-    },
-    SourceChangeResolutionOutcomeUnknown {
-        code: String,
-        begin_operation: Incarnation,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        observation: Option<crate::catalog_source_change::SourceChangeObservation>,
     },
     CatalogIndexSetupDraft {
         draft: crate::catalog_setup::IndexSetupDraft,
@@ -1370,10 +1276,6 @@ pub enum ControlResponse {
     AgentSettings {
         document: crate::agent_assist::settings::SettingsDocument,
     },
-    /// Result of an explicit owner-pipe saved-record operation.
-    WorkbenchRecords {
-        result: serde_json::Value,
-    },
     /// M9: the guarded configuration request.
     ConfigurationPrepared {
         request: Box<crate::service_configuration::ConfigurationRequest>,
@@ -1396,13 +1298,6 @@ pub enum ControlResponse {
     LifecycleStatus {
         explicitly_stopped: bool,
         pending: Option<crate::service_lifecycle::LifecycleRecord>,
-    },
-    /// A2: the admin grant's identity, catalog revision and the calling
-    /// session's current expiry (the grant ends with the session).
-    AdminScopeGranted {
-        scope_identity: Sha256Digest,
-        catalog_revision: crate::index_catalog::CatalogRevision,
-        expires_at_ms: u64,
     },
 }
 
@@ -1435,7 +1330,6 @@ impl ControlResponse {
             self,
             Self::Connection { .. }
                 | Self::WindowOpened { .. }
-                | Self::WorkbenchHelperRegistered { .. }
                 | Self::AdminNativeOpened { .. }
                 | Self::AdminNativeChunk { .. }
                 | Self::AdminNativeCancelled { .. }

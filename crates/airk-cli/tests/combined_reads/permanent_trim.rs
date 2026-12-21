@@ -493,41 +493,6 @@ async fn retire_policy_index(
             .any(|item| item.binding == registration.binding)
     );
     drop(registry);
-    let resume_key = policy_key(f, nonce + 1).await?;
-    let response = crate::common::registry::request(
-        &f.control,
-        ControlMethod::CatalogPolicyResume {
-            index_id: f.indexes[2],
-            operation_id: snapshot.operation_id,
-            caller: draft.request.caller,
-            key: resume_key.clone(),
-        },
-    )
-    .await;
-    if matches!(&response, Err(error) if error.is::<crate::common::registry::OutcomeUnknown>()) {
-        let receipt = crate::common::registry::request(
-            &f.control,
-            ControlMethod::RequestReceipt {
-                caller: draft.request.caller,
-                key: resume_key,
-                project: None,
-            },
-        )
-        .await?;
-        assert!(matches!(
-            receipt,
-            ControlResponse::RequestReceipt {
-                job: None,
-                expired: false,
-                ..
-            }
-        ));
-    } else {
-        assert!(
-            matches!(response?, ControlResponse::Failure { .. }),
-            "retired index admitted fresh policy work"
-        );
-    }
     let response = crate::common::registry::request(
         &f.control,
         ControlMethod::Register {
@@ -1017,204 +982,79 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
 }
 
 #[tokio::test]
-async fn permanent_trim_quota_failure_supports_exact_resume_or_retirement() -> Result<()> {
-    for resume in [false, true] {
-        let mut f = Fixture::new(true)?;
-        f.session.project_ids = vec![f.projects[2]];
-        f.session.index_ids = Some(vec![f.indexes[2]]);
-        let registration = &f.registrations[2];
-        let quota = airk_store::quota::Quota::open_service(Path::new(&registration.data_root))?;
-        let status = quota.status()?;
-        let original = quota.policy()?;
-        let mut limited = original.clone();
-        limited.collections.insert(
-            registration.collection.clone(),
-            status.collections[&registration.collection].used_bytes
-                + status.collections[&registration.collection].reserved_bytes
-                + 131_072,
-        );
-        quota.configure(limited)?;
-        let _service = f.start().await?;
-        let draft = policy_draft(&f, 91, trim_selector()).await?;
-        apply_policy(&f, &draft).await?;
-        let deadline = Instant::now() + Duration::from_secs(90);
-        let failed = loop {
-            let response = crate::common::registry::request(
-                &f.control,
-                ControlMethod::CatalogPolicyStatus {
-                    index_id: f.indexes[2],
-                },
-            )
-            .await?;
-            let ControlResponse::CatalogPolicyStatus {
-                snapshot: Some(snapshot),
-                job: Some(job),
-                ..
-            } = response
-            else {
-                anyhow::bail!(
-                    "failed policy status was unavailable: {}",
-                    serde_json::to_string(&response)?
-                );
-            };
-            if matches!(
-                job.state,
-                airk_core::service::JobState::Failed
-                    | airk_core::service::JobState::Canceled
-                    | airk_core::service::JobState::Succeeded
-            ) {
-                assert_eq!(
-                    job.state,
-                    airk_core::service::JobState::Failed,
-                    "quota fixture did not fail native admission: {job:?}"
-                );
-                assert!(snapshot.application.is_none());
-                break snapshot;
-            }
-            ensure!(
-                Instant::now() < deadline,
-                "quota-failed trim did not settle: {job:?}"
-            );
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        };
-        let directory = Path::new(&registration.data_root)
-            .join("collections-1.4")
-            .join(&registration.collection);
-        assert!(
-            airk_store::current::policy_capsule::PolicyCapsule::load(&directory)?.is_none(),
-            "fixture must fail before capsule write"
-        );
-        if resume {
-            // Restore the deliberately injected quota condition through its owning
-            // Store adapter, then exercise the actual saved native resume protocol.
-            quota.configure(original)?;
-            let method = ControlMethod::CatalogPolicyResume {
+async fn permanent_trim_quota_failure_preserves_evidence_during_retirement() -> Result<()> {
+    let mut f = Fixture::new(true)?;
+    f.session.project_ids = vec![f.projects[2]];
+    f.session.index_ids = Some(vec![f.indexes[2]]);
+    let registration = &f.registrations[2];
+    let quota = airk_store::quota::Quota::open_service(Path::new(&registration.data_root))?;
+    let status = quota.status()?;
+    let original = quota.policy()?;
+    let mut limited = original.clone();
+    limited.collections.insert(
+        registration.collection.clone(),
+        status.collections[&registration.collection].used_bytes
+            + status.collections[&registration.collection].reserved_bytes
+            + 131_072,
+    );
+    quota.configure(limited)?;
+    let _service = f.start().await?;
+    let draft = policy_draft(&f, 91, trim_selector()).await?;
+    apply_policy(&f, &draft).await?;
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let failed = loop {
+        let response = crate::common::registry::request(
+            &f.control,
+            ControlMethod::CatalogPolicyStatus {
                 index_id: f.indexes[2],
-                operation_id: failed.operation_id,
-                caller: draft.request.caller,
-                key: policy_key(&f, 94).await?,
-            };
-            let first = crate::common::registry::request(&f.control, method.clone()).await?;
-            let ControlResponse::CatalogPolicyResumed {
-                accepted_job_id,
-                snapshot,
-                ..
-            } = first
-            else {
-                anyhow::bail!(
-                    "native resume refused returned capacity: {}",
-                    serde_json::to_string(&first)?
-                );
-            };
-            assert_ne!(accepted_job_id, failed.job);
-            assert_eq!(snapshot.policy, failed.policy);
-            let repeated = crate::common::registry::request(&f.control, method.clone()).await?;
-            let ControlResponse::CatalogPolicyResumed {
-                accepted_job_id: replayed,
-                ..
-            } = repeated
-            else {
-                anyhow::bail!(
-                    "saved resume observation failed: {}",
-                    serde_json::to_string(&repeated)?
-                );
-            };
-            assert_eq!(replayed, accepted_job_id);
-            let applied = wait_policy(&f).await?;
-            assert_eq!(applied.operation_id, failed.operation_id);
-            assert_eq!(applied.policy, failed.policy);
-            assert_eq!(applied.job, accepted_job_id);
+            },
+        )
+        .await?;
+        let ControlResponse::CatalogPolicyStatus {
+            snapshot: Some(snapshot),
+            job: Some(job),
+            ..
+        } = response
+        else {
+            anyhow::bail!(
+                "failed policy status was unavailable: {}",
+                serde_json::to_string(&response)?
+            );
+        };
+        if matches!(
+            job.state,
+            airk_core::service::JobState::Failed
+                | airk_core::service::JobState::Canceled
+                | airk_core::service::JobState::Succeeded
+        ) {
             assert_eq!(
-                ServiceRegistry::open_saved(&f.control)?
-                    .job(failed.job)?
-                    .state,
-                airk_core::service::JobState::Failed
+                job.state,
+                airk_core::service::JobState::Failed,
+                "quota fixture did not fail native admission: {job:?}"
             );
-            select_policy_index(&mut f);
-            let backend = f.resolve(&f.session).await?;
-            let allowed=native_read(backend.as_ref(),"airk_read_file",&json!({"path":"api/policy.md","start_line":1,"end_line":2,"max_bytes":8192,"verification":"off"})).await?;
-            assert!(
-                serde_json::to_string(&allowed)?.contains("Original isolated source."),
-                "resumed policy did not deliver allowed native evidence: {allowed}"
-            );
-            forbid_trimmed_bytes(&allowed)?;
-            backend.close();
-            backend.shutdown().await?;
-            let ControlMethod::CatalogPolicyResume {
-                index_id,
-                operation_id,
-                caller,
-                key,
-            } = method
-            else {
-                unreachable!()
-            };
-            let receipt_method = ControlMethod::CatalogPolicyResumeReceipt {
-                index_id,
-                operation_id,
-                caller,
-                key,
-            };
-            let exact =
-                crate::common::registry::request(&f.control, receipt_method.clone()).await?;
-            let ControlResponse::CatalogPolicyResumeReceipt {
-                receipt: Some(receipt),
-                expired: false,
-                ..
-            } = &exact
-            else {
-                anyhow::bail!(
-                    "missing exact resume evidence: {}",
-                    serde_json::to_string(&exact)?
-                );
-            };
-            assert_eq!(receipt.job.id, accepted_job_id);
-            assert_eq!(
-                receipt.configuration.request.configuration,
-                match &draft.request.operation {
-                    CatalogOperation::ChangeIndexPolicy { configuration, .. } =>
-                        configuration.configuration.clone(),
-                    _ => unreachable!(),
-                }
-            );
-            assert!(receipt.result.is_some());
-            assert_eq!(
-                policy_rpc_cli(&f, receipt_method.clone()).await?,
-                serde_json::to_value(&exact)?
-            );
-            let unblock = policy_draft(
-                &f,
-                97,
-                SourceMutationSelection::UnblockPath {
-                    rule_id: applied.policy.denies[0].rule_id,
-                },
-            )
-            .await?;
-            apply_policy(&f, &unblock).await?;
-            let unblocked = wait_policy(&f).await?;
-            assert_ne!(unblocked.operation_id, operation_id);
-            let historical =
-                crate::common::registry::request(&f.control, receipt_method.clone()).await?;
-            assert_eq!(
-                serde_json::to_value(&historical)?,
-                serde_json::to_value(&exact)?,
-                "superseding policy cannot change accepted retry evidence"
-            );
-            assert_eq!(
-                policy_rpc_cli(&f, receipt_method).await?,
-                serde_json::to_value(&exact)?
-            );
-            retire_policy_index(&f, 96, &unblocked).await?;
-        } else {
-            retire_policy_index(&f, 92, &failed).await?;
-            let retained = airk_store::current::policy_capsule::PolicyCapsule::load(&directory)?
-                .context("failed trim lost its enforcement copy during retirement")?;
-            assert!(
-                retained.application.is_none(),
-                "retirement fabricated a native removal publication"
-            );
+            assert!(snapshot.application.is_none());
+            break snapshot;
         }
-        f.assert_sources_unchanged()?;
-    }
+        ensure!(
+            Instant::now() < deadline,
+            "quota-failed trim did not settle: {job:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+    let directory = Path::new(&registration.data_root)
+        .join("collections-1.4")
+        .join(&registration.collection);
+    assert!(
+        airk_store::current::policy_capsule::PolicyCapsule::load(&directory)?.is_none(),
+        "fixture must fail before capsule write"
+    );
+    retire_policy_index(&f, 92, &failed).await?;
+    let retained = airk_store::current::policy_capsule::PolicyCapsule::load(&directory)?
+        .context("failed trim lost its enforcement copy during retirement")?;
+    assert!(
+        retained.application.is_none(),
+        "retirement fabricated a native removal publication"
+    );
+    f.assert_sources_unchanged()?;
     Ok(())
 }

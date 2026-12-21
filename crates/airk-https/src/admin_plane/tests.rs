@@ -633,16 +633,6 @@ fn native_answers_keep_the_complete_response() {
     );
     let envelope: FailureEnvelope = serde_json::from_value(envelope).unwrap();
     envelope.validate().unwrap();
-    let (status, refusal) = runtime.block_on(read(native(
-        "workbench.admission.claim",
-        ControlResponse::Failure {
-            code: "workbench_publication_unverified".into(),
-        },
-    )));
-    assert_eq!(status, 409);
-    assert_eq!(refusal["error"]["code"], "workbench_publication_unverified");
-    assert_eq!(refusal["error"]["class"], "refused");
-    assert_eq!(refusal["error"]["retryable"], true);
     let (status, envelope) = runtime.block_on(read(native(
         "agents.verify",
         ControlResponse::AgentRefused {
@@ -849,15 +839,15 @@ async fn admin_cannot_apply_workbench_owner_settings() {
         (json!({"key":"tools.related.enabled","value":true}), owner),
         (
             json!({"key":"workbench.records.activity.capture","value":"full_text"}),
-            owner,
+            removed,
         ),
         (
             json!({"key":"workbench.records.reviewNote.retention"}),
-            owner,
+            removed,
         ),
         (
             json!({"key":"workbench.readWork.loopbackFullText","value":true}),
-            owner,
+            removed,
         ),
     ] {
         let (status, reply) = envelope(

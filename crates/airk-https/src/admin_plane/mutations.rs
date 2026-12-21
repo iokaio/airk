@@ -308,22 +308,7 @@ fn public_keys(response: &ControlResponse) -> Vec<Value> {
         }
         ControlResponse::CatalogSourceMutationDraft { draft } => keys.catalog(&draft.request),
         ControlResponse::CatalogReceiptUnprepared { request, .. } => keys.catalog(request),
-        ControlResponse::CatalogSourceChangeObservation { observation }
-        | ControlResponse::CatalogSourceChangeResolved { observation } => keys.source(observation),
-        ControlResponse::CatalogPendingSourceChange {
-            observation: Some(observation),
-            ..
-        }
-        | ControlResponse::SourceChangeResolutionOutcomeUnknown {
-            observation: Some(observation),
-            ..
-        } => keys.source(observation),
-        ControlResponse::CatalogPendingSourceChange {
-            observation: None, ..
-        }
-        | ControlResponse::SourceChangeResolutionOutcomeUnknown {
-            observation: None, ..
-        } => {}
+        ControlResponse::CatalogSourceChangeObservation { observation } => keys.source(observation),
         ControlResponse::CatalogIndexSetupDraft { draft, .. } => keys.add(&draft.request.key),
         ControlResponse::CatalogIndexSetupApplied { receipt } => keys.add(&receipt.request.key),
         ControlResponse::CatalogIndexSetupReceipt {
@@ -347,7 +332,6 @@ fn public_keys(response: &ControlResponse) -> Vec<Value> {
                 keys.fence(fence);
             }
         }
-        ControlResponse::CatalogPolicyResumeReceipt { key, .. } => keys.add(key),
         ControlResponse::LifecycleAccepted { record, .. } => keys.add(&record.request.key),
         ControlResponse::LifecycleStatus {
             pending: Some(record),
@@ -376,7 +360,6 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::AdminNativeChunk { .. }
         | ControlResponse::AdminNativeCancelled {}
         | ControlResponse::AdminNativeClosed {}
-        | ControlResponse::WorkbenchHelperRegistered { .. }
         // The folder tree and evidence reads are confined to the owner pipe.
         | ControlResponse::LocationTree { .. }
         | ControlResponse::EvidenceRead { .. }
@@ -385,8 +368,7 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
             NativeOutcome::Success(RequestState::Accepted)
         }
         ControlResponse::LifecycleAccepted { .. } => NativeOutcome::Success(RequestState::Accepted),
-        ControlResponse::CatalogOutcomeUnknown { code, .. }
-        | ControlResponse::SourceChangeResolutionOutcomeUnknown { code, .. } => {
+        ControlResponse::CatalogOutcomeUnknown { code, .. } => {
             NativeOutcome::Unknown(code.clone())
         }
         ControlResponse::Failure { code }
@@ -422,12 +404,8 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::CatalogLegacyBinding { .. }
         | ControlResponse::CatalogSourceMutationDraft { .. }
         | ControlResponse::CatalogSourceChangeObservation { .. }
-        | ControlResponse::CatalogPendingSourceChange { .. }
         | ControlResponse::CatalogPolicyStatus { .. }
-        | ControlResponse::CatalogPolicyResumed { .. }
-        | ControlResponse::CatalogPolicyResumeReceipt { .. }
         | ControlResponse::CatalogIndexRetirementEvidence { .. }
-        | ControlResponse::CatalogSourceChangeResolved { .. }
         | ControlResponse::CatalogIndexSetupDraft { .. }
         | ControlResponse::CatalogIndexSetupApplied { .. }
         | ControlResponse::CatalogIndexSetupReceipt { .. }
@@ -442,7 +420,6 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::Resources { .. }
         // Agent settings: the Admin Settings page reads and applies them (A14).
         | ControlResponse::AgentSettings { .. }
-        | ControlResponse::WorkbenchRecords { .. }
         | ControlResponse::Maintenance { .. }
         | ControlResponse::Watch { .. }
         | ControlResponse::Progress { .. }
@@ -486,7 +463,7 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::ConfigurationPrepared { .. }
         | ControlResponse::ClientErrorRecorded { .. }
         | ControlResponse::LifecycleStatus { .. }
-        | ControlResponse::AdminScopeGranted { .. } => {
+        => {
             NativeOutcome::Success(RequestState::Completed)
         }
     }

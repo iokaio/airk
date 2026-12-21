@@ -140,7 +140,7 @@ async fn leased(
     context: &ReadAttemptContext,
 ) -> Result<Held, Stopped> {
     let unavailable = || stop(EvidenceRefused::ScopedReadUnavailable);
-    let listing = open_reads::listing_before_query(state, true)
+    let listing = open_reads::listing_before_query(state)
         .await
         .map_err(from_selection)?;
     let availability = availability(state, context).await?;

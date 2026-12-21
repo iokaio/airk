@@ -23,10 +23,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use std::sync::OnceLock;
 
-pub const PROJECT_OVERVIEW: &str = "project_overview";
-pub const SEARCH: &str = "search";
-pub use crate::tool_names::AGENT_READ_SOURCE as READ_SOURCE;
-pub const HELP: &str = "airk_help";
+pub use crate::tool_names::{
+    AGENT_HELP as HELP, AGENT_PROJECT_OVERVIEW as PROJECT_OVERVIEW,
+    AGENT_READ_SOURCE as READ_SOURCE, AGENT_SEARCH as SEARCH,
+};
 
 /// The reply of a read when the call names no size: a page of 8 results from
 /// up to 12 folders, or 200 lines.

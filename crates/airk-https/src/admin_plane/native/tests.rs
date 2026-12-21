@@ -168,16 +168,18 @@ async fn native_admin_settings_refuse_unknown_keys_before_owner_keys() {
     let count = Arc::new(AtomicUsize::new(0));
     let owner = "settings_owner_required";
     let unknown = "settings_unknown_key";
+    let related = json!({"key":"tools.related.enabled","value":true});
     let records = json!({"key":"workbench.records.activity.capture","value":"full_text"});
     let child_limit = json!({"key":"workbench.childLimit","value":8});
     let accepted = json!({"key":"workbench.childLimitCautionAcceptedFor","value":8});
     let permission = json!({"key":"workbench.permissions.unlisted","value":"automatic"});
     for (request, (changes, code)) in (1..).zip([
-        (json!([records]), owner),
-        (json!([permission]), owner),
+        (json!([related]), owner),
+        (json!([records]), unknown),
+        (json!([permission]), unknown),
         (json!([child_limit]), unknown),
         (json!([accepted]), unknown),
-        (json!([records, child_limit]), unknown),
+        (json!([related, child_limit]), unknown),
     ]) {
         let input = json!({"agent_settings_apply":{"request":{
             "expected_revision":"absent", "changes":changes,

@@ -228,8 +228,6 @@ COPY fixtures/split/agent_document/export.docx ./fixtures/split/agent_document/e
 COPY fixtures/split/agent_document/policy.pdf ./fixtures/split/agent_document/policy.pdf
 COPY fixtures/split/catalog/public_tool_names.json ./fixtures/split/catalog/public_tool_names.json
 COPY fixtures/split/i1/window_connection.json ./fixtures/split/i1/window_connection.json
-COPY fixtures/split/i2/workbench_lifecycle/agent_permissions.json ./fixtures/split/i2/workbench_lifecycle/agent_permissions.json
-COPY fixtures/split/i2/workbench_lifecycle/cases.json ./fixtures/split/i2/workbench_lifecycle/cases.json
 COPY fixtures/split/i3/browser_access_cases.json ./fixtures/split/i3/browser_access_cases.json
 COPY fixtures/split/i3/browser_feedback_owner_cases.json ./fixtures/split/i3/browser_feedback_owner_cases.json
 COPY fixtures/split/i3/local_trust_cases.json ./fixtures/split/i3/local_trust_cases.json
@@ -266,10 +264,6 @@ COPY fixtures/workbench-v2/workspace/qa-exports/runs/qa-18.md ./fixtures/workben
 COPY fixtures/workbench-v2/workspace/qa-exports/runs/receipt-cited-earlier-output.md ./fixtures/workbench-v2/workspace/qa-exports/runs/receipt-cited-earlier-output.md
 COPY fixtures/workbench-v2/workspace/qa-exports/runs/retest-exit-zero.md ./fixtures/workbench-v2/workspace/qa-exports/runs/retest-exit-zero.md
 COPY packages/admin/src/helpText.tsx ./packages/admin/src/helpText.tsx
-COPY packages/contracts-gen/workbench_packet.schema.json ./packages/contracts-gen/workbench_packet.schema.json
-COPY packages/contracts-gen/workbench_packet.ts ./packages/contracts-gen/workbench_packet.ts
-COPY packages/contracts-gen/workbench_reads.schema.json ./packages/contracts-gen/workbench_reads.schema.json
-COPY packages/contracts-gen/workbench_reads.ts ./packages/contracts-gen/workbench_reads.ts
 COPY packages/ui/src/additionalErrorMessages.ts ./packages/ui/src/additionalErrorMessages.ts
 COPY packages/ui/src/appearance.ts ./packages/ui/src/appearance.ts
 COPY packages/ui/src/errorCatalog.ts ./packages/ui/src/errorCatalog.ts

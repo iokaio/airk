@@ -137,7 +137,7 @@ confirmation, submission, recovery wrappers and generic setters.
 The service rechecks owner-channel authority at the native mutation
 boundary. A browser may display policy state and point to the owner control.
 It has no editing action for these settings.
-[Canonical record reads](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md)
+[Canonical record reads](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/READ_CONTRACT.md)
 
 ## Agent host and two tabs
 
@@ -250,7 +250,7 @@ When landing the disclosure change, revise the canonical record-read
 contract and its access projection to distinguish browser titles and the
 one-record detail operation from native owner and MCP policy. Keep the
 Core record shapes and native CLI/I2 wire as the owners of their fields.
-[Canonical record reads](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md)
+[Canonical record reads](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/READ_CONTRACT.md)
 
 Use distinct text sentinels in two records, including one outside the
 project. Verify that ordinary and selected HTTP reads, lists and record stream

@@ -22,8 +22,8 @@ no tool handler.
 
 ## Agent catalog
 
-The service’s loopback MCP and JSON tool endpoints both expose the four
-T15 agent tools. The CLI uses the same adapter via protocol 3 `AgentTool`.
+The loopback MCP and JSON tool endpoints offer `project_overview`, `search`,
+`read_source` and `airk_help`. The CLI uses the same adapter via protocol 3 `AgentTool`.
 The internal `LocalTools` adapter keeps the native catalog for its in-process
 duplex connection. The live `combined_reads::agent_tools` tests cover discovery,
 admission and equivalent replies over the actual transports.

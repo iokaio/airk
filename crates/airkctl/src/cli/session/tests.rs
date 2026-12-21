@@ -1169,7 +1169,6 @@ fn the_control_relay_forwards_exactly_the_session_rows() {
         "Projects",
         "RecordClientError",
         "ResolveProject",
-        "Retry",
         "ToolsCall",
         "Watch",
     ]

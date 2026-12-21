@@ -532,44 +532,6 @@
    ]
   },
   {
-   "operation": "catalog.pending_source",
-   "method": "CatalogPendingSourceChange",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl"
-   ],
-   "authorization": [
-    "owner_pipe"
-   ],
-   "effect": "read",
-   "idempotency": "read",
-   "conformance": [
-    "P3",
-    "P5",
-    "P8"
-   ]
-  },
-  {
-   "operation": "catalog.policy_resume_receipt",
-   "method": "CatalogPolicyResumeReceipt",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl"
-   ],
-   "authorization": [
-    "owner_pipe"
-   ],
-   "effect": "read",
-   "idempotency": "read",
-   "conformance": [
-    "P3",
-    "P5",
-    "P8"
-   ]
-  },
-  {
    "operation": "jobs.get",
    "method": "Job",
    "plane": "management",
@@ -1165,29 +1127,6 @@
    }
   },
   {
-   "operation": "jobs.retry",
-   "method": "Retry",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "session"
-   ],
-   "authorization": [
-    "owner_pipe"
-   ],
-   "effect": "mutation",
-   "idempotency": "request_key",
-   "conformance": [
-    "P1",
-    "P2",
-    "P3",
-    "P4",
-    "P5",
-    "P9"
-   ]
-  },
-  {
    "operation": "jobs.cancel",
    "method": "Cancel",
    "plane": "management",
@@ -1327,46 +1266,6 @@
    }
   },
   {
-   "operation": "catalog.policy_resume",
-   "method": "CatalogPolicyResume",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl"
-   ],
-   "authorization": [
-    "owner_pipe"
-   ],
-   "effect": "mutation",
-   "idempotency": "request_key",
-   "conformance": [
-    "P1",
-    "P2",
-    "P3",
-    "P5",
-    "P9"
-   ]
-  },
-  {
-   "operation": "catalog.source_resolve",
-   "method": "CatalogSourceChangeResolve",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl"
-   ],
-   "authorization": [
-    "owner_pipe"
-   ],
-   "effect": "mutation",
-   "idempotency": "natural",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5"
-   ]
-  },
-  {
    "operation": "recovery.plan_create",
    "method": "PlanCreate",
    "plane": "management",
@@ -1416,25 +1315,6 @@
     "P9"
    ],
    "confirmation": "plan_id"
-  },
-  {
-   "operation": "recovery.plan_pause",
-   "method": "PlanPause",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl"
-   ],
-   "authorization": [
-    "owner_pipe"
-   ],
-   "effect": "mutation",
-   "idempotency": "natural",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5"
-   ]
   },
   {
    "operation": "recovery.plan_cancel",

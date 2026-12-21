@@ -177,15 +177,6 @@ macro_rules! settings {
     };
 }
 
-const WORKBENCH_CAPTURES: &[&str] = &["outline", "full_text"];
-const WORKBENCH_RETENTIONS: &[&str] = &["days_90", "until_removed"];
-pub mod workbench_permissions;
-
-pub const LOOPBACK_DISCLOSURE: &str = "workbench.readWork.loopbackFullText";
-
-/// Every permission key needs the owner, also one that does not exist.
-const PERMISSION_KEYS: &str = "workbench.permissions.";
-
 /// The refusal that the keys of `changes` alone decide on a route without owner
 /// authority: a key that does not exist, then one that only the owner changes.
 pub fn generic_key_refusal(changes: &[SettingChange]) -> Option<&'static str> {
@@ -198,11 +189,8 @@ fn key_refusal(
 ) -> Option<(&'static str, &str)> {
     let specs = specs();
     let keys = || changes.iter().map(|change| change.key.as_str());
-    let unknown = |key: &&str| {
-        !key.starts_with(PERMISSION_KEYS) && !specs.iter().any(|spec| spec.key == *key)
-    };
     keys()
-        .find(unknown)
+        .find(|key| !specs.iter().any(|spec| spec.key == *key))
         .map(|key| ("settings_unknown_key", key))
         .or_else(|| {
             keys()
@@ -235,41 +223,11 @@ settings! {
     help_documents: u64 = 3, "help.documents", "Help", Limit::Int(1, 10), true, "Help documents returned for one question (airk_help, Phase 5 step 5.3).";
     help_max_bytes: u64 = 8_192, "help.maxBytes", "Help", Limit::Int(4_096, 32_768), true, "Reply size of one airk_help call (Phase 5 step 5.3).";
 
-    #[serde(skip)]
-    permission_generation: u64 = 0, "workbench.permissions.generation", "Workbench", Limit::Int(0, 9_007_199_254_740_991), true, "Owner-managed generation of permission changes, including unchanged-value writes.";
-    #[serde(skip)]
-    full_access_acknowledged: bool = false, "workbench.permissions.fullAccessAcknowledgedV1", "Workbench", Limit::Flag, true, "I acknowledge that Full access lets an agent edit files and run commands without asking. Clear to revoke.";
-    #[serde(skip)]
-    permission_claude: String = "inherit".into(), "workbench.permissions.claude", "Workbench", Limit::OneOf(workbench_permissions::LEVELS), true, "Saved Workbench permission level for claude. Inherit uses the factory default.";
-    #[serde(skip)]
-    permission_codex: String = "inherit".into(), "workbench.permissions.codex", "Workbench", Limit::OneOf(workbench_permissions::LEVELS), true, "Saved Workbench permission level for codex. Inherit uses the factory default.";
-    #[serde(skip)]
-    permission_copilot: String = "inherit".into(), "workbench.permissions.copilot", "Workbench", Limit::OneOf(workbench_permissions::LEVELS), true, "Saved Workbench permission level for copilot. Inherit uses the factory default.";
-    #[serde(skip)]
-    permission_grok: String = "inherit".into(), "workbench.permissions.grok", "Workbench", Limit::OneOf(workbench_permissions::LEVELS), true, "Saved Workbench permission level for grok. Inherit uses the factory default.";
-    #[serde(skip)]
-    permission_agy: String = "inherit".into(), "workbench.permissions.agy", "Workbench", Limit::OneOf(workbench_permissions::LEVELS), true, "Saved Workbench permission level for agy. Inherit uses the factory default.";
-    #[serde(skip)]
-    permission_gemini: String = "inherit".into(), "workbench.permissions.gemini", "Workbench", Limit::OneOf(workbench_permissions::LEVELS), true, "Saved Workbench permission level for gemini. Inherit uses the factory default.";
     tools_covering_tests_enabled: bool = false, "tools.coveringTests.enabled", "Workbench", Limit::Flag, true, "Enable on-demand covering tests.";
     tools_related_enabled: bool = false, "tools.related.enabled", "Workbench", Limit::Flag, true, "Enable on-demand related locations.";
     // Review captures its effective pattern separately from the retrieval settings stamp.
     #[serde(skip)]
     workbench_review_test_path_pattern: String = crate::changes::review::DEFAULT_TEST_PATTERN.to_owned(), "workbench.review.testPathPattern", "Workbench", Limit::ReviewPattern, true, "Classify changed paths as test candidates using a bounded Rust regular expression.";
-    workbench_records_activity_capture: String = "outline".to_owned(), "workbench.records.activity.capture", "Workbench", Limit::OneOf(WORKBENCH_CAPTURES), true, "Capture level for activity records.";
-    workbench_records_conversation_capture: String = "outline".to_owned(), "workbench.records.conversation.capture", "Workbench", Limit::OneOf(WORKBENCH_CAPTURES), true, "Capture level for conversation records.";
-    workbench_records_conversation_retention: String = "days_90".to_owned(), "workbench.records.conversation.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for conversation records.";
-    workbench_records_brief_retention: String = "days_90".to_owned(), "workbench.records.brief.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for brief records.";
-    workbench_records_decision_retention: String = "days_90".to_owned(), "workbench.records.decision.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for decision records.";
-    workbench_records_selected_evidence_retention: String = "days_90".to_owned(), "workbench.records.selectedEvidence.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for selected evidence records.";
-    workbench_records_change_report_retention: String = "days_90".to_owned(), "workbench.records.changeReport.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for change report records.";
-    workbench_records_saved_query_capture: String = "full_text".to_owned(), "workbench.records.savedQuery.capture", "Workbench", Limit::OneOf(WORKBENCH_CAPTURES), true, "Capture level for saved query records.";
-    workbench_records_saved_query_retention: String = "days_90".to_owned(), "workbench.records.savedQuery.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for saved query records.";
-    workbench_records_reusable_read_plan_capture: String = "full_text".to_owned(), "workbench.records.reusableReadPlan.capture", "Workbench", Limit::OneOf(WORKBENCH_CAPTURES), true, "Capture level for reusable read plan records.";
-    workbench_records_reusable_read_plan_retention: String = "days_90".to_owned(), "workbench.records.reusableReadPlan.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for reusable read plan records.";
-    workbench_records_review_note_retention: String = "days_90".to_owned(), "workbench.records.reviewNote.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for review note records.";
-    workbench_records_activity_retention: String = "days_90".to_owned(), "workbench.records.activity.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for activity records.";
-    workbench_read_work_loopback_full_text: bool = false, "workbench.readWork.loopbackFullText", "Workbench", Limit::Flag, true, "Allow full saved-work text to local programs on the loopback MCP endpoint.";
 }
 
 impl AssistSettings {
@@ -669,7 +627,6 @@ impl Parsed {
         };
         let entries = specs()
             .into_iter()
-            .filter(|spec| spec.key != LOOPBACK_DISCLOSURE)
             .map(|spec| {
                 let (kind, minimum, maximum, choices, max_length, max_items) = match spec.limit {
                     Limit::Flag => ("boolean", None, None, Vec::new(), None, None),
@@ -724,7 +681,6 @@ impl Parsed {
                 }
             })
             .collect();
-        problems.retain(|problem| problem.key != LOOPBACK_DISCLOSURE);
         SettingsDocument {
             schema: SETTINGS_SCHEMA.into(),
             path: path.display().to_string(),
@@ -743,7 +699,6 @@ impl Parsed {
                         .to_owned(),
                     values: values
                         .iter()
-                        .filter(|(key, _)| key.as_str() != LOOPBACK_DISCLOSURE)
                         .map(|(key, value)| (key.clone(), value.clone()))
                         .collect(),
                 })
@@ -930,52 +885,6 @@ impl Store {
         self.apply_with(request, WriteAuthority::Owner)
     }
 
-    pub fn apply_permission(
-        &self,
-        update: &workbench_permissions::PermissionUpdate,
-    ) -> Result<SettingsDocument, (String, String)> {
-        let request = update
-            .change
-            .settings_request(update.agent, update.expected_revision.clone());
-        self.apply_with(&request, WriteAuthority::Permission)
-    }
-
-    /// The disclosure owner samples the current file directly at its admission fence.
-    pub fn loopback_full_text(&self) -> bool {
-        self.read_parsed()
-            .global
-            .get(LOOPBACK_DISCLOSURE)
-            .and_then(Value::as_bool)
-            == Some(true)
-    }
-
-    pub fn set_loopback_full_text(&self, enabled: bool) -> Result<(), (String, String)> {
-        let parsed = self.read_parsed();
-        if parsed
-            .global
-            .get(LOOPBACK_DISCLOSURE)
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-            == enabled
-        {
-            return Ok(());
-        }
-        self.apply_with(
-            &SettingsApply {
-                expected_revision: parsed.revision,
-                section: String::new(),
-                changes: vec![SettingChange {
-                    key: LOOPBACK_DISCLOSURE.into(),
-                    value: Some(Value::Bool(enabled)),
-                }],
-                restore_all: false,
-                remove_section: false,
-            },
-            WriteAuthority::Disclosure,
-        )?;
-        Ok(())
-    }
-
     fn apply_with(
         &self,
         request: &SettingsApply,
@@ -984,8 +893,7 @@ impl Store {
         let refuse = |code: &str, detail: String| Err((code.to_owned(), detail));
         let owner_only = |key: &str| match authority {
             WriteAuthority::Legacy => is_workbench_key(key),
-            WriteAuthority::Owner => key == LOOPBACK_DISCLOSURE || key.starts_with(PERMISSION_KEYS),
-            WriteAuthority::Permission | WriteAuthority::Disclosure => false,
+            WriteAuthority::Owner => false,
         };
         if let Some((code, key)) = key_refusal(&request.changes, owner_only) {
             return refuse(code, key.to_owned());
@@ -1019,14 +927,6 @@ impl Store {
             );
         }
         let mut global = parsed.global.clone();
-        if authority == WriteAuthority::Permission {
-            const KEY: &str = "workbench.permissions.generation";
-            let prior = global.get(KEY).and_then(Value::as_u64).unwrap_or(0);
-            if prior >= 9_007_199_254_740_991 || parsed.problems.iter().any(|p| p.key == KEY) {
-                return refuse("settings_permission_generation_unavailable", KEY.into());
-            }
-            global.insert(KEY.into(), (prior + 1).into());
-        }
         let mut sections = parsed.sections.clone();
         if request.remove_section {
             if section.is_empty() {
@@ -1052,11 +952,8 @@ impl Store {
                 sections.entry(section.to_owned()).or_default()
             };
             if request.restore_all {
-                values.retain(|key, _| {
-                    key == LOOPBACK_DISCLOSURE
-                        || key.starts_with(PERMISSION_KEYS)
-                        || (authority == WriteAuthority::Legacy && is_workbench_key(key))
-                });
+                values
+                    .retain(|key, _| authority == WriteAuthority::Legacy && is_workbench_key(key));
             }
             for change in &request.changes {
                 let Some(spec) = spec_of(&change.key) else {
@@ -1102,8 +999,6 @@ impl Store {
 enum WriteAuthority {
     Legacy,
     Owner,
-    Permission,
-    Disclosure,
 }
 
 /// Global keys in catalog order, then sections by name; two-space indent.
@@ -1175,8 +1070,8 @@ pub fn current() -> Arc<AssistSettings> {
 mod tests {
     use super::*;
 
-    // Independently hashed compact JSON of the 28 serialized settings, in catalog order.
-    const DEFAULT_SETTINGS_DIGEST: &str = "c9589cb131c8af54";
+    // Independently hashed compact JSON of the 14 serialized settings, in catalog order.
+    const DEFAULT_SETTINGS_DIGEST: &str = "198051cf8566d078";
 
     #[test]
     fn workbench_settings_impact_pattern_refusal_preserves_revision_and_retrieval_digest() {
@@ -1215,231 +1110,6 @@ mod tests {
     }
 
     #[test]
-    fn workbench_permissions_require_owner_revision_and_preserve_agent_choices() {
-        use workbench_permissions::{
-            AgentCli, PermissionChange, PermissionLevel, PermissionSource,
-        };
-        let (store, dir) = temp_store("permission-preferences", None);
-        let agent = AgentCli::Copilot;
-        let first = store.document("");
-        let policy = first.agent_permission_policy(agent).unwrap();
-        assert_eq!(policy.requested(None).source, PermissionSource::Factory);
-        assert_eq!(policy.requested(None).level, PermissionLevel::FullAccess);
-        assert!(!policy.full_access_acknowledged);
-        let save = PermissionChange::Save {
-            level: PermissionLevel::AskBeforeEditing,
-        }
-        .settings_request(agent, first.revision.clone());
-        assert_eq!(store.apply(&save).unwrap_err().0, "settings_owner_required");
-        assert_eq!(
-            store.apply_owner(&save).unwrap_err().0,
-            "settings_owner_required"
-        );
-        let saved = store
-            .apply_permission(&workbench_permissions::PermissionUpdate {
-                action_token: None,
-                agent,
-                expected_revision: first.revision.clone(),
-                change: PermissionChange::Save {
-                    level: PermissionLevel::AskBeforeEditing,
-                },
-            })
-            .unwrap();
-        let policy = saved.agent_permission_policy(agent).unwrap();
-        assert_eq!(policy.requested(None).source, PermissionSource::Saved);
-        assert_eq!(
-            policy.requested(None).level,
-            PermissionLevel::AskBeforeEditing
-        );
-        assert_eq!(
-            policy.requested(Some(PermissionLevel::Automatic)).source,
-            PermissionSource::Draft
-        );
-        assert_eq!(
-            saved
-                .agent_permission_policy(AgentCli::Claude)
-                .unwrap()
-                .saved_level,
-            None
-        );
-        let ack =
-            PermissionChange::AcknowledgeFullAccess.settings_request(agent, saved.revision.clone());
-        assert_eq!(store.apply(&ack).unwrap_err().0, "settings_owner_required");
-        assert_eq!(
-            store.apply_owner(&ack).unwrap_err().0,
-            "settings_owner_required"
-        );
-        let update = workbench_permissions::PermissionUpdate {
-            action_token: None,
-            agent,
-            expected_revision: saved.revision,
-            change: PermissionChange::AcknowledgeFullAccess,
-        };
-        let acknowledged = store.apply_permission(&update).unwrap();
-        assert_eq!(acknowledged.digest, first.digest);
-        assert_ne!(acknowledged.revision, first.revision);
-        assert!(
-            acknowledged
-                .agent_permission_policy(agent)
-                .unwrap()
-                .full_access_acknowledged
-        );
-        assert_eq!(
-            store.apply_permission(&update).unwrap_err().0,
-            "settings_revision_changed"
-        );
-        let revoked = store
-            .apply_permission(&workbench_permissions::PermissionUpdate {
-                action_token: None,
-                agent,
-                change: PermissionChange::RevokeFullAccess,
-                expected_revision: acknowledged.revision,
-            })
-            .unwrap();
-        assert!(
-            !revoked
-                .agent_permission_policy(agent)
-                .unwrap()
-                .full_access_acknowledged
-        );
-        let restored = store
-            .apply_owner(&SettingsApply {
-                section: String::new(),
-                changes: vec![],
-                restore_all: true,
-                remove_section: false,
-                expected_revision: revoked.revision,
-            })
-            .unwrap();
-        assert_eq!(
-            restored.agent_permission_policy(agent).unwrap().saved_level,
-            Some(PermissionLevel::AskBeforeEditing)
-        );
-        let cleared = store
-            .apply_permission(&workbench_permissions::PermissionUpdate {
-                action_token: None,
-                agent,
-                expected_revision: restored.revision,
-                change: PermissionChange::Clear,
-            })
-            .unwrap();
-        assert_eq!(
-            cleared.agent_permission_policy(agent).unwrap().saved_level,
-            None
-        );
-        assert_eq!(cleared.digest, first.digest);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn gemini_permission_round_trips_with_v1_9_0_settings() {
-        use workbench_permissions::{
-            AgentCli, PermissionChange, PermissionLevel, PermissionUpdate,
-        };
-
-        // Handwritten from the v1.9.0 settings catalog and JSON writer.
-        let fixture = concat!(
-            "{\n",
-            "  \"workbench.permissions.generation\": 1,\n",
-            "  \"workbench.permissions.codex\": \"ask_before_editing\"\n",
-            "}\n",
-        );
-        let (store, dir) = temp_store("gemini-v1-9-0-permissions", Some(fixture));
-        let document = store.document("");
-        assert!(document.exists);
-        assert!(document.problems.is_empty());
-        assert_eq!(std::fs::read(store.path()).unwrap(), fixture.as_bytes());
-        assert_eq!(
-            document
-                .agent_permission_policy(AgentCli::Codex)
-                .unwrap()
-                .saved_level,
-            Some(PermissionLevel::AskBeforeEditing)
-        );
-        assert_eq!(
-            document
-                .agent_permission_policy(AgentCli::Gemini)
-                .unwrap()
-                .saved_level,
-            None
-        );
-
-        store
-            .apply_permission(&PermissionUpdate {
-                action_token: None,
-                agent: AgentCli::Gemini,
-                expected_revision: document.revision,
-                change: PermissionChange::Save {
-                    level: PermissionLevel::Automatic,
-                },
-            })
-            .unwrap();
-        let persisted: Value =
-            serde_json::from_slice(&std::fs::read(store.path()).unwrap()).unwrap();
-        assert_eq!(
-            persisted,
-            serde_json::json!({
-                "workbench.permissions.generation": 2,
-                "workbench.permissions.codex": "ask_before_editing",
-                "workbench.permissions.gemini": "automatic",
-            })
-        );
-        let reopened = Store::new(store.path().to_path_buf()).document("");
-        assert!(reopened.problems.is_empty());
-        assert_eq!(
-            reopened
-                .agent_permission_policy(AgentCli::Gemini)
-                .unwrap()
-                .saved_level,
-            Some(PermissionLevel::Automatic)
-        );
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn gemini_permission_review_refuses_every_level_without_a_qualified_mode() {
-        use workbench_permissions::{
-            AgentCli, AgentPermissionPolicy, PermissionLevel, PermissionSource,
-        };
-
-        let policy = AgentPermissionPolicy {
-            agent: AgentCli::Gemini,
-            settings_revision: "fixture".into(),
-            saved_level: Some(PermissionLevel::FullAccess),
-            full_access_acknowledged: true,
-        };
-        for level in [
-            PermissionLevel::FullAccess,
-            PermissionLevel::Automatic,
-            PermissionLevel::AskBeforeEditing,
-        ] {
-            let review = policy.review(Some(level), &[]);
-            assert_eq!(review.requested.level, level);
-            assert_eq!(review.requested.source, PermissionSource::Draft);
-            assert_eq!(review.effective, None, "{level:?}");
-            assert!(!review.acknowledgement_required);
-        }
-    }
-
-    #[test]
-    fn workbench_permission_fallback_cannot_increase_access() {
-        use workbench_permissions::PermissionLevel::{AskBeforeEditing, Automatic, FullAccess};
-        assert_eq!(
-            FullAccess.nearest_supported(&[AskBeforeEditing, Automatic]),
-            Some(Automatic)
-        );
-        assert_eq!(
-            Automatic.nearest_supported(&[AskBeforeEditing]),
-            Some(AskBeforeEditing)
-        );
-        assert_eq!(
-            AskBeforeEditing.nearest_supported(&[FullAccess, Automatic]),
-            None
-        );
-        assert_eq!(FullAccess.nearest_supported(&[]), None);
-    }
-
-    #[test]
     fn retired_workbench_settings_are_ignored_on_load_and_unknown_on_apply() {
         struct SettingsFixture(PathBuf);
 
@@ -1451,20 +1121,33 @@ mod tests {
 
         let (store, dir) = temp_store("retired-settings", None);
         let fixture = SettingsFixture(dir);
-        std::fs::write(
-            fixture.0.join(SETTINGS_FILE),
-            r#"{"workbench.scoring.search":false,"workbench.scoring.screenContext":true,"workbench.childLimit":3,"workbench.childLimitCautionAcceptedFor":3}"#,
-        )
-        .unwrap();
+        let original = serde_json::json!({
+            "workbench.scoring.search": false,
+            "workbench.scoring.screenContext": true,
+            "workbench.childLimit": 3,
+            "workbench.childLimitCautionAcceptedFor": 3,
+            "workbench.records.activity.capture": "full_text",
+            "workbench.records.conversation.capture": "full_text",
+            "workbench.records.conversation.retention": "until_removed",
+            "workbench.records.brief.retention": "until_removed",
+            "workbench.records.decision.retention": "until_removed",
+            "workbench.records.selectedEvidence.retention": "until_removed",
+            "workbench.records.changeReport.retention": "until_removed",
+            "workbench.records.savedQuery.capture": "outline",
+            "workbench.records.savedQuery.retention": "until_removed",
+            "workbench.records.reusableReadPlan.capture": "outline",
+            "workbench.records.reusableReadPlan.retention": "until_removed",
+            "workbench.records.reviewNote.retention": "until_removed",
+            "workbench.records.activity.retention": "until_removed",
+            "workbench.readWork.loopbackFullText": true,
+        });
+        let bytes = serde_json::to_vec_pretty(&original).unwrap();
+        std::fs::write(fixture.0.join(SETTINGS_FILE), &bytes).unwrap();
         let loaded = store.document("");
         assert_eq!(loaded.digest, DEFAULT_SETTINGS_DIGEST);
-        assert_eq!(loaded.problems.len(), 4);
-        for key in [
-            "workbench.scoring.search",
-            "workbench.scoring.screenContext",
-            "workbench.childLimit",
-            "workbench.childLimitCautionAcceptedFor",
-        ] {
+        let keys = original.as_object().unwrap().keys().map(String::as_str);
+        assert_eq!(loaded.problems.len(), keys.len());
+        for key in keys {
             assert!(
                 loaded
                     .problems
@@ -1487,6 +1170,23 @@ mod tests {
             }
         }
         assert_eq!(store.document("").revision, loaded.revision);
+        assert_eq!(std::fs::read(store.path()).unwrap(), bytes);
+        store
+            .apply(&SettingsApply {
+                expected_revision: loaded.revision,
+                section: String::new(),
+                changes: vec![SettingChange {
+                    key: "find.definitionFiles".into(),
+                    value: Some(Value::from(5)),
+                }],
+                restore_all: false,
+                remove_section: false,
+            })
+            .unwrap();
+        let mut expected = original;
+        expected["find.definitionFiles"] = Value::from(5);
+        let written: Value = serde_json::from_slice(&std::fs::read(store.path()).unwrap()).unwrap();
+        assert_eq!(written, expected);
     }
 
     /// AIRK 1.9 wrote these keys for the agent hooks, their sessions, the Workbench
@@ -1566,44 +1266,6 @@ mod tests {
         request.restore_all = true;
         store.apply_owner(&request).unwrap();
         assert_eq!(written(), Map::new());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn workbench_settings_disclosure_uses_only_the_dedicated_write() {
-        let (store, dir) = temp_store("workbench-disclosure", None);
-        assert!(!store.loopback_full_text());
-        let mut request = SettingsApply {
-            expected_revision: "absent".into(),
-            section: String::new(),
-            changes: vec![SettingChange {
-                key: LOOPBACK_DISCLOSURE.into(),
-                value: Some(Value::Bool(true)),
-            }],
-            restore_all: false,
-            remove_section: false,
-        };
-        assert_eq!(
-            store.apply_owner(&request).unwrap_err().0,
-            "settings_owner_required"
-        );
-        store.set_loopback_full_text(true).unwrap();
-        assert!(store.loopback_full_text());
-        let doc = store.document("");
-        assert_eq!(doc.digest, "ebbd54c184980de7");
-        assert!(
-            doc.entries
-                .iter()
-                .all(|entry| entry.key != LOOPBACK_DISCLOSURE)
-        );
-        request.expected_revision = doc.revision;
-        request.changes.clear();
-        request.restore_all = true;
-        store.apply(&request).unwrap();
-        assert!(store.loopback_full_text());
-        store.set_loopback_full_text(false).unwrap();
-        assert!(!store.loopback_full_text());
-        assert_eq!(store.document("").digest, DEFAULT_SETTINGS_DIGEST);
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -722,21 +722,8 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
             "catalog_legacy_binding",
         ),
         (
-            ControlMethod::CatalogPendingSourceChange { index_id: index },
-            "catalog_pending_source_change",
-        ),
-        (
             ControlMethod::CatalogPolicyStatus { index_id: index },
             "catalog_policy_status",
-        ),
-        (
-            ControlMethod::CatalogPolicyResumeReceipt {
-                index_id: index,
-                operation_id: instance,
-                caller: instance,
-                key: key(82),
-            },
-            "catalog_policy_resume_receipt",
         ),
         (
             ControlMethod::CatalogIndexRetirementEvidence { index_id: index },

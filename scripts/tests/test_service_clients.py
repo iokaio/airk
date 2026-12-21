@@ -1246,7 +1246,7 @@ class ServiceClientTests(unittest.TestCase):
         busy = {"status": "failure", "code": "registry_busy"}
         methods = ["request_epoch"] + [{name: {"id": "exact"}} for name in
                    ("enqueue", "configure_project", "register", "pause", "retry", "cancel",
-                    "catalog_preview", "catalog_apply", "catalog_source_change_resolve", "unknown")]
+                    "catalog_preview", "catalog_apply", "unknown")]
         for method, reply in [(method, busy) for method in methods] + [
                 ({"job": {"id": "exact"}}, {"status": "failure", "code": "invalid_registry_request"}),
                 ({"job": {"id": "exact"}}, {"status": "failure", "code": None}),

@@ -12,7 +12,6 @@ AUTHORITY_SOURCES = (
     "crates/airk-ipc/src/endpoint.rs",
     "crates/airk-ipc/src/control.rs",
     "crates/airk-service/src/service_runtime.rs",
-    "crates/airk-service/src/service_runtime/browser_workbench.rs",
     "crates/airk-service/src/service_runtime/window_plane.rs",
 )
 LINUX_TICK = re.compile(

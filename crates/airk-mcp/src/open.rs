@@ -32,11 +32,10 @@ pub fn list_scopes_tool() -> Tool {
 /// Whether `name` is a native evidence read (a public alias of a native
 /// tool other than `help`), which takes the open selectors.
 fn native_read(name: &str, native: &[Tool]) -> bool {
-    crate::workbench_reads::is_read(name)
-        || name != "help"
-            && native
-                .iter()
-                .any(|tool| airk_core::tool_names::public_name_of_native(&tool.name) == Some(name))
+    name != "help"
+        && native
+            .iter()
+            .any(|tool| airk_core::tool_names::public_name_of_native(&tool.name) == Some(name))
 }
 
 /// U110: the `workspace` argument of the local agent session.
@@ -84,16 +83,6 @@ pub fn local_catalog() -> Vec<Tool> {
         .collect()
 }
 
-/// What an agent sees on the local agent session: the tools MCP offers
-/// (`airk_core::tool_names::MCP_TOOLS`) without scope arguments, exactly as
-/// the bridge lists them (27 November 2026).
-pub fn agent_catalog() -> Vec<Tool> {
-    local_catalog()
-        .into_iter()
-        .filter_map(crate::tool_catalog::public_mcp_tool)
-        .collect()
-}
-
 /// The open `tools/list` before `workspace`. Tools keep their public
 /// definitions except the legacy `project` selector (an open read has no
 /// binding) and `projects` (replaced by `list_scopes`).
@@ -101,11 +90,9 @@ fn open_catalog() -> Vec<Tool> {
     let native = crate::local::tools();
     let mut tools: Vec<Tool> = crate::tool_catalog::unified_tools()
         .into_iter()
-        .chain(crate::workbench_reads::tools())
         .filter(|tool| tool.name != "projects")
         .map(|mut tool| {
             let read = native_read(&tool.name, &native);
-            let workbench = crate::workbench_reads::is_read(&tool.name);
             crate::tool_catalog::argument_objects(
                 Arc::make_mut(&mut tool.input_schema),
                 |schema| {
@@ -114,7 +101,7 @@ fn open_catalog() -> Vec<Tool> {
                     {
                         properties.remove("project");
                         // U107: an open read may span several indexes in any choice.
-                        if read && !workbench && properties.contains_key("limit") {
+                        if read && properties.contains_key("limit") {
                             properties.insert(
                                 "limit_per_index".into(),
                                 crate::tool_catalog::limit_per_index_schema(),
@@ -227,24 +214,6 @@ mod tests {
             .unwrap();
         assert!(properties(&list).contains(&"cursor".into()));
         assert!(!properties(&list).contains(&"index_ids".into()));
-    }
-
-    #[test]
-    fn workbench_read_work_union_keeps_transport_scope_on_each_branch() {
-        let local = local_catalog()
-            .into_iter()
-            .find(|tool| tool.name == "read_work")
-            .unwrap();
-        let agent = agent_catalog()
-            .into_iter()
-            .find(|tool| tool.name == "read_work")
-            .unwrap();
-        for branch in ["WorkList", "ReadWork"] {
-            for field in ["index_ids", "index_set_ids", "workspace"] {
-                assert!(local.input_schema["$defs"][branch]["properties"][field].is_object());
-                assert!(agent.input_schema["$defs"][branch]["properties"][field].is_null());
-            }
-        }
     }
 
     fn catalog_names_with_workspace() -> Vec<String> {

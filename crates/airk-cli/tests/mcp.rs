@@ -889,7 +889,14 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
         ),
         (5, json!({"query":"response_fixture","include_status":true})),
     ] {
-        let response = session.read_retry(id, "find_code", args.clone())?;
+        // Read the HTTPS reply directly to exercise the agent route.
+        session.send(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": {"name": "find_code", "arguments": args},
+        }))?;
+        let response = session.receive(id)?;
         common::http::assert_open_read_refused(&response)?;
         values.push(native_payload(&open_call(
             root.path(),
@@ -1060,8 +1067,10 @@ fn find_code_and_related_code_are_gated_on_mcp_and_read_alike_natively() -> anyh
             "airk.agent.related/2",
         ),
     ] {
-        assert!(airk_core::tool_names::on_mcp(public));
-        let public_reply = session.read_retry(id, public, args.clone())?;
+        assert!(!airk_core::tool_names::on_mcp(public));
+        session.send(json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":public,"arguments":args}}))?;
+        let public_reply = session.receive(id)?;
         common::http::assert_open_read_refused(&public_reply)?;
         id += 1;
         for body in [
@@ -1080,7 +1089,9 @@ fn find_code_and_related_code_are_gated_on_mcp_and_read_alike_natively() -> anyh
         }
     }
     let invalid = json!({"query":"apply_tariff","limit":0});
-    common::http::assert_open_read_refused(&session.call(id, "find_code", invalid.clone())?)?;
+    session.send(json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+        "params":{"name":"find_code","arguments":invalid}}))?;
+    common::http::assert_open_read_refused(&session.receive(id)?)?;
     id += 1;
     // Native admission still returns the underlying argument refusal.
     let envelope = open_call(

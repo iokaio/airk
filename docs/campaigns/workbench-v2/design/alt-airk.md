@@ -70,7 +70,7 @@ Search before choosing an agent. Open a result at its indexed revision, add the 
 
 ![Search with two indexed citations, a selected passage and partial coverage.](cli-images/02-search.png)
 
-Typing prepares a draft. Send shows a frozen packet and awaits the existing explicit confirmation. A change of scope, destination, history, skill, mode, child destination or evidence invalidates the shown binding. A removed item contributes zero attachment bytes or metadata. The console names the vendor before first Send and exposes the complete redacted packet and its byte cap. Use the canonical preview and admission claim. [Full-draft preview contract](../../../../crates/airk-core/src/workbench_packet/CONTRACT.md) · [Parity](../cli-parity.md#find-and-curate-evidence)
+Typing prepares a draft. Send shows a frozen packet and awaits the existing explicit confirmation. A change of scope, destination, history, skill, mode, child destination or evidence invalidates the shown binding. A removed item contributes zero attachment bytes or metadata. The console names the vendor before first Send and exposes the complete redacted packet and its byte cap. Use the canonical preview and admission claim. [Full-draft preview contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_packet/CONTRACT.md) · [Parity](../cli-parity.md#find-and-curate-evidence)
 
 ![Outgoing packet preview showing destination, prompt, skill and history, one pinned passage and its byte budget.](cli-images/03-outgoing-preview.png)
 

@@ -1,6 +1,6 @@
 # Release records
 
-Workbench uses portable v3 record bundles and creates v4 private archives with sender provenance. Earlier archives are preserved and refused. [Imported Records](release-1.9.0.md#imported-records) · [Store transfer contract](../../crates/airk-store/src/service/workbench_records/transfer/CONTRACT.md)
+AIRK 1.9 used portable v3 record bundles and produced v4 private archives with sender provenance. AIRK 1.10 leaves old records and archives in place. [Imported Records](release-1.9.0.md#imported-records) · [Store transfer contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-store/src/service/workbench_records/transfer/CONTRACT.md)
 
 **Published 13 December 2026.** AIRK 1.9.0 is available on GitHub, the downloads site and the VS Code Marketplace. [Publication record](release-1.9.0.md#publication-2026-12-13) · [Known issues](release-1.9.0.md#known-issues)
 

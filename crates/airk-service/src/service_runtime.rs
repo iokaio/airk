@@ -20,8 +20,6 @@ mod agent_plane;
 mod agent_settings;
 mod agents;
 mod browser_evidence;
-mod browser_workbench;
-mod case_receipts;
 pub(crate) mod checkpoint;
 mod configuration;
 mod evidence_read;
@@ -43,7 +41,6 @@ mod native_admin;
 mod open_reads;
 mod policy_writer;
 mod read_delivery;
-mod record_transfer;
 mod registration;
 mod resolve;
 mod root_probes;
@@ -58,7 +55,6 @@ mod terminal;
 mod terminal_tests;
 mod tools_call;
 mod window_plane;
-mod workbench_reads;
 
 fn connection_failure_code<'a>(error: &anyhow::Error, fallback: &'a str) -> &'a str {
     if error.is::<tools_call::RegistrySetupBusy>()
@@ -127,9 +123,6 @@ struct State {
     admin: Arc<airk_https::admin_plane::AdminPlane>,
     /// U105/U106(d): open agent selection leases, in memory.
     agents: Mutex<agent_plane::AgentPlane>,
-    workbench_reads: crate::workbench_records::reads::Owner,
-    browser_workbench: browser_workbench::Registry,
-    record_transfer_reviews: record_transfer::Reviews,
     /// Looks at registered roots, whose drives may not answer.
     root_probes: Arc<root_probes::RootProbes>,
     /// Looks at the registered directories for the catalog, with those probes.
@@ -467,56 +460,9 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
         length <= request.method.request_frame_budget(),
         "invalid native frame length"
     );
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let attestation = if matches!(
-        &request.method,
-        ControlMethod::WorkbenchRegisterHelper { .. }
-    ) {
-        Some(local_ipc::server_peer(&stream))
-    } else {
-        None
-    };
-    #[cfg(target_os = "linux")]
-    let proof_unavailable = attestation.as_ref().is_some_and(|result| {
-        result
-            .as_ref()
-            .is_err_and(|error| error.is::<airk_process::unix_peer::SocketPeerProofUnavailable>())
-    });
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let peer = attestation.and_then(Result::ok).map(Arc::new);
     let instance_matches = request
         .expected_instance
         .is_none_or(|expected| expected == state.instance);
-    if request.protocol == PROTOCOL_VERSION
-        && request.expected_instance == Some(state.instance)
-        && let ControlMethod::WorkbenchRegisterHelper {
-            project,
-            working_directory,
-            owner_id,
-        } = &request.method
-    {
-        #[cfg(target_os = "linux")]
-        if proof_unavailable {
-            return local_ipc::write_message(
-                &mut stream,
-                &ControlResponse::Failure {
-                    code: "workbench_helper_peer_proof_unavailable".into(),
-                },
-                airk_ipc::workbench::HELPER_FRAME_DEADLINE,
-            )
-            .await;
-        }
-        return browser_workbench::register(
-            stream,
-            state,
-            *project,
-            working_directory,
-            *owner_id,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
-            peer,
-        )
-        .await;
-    }
     let mut delivery_context = if request.protocol == PROTOCOL_VERSION && instance_matches {
         let minted = match &request.method {
             ControlMethod::ToolsCall {
@@ -682,9 +628,6 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
                     }
                 }
             }
-            ControlMethod::WorkbenchRecordsOwner { request } => {
-                on_heap(|| record_transfer::respond(state.clone(), request)).await
-            }
             ControlMethod::AgentSettingsApplyOwner { request } => {
                 agent_settings::apply(&request, true)
             }
@@ -729,8 +672,7 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
     if let ControlResponse::Failure { code, .. }
     | ControlResponse::CatalogOutcomeUnknown { code, .. }
     | ControlResponse::CatalogIndexNameConflict { code, .. }
-    | ControlResponse::SourceChangeBusy { code, .. }
-    | ControlResponse::SourceChangeResolutionOutcomeUnknown { code, .. } = &response
+    | ControlResponse::SourceChangeBusy { code, .. } = &response
     {
         state.log.record_code(
             airk_core::service_logs::LogKind::ControlFailed,
@@ -839,9 +781,6 @@ fn canonical_control(
             | ControlMethod::AdminNativeClose { .. }) => {
                 native_admin::response(state.clone(), method).await
             }
-            ControlMethod::WorkbenchRegisterHelper { .. } => ControlResponse::Failure {
-                code: "workbench_owner_unverified".into(),
-            },
             ControlMethod::ScopedLogs { request } => {
                 if effect_check.is_some() {
                     ControlResponse::Failure {
@@ -980,9 +919,6 @@ fn canonical_control(
             }
             // A2 belongs to an admin session, which the pipe never has; the
             // admin plane serves it without this endpoint.
-            ControlMethod::AdminScopeGrant { .. } => ControlResponse::Failure {
-                code: "admin_session_required".into(),
-            },
             // W1-W3 and W4b (split step 3f.2): in memory.
             method @ (ControlMethod::WindowOpen { .. }
             | ControlMethod::WindowRenew { .. }
@@ -1392,8 +1328,7 @@ fn canonical_control(
             }
             ControlMethod::AgentSettings { section } => agent_settings::read(&section),
             ControlMethod::AgentSettingsApply { request } => agent_settings::apply(&request, false),
-            ControlMethod::WorkbenchRecordsOwner { .. }
-            | ControlMethod::AgentSettingsApplyOwner { .. } => ControlResponse::Failure {
+            ControlMethod::AgentSettingsApplyOwner { .. } => ControlResponse::Failure {
                 code: "settings_owner_required".into(),
             },
             method => {
@@ -1434,9 +1369,7 @@ fn admin_dispatch(
             if matches!(
                 &method,
                 ControlMethod::AgentSettingsApplyOwner { .. }
-                    | ControlMethod::WorkbenchRegisterHelper { .. }
                     | ControlMethod::AgentSettingsApply { .. }
-                    | ControlMethod::WorkbenchRecordsOwner { .. }
             ) {
                 return Ok(ControlResponse::Failure {
                     code: "owner_control_required".into(),
@@ -1906,9 +1839,6 @@ async fn run_resident(
         selection_control,
         admin: Arc::new(admin),
         agents: Mutex::new(agents(instance, catalog_gate_for_agents)),
-        workbench_reads: crate::workbench_records::reads::Owner::new()?,
-        browser_workbench: browser_workbench::Registry::default(),
-        record_transfer_reviews: record_transfer::Reviews::default(),
         root_probes,
         eyes,
     });
@@ -2002,7 +1932,6 @@ async fn run_resident(
     state
         .draining
         .store(true, std::sync::atomic::Ordering::Release);
-    state.browser_workbench.close();
     if let Some(owner) = state.http.get() {
         owner.stop().context(terminal::Failure::Drain)?;
     }

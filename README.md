@@ -11,14 +11,13 @@ AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your 
 ## What AIRK includes
 
 - **The AIRK service and the `airk` CLI.** One per-user service, `airksvc`, owns indexing, storage and reads. It runs in the background and is the only AIRK process that stays resident. Its SQLite registry uses write-ahead logging (WAL), so writes can commit alongside saved readers. The `airk` command-line client, installed with the default shortcut `rk`, covers indexing, search, scope, agent setup and the Workbench. [CLI guide](docs/cli.md) · [CLI reference](docs/cli-reference.md) · [Running AIRK headless](docs/headless-cli.md) · [Process ownership](docs/architecture/process-model.md)
-- **Admin and Workbench in the browser.** `airk open` opens the Admin pages: Overview, Index library, Activity, Agents, Storage, Recovery, Service, Logs, Records, Search and Help. `airk workbench --web` opens the browser Workbench for the current project. Both are served only on the loopback address.
-- **The Workbench console.** `airk workbench` with no subcommand opens the Workbench in the terminal. Use the CLI search and read commands for scripts.
+- **Admin and Workbench in the browser.** Run `airk open` for Admin or `airk open workbench` for Workbench. Both are served on loopback.
 - **The VS Code extension (optional).** The extension adds the Workbench and Management views to VS Code 1.140 or later. Install AIRK Service first. Use the **Dark** switch at the right of the AIRK title bar to choose Dark or Light. Dark is the default. VS Code views share the user setting, and the browser remembers its own choice.<sup>[1](#notes)</sup>
 - **MCP tools for coding agents.** Claude Code, Codex and GitHub Copilot in VS Code connect to the service over MCP and read the indexes you assign. See [Connect a coding agent](#connect-a-coding-agent).
 
 ## AIRK Workbench
 
-Workbench searches the selected indexes and opens cited source passages at their indexed revisions. Use the browser, editor or terminal to browse evidence, compare results and review the source. Coding agents connect to the AIRK service through their own MCP client.
+Workbench searches the selected indexes and opens cited source passages at their indexed revisions. Use the browser or editor to browse evidence, compare results and review the source. Coding agents connect to the AIRK service through their own MCP client.
 
 [Workbench decisions](docs/campaigns/workbench-v2/decisions.md) · [Known issues](docs/campaigns/workbench-v2/known-issues.md)
 
@@ -27,7 +26,7 @@ Workbench searches the selected indexes and opens cited source passages at their
 1. Install the AIRK service. Windows has a Setup installer and Linux has its own installer. The release workflow signs and notarizes macOS installers for Apple silicon and Intel. Portable archives are available for each platform. Setup offers `rk` as a shortcut for `airk`. [Installation](docs/product/setup/service-installation.md) · [Run commands with rk](docs/cli.md#run-commands-with-rk)
 2. To install the optional VS Code extension manually, download the universal VSIX. In VS Code, open **Extensions → … → Install from VSIX…** and choose the file. [AIRK downloads](https://airk.ioka.io/)
 3. Create an index. Use **Index library** in Admin (`airk open --page index-library`) or `airk library setup`. Opening a folder does not index it.
-4. Open the Workbench with `airk workbench`, `airk workbench --web` or **AIRK: Open Workbench** in VS Code.
+4. Open the Workbench with `airk open workbench` or **AIRK: Open Workbench** in VS Code.
 5. Connect a coding agent, as described below.
 
 When upgrading a 1.9 installation, Setup keeps the program location, establishes fresh managed storage and rebuilds indexes from the approved source folders. Windows uninstall keeps indexes and settings unless you choose **Remove everything**. [Keep indexes when uninstalling](docs/product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
@@ -49,9 +48,9 @@ Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, 
 
 | Tool | What it does |
 | --- | --- |
-| `find_code` | Finds a definition, its uses or a text passage in the connected index. |
-| `related_code` | Takes a symbol, a path or a proposed change and returns relevant locations for the change or a trace. |
-| `read_document` | Returns indexed Word, Excel and other supported text with original locators such as sheet and cell, or paragraph. |
+| `project_overview` | Describes the folders, indexed content and structure in the connected scope. |
+| `search` | Finds names, phrases, IDs and values in indexed code and documents. |
+| `read_source` | Opens cited source lines or document locations such as a section, slide or table cells. |
 | `airk_help` | Answers questions about AIRK from the bundled help. |
 
 Locations that `find_code` and `related_code` return are checked against the file itself. AIRK keeps no change history, so use Git to see what changed.
@@ -222,7 +221,7 @@ The old window scheduler and public direct-store maintenance commands are retire
 
 ## Indexed evidence and response size
 
-The agent catalog offers `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document`. Use `airk_help` for version-matched Workbench guidance, CLI commands and tool schemas. Native diagnostics report jobs, queues, watcher status and sampled waits.
+The agent catalog offers `project_overview`, `search`, `read_source` and `airk_help`. Use `airk_help` for version-matched Workbench guidance, CLI commands and tool schemas. Native diagnostics report jobs, queues, watcher status and sampled waits.
 
 `airk_status` includes a runtime JSON bundle for the MCP frontend, index worker and native service: compiled versions, process identities, executable/payload hashes and available build receipt metadata. Missing observations remain explicit; see the [MCP contract](docs/product/interfaces/mcp.md).
 

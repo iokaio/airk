@@ -459,7 +459,7 @@ impl I4Service {
         .context("I4 fixture request deadline expired")?
     }
 
-    pub(super) fn stop_retaining_installation(&mut self) -> Result<()> {
+    pub(crate) fn stop_retaining_installation(&mut self) -> Result<()> {
         if self.stopped {
             drop(airk_store::service::ServiceLease::acquire(
                 &self.installation().control,

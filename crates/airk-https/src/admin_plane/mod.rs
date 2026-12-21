@@ -1126,10 +1126,7 @@ fn needs_session(route: &Route) -> bool {
 }
 
 fn browser_owner_policy(operation: &str) -> bool {
-    matches!(
-        operation,
-        "agents.settings_apply" | "workbench.record.disclosure"
-    )
+    matches!(operation, "agents.settings_apply")
 }
 
 fn settings_owner_required(operation: &str) -> HttpResponse {
@@ -1213,9 +1210,7 @@ fn native_value(
         || class == ErrorClass::Refused
             && matches!(
                 code.as_str(),
-                "registry_busy"
-                    | "runtime_upgrade_in_progress"
-                    | airk_core::workbench_admission::PUBLICATION_UNVERIFIED
+                "registry_busy" | "runtime_upgrade_in_progress"
             );
     let envelope = FailureEnvelope {
         schema: contract::ENVELOPE_SCHEMA.to_owned(),

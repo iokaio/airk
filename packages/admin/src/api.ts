@@ -54,8 +54,7 @@ export function isUnknownOutcome(result: CallResult): boolean {
     case 'admin_prepared_reply_unavailable':
     case 'catalog_apply_outcome_unknown':
     case 'catalog_index_setup_outcome_unknown':
-    case 'catalog_metadata_saved_outcome_unknown':
-    case 'source_change_resolution_outcome_unknown': return true;
+    case 'catalog_metadata_saved_outcome_unknown': return true;
     default: return false;
   }
 }

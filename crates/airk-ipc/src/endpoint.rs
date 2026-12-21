@@ -33,14 +33,6 @@ pub use handle_policy::{
 };
 pub use platform::{Listener, Stream, connect, current_user, prepare_root, require_owner_private};
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub use airk_process::unix_peer::UnixPeer as NativePeer;
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub fn server_peer(stream: &Stream) -> Result<NativePeer> {
-    NativePeer::from_socket(stream)
-}
-
 #[cfg(windows)]
 pub use platform::{
     create_root, process_handle_user, process_user, require_job_user,

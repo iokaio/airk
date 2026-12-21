@@ -1969,19 +1969,7 @@ async fn registry_projects_and_setup_draft_during_retirement_restart() -> Result
             .any(|row| row["group"]["name"] == "Registry fixture 249"),
         "{groups}"
     );
-    let project = f.projects[0].to_string();
-    let records_args = json!({"view":"project_list","project_id":project,"limit":3});
-    let (healthy_after, records) = tokio::join!(
-        published_sibling_search(&f),
-        owner_read(
-            &f,
-            open_selection(&[], &[&project]),
-            "read_work",
-            &records_args
-        )
-    );
-    assert_eq!(healthy_after?, healthy_before);
-    records.context("sibling Records read refused")?;
+    assert_eq!(published_sibling_search(&f).await?, healthy_before);
     f.assert_sources_unchanged()?;
     request_deletion_shutdown(&f).await?;
     stop(service).await?

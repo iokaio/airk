@@ -346,8 +346,8 @@ loopback continuation, and unchanged private results. Exercise the
 public selector rejection and out-of-scope and expired references.
 Check every response for the absence of conversation fields and
 canaries, including when full text is enabled.
-[Native disclosure owner](../../../crates/airk-mcp/src/workbench_reads/CONTRACT.md) ·
-[Core read contract](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md)
+[Native disclosure owner](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-mcp/src/workbench_reads/CONTRACT.md) ·
+[Core read contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/READ_CONTRACT.md)
 
 ### Top-three guide retrieval
 

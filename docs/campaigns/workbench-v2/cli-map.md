@@ -262,7 +262,7 @@ The executable and CLI command changes leave the public MCP catalog and its acce
 | `trail_query` | `airk_trail_query` | Resident Workbench read owner through `service_runtime::workbench_reads::call` | `airk trail` |
 | `read_work` | `airk_read_work` | Resident Workbench read owner through `service_runtime::workbench_reads::call` | `airk records read` for native arguments. `records list`, `records show` and `records trace` select their typed views. |
 
-[Native evidence handlers](../../../crates/airk-mcp/src/lib.rs) · [Resident Workbench reads](../../../crates/airk-service/src/service_runtime/workbench_reads.rs)
+[Native evidence handlers](../../../crates/airk-mcp/src/lib.rs) · [Resident Workbench reads](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-service/src/service_runtime/workbench_reads.rs)
 
 ### Private child tools
 

@@ -408,33 +408,19 @@ fn job_parity(
     assert_eq!(result["result"]["job"]["state"], "canceled");
     assert_eq!(result["result"]["job"]["id"], accepted_id);
 
-    let Response::RequestEpoch { namespace, epoch } = service.request(Method::RequestEpoch)? else {
-        anyhow::bail!("retry request epoch unavailable");
-    };
-    let retry = json!({"retry":{"id":accepted_id,"caller":"33".repeat(16),
-        "key":{"namespace":namespace,"epoch":epoch,"nonce":"44".repeat(16)}}});
-    let retried = rpc(&service.installation().control, &retry)?;
-    assert_eq!(rpc(&service.installation().control, &retry)?, retried);
-    let job = &retried["job"];
-    let successor = job["id"].as_str().context("retry successor identity")?;
-    assert_ne!(successor, accepted_id);
-    assert_eq!(job["project"], json!(binding));
-    assert_eq!(job["state"], "pending");
-    assert_eq!(job["attempts"], 0);
-    assert_eq!(
-        observe(
-            service,
-            browser,
-            editor,
-            "jobs.get",
-            &json!({"job":{"id":successor}})
-        )?,
-        retried
-    );
+    let canceled = observe(
+        service,
+        browser,
+        editor,
+        "jobs.get",
+        &json!({"job":{"id":accepted_id}}),
+    )?;
+    assert_eq!(canceled["job"]["state"], "canceled");
+    assert_eq!(canceled["job"]["project"], json!(binding));
 
     let mut cursor = Value::Null;
     let mut pages = 0;
-    let mut retries = Vec::new();
+    let mut cancellations = Vec::new();
     loop {
         let response = rpc(
             &service.installation().control,
@@ -446,8 +432,8 @@ fn job_parity(
         assert!(events.len() <= 1);
         for event in events {
             assert_eq!(event["project"], json!(binding));
-            if event["kind"] == "job_retry_requested" {
-                retries.push(event["job"].clone());
+            if event["kind"] == "job_canceled" {
+                cancellations.push(event["job"].clone());
             }
         }
         cursor = response["page"]["next"].clone();
@@ -459,9 +445,9 @@ fn job_parity(
     }
     assert!(pages > 1);
     assert_eq!(
-        retries,
-        [json!(successor)],
-        "one accepted retry with no replacement dispatch"
+        cancellations,
+        [json!(accepted_id)],
+        "cancellation has one durable event"
     );
     let invalid = json!({"events":{"project":binding,"cursor":null,"limit":0}});
     let refusal = rpc(&service.installation().control, &invalid)?;

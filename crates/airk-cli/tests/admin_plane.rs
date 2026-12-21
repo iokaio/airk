@@ -255,87 +255,20 @@ fn management_agent_settings_preserve_full_reads_and_owner_revision() -> Result<
         common::i4_fixture::isolated_client(std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT"))?;
     let parent = std::env::temp_dir().canonicalize()?;
     let fixture = common::i4_fixture::I4Fixture::prepare(&parent, &airkctl)?;
-    let trail = seed_management_trail(&fixture)?;
+    drop(airk_host::catalog_test_fixture::authority_one(
+        &fixture.control,
+        airk_core::identity::Incarnation::from_bytes([0x62; 16]),
+    )?);
     let service = fixture.start()?;
-    compare_agent_management_transports(&service.installation().control, &trail, |method| {
+    compare_agent_management_transports(&service.installation().control, |method| {
         service.request(method)
     })?;
     service.shutdown()
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-struct ManagementTrail {
-    index: airk_core::index_catalog::IndexId,
-    sessions: [airk_core::workbench_records::WorkbenchId; 2],
-}
-
-#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-fn seed_management_trail(fixture: &common::i4_fixture::I4Fixture) -> Result<ManagementTrail> {
-    use airk_core::{
-        catalog_setup::SetupSource, identity::Incarnation, workbench_records::TrailEvent,
-    };
-    use airk_service::workbench_records::{RecordScope, WriteResult};
-
-    let source = fixture.root.join("trail-source");
-    airk_cli::local_ipc::prepare_root(&source)?;
-    let registration =
-        airk_host::service_registration::prepare(&source, &fixture.root.join("data"), "trail")?;
-    let mut registry = airk_host::catalog_test_fixture::authority_one(
-        &fixture.control,
-        Incarnation::from_bytes([0x62; 16]),
-    )?;
-    let seed = 0x63;
-    airk_host::catalog_test_fixture::reviewed_index(
-        &mut registry,
-        &registration,
-        vec![SetupSource {
-            canonical_path: registration.root.clone(),
-            aliases: Vec::new(),
-            owner: true,
-        }],
-        seed,
-    )?;
-    let index = registry
-        .catalog_index_for_binding(registration.binding)?
-        .context("fixture index unavailable")?
-        .id;
-    drop(registry);
-
-    let saved =
-        include_str!("../../airk-core/tests/fixtures/workbench_records/trail-event-v1.jsonl");
-    let mut event = TrailEvent::decode(
-        saved
-            .lines()
-            .next()
-            .context("launch trail fixture")?
-            .as_bytes(),
-    )?
-    .draft();
-    event.index_id = index;
-    let repo = airk_service::workbench_records::bind(&fixture.control)?;
-    let scope = RecordScope::new(index, []);
-    let first = event.session_id;
-    assert!(matches!(
-        repo.append(&scope, event.clone())?,
-        WriteResult::Accepted(_)
-    ));
-    event.id = Incarnation::from_bytes([0x64; 16]).try_into()?;
-    event.session_id = Incarnation::from_bytes([0x65; 16]).try_into()?;
-    let second = event.session_id;
-    assert!(matches!(
-        repo.append(&scope, event)?,
-        WriteResult::Accepted(_)
-    ));
-    Ok(ManagementTrail {
-        index,
-        sessions: [first, second],
-    })
-}
-
-#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 fn compare_agent_management_transports(
     control: &Path,
-    trail: &ManagementTrail,
     request: impl Fn(ControlMethod) -> Result<ControlResponse>,
 ) -> Result<()> {
     let url = admin_url(control)?;
@@ -505,71 +438,7 @@ fn compare_agent_management_transports(
     assert_eq!(std::fs::read(&path)?, saved);
     assert_eq!(compare_read(0xe4, "")?, applied);
 
-    compare_activity_management_transports(trail, &request)
-}
-
-#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-fn compare_activity_management_transports(
-    trail: &ManagementTrail,
-    request: &impl Fn(ControlMethod) -> Result<ControlResponse>,
-) -> Result<()> {
-    use airk_core::workbench_records::{
-        trail_management::{TRAIL_SESSIONS_SCHEMA, TrailSessionsQuery},
-        transfer::owner::{NativeScope, Request},
-    };
-    let work = |request| ControlMethod::WorkbenchRecordsOwner { request };
-    let scope = NativeScope {
-        index_id: trail.index,
-        roots: Vec::new(),
-    };
-    let list = |sessions: &[airk_core::workbench_records::WorkbenchId]| -> Result<()> {
-        let query = TrailSessionsQuery::default();
-        let expected = json!({"schema":TRAIL_SESSIONS_SCHEMA,"index_id":trail.index,
-            "sessions":sessions,"next_after":null,"scan_limited":false});
-        let ControlResponse::WorkbenchRecords { result } = request(work(Request::TrailSessions {
-            scope: scope.clone(),
-            query,
-        }))?
-        else {
-            anyhow::bail!("owner roster unavailable");
-        };
-        assert_eq!(result, expected);
-        Ok(())
-    };
-    list(&trail.sessions)?;
-    let [session_id, other] = trail.sessions;
-    let owner = |body| -> Result<Value> {
-        match request(work(body))? {
-            ControlResponse::WorkbenchRecords { result } => Ok(result),
-            other => anyhow::bail!("owner refused: {}", serde_json::to_string(&other)?),
-        }
-    };
-    let preview = owner(Request::PreviewTrailRemoval {
-        scope: scope.clone(),
-        session_id,
-    })?;
-    assert_eq!(preview["status"], "previewed");
-    assert_eq!(preview["class"], "activity");
-    assert_eq!(preview["index_id"], json!(trail.index));
-    assert_eq!(preview["plan"]["session_id"], json!(session_id));
-    assert_eq!(preview["plan"]["event_count"], 1);
-    assert_eq!(preview["plan"]["last_sequence"], 1);
-    let review = preview["review"].as_str().context("review identifier")?;
-    assert!(matches!(
-        request(work(Request::ApplyTrailRemoval { scope: scope.clone(), session_id: other, review: review.parse()? }))?,
-        ControlResponse::Failure { code } if code == "workbench_trail_removal_preview_changed"
-    ));
-    list(&trail.sessions)?;
-    assert_eq!(
-        owner(Request::ApplyTrailRemoval {
-            scope: scope.clone(),
-            session_id,
-            review: review.parse()?,
-        })?,
-        json!({"status":"applied","class":"activity",
-        "index_id":trail.index,"review":review,"session_id":session_id,"removed":1})
-    );
-    list(&[other])
+    Ok(())
 }
 
 #[test]

@@ -135,7 +135,7 @@ Every other public tool, including `file_info`, keeps its name.
 
 ## What MCP offers
 
-Coding agents can discover and call `find_code`, `related_code`, `read_document`, `trail_query`, `read_work` and `airk_help`. The native owner is `airk_core::tool_names::MCP_TOOLS`. Other native reads remain available to local clients. An MCP call outside the advertised catalog returns `UNKNOWN_TOOL`.
+Coding agents can discover and call `project_overview`, `search`, `read_source` and `airk_help`. The native owner is `airk_core::tool_names::MCP_TOOLS`. Other native reads remain available to local clients. An MCP call outside the advertised catalog returns `UNKNOWN_TOOL`.
 
 The schemas MCP advertises carry no scope argument (`project`, `project_ids`,
 `index_ids`, `index_set_ids`, `workspace`, `member_availability`,
