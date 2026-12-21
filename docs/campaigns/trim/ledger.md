@@ -1865,4 +1865,18 @@ The packets and full rulings are in the private run folder, P202.
 - **T12a r3:** accepted by the coordinator (3AC8211E…CF41, 135 files, 220 of 220 own tests with fixture replies). A preview with real replies over two folders is checked on the T07 head.
 - **T13 r1:** Sol closed two of eleven points and left the others open in part. All are accepted. The largest: a native refusal could still open the original; the check after a setup compared the wrong folder, so it would have refused every finished installation on Windows; and a real Windows root, stored with `\\?\`, matched no file of the editor. Accepted limit: the instant between the last check of a file and VS Code's own opening of it. The coordinator checks r2.
 - **T16b, stage 1:** r3 is accepted (60D0A9D3…4151, 25 files; own tests pass on Windows and in WSL, macOS not compiled). A skill folder that AIRK did not move itself is never cleared, and a staging folder of AIRK is no destination. Declined: a mechanism that tells apart two objects with the same bytes. It lands after the whole gate.
-- **Two older test faults have an owner now:** the container check expects three catalog calls and gets two, probably since T06b made the creation of a group one operation, and the usage report takes the size of the database file while its write-ahead file still holds the data.
+- **Two older test faults have an owner now:** the container check expects three catalog calls and gets two, because T06c replaced two calls with the one `create_group`, and the usage report sometimes gives a database size of 0. The cause of the 0 is still open.
+
+### T07 reviewed, and the personal skills operation landed (20 December, generation 13)
+
+- **T16b, stage 1, landed as aa05e01a0** (t16b-stage1-r3, 60D0A9D3…4151, 25 files, base 9a0051a49). One operation previews, installs, updates and removes AIRK's skills in the personal folder of an agent client. Nothing calls it yet: `airk skills` and the Admin page are stage 2, after T08 and T12b. The whole gate passed on Windows on a head that also holds T07, and the affected tests pass on Windows and in WSL. macOS is not compiled.
+- **T07 r2:** both Sols checked the assembly. Four small corrections come before the landing, and the coordinator checks them:
+  - A document read whose path does not resolve compares only the folder that it is about with its context.
+  - After a failed proof the version and the request of a page token are judged before `stale_continuation`.
+  - A tree page is stale when a folder now says that it has no publication, although its proof still named one.
+  - A search says that the filters hid every match only when it finished.
+- **Declined for T07,** with these reasons:
+  - A second look at renamed exclusions while the first write waits. Each member has already answered from a publication that withheld the folder.
+  - `worker_start_exhausted` in place of `location_folder_required` when one folder holds a path and the worker of another cannot start. Naming both folders lets the person choose the one that works.
+  - A check of the browser session at every write. Accepted limit: a reply that is being sent when its session ends naturally can go on until the deadline of the read, at most 120 seconds. Closing the session stops it.
+- **The Windows gate passes on T14 and T07 together,** with the publication fault correction and the old kernel tests. Three older Help tests fail there: the topic `workbench-read-document` is too long since T10, and `ts-stale` names a retired command since T06a. T08 rewrites both topics and corrects them.
