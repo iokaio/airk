@@ -2502,3 +2502,12 @@ The packets and full rulings are in the private run folder, P202.
   - Linux evidence by the writer on f149c494f plus the fixes: fmt, Linux strict Clippy, the five rows, all 1,587 tests of the seven affected binaries.
   - Antigravity accepted with 2 notes (P202/FINAL/review/rp-linux-review.md): row 42 runs 27.7 s of its 30 s dwell; row 39 not reproduced. Neither row 42 nor 44 hides a product ordering defect.
   - Full Windows gate on 0b2ce1719: fmt, strict Clippy, test build, pair, i4_console and all script checks passed; library 4,643/4,643; live 1,124/1,124.
+
+### Final-round macOS exclusion preview and Help search repairs land (22 December, generation 22)
+
+- **Final round, repairs from the macOS confirmation of ce35fef04 (rows 48 and 49), landed as d5a03854d** (tree ad59202b, 4 paths).
+  - Mac confirmation of ce35fef04 (Neo, arm64): Nextest CI 5,355/5,356 (29 skipped), Python 1,276 with 1 failure; both failures reproduced on 3/3 isolated attempts (P202/FINAL/mac/mac-results.md).
+  - Row 48: `a_folder_kept_from_agents_answers_its_owner_during_an_exclusion` entered the exclusion preview while the backing source-change queue was still pending (`source_change_jobs_pending`), because the readiness wait was gated to Linux. The test now waits for source-change readiness on every platform. Test-only; no deadline lengthened, no retry added.
+  - Row 49: the website Help filter required every query term in `data-search`, so the frozen question hid the `getting-started` guide. The generated site search now follows the native Help ranking (stop words, stems, IDF weighting) and the three-guide cutoff, and clearing the search restores the full browse list in its original order. The browser observer asserts parity with native Help and the 50-of-50 restore.
+  - Review (Antigravity, P202/FINAL/review/mac-repairs-review.md): round 1 did not accept (single-term OR filter matched 37-46 of 50 unrelated guides); re-check 1 did not accept (clearing blanked all topics); re-check 2 accepted with 0 findings at 42ba6bc45.
+  - Writer evidence: Neo exact row 48 test pass; Windows `cli_commands` 22/22; Help observer red against the parent and green with the correction.  - Full Windows gate on beaac3c6e: fmt, strict Clippy, test build, pair, i4_console and all script checks passed (test_help_site OK); library 4,642/4,643 (a_publication_during_a_page_leaves_the_page_with_its_own_publication, known load-only, passed alone); live 1,124/1,124.
