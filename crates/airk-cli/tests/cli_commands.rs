@@ -721,7 +721,6 @@ fn a_folder_kept_from_agents_answers_its_owner_during_an_exclusion() -> Result<(
         .as_str()
         .context("the setup receipt names its folder")?
         .to_owned();
-    #[cfg(target_os = "linux")]
     let binding: airk_core::service::ProjectBinding =
         serde_json::from_value(added["receipt"]["request"]["registration"]["binding"].clone())?;
     service.run(&["index", "refresh", "--in", &folder, "--wait"])?;
@@ -745,7 +744,6 @@ fn a_folder_kept_from_agents_answers_its_owner_during_an_exclusion() -> Result<(
         let shown = service.ask(&["index", "status", "--in", &folder])?;
         let freshness = &shown["folders"][0]["index_status"]["freshness"];
         let settled = freshness["state"] == "unknown" && freshness["reason"] == "unwatched";
-        #[cfg(target_os = "linux")]
         let settled = settled && {
             use airk_store::service::registry::{ServiceRegistry, is_read_contention};
             // Freshness can settle before the registry's verification job.
@@ -761,14 +759,13 @@ fn a_folder_kept_from_agents_answers_its_owner_during_an_exclusion() -> Result<(
                 Err(error) => return Err(error),
             }
         };
-        if settled || std::time::Instant::now() >= until {
-            #[cfg(target_os = "linux")]
-            ensure!(
-                settled,
-                "the reviewed folder did not settle before exclusion: {shown}"
-            );
+        if settled {
             break shown;
         }
+        ensure!(
+            std::time::Instant::now() < until,
+            "the reviewed folder did not settle before exclusion: {shown}"
+        );
         std::thread::sleep(Duration::from_millis(100));
     };
     let status = &shown["folders"][0]["index_status"];

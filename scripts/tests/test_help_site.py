@@ -211,7 +211,7 @@ class HelpSiteTests(unittest.TestCase):
     def test_generated_search_matches_full_content_and_moves_article_focus(self):
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / 'search.js'
-            source.write_text(HELP.SEARCH, encoding='utf-8')
+            source.write_text(HELP.search_script(None), encoding='utf-8')
             self.run_search_observer(source)
 
     def test_bad_manifest_identity_unknown_topic_or_duplicate_native_projection_refused_before_output(self):
