@@ -2451,3 +2451,11 @@ The packets and full rulings are in the private run folder, P202.
   - Generated skill clients stay inside the packaged VS Code module (no runtime import of the generated catalog); UI journeys select the private I4 console; Admin session browser tests are isolated; Admin and editor UI contract checks fixed.
   - Antigravity did not accept the first freeze (1 blocker: VSIX runtime import of the generated catalog; 1 should fix; 1 note); corrections 132c73dd4 accepted with no findings (P202/FINAL/review/rp-ui-review-2.md).
   - Full gate on the stacked rp-ui + rp-scripts-a commit 9ce63a31c: fmt, strict Clippy, test build, pair, i4_console, all script checks and the five changed Python test files passed; library 4,636/4,636; live 1,066/1,080: 14 failed in one batch (11 with os error 10048, port exhaustion; 3 deadline/connect) and all 14 passed together on the same build (intermittent, repair row 46).
+
+### Final-round Windows script and qualification repairs land (22 December, generation 21)
+
+- **Final round, repair rp-scripts-a (rows 1, 8, 9, 10, 11, 12, 26), landed as 9ace2cecd** (tree 3cb86032, 11 paths).
+  - Client qualification scripts check missing sources through owner and restored agent scopes, give nested retrieval workloads a private Git config, check the complete local API catalog, current agent setup Help, private Windows ACLs for review evidence, typed source draft refusals and cited retrieval text, the current Office and MCP contracts, retired vector settings and cold client fixtures.
+  - Antigravity accepted with 3 notes (P202/FINAL/review/rp-scripts-a-review.md). Not run here: the Windows audit qualification and the default CI install.
+  - Row 10's quota evidence became product row 35 (rp-native). The storage lifecycle script still needs to wait for pending jobs after its alias re-add before its quota checks can run (found while verifying row 35); owed to the scripts writer.
+  - Full gate on the stacked rp-ui + rp-scripts-a commit 9ce63a31c: fmt, strict Clippy, test build, pair, i4_console, all script checks and the five changed Python test files passed; library 4,636/4,636; live 1,066/1,080: 14 failed in one batch (11 with os error 10048, port exhaustion; 3 deadline/connect) and all 14 passed together on the same build (intermittent, repair row 46).
