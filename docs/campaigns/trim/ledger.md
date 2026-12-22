@@ -2187,3 +2187,13 @@ The packets and full rulings are in the private run folder, P202.
   - Owed to the final round: the signed Windows I4 fixture journey, native macOS removal and resume, and the installed package journey after backing up old portable metadata.
   - Gate fix 0cdd991a9: the first gate (generation 19) failed 180 live tests because the new check refused the Windows debug I4 fixture's own admitted Portable record; that record is now exempt at its admitted control root, only under cfg(windows, debug_assertions, test-i4-fixture) (setup_role CONTRACT.md, Foreground I4 fixture). Real installations keep the refusal.
   - Gate on 8b340236b: fmt, strict Clippy, test build, airk/airksvc pair, i4_console, 4,761 of 4,761 library tests, 1,088 of 1,088 live tests, all script and Python checks passed.
+
+### The Usage page shows agent tool calls per folder (21 December, generation 19)
+
+- **U1 landed as faaecce6b** (tree 94c17ca8, 101 paths), Decision 191.
+  - Counting runs through the agent entry point for the six tools, by agent family and folder; the owner-only usage.read operation serves Admin and VS Code Management through one component. Counts survive ordinary removal and end at index purge; agent totals are independent of the folder rows. The Help privacy guide says how the agent family is derived.
+  - Accepted after an Antigravity source review and Astra's comparison of real captures with the design; the owner saw the four screenshots and chose to keep the VS Code Management bar ("Go with your recommendation").
+  - Writer's landing run: fmt, strict Clippy of nine crates, 51 focused tests, the live owner/purge test, 45 DOM and admission tests, drift checks.
+  - Owed to the final round: the clientInfo name each agent program sends (U1 counts by it); installed-host and other-platform runs.
+  - Gate fix 14b95ce30: the first gate (generation 19) found the privacy Help topic at 2,004 of 2,000 bytes; it was shortened to 1,893 bytes with every fact kept.
+  - Gate on 6624f9e4b: fmt, strict Clippy, test build, airk/airksvc pair, i4_console, 4,806 of 4,806 library tests, 1,089 of 1,089 live tests, all script checks passed.
