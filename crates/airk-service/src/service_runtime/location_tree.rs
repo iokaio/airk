@@ -160,9 +160,9 @@ async fn read(
         .settle()
         .map_err(|code| refused(code.code()))?;
     let listing = within(context, async {
-        open_reads::listing_before_query(state)
+        evidence_read::listing_for_custody(state, context)
             .await
-            .map_err(stopped)
+            .map_err(|error| from_evidence(&error))
     })
     .await?;
     let revision = listing.revision.ok_or_else(|| refused(SCOPE_UNAVAILABLE))?;
@@ -450,6 +450,18 @@ async fn part(
     })
     .await?;
     let answer = backend.location_tree(member, context.narrowed(deadline));
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    let answer: airk_mcp::remote::RemoteFuture<'_> = Box::pin(async {
+        let (reply, held) = tokio::join!(
+            answer,
+            evidence_read::delivery_gate::hold(
+                evidence_read::delivery_gate::Step::TreeWorker,
+                context
+            ),
+        );
+        held.map_err(|error| anyhow::anyhow!("{}", error.code))?;
+        reply
+    });
     match evidence_read::read_and_release(backend.as_ref(), answer, context).await {
         None => Err(ended()),
         Some(Ok(value)) => member_reply(value),

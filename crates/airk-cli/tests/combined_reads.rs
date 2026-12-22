@@ -716,6 +716,14 @@ impl Fixture {
         topology: RuntimeTopology,
         installed: Option<(&Path, &Path)>,
     ) -> Result<Self> {
+        Self::prepare_topology_with_child(topology, installed, None)
+    }
+
+    fn prepare_topology_with_child(
+        topology: RuntimeTopology,
+        installed: Option<(&Path, &Path)>,
+        nested_agent_source: Option<&str>,
+    ) -> Result<Self> {
         let RuntimeTopology {
             dedicated_is_indexed,
             count,
@@ -751,7 +759,7 @@ impl Fixture {
             None => (candidate, control),
         };
         airk_cli::local_ipc::prepare_root(&control)?;
-        Self::seed_catalog(
+        Self::seed_catalog_with_child(
             FixtureSeed {
                 owner,
                 candidate,
@@ -770,10 +778,20 @@ impl Fixture {
                 agent_code,
                 whole_first_project: false,
             },
+            nested_agent_source,
         )
     }
 
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     fn seed_catalog(seed: FixtureSeed, topology: FixtureTopology) -> Result<Self> {
+        Self::seed_catalog_with_child(seed, topology, None)
+    }
+
+    fn seed_catalog_with_child(
+        seed: FixtureSeed,
+        topology: FixtureTopology,
+        nested_agent_source: Option<&str>,
+    ) -> Result<Self> {
         let FixtureSeed {
             owner,
             candidate,
@@ -823,7 +841,14 @@ impl Fixture {
             } else {
                 base.clone()
             };
-            let source = parent.join(format!("source{n}"));
+            let source = match (n, nested_agent_source) {
+                (2, Some(relative)) => {
+                    let source = parent.join(relative);
+                    fs::create_dir_all(source.parent().context("nested source parent")?)?;
+                    source
+                }
+                _ => parent.join(format!("source{n}")),
+            };
             let data = if shared {
                 base.join("shared-data")
             } else if nested && removed_last_parent == Some(true) {
@@ -3165,6 +3190,7 @@ fn open_selection(indexes: &[&str], sets: &[&str]) -> airk_core::service::ToolSe
 }
 
 /// The refusal code of a pipe read that did not produce a result.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 fn refusal_code(refused: &Value) -> String {
     refused["code"].as_str().unwrap_or_default().to_owned()
 }

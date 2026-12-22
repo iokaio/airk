@@ -7726,3 +7726,136 @@ fn check_starting_state_plan(request: &Path, expected: &str, message: &str) -> R
     ensure!(text.contains(message), "expected {message:?} in {text}");
     Ok(())
 }
+
+#[test]
+fn trim_newer_prepare_refuses_an_unrelated_well_formed_failure_archive() -> Result<()> {
+    use effects::lifecycle::tests::{Running, Service};
+
+    let mut replacement = Replacement::new()?;
+    let operation = replacement.operation.clone();
+    let state = PathBuf::from(&operation.locations.state);
+    let fail_prepare = |replacement: &Replacement, resume: bool| -> Result<()> {
+        let mut service = Service::new(
+            SOURCE_201.version,
+            SOURCE_201.protocol,
+            &replacement.original.record.executables.airk.sha256,
+        )?;
+        service.shutdown = json!({"status": "failure", "code": "instance_changed"});
+        let running = Running::start(replacement.old_state(), service)?;
+        let error = if resume {
+            replacement.run(SetupMode::Prepare, None)
+        } else {
+            replacement.prepare()
+        }
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").starts_with("service_drain_refused: "),
+            "{error:#}"
+        );
+        assert!(!running.finish()?.1);
+        Ok(())
+    };
+    fail_prepare(&replacement, false)?;
+    let first = files::read_receipt(&state, &operation.operation_id)?
+        .context("first Prepare failure receipt")?;
+    assert!(first.closed && first.failure.is_some());
+    let first_bytes = canonical(&first);
+
+    fail_prepare(&replacement, true)?;
+    let second = files::read_receipt(&state, &operation.operation_id)?
+        .context("second Prepare failure receipt")?;
+    assert!(second.closed && second.failure.is_some());
+    let failure_path = state.join("setup/failures");
+    let archived = failure_path.join(format!(
+        "{}-{}.json",
+        operation.operation_id,
+        files::digest_bytes(&first_bytes),
+    ));
+    assert_eq!(fs::read(&archived)?, first_bytes);
+
+    let mut other_operation = operation.clone();
+    other_operation.operation_id = Incarnation::from_bytes([0xcd; 16]);
+    let mut unrelated = first.clone();
+    unrelated.operation_id = other_operation.operation_id;
+    unrelated.operation_sha256 = files::digest_bytes(&canonical(&other_operation));
+    let unrelated_bytes = canonical(&unrelated);
+    SetupReceipt::decode(&unrelated_bytes).map_err(|error| anyhow::anyhow!("{error:?}"))?;
+
+    let mut wrong_digest = first;
+    wrong_digest.operation_sha256 = unrelated.operation_sha256;
+    let wrong_digest_bytes = canonical(&wrong_digest);
+    let archive_name = |id, bytes: &[u8]| format!("{id}-{}.json", files::digest_bytes(bytes));
+    let active = replacement
+        .fixture
+        .pointer
+        .with_file_name("active-setup.json");
+    let old_owner = fs::read(&active)?;
+    let inventory_path = state.join("setup/prior-inventories");
+    let inventory_bytes =
+        fs::read(Path::new(&replacement.original.record.locations.program).join(INVENTORY_FILE))?;
+    let records = [
+        (
+            failure_path.clone(),
+            archive_name(unrelated.operation_id, &unrelated_bytes),
+            unrelated_bytes.clone(),
+            airk_core::install_record::MAX_SETUP_RECEIPT_BYTES,
+        ),
+        (
+            failure_path,
+            archive_name(operation.operation_id, &wrong_digest_bytes),
+            wrong_digest_bytes,
+            airk_core::install_record::MAX_SETUP_RECEIPT_BYTES,
+        ),
+        (
+            state.join("setup"),
+            format!("{}.json", unrelated.operation_id),
+            unrelated_bytes,
+            airk_core::install_record::MAX_SETUP_RECEIPT_BYTES,
+        ),
+        (
+            inventory_path,
+            format!("{}.json", unrelated.operation_id),
+            inventory_bytes,
+            airk_core::install_record::payload_inventory::MAX_INVENTORY_BYTES,
+        ),
+    ];
+
+    replacement.next_package("1.9.203", 0xab, false)?;
+    for (directory, name, bytes, limit) in records {
+        if !directory.exists() {
+            let parent = OpenedDirectory::open(directory.parent().context("record parent")?)?;
+            airk_ipc::endpoint::create_root_at(
+                &parent,
+                directory.file_name().context("record directory")?,
+            )?;
+        }
+        let folder = OpenedDirectory::open(&directory)?;
+        airk_ipc::private_record::write_private_at(&folder, &name, &bytes, limit, false)?;
+        drop(folder);
+        let path = directory.join(name);
+
+        let refusal = replacement.prepare();
+        assert_eq!(fs::read(&path)?, bytes);
+        assert_eq!(fs::read(&archived)?, first_bytes);
+        let error = refusal.expect_err("newer Prepare admitted an unrelated well-formed record");
+        assert!(
+            format!("{error:#}").contains("fresh_location_occupied: state location"),
+            "{path:?}: {error:#}"
+        );
+        assert_eq!(fs::read(&active)?, old_owner);
+        fs::remove_file(path)?;
+    }
+    replacement.prepare()?;
+    assert_eq!(fs::read(&archived)?, first_bytes);
+    let (owner, _) =
+        transaction::read_active(&replacement.fixture.pointer)?.context("new owner missing")?;
+    assert_eq!(owner.operation, replacement.operation);
+
+    replacement.next_package("1.9.204", 0xac, true)?;
+    replacement.prepare()?;
+    assert_eq!(fs::read(archived)?, first_bytes);
+    let (owner, _) =
+        transaction::read_active(&replacement.fixture.pointer)?.context("newer owner missing")?;
+    assert_eq!(owner.operation, replacement.operation);
+    Ok(())
+}

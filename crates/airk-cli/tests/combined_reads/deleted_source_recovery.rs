@@ -753,7 +753,8 @@ async fn deleted_ancestor_case(data_lost: bool, policy_bearing: bool) -> Result<
         );
     }
     ensure!(
-        healthy_deletion_read(&f, &mut healthy, 80).await? == baseline,
+        // The cleanup receipt can precede pruning of the disabled source.
+        healthy_deletion_read_checked(&f, &mut healthy, 80, true).await? == baseline,
         "healthy final publication changed"
     );
     drop(healthy);

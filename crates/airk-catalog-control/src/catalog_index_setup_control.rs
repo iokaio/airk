@@ -44,6 +44,9 @@ impl std::fmt::Display for IndexSetupRefused {
 }
 
 fn apply_refusal(error: &anyhow::Error) -> Option<&'static str> {
+    if error.is::<SourceBoundary>() {
+        return Some("index_setup_paths_overlap");
+    }
     Some(match error.downcast_ref::<IndexSetupConflict>()? {
         IndexSetupConflict::StaleRevision => "catalog_revision_changed",
         IndexSetupConflict::ExistingIndex | IndexSetupConflict::ExistingRegistration => {
@@ -59,9 +62,6 @@ fn apply_refusal(error: &anyhow::Error) -> Option<&'static str> {
 pub fn setup_refusal(error: &anyhow::Error) -> Option<&'static str> {
     if let Some(code) = apply_refusal(error) {
         return Some(code);
-    }
-    if error.is::<SourceBoundary>() {
-        return Some("index_setup_paths_overlap");
     }
     if error.chain().any(|cause| {
         cause

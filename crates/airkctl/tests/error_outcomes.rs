@@ -80,3 +80,21 @@ fn service_refusal_is_backtrace_independent_in_the_real_process()
     }
     Ok(())
 }
+
+#[test]
+fn document_read_still_refuses_folder_root_selectors_and_parent_paths()
+-> Result<(), Box<dyn std::error::Error>> {
+    for path in [".", "Payments:.", "../outside.txt"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_airk"))
+            .args(["read", path, "--json"])
+            .output()?;
+        assert_eq!(output.status.code(), Some(2), "{path}: {output:?}");
+        assert!(output.stderr.is_empty(), "{path}: {output:?}");
+        let outcome: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(outcome["command"], "read");
+        assert_eq!(outcome["ok"], false);
+        assert_eq!(outcome["error"]["code"], "invalid_location");
+        assert_eq!(outcome["error"]["retryable"], false);
+    }
+    Ok(())
+}

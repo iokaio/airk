@@ -6,7 +6,7 @@
 use super::{
     super::*,
     evidence_delivery::{Gate, ask},
-    evidence_scenarios::{found, publish, refusal, set_rules},
+    evidence_scenarios::{found, location, publish, refusal, set_rules},
 };
 use airk_core::{
     evidence_read::{EvidenceReadError, EvidenceReadReply, EvidenceResult},
@@ -616,5 +616,67 @@ async fn the_public_command_prints_a_real_overview_in_every_format() -> Result<(
     assert_eq!(brief["schema"], "airk.profile/1");
     let length = serde_json::to_string(&brief)?.len();
     ensure!(length <= 4_096, "the briefing prints {length} bytes");
+    Ok(())
+}
+
+#[tokio::test]
+async fn public_overview_at_dot_names_the_folder_root_for_a_component_only_tree() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, false)?;
+    let root = Path::new(&fixture.registrations[0].root);
+    for directory in ["private", "api-other"] {
+        let directory = root.join(directory);
+        fs::remove_file(directory.join("policy.md"))?;
+        fs::remove_dir(directory)?;
+    }
+    let _service = fixture.start().await?;
+    publish(
+        &fixture,
+        0,
+        &[
+            ("api/Cargo.toml", "[package]\nname = \"root-api\"\n"),
+            ("impl/Cargo.toml", "[package]\nname = \"root-worker\"\n"),
+        ],
+    )
+    .await?;
+
+    let folder = format!("folder:{}", fixture.indexes[0]);
+    let options = ["overview", "--in", &folder, "--at", ".", "--json"];
+    let output = public(&fixture, &options).await?;
+    let data = common::ctl::data(&output)?;
+    assert_eq!(data["schema"], "airk.profile/1");
+    assert_eq!(data["subject"]["kind"], "folder", "{data}");
+    assert_eq!(data["subject"]["name"], "combined0", "{data}");
+    assert_eq!(data["subject"]["at"]["index_id"], json!(fixture.indexes[0]));
+    assert_eq!(data["subject"]["at"]["path"], "");
+    assert_eq!(
+        data["subject"]["at"]["source_root_id"],
+        json!(location(&fixture, 0, "").source_root_id)
+    );
+    assert_eq!(data["claims"], json!([]), "{data}");
+
+    // No component owns the source root itself. Without the active location,
+    // the same live publication proves the two components beneath that root.
+    let output = public(&fixture, &["overview", "--in", &folder, "--json"]).await?;
+    let whole = common::ctl::data(&output)?;
+    let claims: Vec<Claim> = serde_json::from_value(whole["claims"].clone())?;
+    let mut actual = components(&claims);
+    actual.sort_unstable();
+    assert_eq!(
+        actual,
+        [
+            (
+                fixture.indexes[0],
+                "api".into(),
+                "root-api".into(),
+                "cargo package".into()
+            ),
+            (
+                fixture.indexes[0],
+                "impl".into(),
+                "root-worker".into(),
+                "cargo package".into()
+            ),
+        ]
+    );
     Ok(())
 }

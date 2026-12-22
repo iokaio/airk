@@ -63,6 +63,7 @@ enum Envelope {
         ManagementReply,
         Option<airk_https::admin_plane::NativeDispatchCheck>,
     ),
+    ReconcileCatalog(oneshot::Sender<Result<()>>),
     /// U105: in-process admission of one whole index of an open agent read.
     Open(
         Box<airk_catalog_control::catalog_authority::OpenConnectRequest>,
@@ -96,6 +97,10 @@ fn receive_checkpoint_frozen(
                     });
                 }
                 Envelope::AdministrativeRead(_, reply) => {
+                    active.fetch_sub(1, Ordering::AcqRel);
+                    let _ = reply.send(Err(anyhow::anyhow!("runtime_upgrade_in_progress")));
+                }
+                Envelope::ReconcileCatalog(reply) => {
                     active.fetch_sub(1, Ordering::AcqRel);
                     let _ = reply.send(Err(anyhow::anyhow!("runtime_upgrade_in_progress")));
                 }
@@ -1225,6 +1230,15 @@ impl maintenance::RegistryOwner {
                 let _ = sender.send(result);
                 return;
             }
+            Envelope::ReconcileCatalog(sender) => {
+                let result = match (registry.as_ref(), catalog.as_ref()) {
+                    (Ok(registry), Some(native)) => native.reconcile(registry),
+                    _ => Err(anyhow::anyhow!("native catalog authority unavailable")),
+                };
+                ctx.active.fetch_sub(1, Ordering::AcqRel);
+                let _ = sender.send(result);
+                return;
+            }
             Envelope::Open(request, look, sender) => {
                 let result = match (registry.as_mut(), catalog.as_ref()) {
                     (Ok(registry), Some(native)) => native.connect_open(registry, *request, look),
@@ -1668,18 +1682,21 @@ impl Management {
         } else {
             Look::default()
         };
-        self.connect_in_process(deadline, |sender| {
+        self.request_in_process(deadline, |sender| {
             Envelope::Open(Box::new(request), look, sender)
         })
         .await
     }
-    async fn connect_in_process(
+    pub(crate) async fn reconcile_catalog(&self, deadline: Instant) -> Result<()> {
+        self.request_in_process(deadline, Envelope::ReconcileCatalog)
+            .await
+    }
+
+    async fn request_in_process<T>(
         &self,
         deadline: Instant,
-        envelope: impl FnOnce(
-            oneshot::Sender<Result<airk_supervisor::project_supervisor::ScopedConnectionDelivery>>,
-        ) -> Envelope,
-    ) -> Result<airk_supervisor::project_supervisor::ScopedConnectionDelivery> {
+        envelope: impl FnOnce(oneshot::Sender<Result<T>>) -> Envelope,
+    ) -> Result<T> {
         let (sender, receiver) = oneshot::channel();
         self.pending.fetch_add(1, Ordering::AcqRel);
         let sent = self

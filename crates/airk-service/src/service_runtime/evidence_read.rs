@@ -22,6 +22,7 @@ use super::{
 };
 use airk_core::{
     agent_availability::AvailabilitySnapshot,
+    agent_scope::CatalogListing,
     change_map::{ChangeMapReply, MAP_EVIDENCE_VERSION, Relationship},
     combined_reads::rank_contribution,
     evidence_read::{
@@ -190,6 +191,46 @@ pub(super) async fn bounded<T>(
     while_awaited(context, step)
         .await
         .unwrap_or_else(|| Err(stop(EvidenceRefused::ReadAttemptExpired)))
+}
+
+/// Match a fresh lease or owner issue to the saved catalog. A scan can move
+/// the saved revision ahead of the live gate before the owner gets another turn.
+pub(super) async fn listing_for_custody(
+    state: &State,
+    context: &ReadAttemptContext,
+) -> Result<CatalogListing, Stopped> {
+    let list = || async {
+        open_reads::listing_before_query(state)
+            .await
+            .map_err(from_selection)
+    };
+    bounded(context, async {
+        let listing = list().await?;
+        let (Some(gate), Some(revision)) = (&state.catalog_gate, listing.revision) else {
+            return Ok(listing);
+        };
+        let clock = || {
+            gate.catalog_clock()
+                .filter(|clock| clock.namespace == listing.namespace)
+        };
+        if clock().is_some_and(|clock| clock.revision < revision) {
+            state
+                .management
+                .reconcile_catalog(context.deadline())
+                .await
+                .map_err(|error| from_selection(tools_call::setup_refusal(error)))?;
+        }
+        if clock().is_some_and(|clock| clock.revision > revision) {
+            // The owner may have reconciled a later commit than we listed.
+            let newer = list().await?;
+            if newer.namespace != listing.namespace {
+                return Err(stop(EvidenceRefused::ScopedReadUnavailable));
+            }
+            return Ok(newer);
+        }
+        Ok(listing)
+    })
+    .await
 }
 
 /// Run `step` while the read's deadline is ahead and its caller waits. `None`
@@ -819,12 +860,16 @@ async fn read(
     .map(EvidenceReference::parse)
     .transpose()
     .map_err(|invalid| reader.refuse(invalid.into()))?;
-    let listing = bounded(context, async {
-        open_reads::listing_before_query(state)
-            .await
-            .map_err(from_selection)
-    })
-    .await?;
+    let listing = if audience == ReadAudience::Owner && held.and_then(|held| held.grant).is_none() {
+        listing_for_custody(state, context).await?
+    } else {
+        bounded(context, async {
+            open_reads::listing_before_query(state)
+                .await
+                .map_err(from_selection)
+        })
+        .await?
+    };
     let revision = listing
         .revision
         .ok_or_else(|| stop(EvidenceRefused::ScopedReadUnavailable))?;

@@ -1736,6 +1736,122 @@ fn a_format_refusal_under_a_source_policy_tells_an_agent_nothing() -> Result<()>
     Ok(())
 }
 
+/// A named repository gap becomes anonymous under the worker's source policy.
+#[test]
+fn owner_tree_withholds_an_unexamined_repository_under_a_permanent_trim() -> Result<()> {
+    use airk_core::{
+        index_freshness::ReconciledScan,
+        location_tree::{LocationTreeMember, LocationTreeMemberReply},
+        read_scope::EffectiveArm,
+    };
+    use airk_store::{
+        FileStore,
+        current::{
+            plain_writer::{PlainPublication, PlainResource},
+            source_examination::boundaries_key,
+        },
+    };
+
+    let hidden = "private/unexamined-root";
+    let root = tempfile::tempdir()?;
+    write(
+        root.path(),
+        &[
+            (
+                format!("{hidden}/.git"),
+                "invalid repository marker\n".into(),
+            ),
+            ("open/report.md".into(), "A public report.\n".into()),
+        ],
+    )?;
+    let folder = prepared(root, None)?;
+    let store = FileStore::new(
+        folder
+            .owner
+            .data_dir()
+            .join("collections-1.2")
+            .join(folder.owner.collection()),
+    );
+    let key = boundaries_key(primary());
+    let observed = store
+        .plain_read()?
+        .resource(&key)?
+        .context("the scan published the repository roster")?;
+    let read_tree = |folder: &Folder| {
+        let grant = folder.leased("");
+        let reply = folder.session(&grant)?.scoped_location_tree(
+            folder.binding()?,
+            &LocationTreeMember {
+                index_id: index_id(),
+                roots: grant.roots,
+                include: vec![EffectiveArm {
+                    at: at(primary(), ""),
+                    repository: None,
+                }],
+                exclude: vec![],
+                required: vec![],
+                repositories: vec![],
+                parent: None,
+                depth: 3,
+                repositories_only: false,
+                position: 0,
+                limit: 20,
+                max_bytes: 16 * 1024,
+                directories: 32,
+                gaps: 10,
+            },
+            Instant::now() + LIMIT,
+        )?;
+        let LocationTreeMemberReply::Page(page) = reply else {
+            bail!("the worker did not return a tree page: {reply:?}");
+        };
+        Ok(page)
+    };
+    assert_eq!(
+        read_tree(&folder)?.gaps,
+        [CoverageGap::RepositoryUncertain {
+            at: at(primary(), hidden),
+        }],
+    );
+
+    let restricted = folder.restricted("private")?;
+    // Hold the roster constant across the policy change. A new scan under the
+    // deny does not enter private, so republish the observed input for this read.
+    let lock = store.lock()?;
+    let read = store.plain_read()?;
+    let current = read
+        .reconciliation()?
+        .context("the restricted folder completed its scan")?;
+    drop(read);
+    store.plain_writer(&lock)?.publish_final(
+        PlainPublication {
+            changes: vec![],
+            resources: vec![PlainResource {
+                key,
+                body: Some(observed),
+            }],
+            configuration: None,
+            recount: false,
+        },
+        Some(ReconciledScan {
+            sources: current.sources,
+            roots: current.roots,
+            watch: current.watch,
+            refresh: current.refresh,
+            started_unix_ms: current.started_unix_ms,
+            completed_unix_ms: current.completed_unix_ms,
+        }),
+        &Default::default(),
+    )?;
+    drop(lock);
+
+    let after = read_tree(&restricted)?;
+    assert_eq!(after.gaps, [CoverageGap::Restricted {}]);
+    assert!(after.rows.iter().any(|row| row.path == "open"));
+    assert!(!serde_json::to_string(&after)?.contains("private"));
+    Ok(())
+}
+
 /// Row 16: the roster samples names over the whole root, so files that an
 /// agent may not read move what it holds of the ones it may. The agent's reply
 /// is the same bytes either way. An owner's count is the owner's to see.

@@ -243,6 +243,84 @@ fn cold_index_writes_records_payloads_chunks_lexical_selectors_and_state() -> Re
 }
 
 #[test]
+fn plain_index_growth_obeys_root_and_collection_quota() -> Result<()> {
+    use airk_store::quota::{PressureScope, Quota, QuotaPolicy, QuotaPressure};
+
+    for limit in [PressureScope::Root, PressureScope::Collection] {
+        let (root, state, kernel) = fixture()?;
+        kernel.index()?;
+        let previous = reader(state.path())?;
+        let sequence = previous.sequence();
+        let captured = previous.file("plain.txt")?.context("original file")?.record;
+        drop(previous);
+
+        let quota = Quota::open(state.path())?;
+        let original = quota.policy()?;
+        let status = quota.status()?;
+        let collection = &status.collections[kernel.collection()];
+        let growth_allowance = 64 * 1024;
+        let policy = match limit {
+            PressureScope::Root => QuotaPolicy {
+                root_bytes: status.used_bytes + status.reserved_bytes + growth_allowance,
+                ..original.clone()
+            },
+            PressureScope::Collection => QuotaPolicy {
+                collections: [(
+                    kernel.collection().to_owned(),
+                    collection.used_bytes + collection.reserved_bytes + growth_allowance,
+                )]
+                .into(),
+                ..original.clone()
+            },
+            PressureScope::Reservation => unreachable!(),
+        };
+        quota.configure(policy)?;
+        // Distinct text lines need space even after extraction compression.
+        let mut text = String::new();
+        for line in 0u32..4096 {
+            text.push_str(&sha256_hex(&line.to_le_bytes()));
+            text.push('\n');
+        }
+        fs::write(root.path().join("additional.txt"), text)?;
+
+        let error = kernel
+            .index()
+            .expect_err("plain index batch exceeded the configured quota");
+        let pressure = error
+            .downcast_ref::<QuotaPressure>()
+            .context(error.to_string())?;
+        assert!(
+            matches!(pressure.scope, PressureScope::Reservation),
+            "{limit:?}"
+        );
+        assert!(pressure.required_bytes > pressure.available_bytes);
+        let retained = reader(state.path())?;
+        assert_eq!(retained.sequence(), sequence);
+        assert_eq!(
+            retained.file("plain.txt")?.context("retained file")?.record,
+            captured
+        );
+        assert!(retained.file("additional.txt")?.is_none());
+        drop(retained);
+        assert_eq!(quota.status()?.reserved_bytes, status.reserved_bytes);
+
+        quota.configure(original)?;
+        kernel.index()?;
+        let expanded = reader(state.path())?;
+        assert!(expanded.sequence() > sequence);
+        assert!(expanded.file("additional.txt")?.is_some());
+        assert_eq!(
+            expanded
+                .file("plain.txt")?
+                .context("retained file after retry")?
+                .record,
+            captured
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn rescans_publish_only_what_changed_and_keep_identities() -> Result<()> {
     let (root, state_dir, kernel) = fixture()?;
     kernel.index()?;

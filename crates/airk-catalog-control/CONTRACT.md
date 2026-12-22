@@ -24,3 +24,12 @@ revokes the backed worker leases. Losing authority before delivery leaves
 only the scope refusal. Read and worker-channel limits remain independent.
 
 [EvidenceRead service contract](../airk-service/src/service_runtime/CONTRACT.md#one-evidence-read-evidenceread-t07)
+
+## Reviewed index setup
+
+Draft and fresh Apply use `index_setup_paths_overlap` for a typed source
+boundary refusal, including when the reviewed source changes placement.
+Apply returns a definitive refusal only when the failure is classified before
+reservation and the original request key has no saved setup receipt. An
+unclassifiable failure stays outcome unknown. Exact retries keep their saved
+receipt and its request identity.

@@ -280,7 +280,9 @@ async fn project_index_status(
     if state.catalog_gate.is_none() && state.legacy_connections {
         return registered_index_status(&state.control_root, binding, context).await;
     }
-    let listing = super::open_reads::listing_before_query(state).await?;
+    let listing = super::evidence_read::listing_for_custody(state, &context)
+        .await
+        .map_err(|error| from_evidence(&error))?;
     let (Some(index), Some(revision)) = (listing.folder_of(binding), listing.revision) else {
         return registered_index_status(&state.control_root, binding, context).await;
     };

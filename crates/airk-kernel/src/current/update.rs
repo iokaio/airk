@@ -144,7 +144,11 @@ impl CurrentUpdater<'_> {
         };
         let mut writer = match stage {
             Some(_) => None,
-            None => Some(self.store.plain_writer(self.writer)?),
+            None => Some(
+                self.store
+                    .plain_writer(self.writer)?
+                    .with_reservation(self.reservation),
+            ),
         };
         crate::service_execution::progress_prepared(changes.len() as u64);
         observer(CurrentUpdateStage::Prepared);
@@ -160,11 +164,10 @@ impl CurrentUpdater<'_> {
         };
         let none = Default::default();
         let observed = options.observed.unwrap_or(&none);
-        // What the batch writes about its files is charged to the collection's
-        // quota before anything is written, at its admitted worst case.
-        self.reservation.charge(observed.growth()?)?;
         let committed = match (&mut stage, &mut writer) {
-            (Some(stage), _) => stage.publish(publication, options.reconciled, observed),
+            (Some(stage), _) => {
+                stage.publish_reserved(publication, options.reconciled, observed, self.reservation)
+            }
             (None, Some(writer)) => writer.publish_final(publication, options.reconciled, observed),
             (None, None) => unreachable!("a batch has a stage or a writer"),
         }

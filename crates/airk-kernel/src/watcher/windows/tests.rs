@@ -1298,3 +1298,88 @@ fn a_watch_without_an_identity_still_reports_changes() -> Result<()> {
     assert_eq!(watcher.identity(&path)?, Held::Unknown);
     Ok(())
 }
+
+#[test]
+fn trim_ntfs_posts_a_buffered_directory_completion_before_the_second_mark() -> Result<()> {
+    let (_owner, root) = private_folder()?;
+    for buffered_before_mark in [false, true] {
+        let path = folder(
+            &root,
+            if buffered_before_mark {
+                "before"
+            } else {
+                "between"
+            },
+        )?;
+        let port = open_port()?;
+        let mut watch = Watch::start(&path, open_folder(&path)?, &port, 1)?;
+        let mut fs_name = [0_u16; 32];
+        // SAFETY: The live directory handle is borrowed. The only output points
+        // to the initialized writable buffer and its length is in UTF-16 units.
+        let status = unsafe {
+            windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW(
+                watch.folder.as_raw_handle(),
+                ptr::null_mut(),
+                0,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                fs_name.as_mut_ptr(),
+                fs_name.len() as u32,
+            )
+        };
+        ensure!(
+            status != 0,
+            "file system query: {}",
+            io::Error::last_os_error()
+        );
+        ensure!(
+            watch.fixed && fs_name[..5] == [78, 84, 70, 83, 0],
+            "this test requires fixed NTFS"
+        );
+
+        let read = |watch: &mut Watch, name: &str| -> Result<()> {
+            let Packet::Read(packet) = next_packet(&port, 5_000)? else {
+                anyhow::bail!(
+                    "expected a read containing {name} before the next mark, buffered before first mark: {buffered_before_mark}"
+                );
+            };
+            assert_eq!(packet.key, 1);
+            assert!(watch.owns(&packet));
+            watch.pending = false;
+            let decoded = decode(watch.received(), packet.bytes, packet.code);
+            assert_eq!(decoded.loss, None);
+            assert!(
+                decoded
+                    .changes
+                    .iter()
+                    .any(|entry| { entry.kind.is_create() && entry.name == Path::new(name) }),
+                "{decoded:?}"
+            );
+            Ok(())
+        };
+
+        fs::create_dir(path.join("first"))?;
+        read(&mut watch, "first")?;
+        if buffered_before_mark {
+            fs::create_dir(path.join("buffered"))?;
+        }
+        post(&port, 1)?;
+        if buffered_before_mark {
+            // The buffered change is armed behind an already posted first pass.
+            watch.arm()?;
+        }
+        assert!(matches!(next_packet(&port, 5_000)?, Packet::Mark(1)));
+        if !buffered_before_mark {
+            fs::create_dir(path.join("buffered"))?;
+            watch.arm()?;
+        }
+        post(&port, 2)?;
+        read(&mut watch, "buffered")?;
+        assert!(matches!(next_packet(&port, 5_000)?, Packet::Mark(2)));
+        eprintln!(
+            "fixed NTFS queued the buffered read before mark 2 (change before mark 1: {buffered_before_mark})"
+        );
+    }
+    Ok(())
+}

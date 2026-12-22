@@ -18,6 +18,7 @@ use crate::{
         self, Batch, ChunkEntry, EncodedPayload, FileChange, FileEntry, Handle, HandleKind,
         IndexReader, IndexStage, IndexWriter, PathLookup, ResourceChange,
     },
+    quota::{Quota, Reservation},
 };
 use airk_core::{
     Artifact, ArtifactRef, Citation,
@@ -519,6 +520,7 @@ impl FileStore {
             index: IndexWriter::open(self.directory())?,
             scope: read.scope.clone(),
             directory: self.directory().to_path_buf(),
+            reservation: None,
         })
     }
 
@@ -529,6 +531,9 @@ impl FileStore {
         Ok(PlainStage {
             read: PlainRead::from_source(ReadSource::Stage(IndexStage::begin(self.directory())?))?,
             directory: self.directory().to_path_buf(),
+            pending_growth: 0,
+            wal_before_batch: 0,
+            reservation: None,
         })
     }
 }
@@ -538,6 +543,9 @@ impl FileStore {
 pub struct PlainStage {
     read: PlainRead,
     directory: std::path::PathBuf,
+    pending_growth: u64,
+    wal_before_batch: u64,
+    reservation: Option<Reservation>,
 }
 
 impl PlainStage {
@@ -555,13 +563,45 @@ impl PlainStage {
         scan: Option<ReconciledScan>,
         observed: &ObservedFiles,
     ) -> Result<PlainCommit> {
+        self.stage_batch(publication, scan, observed, None)
+    }
+
+    /// Stage a batch against a fresh grant from the caller's collection.
+    pub fn publish_reserved(
+        &mut self,
+        publication: PlainPublication<'_>,
+        scan: Option<ReconciledScan>,
+        observed: &ObservedFiles,
+        reservation: &Reservation,
+    ) -> Result<PlainCommit> {
+        self.stage_batch(publication, scan, observed, Some(reservation))
+    }
+
+    fn stage_batch(
+        &mut self,
+        publication: PlainPublication<'_>,
+        scan: Option<ReconciledScan>,
+        observed: &ObservedFiles,
+        reservation: Option<&Reservation>,
+    ) -> Result<PlainCommit> {
         let prepared = prepare(&self.read, publication, scan, observed)?;
+        let wal = wal_bytes(&self.directory);
+        // Quota inventory already includes materialized WAL growth. Carry
+        // forward the part of the previous estimate still absent from it.
+        let pending = self
+            .pending_growth
+            .saturating_sub(wal.saturating_sub(self.wal_before_batch))
+            .saturating_add(prepared.growth);
         check_space(&self.directory, prepared.growth, true)?;
+        let reservation = admit_growth(&self.directory, &self.read.scope, pending, reservation)?;
         let ReadSource::Stage(stage) = &mut self.read.source else {
             anyhow::bail!("plain index stage has no open transaction");
         };
         let commit = stage.apply(&prepared.batch)?;
         self.read.state = prepared.state;
+        self.pending_growth = pending;
+        self.wal_before_batch = wal;
+        self.reservation = Some(reservation);
         Ok(PlainCommit {
             token: plain_token(&self.read.scope, commit.sequence),
             files_changed: prepared.batch.files.len(),
@@ -587,9 +627,16 @@ pub struct PlainWriter {
     index: IndexWriter,
     scope: CurrentScope,
     directory: std::path::PathBuf,
+    reservation: Option<Reservation>,
 }
 
 impl PlainWriter {
+    /// Reuse the caller's publication grant, which must cover this collection.
+    pub fn with_reservation(mut self, reservation: &Reservation) -> Self {
+        self.reservation = Some(reservation.clone());
+        self
+    }
+
     pub fn scope(&self) -> &CurrentScope {
         &self.scope
     }
@@ -651,6 +698,12 @@ impl PlainWriter {
         let next = read.sequence() + 1;
         drop(read);
         check_space(&self.directory, prepared.growth, false)?;
+        let _reservation = admit_growth(
+            &self.directory,
+            &self.scope,
+            prepared.growth,
+            self.reservation.as_ref(),
+        )?;
         let files_changed = prepared.batch.files.len();
         let commit = self.index.apply(prepared.batch)?;
         ensure!(
@@ -785,6 +838,9 @@ fn prepare(
             scan.bind(revision(token)).encode()?,
         ));
     }
+    for (key, value) in &meta {
+        growth = growth.saturating_add((key.len() + value.len()) as u64);
+    }
     meta.extend(observed.meta()?);
     growth = growth.saturating_add(observed.growth()?);
     Ok(Prepared {
@@ -801,12 +857,37 @@ fn prepare(
     })
 }
 
+/// Hold the logical admission for the write, reusing the caller's grant when supplied.
+fn admit_growth(
+    directory: &Path,
+    scope: &CurrentScope,
+    growth: u64,
+    reservation: Option<&Reservation>,
+) -> Result<Reservation> {
+    let reservation = match reservation {
+        Some(reservation) => {
+            reservation.validate_collection_directory(directory)?;
+            reservation.clone()
+        }
+        None => Quota::for_store(&FileStore::new(directory))?
+            .reserve(&scope.collection, growth.max(1))?,
+    };
+    reservation.charge(growth)?;
+    Ok(reservation)
+}
+
+fn index_file_bytes(directory: &Path, name: &str) -> u64 {
+    std::fs::metadata(directory.join(name)).map_or(0, |metadata| metadata.len())
+}
+
+fn wal_bytes(directory: &Path) -> u64 {
+    index_file_bytes(directory, &format!("{}-wal", index::DATABASE_FILE))
+}
+
 /// Free space on the volume and the index size cap (D8), before a batch.
 fn check_space(directory: &Path, growth: u64, staged: bool) -> Result<()> {
-    let size =
-        |name: &str| std::fs::metadata(directory.join(name)).map_or(0, |metadata| metadata.len());
-    let wal = size(&format!("{}-wal", index::DATABASE_FILE));
-    let stored = size(index::DATABASE_FILE).saturating_add(wal);
+    let wal = wal_bytes(directory);
+    let stored = index_file_bytes(directory, index::DATABASE_FILE).saturating_add(wal);
     if stored.saturating_add(growth) > MAX_INDEX_BYTES {
         return Err(anyhow::Error::new(IndexSizeCap {
             index_bytes: stored,

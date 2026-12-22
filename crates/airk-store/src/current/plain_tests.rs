@@ -1559,6 +1559,74 @@ fn a_staged_publication_is_invisible_until_its_one_commit() -> Result<()> {
 }
 
 #[test]
+fn a_stage_keeps_buffered_growth_admitted_until_rollback() -> Result<()> {
+    use crate::quota::{PressureScope, Quota, QuotaPressure};
+
+    const BATCH_BYTES: usize = 16 << 10;
+    const GRANT_BYTES: u64 = 24 << 10;
+
+    let fixture = Fixture::new()?;
+    let store = &fixture.store;
+    let lock = store.lock()?;
+    let quota = Quota::for_store(store)?;
+    let original = store
+        .plain_writer(&lock)?
+        .publish_final(
+            scan_work(b"selected"),
+            Some(complete_scan(1_000)),
+            &Default::default(),
+        )?
+        .token;
+    let before = quota.status()?.reserved_bytes;
+    let mut stage = store.plain_stage(&lock)?;
+    let first = quota.reserve(COLLECTION, GRANT_BYTES)?;
+    stage.publish_reserved(
+        scan_work(&vec![1; BATCH_BYTES]),
+        None,
+        &Default::default(),
+        &first,
+    )?;
+    drop(first);
+    assert_eq!(quota.status()?.reserved_bytes, before + GRANT_BYTES);
+
+    let second = quota.reserve(COLLECTION, GRANT_BYTES)?;
+    let batch = super::plain_writer::PlainPublication {
+        resources: vec![super::plain_writer::PlainResource {
+            key: "semantic-work".into(),
+            body: Some(vec![2; BATCH_BYTES]),
+        }],
+        ..scan_work(b"")
+    };
+    let error = stage
+        .publish_reserved(
+            batch,
+            Some(complete_scan(2_000)),
+            &Default::default(),
+            &second,
+        )
+        .expect_err("both buffered batches cannot fit in the new grant");
+    let pressure = error
+        .downcast_ref::<QuotaPressure>()
+        .expect("typed pressure");
+    assert!(matches!(pressure.scope, PressureScope::Reservation));
+    assert!(pressure.required_bytes > GRANT_BYTES);
+    assert_eq!(second.charged(), 0);
+    drop(second);
+    drop(stage);
+
+    let retained = store.plain_read()?;
+    assert_eq!(retained.token(), original);
+    assert_eq!(retained.reconciliation()?.unwrap().completed_unix_ms, 1_000);
+    assert_eq!(
+        retained.resource("scan-work")?.as_deref(),
+        Some(&b"selected"[..])
+    );
+    assert!(retained.resource("semantic-work")?.is_none());
+    assert_eq!(quota.status()?.reserved_bytes, before);
+    Ok(())
+}
+
+#[test]
 fn an_oversized_mistyped_or_future_check_is_refused_by_the_public_reader() -> Result<()> {
     let fixture = Fixture::new()?;
     let lock = fixture.store.lock()?;

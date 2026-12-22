@@ -496,8 +496,14 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   hold what setup writes there before it publishes, each file read and verified:
   receipts (`setup/<operation>.json`, `setup/failures/`), the earlier package's
   inventory (`setup/prior-inventories/`) and this installation's
-  `login/login-carry.json`. Any other entry at any depth is left unchanged and
-  refuses the folder, as does any other existing folder. The refusal is
+  `login/login-carry.json`. The main and archived failure receipts bind the
+  operation ID and digest of the active owner or a verified superseded owner
+  of the same state folder. Its native identity must be present and match the
+  active placement, allowing for a reassigned Unix device number at the same
+  inode. Each retained prior inventory binds its owning operation and the
+  earlier package that operation recorded. Any other entry
+  at any depth is left unchanged and refuses the folder, as does any other
+  existing folder. The refusal is
   `fresh_location_occupied`; it names the folder and says
   to move or delete it and run setup again. Once program files are partly in
   place, only the package that started can continue, and the refusal names its

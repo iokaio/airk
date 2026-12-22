@@ -65,7 +65,6 @@ opens a fresh TCP connection when the old one is closed or the previous
 request is 10 s old. No byte of that request was sent, so nothing is
 replayed. A failed exchange is still reported and never resent.
 
-
 `integrity_restart::durable_automatic_check_is_settled_by_the_restarted_native_worker`
 uses the same owned subprocess fixture for a native automatic Index job. It
 stops the first owner after the persisted scan event and checks that the new
@@ -78,3 +77,18 @@ feature and `airk-kernel/test-support`. They start disposable native project
 workers, keep a physical reader pinned, and observe the real WAL and registry
 around commit, pause, cancel and checkpoint. The loopback rendezvous exists
 only in debug test builds and expects a parent test listening before launch.
+
+## Windows source recovery
+
+The `watch_recovery::trim_watch_` tests in `service_runtime.rs` start a
+private I4 service, then observe watcher traversal dates and durable source
+job receipts after source removal, a Git checkout, shutdown during a save,
+case-variant path selection or a held quota ledger lock. Use
+`AIRK_ISOLATED_FIXTURE_CLIENT` to name the owned debug companion executable.
+The cases use a separate source and data root per test.
+
+The `public_overview_at_dot_names_the_folder_root_for_a_component_only_tree`
+test uses the public CLI and an indexed folder whose files all live in its
+components. To use an external debug service built with the fixture feature,
+set `AIRK_CATALOG_CANDIDATE_BINARY`
+to that service image.

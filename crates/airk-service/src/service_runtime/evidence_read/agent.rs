@@ -178,9 +178,7 @@ async fn leased(
     context: &ReadAttemptContext,
 ) -> Result<Held, Stopped> {
     let unavailable = || stop(EvidenceRefused::ScopedReadUnavailable);
-    let listing = open_reads::listing_before_query(state)
-        .await
-        .map_err(from_selection)?;
+    let listing = listing_for_custody(state, context).await?;
     let availability = availability(state, context).await?;
     let base = match &selection.scope {
         // A configured scope is used or refused. The default never replaces it.
@@ -201,7 +199,8 @@ async fn leased(
         agent_plane::LeaseRefused::Capacity => selection_busy(),
         agent_plane::LeaseRefused::Stale | agent_plane::LeaseRefused::Unavailable => unavailable(),
     })?;
-    source_delivery::retain_selection(state, context, grant).map_err(|_| unavailable())?;
+    source_delivery::retain_selection(state, context, grant)
+        .map_err(|error| from_selection(tools_call::setup_refusal(error)))?;
     context.retain_delivery().map_err(|_| unavailable())?;
     Ok(Held::new(base, None, grant))
 }

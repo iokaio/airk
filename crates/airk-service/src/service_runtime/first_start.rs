@@ -110,6 +110,20 @@ fn run_genesis(lease: ServiceLease, resumed: Option<Incarnation>) -> Result<Serv
     let mut receipt = owner.receipt()?;
     if receipt.authority_v1.is_none() {
         owner.initialize()?;
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        if resumed.is_none()
+            && let Some(port) = fixture_rendezvous_port()?
+        {
+            use std::io::Read as _;
+            use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+            use std::time::Duration;
+
+            let until = Duration::from_secs(10);
+            let mut signal =
+                TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), until)?;
+            signal.set_read_timeout(Some(until))?;
+            let _ = signal.read(&mut [0])?;
+        }
         receipt = owner.record_authority_v1_readiness(
             airk_kernel::service_broker::new_instance_id()?,
             &RunningService {
@@ -160,6 +174,20 @@ impl AuthorityV1ReadinessProducer for RunningService<'_> {
             candidate: observation,
             predecessor_refusals: Vec::new(),
         })
+    }
+}
+
+/// The private, admitted foreground fixture can exercise the first-start path.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub(super) fn fixture_rendezvous_port() -> Result<Option<u16>> {
+    let Some(root) = airk_process::user_folders::i4_fixture_root() else {
+        return Ok(None);
+    };
+    let marker = root.join("tmp").join("genesis-test-rendezvous");
+    match std::fs::read_to_string(marker) {
+        Ok(port) => Ok(Some(port.parse()?)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
     }
 }
 

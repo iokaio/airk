@@ -816,3 +816,183 @@ fn exercise_native_catalog_transports(
     );
     Ok(())
 }
+
+#[cfg(windows)]
+#[test]
+fn schema_13_is_refused_by_startup_setup_and_stopped_lifecycle_without_writes() -> Result<()> {
+    use airk_host::install_layout::{LAYOUT, Layout, record_control, record_registry};
+    use airk_installer::runtime_install::{RuntimeChannel, lifecycle, quiescent};
+
+    for sidecars in [
+        &[][..],
+        &["-journal"][..],
+        &["-wal", "-shm"][..],
+        &["-journal", "-wal", "-shm"][..],
+    ] {
+        let fixture = private_fixture()?;
+        let control = fixture.path();
+        let layout = Layout {
+            schema: 1,
+            install: control
+                .parent()
+                .and_then(Path::parent)
+                .context("installation")?
+                .canonicalize()?,
+            state: control.parent().context("state")?.canonicalize()?,
+            logs: None,
+            channel: RuntimeChannel::Stable,
+            ready: true,
+            managed_catalog_origin: None,
+        };
+        // Match the owned standalone layout without invoking platform installers.
+        fs::write(layout.install.join(LAYOUT), serde_json::to_vec(&layout)?)?;
+        fs::write(
+            layout.state.join(airk_host::install_layout::OWNER),
+            serde_json::to_vec(&layout)?,
+        )?;
+        let lease = airk_store::service::ServiceLease::acquire(control)?;
+        record_control(&lease)?;
+        let registry = ServiceRegistry::open(control, Incarnation::from_bytes([13; 16]))?;
+        record_registry(&lease, registry.incarnation()?)?;
+        drop(registry);
+        drop(lease);
+        assert!(lifecycle::inspect(&layout.install).is_ok());
+        drop(quiescent(&layout.install)?);
+
+        let database = control.join("service-1.4.sqlite3");
+        if sidecars.contains(&"-wal") {
+            // Keep SQLite attached to the original fixture while copying a
+            // quiescent, committed WAL snapshot into the control root.
+            let snapshot = fixture.owner.path().join("schema-13-wal");
+            fs::create_dir(&snapshot)?;
+            let filename = "service-1.4.sqlite3";
+            let source = snapshot.join(filename);
+            fs::copy(&database, &source)?;
+            let wal = Connection::open(&source)?;
+            let journal: String =
+                wal.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+            assert_eq!(journal, "wal");
+            wal.pragma_update(None, "wal_autocheckpoint", 0)?;
+            wal.pragma_update(None, "user_version", 13)?;
+            // Write the schema number into the main header before producing
+            // a separate committed WAL frame that still needs recovery.
+            let busy: i64 =
+                wal.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+            assert_eq!(busy, 0);
+            assert_eq!(
+                wal.execute("UPDATE service_lifecycle_state SET keep_running=0", [])?,
+                1
+            );
+            for suffix in ["", "-wal", "-shm"] {
+                let name = format!("{filename}{suffix}");
+                fs::copy(snapshot.join(&name), control.join(name))?;
+            }
+            assert!(fs::metadata(control.join(format!("{filename}-wal")))?.len() > 32);
+            assert!(fs::metadata(control.join(format!("{filename}-shm")))?.len() > 0);
+        } else {
+            Connection::open(&database)?.pragma_update(None, "user_version", 13)?;
+        }
+        if sidecars.contains(&"-journal") {
+            fs::write(
+                control.join("service-1.4.sqlite3-journal"),
+                b"retained rollback journal",
+            )?;
+        }
+        let header = fs::read(&database)?;
+        assert_eq!(&header[60..64], &13_i32.to_be_bytes());
+        assert_eq!(
+            &header[18..20],
+            if sidecars.contains(&"-wal") {
+                &[2, 2]
+            } else {
+                &[1, 1]
+            }
+        );
+        let before = files(control)?;
+        let assert_refused = |label: &str, error: &str| -> Result<()> {
+            assert!(
+                error.contains("service_registry_schema_unsupported"),
+                "{label} with {sidecars:?}: {error}"
+            );
+            assert_eq!(
+                files(control)?,
+                before,
+                "{label} changed state with {sidecars:?}"
+            );
+            Ok(())
+        };
+
+        let mut command = Command::new(candidate());
+        common::configure_runtime_child(&mut command, control)?;
+        command
+            .args(["__airk_role", "service-foreground", "--runtime-dir"])
+            .arg(control);
+        let output = run(&command)?;
+        assert!(!output.status.success(), "{output:?}");
+        assert_refused("service start", &String::from_utf8_lossy(&output.stderr))?;
+        let setup = quiescent(&layout.install)
+            .err()
+            .context("setup admitted schema 13")?;
+        assert_refused("setup quiescence", &format!("{setup:#}"))?;
+        let stopped = lifecycle::inspect(&layout.install).unwrap_err();
+        assert_refused("stopped lifecycle", &format!("{stopped:#}"))?;
+    }
+    Ok(())
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+#[test]
+fn killed_service_resumes_first_start_after_initialize_before_qualification() -> Result<()> {
+    use airk_store::service::registry::catalog::genesis::{GenesisStage, pending};
+    use common::i4_fixture::{I4Fixture, isolated_client};
+
+    let parent = airk_ipc::test_support::PrivateTempDir::new()?;
+    let client = isolated_client(std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT"))?;
+    let fixture = I4Fixture::prepare_with_service(parent.path(), &candidate(), &client)?;
+    let control = fixture.control.clone();
+    let interrupted = common::block_on(async {
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+        fs::write(
+            fixture.root.join("tmp/genesis-test-rendezvous"),
+            listener.local_addr()?.port().to_string(),
+        )?;
+        let (job, mut child) = fixture.spawn()?;
+        let task = tokio::time::timeout(Duration::from_secs(10), listener.accept()).await?;
+        let (_signal, _) = task?;
+        let receipt = pending(&control)?.context("missing initialized Genesis receipt")?;
+        assert_eq!(receipt.stage, GenesisStage::Initialized);
+        assert!(
+            receipt.authority_v1.is_none(),
+            "qualification already started"
+        );
+        assert!(
+            child.try_wait()?.is_none(),
+            "service exited before interruption"
+        );
+        job.terminate_and_wait(Duration::from_secs(5))?;
+        assert!(
+            !child
+                .try_wait()?
+                .context("service remained alive")?
+                .success()
+        );
+        Ok::<_, anyhow::Error>(receipt)
+    })?;
+    assert_eq!(
+        pending(&control)?
+            .context("interrupted receipt disappeared")?
+            .stage,
+        GenesisStage::Initialized
+    );
+    let service = fixture.start()?;
+    let settled = pending(&control)?.context("resumed service has no settled receipt")?;
+    assert_eq!(settled.stage, GenesisStage::Settled);
+    assert_eq!(settled.operation, interrupted.operation);
+    assert_eq!(settled.namespace, interrupted.namespace);
+    assert!(settled.authority_v1.is_some());
+    let catalog = ServiceRegistry::open_saved(&control)?
+        .catalog_state()?
+        .context("resumed catalog missing")?;
+    assert!(catalog.activated);
+    service.shutdown()
+}

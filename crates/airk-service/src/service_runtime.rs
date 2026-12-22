@@ -1369,10 +1369,12 @@ pub async fn serve_i4_fixture(
 ) -> Result<()> {
     let _metadata = i4_fixture::admit(root, control)?;
     evidence_read::delivery_gate::enable_for_admitted_i4();
+    let start = first_start::fixture_rendezvous_port()?
+        .map(|_| airk_core::install_record::StartMode::Explicit);
     serve_with_admission(
         control,
         idle_limit.unwrap_or(keep_running::IDLE_LIMIT),
-        None,
+        start,
         ServiceSource::I4ForegroundFixture,
     )
     .await

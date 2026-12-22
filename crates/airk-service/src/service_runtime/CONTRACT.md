@@ -590,6 +590,12 @@ section 5). `evidence_read.rs` is its only executor. Each read follows one order
 2. The request checks and the catalog listing.
 3. The lease and the hold on that catalog revision. They come before any name
    resolves, so no refusal about a name outlives the catalog that it describes.
+   For fresh agent leases and protected-pipe owner custody (evidence, location
+   tree and project index status), the metadata owner reconciles a live gate
+   that trails the listing. If the gate is already ahead or reconciliation
+   advances it further than the listing, the read lists once more under its
+   original deadline before taking custody. Existing adapter grants remain
+   bound to the revision at which they were admitted.
    The worker lease of a resolved owner read uses the 32-slot agent selection
    budget. When that budget is full, an otherwise valid lease request returns
    `selection_busy`, with `retryable: true` and `retry_after_ms: 25`. This reply
@@ -708,7 +714,7 @@ section 5). `evidence_read.rs` is its only executor. Each read follows one order
   - The connection of an agent is looked at before it is requested
     (`service_management::Management::look_ahead`). The supervisor builds the
     authority under that look and opens nothing. A connection whose rows have
-    moved since then is refused and can be repeated.
+    moved since its look is refused and can be repeated.
   - The review and the change of an agent's availability are looked at before the
     registry thread gets them, when the change lets agents read the folder. The
     look has two thirds of the reply budget. Without an answer both are

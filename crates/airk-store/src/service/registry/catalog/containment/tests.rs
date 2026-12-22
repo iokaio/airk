@@ -455,3 +455,99 @@ mod linux {
         }
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn a_junction_and_subst_share_the_same_availability_containment() -> Result<()> {
+    use airk_core::{
+        agent_availability::{AvailabilitySnapshot, DenialCause, FolderPolicy},
+        index_catalog::IndexId,
+        location_selection::Location,
+    };
+    use std::{os::windows::process::CommandExt, process::Command};
+
+    struct Mapping(String);
+    impl Drop for Mapping {
+        fn drop(&mut self) {
+            let _ = Command::new("subst.exe")
+                .args([self.0.as_str(), "/D"])
+                .creation_flags(0x0800_0000)
+                .status();
+        }
+    }
+
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path().join("source");
+    fs::create_dir_all(root.join("hidden"))?;
+    fs::create_dir(root.join("open"))?;
+    let junction = fixture.path().join("junction");
+    let made = Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(&junction)
+        .arg(&root)
+        .creation_flags(0x0800_0000)
+        .output()?;
+    assert!(made.status.success(), "{made:?}");
+    let letter = ('J'..='Z')
+        .find(|letter| !Path::new(&format!("{letter}:/")).exists())
+        .context("no free drive letter for the alias fixture")?;
+    let drive = format!("{letter}:");
+    let made = Command::new("subst.exe")
+        .arg(&drive)
+        .arg(&root)
+        .creation_flags(0x0800_0000)
+        .output()?;
+    if !made.status.success() {
+        fs::remove_dir(&junction)?;
+        anyhow::bail!("SUBST failed: {made:?}");
+    }
+    let _mapping = Mapping(drive.clone());
+    let alias = PathBuf::from(format!("{drive}\\"));
+    let mut observer = Observer::new();
+    assert!(!observer.separate(&junction, &alias));
+    let (outer, inner) = (id(11), id(12));
+    let observed = relations(&[(outer, junction.clone()), (inner, alias.join("hidden"))]);
+    fs::remove_dir(&junction)?;
+
+    assert!(observed.unproven.is_empty());
+    assert!(observed.ambiguous.is_empty());
+    let overlap = observed.overlaps.as_slice();
+    assert!(
+        matches!(overlap, [row] if row.outer == outer && row.inner == inner && row.path == "hidden")
+    );
+    let index = |n| IndexId::from_identity(Incarnation::from_bytes([n; 16]));
+    let mut folders = [
+        FolderPolicy {
+            index_id: index(1),
+            roots: BTreeSet::from([outer]),
+            available: true,
+            exclusions: vec![],
+        },
+        FolderPolicy {
+            index_id: index(2),
+            roots: BTreeSet::from([inner]),
+            available: false,
+            exclusions: vec![],
+        },
+    ];
+    let path = |path: &str| Location {
+        index_id: index(1),
+        source_root_id: outer,
+        path: path.into(),
+    };
+    let denied = AvailabilitySnapshot::project(1, &folders, overlap, &observed.ambiguous);
+    assert!(!denied.permits(&path("hidden/file.md")));
+    assert!(denied.permits(&path("open/file.md")));
+    assert!(
+        denied
+            .denials(index(1))
+            .iter()
+            .any(|row| row.at == path("hidden")
+                && row.cause == DenialCause::FolderWithheld
+                && row.folder == index(2))
+    );
+    folders[1].available = true;
+    let permitted = AvailabilitySnapshot::project(2, &folders, overlap, &observed.ambiguous);
+    assert!(permitted.permits(&path("hidden/file.md")));
+    Ok(())
+}

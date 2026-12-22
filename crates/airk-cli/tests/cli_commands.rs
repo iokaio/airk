@@ -788,7 +788,23 @@ fn a_folder_kept_from_agents_answers_its_owner_during_an_exclusion() -> Result<(
     // The job that applies the exclusion cannot write until the owner and an
     // agent have both been answered.
     let exclude = ["folder", "edit", &folder, "--exclude", "src/deep/"];
-    let preview = service.run(&[&exclude[..], &["--preview"]].concat())?;
+    // A busy catalog draft reports a retry for the unchanged read. Applying
+    // the reviewed change below is still a separate, single submission.
+    let mut draft = service.cli();
+    draft.args(exclude).args(["--preview", "--json"]);
+    // Budget the whole CLI read and its retries, as for other public reads.
+    let deadline = Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(60));
+    let preview = loop {
+        let output = common::read_retry::once_until(&draft, deadline)?;
+        if let Some((code, delay)) = common::read_retry::public_retry(&output)
+            && code == "registry_busy"
+            && delay < deadline.saturating_duration_since(Instant::now())
+        {
+            std::thread::sleep(delay);
+            continue;
+        }
+        break common::ctl::data(&output).context("folder edit --exclude preview")?;
+    };
     let request = preview["request_id"]
         .as_str()
         .context("the preview has no request_id")?;

@@ -1553,3 +1553,882 @@ async fn sixty_four_worker_channels_get_only_admitted_evidence_or_capacity_retry
     }
     Ok(())
 }
+
+async fn at_owner_tree_step<T>(
+    gate: &Gate,
+    step: &str,
+    read: impl Future<Output = Result<T>>,
+    change: impl Future<Output = Result<()>>,
+) -> Result<T> {
+    use super::fixture_changes::FixtureChanges;
+
+    let mut changes = FixtureChanges::watch(&gate.directory)?;
+    let hold = gate.hold(step)?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut read = std::pin::pin!(read);
+    loop {
+        tokio::select! {
+            reply = &mut read => {
+                reply?;
+                anyhow::bail!("tree answered before reaching {step}");
+            }
+            changed = changes.changed(deadline) => changed?,
+        }
+        if hold.left().is_some() {
+            break;
+        }
+    }
+    let (reply, ()) = tokio::try_join!(read, async {
+        tokio::time::timeout_at(deadline.into(), change).await??;
+        drop(hold);
+        Ok(())
+    })?;
+    Ok(reply)
+}
+
+fn owner_tree_request(fixture: &Fixture) -> Value {
+    json!({
+        "base": {"kind":"named","name":fixture.indexes[2]},
+        "input": {"depth":2,"limit":1},
+    })
+}
+
+async fn tree_sharing(fixture: &Fixture, request: u8, folder: usize) -> Result<()> {
+    apply(
+        fixture,
+        request,
+        airk_core::catalog_management::CatalogOperation::SetAgentAvailability {
+            id: fixture.indexes[folder],
+            expected_revision: Some(CatalogRevision::INITIAL),
+            enabled: false,
+            exclusions: Vec::new(),
+        },
+    )
+    .await
+}
+
+#[tokio::test]
+async fn owner_tree_survives_availability_edits_after_the_worker_answers() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    let request = owner_tree_request(&fixture);
+    let first = tree(&fixture, request.clone())
+        .await?
+        .map_err(anyhow::Error::msg)?;
+    assert_eq!(first.rows[0].path, ".");
+    for folder in [2, 1] {
+        let before = pipe::clock(&fixture.control).await?;
+        let page = at_owner_tree_step(
+            &gate,
+            "tree",
+            tree(&fixture, request.clone()),
+            tree_sharing(&fixture, 10 + folder as u8, folder),
+        )
+        .await?
+        .map_err(anyhow::Error::msg)?;
+        let after = pipe::clock(&fixture.control).await?;
+        assert_eq!(before.namespace, after.namespace);
+        assert!(
+            after.revision > before.revision,
+            "availability did not advance the fence"
+        );
+        assert_eq!(page, first, "availability edit in folder {folder}");
+        let token = page.continuation.context("expected a continuation")?;
+        let mut resumed = request.clone();
+        resumed["continuation"] = json!(token);
+        let next = tree(&fixture, resumed).await?.map_err(anyhow::Error::msg)?;
+        assert_eq!(next.rows.len(), 1);
+        assert_eq!(next.rows[0].path, "api");
+        assert_ne!(next.continuation.as_deref(), Some(token.as_str()));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn owner_tree_repeats_after_availability_changes_before_worker_connection() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    let request = owner_tree_request(&fixture);
+    let before = tree(&fixture, request.clone())
+        .await?
+        .map_err(anyhow::Error::msg)?;
+    let interrupted = at_owner_tree_step(
+        &gate,
+        "setup",
+        tree(&fixture, request.clone()),
+        tree_sharing(&fixture, 11, 2),
+    )
+    .await?;
+    match interrupted {
+        Ok(page) => {
+            eprintln!("C-TREECONNECT: setup delivered the page");
+            assert_eq!(page, before);
+        }
+        Err(code) => {
+            eprintln!("C-TREECONNECT: setup refused with {code}");
+            assert_eq!(code, "scoped_read_unavailable");
+        }
+    }
+    let repeated = tree(&fixture, request).await?.map_err(anyhow::Error::msg)?;
+    assert_eq!(repeated, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn owner_tree_ends_when_an_unrelated_off_folder_is_removed() -> Result<()> {
+    use crate::permanent_trim::{apply_policy, policy_key, policy_revision};
+    use airk_core::catalog_source_draft::{SourceMutationDraftSelection, SourceMutationSelection};
+
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    tree_sharing(&fixture, 11, 1).await?;
+    let request = owner_tree_request(&fixture);
+    let control = tree(&fixture, request.clone())
+        .await?
+        .map_err(anyhow::Error::msg)?;
+    let before = pipe::clock(&fixture.control).await?;
+    let reviewed = common::registry::request(
+        &fixture.control,
+        ControlMethod::CatalogSourceMutationDraft {
+            selection: SourceMutationDraftSelection {
+                key: policy_key(&fixture, 12).await?,
+                expected_catalog_revision: policy_revision(&fixture)?,
+                index_id: fixture.indexes[1],
+                change: SourceMutationSelection::RetireIndex,
+            },
+        },
+    )
+    .await?;
+    let ControlResponse::CatalogSourceMutationDraft { draft } = reviewed else {
+        anyhow::bail!(
+            "unrelated folder did not review for removal: {}",
+            serde_json::to_string(&reviewed)?
+        );
+    };
+    draft.validate()?;
+    let refusal = at_owner_tree_step(
+        &gate,
+        "tree",
+        tree(&fixture, request.clone()),
+        apply_policy(&fixture, &draft),
+    )
+    .await?;
+    let after = pipe::clock(&fixture.control).await?;
+    assert!(
+        after.revision > before.revision,
+        "retirement did not advance the fence"
+    );
+    assert_eq!(refusal, Err("scoped_read_unavailable".into()));
+    assert_eq!(tree(&fixture, request).await?, Ok(control));
+    Ok(())
+}
+
+#[tokio::test]
+async fn owner_tree_keeps_answered_publication_and_rejects_its_old_token() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    let request = owner_tree_request(&fixture);
+    let before = tree(&fixture, request.clone())
+        .await?
+        .map_err(anyhow::Error::msg)?;
+    let delivered = at_owner_tree_step(
+        &gate,
+        "tree",
+        tree(&fixture, request.clone()),
+        publish(
+            &fixture,
+            2,
+            &[("new-publication/record.md", "A new tree row.\n")],
+        ),
+    )
+    .await?
+    .map_err(anyhow::Error::msg)?;
+    assert_eq!(delivered, before);
+    let token = delivered.continuation.context("expected a continuation")?;
+    let fresh = tree(&fixture, request.clone())
+        .await?
+        .map_err(anyhow::Error::msg)?;
+    assert_ne!(fresh.continuation.as_deref(), Some(token.as_str()));
+    let mut resumed = request;
+    resumed["continuation"] = json!(token);
+    assert_eq!(
+        tree(&fixture, resumed).await?,
+        Err("stale_continuation".into())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn owner_tree_refuses_after_a_permanent_policy_edit() -> Result<()> {
+    use crate::permanent_trim::{apply_policy, policy_draft};
+    use airk_core::{catalog_source_draft::SourceMutationSelection, index_catalog::PathScope};
+
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    let request = owner_tree_request(&fixture);
+    let before = tree(&fixture, request.clone())
+        .await?
+        .map_err(anyhow::Error::msg)?;
+    let draft = policy_draft(
+        &fixture,
+        18,
+        SourceMutationSelection::TrimPath {
+            source_root_id: location(&fixture, 2, "").source_root_id,
+            kind: PathScope::Subtree,
+            path: "private".into(),
+        },
+    )
+    .await?;
+    let refusal = at_owner_tree_step(
+        &gate,
+        "tree",
+        tree(&fixture, request.clone()),
+        apply_policy(&fixture, &draft),
+    )
+    .await?;
+    assert_eq!(refusal, Err("scoped_read_unavailable".into()));
+    let after = tree(&fixture, request).await?.map_err(anyhow::Error::msg)?;
+    assert_eq!(after.rows[0].path, before.rows[0].path);
+    assert_ne!(after.continuation, before.continuation);
+    Ok(())
+}
+
+fn nested_tree_fixture(child: &'static str) -> Result<Fixture> {
+    Fixture::prepare_topology_with_child(
+        RuntimeTopology {
+            dedicated_is_indexed: false,
+            count: 3,
+            removed_last_parent: None,
+            shared: false,
+            same_source_aliases: false,
+            agent_code: true,
+        },
+        None,
+        Some(child),
+    )
+}
+
+async fn save_tree_availability(
+    fixture: &Fixture,
+    request: u8,
+    folder: usize,
+    enabled: bool,
+    exclusion: Option<&str>,
+) -> Result<()> {
+    let database = fixture.control.join("service-1.4.sqlite3");
+    let revision: i64 =
+        Connection::open_with_flags(database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?
+            .query_row(
+                "SELECT revision FROM agent_availability WHERE index_id=?1",
+                [fixture.indexes[folder].to_string()],
+                |row| row.get(0),
+            )?;
+    apply(
+        fixture,
+        request,
+        airk_core::catalog_management::CatalogOperation::SetAgentAvailability {
+            id: fixture.indexes[folder],
+            expected_revision: Some(CatalogRevision::try_from(u64::try_from(revision)?)?),
+            enabled,
+            exclusions: exclusion
+                .into_iter()
+                .map(|path| location(fixture, folder, path))
+                .collect(),
+        },
+    )
+    .await
+}
+
+async fn agent_source(
+    fixture: &Fixture,
+    folder: usize,
+    path: &str,
+) -> Result<std::result::Result<Value, Value>> {
+    pipe_read(
+        fixture,
+        open_selection(&[&fixture.indexes[folder].to_string()], &[]),
+        "read_source",
+        &json!({"path":path}),
+    )
+    .await
+}
+
+async fn assert_drafts_withheld(fixture: &Fixture) -> Result<Vec<String>> {
+    let mut unavailable = Vec::new();
+    for (folder, prefix, control) in [
+        (0, "guide/", "open-parent/record.md"),
+        (2, "", "open-child/record.md"),
+    ] {
+        for name in ["Drafts", "drafts"] {
+            let path = format!("{prefix}{name}/draft.md");
+            let answer = agent_source(fixture, folder, &path).await?;
+            assert_eq!(tool_refusal(&answer), "scoped_read_unavailable", "{path}");
+        }
+        let open = agent_source(fixture, folder, control)
+            .await?
+            .map_err(|value| anyhow::anyhow!("open control path {control} was refused: {value}"))?;
+        if open["isError"].as_bool().unwrap_or(false) {
+            let mut registry = ServiceRegistry::open_saved(&fixture.control)?;
+            let availability = airk_store::service::registry::catalog::look::look_here(
+                &mut registry,
+                |registry| registry.agent_availability_snapshot(),
+            )?;
+            let permits = availability.permits(&location(fixture, folder, control));
+            unavailable.push(format!(
+                "folder {folder}, {control}: catalog permits={permits}, pipe={open}",
+            ));
+        }
+    }
+    Ok(unavailable)
+}
+
+fn retired_drafts_holders(fixture: &Fixture) -> Result<Vec<(String, bool)>> {
+    let db = Connection::open_with_flags(
+        fixture.control.join("service-1.4.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let mut statement = db.prepare(
+        "SELECT holder,baseline IS NOT NULL FROM agent_availability_retired WHERE index_id=?1 AND path='guide/Drafts' ORDER BY holder",
+    )?;
+    let rows = statement.query_map([fixture.indexes[0].to_string()], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+async fn earlier_exclusion_spelling(toggle: bool) -> Result<()> {
+    let fixture = nested_tree_fixture("guide")?;
+    let _service = fixture.start().await?;
+    publish(
+        &fixture,
+        2,
+        &[
+            ("Drafts/draft.md", "This source stays withheld.\n"),
+            ("open-child/record.md", "Open child control.\n"),
+        ],
+    )
+    .await?;
+    publish(
+        &fixture,
+        0,
+        &[("open-parent/record.md", "Open parent control.\n")],
+    )
+    .await?;
+    for (folder, path) in [
+        (0, "open-parent/record.md"),
+        (2, "Drafts/draft.md"),
+        (2, "open-child/record.md"),
+    ] {
+        let before = agent_source(&fixture, folder, path)
+            .await?
+            .map_err(|value| anyhow::anyhow!("initial read of {path} was refused: {value}"))?;
+        assert!(
+            !before["isError"].as_bool().unwrap_or(false),
+            "initial {path}: {before}"
+        );
+    }
+    save_tree_availability(&fixture, 21, 0, true, Some("guide/Drafts")).await?;
+    let child = Path::new(&fixture.registrations[2].root);
+    fs::rename(child.join("Drafts"), child.join("drafts"))?;
+    assert!(
+        fs::read_dir(child)?.any(|entry| entry.is_ok_and(|entry| entry.file_name() == "drafts"))
+    );
+    if toggle {
+        save_tree_availability(&fixture, 22, 0, false, Some("guide/drafts")).await?;
+    }
+    save_tree_availability(&fixture, 23, 0, true, Some("guide/drafts")).await?;
+    let mut unavailable = assert_drafts_withheld(&fixture).await?;
+    assert_eq!(
+        retired_drafts_holders(&fixture)?,
+        [
+            (fixture.indexes[0].to_string(), false),
+            (fixture.indexes[2].to_string(), false)
+        ],
+    );
+
+    for (round, path) in ["api/scan-one.md", "api/scan-two.md"]
+        .into_iter()
+        .enumerate()
+    {
+        publish(&fixture, 2, &[(path, "Child scan checkpoint.\n")]).await?;
+        unavailable.extend(assert_drafts_withheld(&fixture).await?);
+        publish(&fixture, 0, &[(path, "Parent scan checkpoint.\n")]).await?;
+        unavailable.extend(assert_drafts_withheld(&fixture).await?);
+        let held = retired_drafts_holders(&fixture)?;
+        if round == 0 {
+            assert_eq!(
+                held,
+                [
+                    (fixture.indexes[0].to_string(), true),
+                    (fixture.indexes[2].to_string(), true)
+                ],
+            );
+        } else {
+            assert!(
+                held.is_empty(),
+                "earlier spelling still has holders: {held:?}"
+            );
+        }
+    }
+    ensure!(
+        unavailable.is_empty(),
+        "open control reads failed: {unavailable:#?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn agent_exclusion_keeps_earlier_ntfs_spelling_through_two_scans() -> Result<()> {
+    earlier_exclusion_spelling(false).await
+}
+
+#[tokio::test]
+async fn agent_exclusion_keeps_earlier_ntfs_spelling_through_off_on_and_two_scans() -> Result<()> {
+    earlier_exclusion_spelling(true).await
+}
+
+#[tokio::test]
+async fn agent_parent_withholds_off_child_across_a_case_only_rename_and_replacement() -> Result<()>
+{
+    let fixture = nested_tree_fixture("sub/c")?;
+    let _service = fixture.start().await?;
+    publish(
+        &fixture,
+        2,
+        &[("notes.rs", "pub fn race_child_needle() {}\n")],
+    )
+    .await?;
+    publish(&fixture, 0, &[("api/checkpoint.md", "Full parent scan.\n")]).await?;
+
+    let find = || async {
+        pipe_read(
+            &fixture,
+            open_selection(&[&fixture.indexes[0].to_string()], &[]),
+            "search",
+            &json!({"query":"race_child_needle","kind":"definition"}),
+        )
+        .await
+    };
+    let visible = |answer: &std::result::Result<Value, Value>| -> Result<bool> {
+        let answer = answer.as_ref().map_err(|v| anyhow::anyhow!("{v}"))?;
+        let rows = answer["structuredContent"]["result"]["output"]["results"]
+            .as_array()
+            .context("parent search results")?;
+        Ok(rows.iter().any(|row| {
+            row["path"]
+                .as_str()
+                .is_some_and(|p| p.eq_ignore_ascii_case("sub/c/notes.rs"))
+        }))
+    };
+    assert!(visible(&find().await?)?);
+    save_tree_availability(&fixture, 31, 2, false, None).await?;
+    assert!(!visible(&find().await?)?);
+    let parent = Path::new(&fixture.registrations[0].root);
+    fs::rename(parent.join("sub"), parent.join("Sub"))?;
+    assert!(!visible(&find().await?)?);
+    publish(
+        &fixture,
+        0,
+        &[("api/after-rename.md", "Scan the new spelling.\n")],
+    )
+    .await?;
+    assert!(!visible(&find().await?)?);
+
+    save_tree_availability(&fixture, 32, 2, true, None).await?;
+    assert!(visible(&find().await?)?);
+    fs::rename(parent.join("Sub/c"), parent.join("moved-child"))?;
+    fs::create_dir(parent.join("Sub/C"))?;
+    fs::write(
+        parent.join("Sub/C/notes.rs"),
+        "pub fn race_child_needle() {}\n",
+    )?;
+    assert!(!visible(&find().await?)?);
+    for path in ["sub/c/notes.rs", "Sub/c/notes.rs", "Sub/C/notes.rs"] {
+        let response = agent_source(&fixture, 0, path).await?;
+        assert_eq!(tool_refusal(&response), "scoped_read_unavailable", "{path}");
+    }
+    Ok(())
+}
+
+async fn raw_owner_tree(
+    fixture: &Fixture,
+    mut request: Value,
+) -> Result<airk_ipc::endpoint::Stream> {
+    use airk_core::service::{ControlRequest, PROTOCOL_VERSION};
+
+    request["read_attempt"] = json!(common::registry::read_attempt(
+        Instant::now() + Duration::from_secs(60),
+    )?);
+    let address = airk_ipc::endpoint::endpoint(&fixture.control, "control")?;
+    let mut pipe = airk_ipc::endpoint::connect(&address).await?;
+    airk_ipc::endpoint::write_message(
+        &mut pipe,
+        &ControlRequest {
+            protocol: PROTOCOL_VERSION,
+            expected_instance: None,
+            method: ControlMethod::LocationTree {
+                request: Box::new(serde_json::from_value(request)?),
+            },
+        },
+        Duration::from_secs(5),
+    )
+    .await?;
+    Ok(pipe)
+}
+
+#[tokio::test]
+async fn owner_tree_deadline_ends_an_outstanding_worker_answer() -> Result<()> {
+    use super::fixture_changes::FixtureChanges;
+    use tokio::io::AsyncReadExt;
+
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    let mut request = owner_tree_request(&fixture);
+    request["limits"] = json!({"time_ms": 2000});
+    tree(&fixture, request.clone())
+        .await?
+        .map_err(anyhow::Error::msg)?;
+
+    let mut changes = FixtureChanges::watch(&gate.directory)?;
+    let hold = gate.hold("tree-worker")?;
+    let ceiling = Instant::now() + Duration::from_secs(3);
+    let mut reader = raw_owner_tree(&fixture, request.clone()).await?;
+    while hold.left().is_none() {
+        changes.changed(ceiling).await?;
+    }
+    let mut prefix = [0; 4];
+    let count = tokio::time::timeout_at(ceiling.into(), reader.read(&mut prefix))
+        .await
+        .context("the outstanding worker answer kept the tree pipe open past time_ms")??;
+    assert_eq!(
+        count, 0,
+        "an expired tree wrote its frame prefix: {prefix:?}"
+    );
+    assert!(
+        hold.hold.exists(),
+        "the test released the worker response before expiry"
+    );
+    drop(hold);
+    tree(&fixture, request).await?.map_err(anyhow::Error::msg)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn owner_tree_deadline_ends_delivery_when_the_pipe_reader_stops() -> Result<()> {
+    use super::fixture_changes::FixtureChanges;
+    use tokio::io::AsyncReadExt;
+
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    let long = "x".repeat(96);
+    let files = (0..499)
+        .map(|n| format!("{n:03}-{long}/tree.md"))
+        .collect::<Vec<_>>();
+    let files = files
+        .iter()
+        .map(|path| (path.as_str(), "# Tree\n"))
+        .collect::<Vec<_>>();
+    publish(&fixture, 2, &files).await?;
+    let mut request = owner_tree_request(&fixture);
+    request["input"]["limit"] = json!(500);
+    request["limits"] = json!({"time_ms": 2000,"max_bytes": 1024 * 1024});
+
+    let complete = tree(&fixture, request.clone())
+        .await?
+        .map_err(anyhow::Error::msg)?;
+    assert!(serde_json::to_vec(&complete)?.len() > 128 * 1024);
+
+    let mut changes = FixtureChanges::watch(&gate.directory)?;
+    let _held = gate.hold("tree-write")?;
+    let started = tokio::time::Instant::now();
+    let mut reader = raw_owner_tree(&fixture, request).await?;
+    let mut header = [0; 4];
+    tokio::time::timeout_at(
+        started + Duration::from_secs(2),
+        reader.read_exact(&mut header),
+    )
+    .await??;
+    let advertised = u32::from_be_bytes(header) as usize;
+    assert!(
+        advertised > 128 * 1024,
+        "expected the large page header, got {advertised}"
+    );
+
+    // Read nothing until the bounded stream reports that its writer ended.
+    let deadline = started + Duration::from_secs(3);
+    while !gate.directory.join("tree-write-ended").exists() {
+        changes.changed(deadline.into_std()).await?;
+    }
+    assert!(
+        started.elapsed() >= Duration::from_secs(2),
+        "writer ended before the tree deadline"
+    );
+    let mut remaining = Vec::new();
+    tokio::time::timeout_at(
+        started + Duration::from_secs(3),
+        reader.read_to_end(&mut remaining),
+    )
+    .await??;
+    assert!(
+        remaining.len() < advertised,
+        "the stalled pipe delivered all {advertised} bytes"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_ntfs_case_only_rename_keeps_the_root_and_updates_the_tree_spelling() -> Result<()> {
+    use airk_process::directory::OpenedDirectory;
+
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    publish(
+        &fixture,
+        2,
+        &[("Drafts/note.md", "Record the NTFS spelling.\n")],
+    )
+    .await?;
+    let source = Path::new(&fixture.registrations[2].root);
+    let earlier = OpenedDirectory::open(&source.join("Drafts"))?.identity()?;
+    let request = |path: &str| {
+        json!({
+            "base":{"kind":"named","name":fixture.indexes[2]},
+            "input":{"depth":2,"limit":20},
+            "locations":{"include":[{"mode":"subtree","at":{"path":path}}]},
+        })
+    };
+    let old = tree(&fixture, request("Drafts"))
+        .await?
+        .map_err(anyhow::Error::msg)?;
+    assert_eq!(old.rows[0].path, "Drafts");
+    fs::rename(source.join("Drafts"), source.join("drafts"))?;
+    let later = OpenedDirectory::open(&source.join("drafts"))?.identity()?;
+    assert!(earlier == later, "case-only rename replaced the directory");
+    publish(
+        &fixture,
+        2,
+        &[("drafts/after.md", "Publish the same directory again.\n")],
+    )
+    .await?;
+    let new = tree(&fixture, request("drafts"))
+        .await?
+        .map_err(anyhow::Error::msg)?;
+    assert_eq!(new.rows[0].path, "drafts");
+    assert_eq!(new.rows[0].at.source_root_id, old.rows[0].at.source_root_id);
+    assert_eq!(
+        tree(&fixture, request("Drafts")).await?,
+        Err("location_not_found".into())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_setup_refuses_a_junction_and_subst_to_one_directory() -> Result<()> {
+    use crate::permanent_trim::{policy_key, policy_revision};
+    use airk_core::catalog_setup::IndexSetupSelection;
+    use std::os::windows::process::CommandExt;
+
+    struct Substitution(String);
+    impl Drop for Substitution {
+        fn drop(&mut self) {
+            let _ = Command::new("subst.exe")
+                .args([self.0.as_str(), "/D"])
+                .creation_flags(0x0800_0000)
+                .status();
+        }
+    }
+
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let base = fixture.owner.path();
+    let installation = &fixture
+        .isolated_i4
+        .as_ref()
+        .context("private installed pair")?
+        .root;
+    let roles = ["program", "data", "state", "cache", "logs"];
+    let paths = roles.map(|role| installation.join(role));
+    let lease = airk_store::service::ServiceLease::acquire(&fixture.control)?;
+    let mut registry = ServiceRegistry::open(lease.root(), Incarnation::from_bytes([1; 16]))?;
+    registry.record_installed_locations(&lease, paths.each_ref().map(PathBuf::as_path))?;
+    drop(registry);
+    drop(lease);
+    let _service = fixture.start().await?;
+
+    let distinct = base.join("alias-control");
+    fs::create_dir(&distinct)?;
+    let junction = base.join("junction");
+    let made = Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(&junction)
+        .arg(installation)
+        .creation_flags(0x0800_0000)
+        .output()?;
+    assert!(made.status.success(), "{made:?}");
+    let letter = ('J'..='Z')
+        .find(|letter| !Path::new(&format!("{letter}:/")).exists())
+        .context("no free drive letter for a disposable SUBST mapping")?;
+    let drive = format!("{letter}:");
+    let made = Command::new("subst.exe")
+        .arg(&drive)
+        .arg(installation)
+        .creation_flags(0x0800_0000)
+        .output()?;
+    if !made.status.success() {
+        fs::remove_dir(&junction)?;
+        anyhow::bail!("could not create the fixture drive: {made:?}");
+    }
+    let _mapping = Substitution(drive.clone());
+    let review = async |source: &Path| -> Result<ControlResponse> {
+        common::registry::request(
+            &fixture.control,
+            ControlMethod::CatalogIndexSetupDraft {
+                selection: IndexSetupSelection {
+                    key: policy_key(&fixture, 42).await?,
+                    expected_catalog_revision: policy_revision(&fixture)?,
+                    name: "Disposable alias review".into(),
+                    primary_root: source.to_str().context("source path")?.into(),
+                    data_root: base
+                        .join("alias-index")
+                        .to_str()
+                        .context("data path")?
+                        .into(),
+                    collection: "alias-review".into(),
+                    additional_roots: Vec::new(),
+                    setup_watch: false,
+                    exclusions: Vec::new(),
+                },
+            },
+        )
+        .await
+    };
+    let result = async {
+        let control = review(&distinct).await?;
+        let ControlResponse::CatalogIndexSetupDraft { draft, .. } = control else {
+            anyhow::bail!("disjoint setup control: {}", serde_json::to_string(&control)?);
+        };
+        for role in roles {
+            for alias in [junction.join(role), PathBuf::from(format!("{drive}\\{role}"))] {
+                // Keep the saved spelling distinct from the installed path
+                // while the native re-review observes its directory object.
+                let mut request = draft.request.clone();
+                let alias_text = alias.to_str().context("source alias")?;
+                request.registration = ProjectRegistration::new(
+                    alias_text.into(),
+                    request.registration.data_root.clone(),
+                    request.registration.collection.clone(),
+                )?;
+                request.sources[0].canonical_path = alias_text.into();
+                let error = airk_catalog_control::catalog_index_setup::review(&fixture.control, &request)
+                    .err()
+                    .with_context(|| format!("raw review accepted {role} through {alias:?}"))?;
+                assert!(error.is::<airk_store::service::registry::SourceBoundary>(), "{role}: {error:#}");
+
+                let overlap = review(&alias).await?;
+                assert!(
+                    matches!(overlap, ControlResponse::Failure { ref code } if code == "index_setup_paths_overlap"),
+                    "{role}: {}",
+                    serde_json::to_string(&overlap)?
+                );
+            }
+        }
+        // Change the native placement of the reviewed source before commit.
+        fs::remove_dir(&distinct)?;
+        let made = Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(&distinct)
+            .arg(&paths[0])
+            .creation_flags(0x0800_0000)
+            .output()?;
+        assert!(made.status.success(), "{made:?}");
+        let key = draft.request.key.clone();
+        let caller = draft.request.caller;
+        let commit = airk_cli::service_runtime::request(
+            &fixture.control,
+            ControlMethod::CatalogIndexSetupApply { draft },
+        ).await;
+        fs::remove_dir(&distinct)?;
+        let commit = commit?;
+        assert!(
+            matches!(commit, ControlResponse::Failure { ref code } if code == "index_setup_paths_overlap"),
+            "aliased source was accepted at commit or refused for another reason: {}",
+            serde_json::to_string(&commit)?,
+        );
+        let saved = ServiceRegistry::open_saved(&fixture.control)?;
+        assert!(saved.index_setup_receipt(caller, &key)?.is_none());
+        Ok::<_, anyhow::Error>(())
+    }.await;
+    fs::remove_dir(&junction)?;
+    assert!(paths.iter().all(|path| path.is_dir()));
+    assert!(!base.join("alias-index").exists());
+    result?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn owner_tree_pages_through_the_pipe_at_16_kib_with_unexamined_repositories() -> Result<()> {
+    use airk_core::evidence_report::CoverageGap;
+    use std::collections::BTreeSet;
+
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    let source = Path::new(&fixture.registrations[2].root);
+    for n in 0..64 {
+        let marker = source.join(format!("unexamined-{n:02}-{}", "x".repeat(80)));
+        fs::create_dir_all(&marker)?;
+        fs::write(marker.join(".git"), "invalid repository marker\n")?;
+    }
+    let _service = fixture.start().await?;
+    publish(&fixture, 2, &[]).await?;
+    let mut request = owner_tree_request(&fixture);
+    request["limits"] = json!({"max_bytes": 16 * 1024});
+    let mut tokens = BTreeSet::new();
+    for expected in [".", "api", "api-other", "impl", "private"] {
+        let mut pipe = raw_owner_tree(&fixture, request.clone()).await?;
+        let (reply, payload): (ControlResponse, _) =
+            airk_ipc::endpoint::read_message_sized(&mut pipe, Duration::from_secs(5), 16 * 1024)
+                .await?
+                .context("owner tree closed before the first reply byte")?;
+        let ControlResponse::LocationTree { reply } = reply else {
+            anyhow::bail!("expected a tree page: {}", serde_json::to_string(&reply)?);
+        };
+        assert!(payload <= 16 * 1024);
+        assert_eq!(
+            reply
+                .rows
+                .iter()
+                .map(|row| row.path.as_str())
+                .collect::<Vec<_>>(),
+            [expected]
+        );
+        assert!(
+            reply
+                .status
+                .coverage_gaps
+                .contains(&CoverageGap::SizeBudget {})
+        );
+        assert!(
+            reply
+                .status
+                .coverage_gaps
+                .iter()
+                .any(|gap| matches!(gap, CoverageGap::RepositoryUncertain { .. }))
+        );
+        if expected == "private" {
+            assert_eq!(reply.continuation, None);
+        } else {
+            let token = reply.continuation.context("page lost its continuation")?;
+            assert!(
+                tokens.insert(token.clone()),
+                "repeated owner-tree continuation"
+            );
+            request["continuation"] = json!(token);
+        }
+    }
+    Ok(())
+}

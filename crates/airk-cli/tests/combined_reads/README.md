@@ -141,3 +141,14 @@ turn until the native adapter reports the fixture edit and the service has
 answered Search, Map and Overview for the two folders. The test verifies
 the same cited file on every route and checks each folder's freshness
 individually. The exchange ends on release, connection loss or its deadline.
+
+## Owner tree and NTFS availability
+
+Select `owner_tree_`, `agent_exclusion_`, `agent_parent_withholds_off_child`
+and the named NTFS case and alias tests in `evidence_delivery.rs` under the Windows
+`test-i4-fixture` feature. The fixture writes its sources under the approved
+temporary parent. It observes worker and pipe boundaries before applying
+catalog changes. The deadline case injects backpressure after the real pipe
+accepts its header because Windows can expand a pipe buffer enough to accept
+the full reply. The alias test reserves a temporary SUBST drive and removes
+its mapping when it finishes.

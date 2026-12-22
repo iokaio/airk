@@ -374,7 +374,6 @@ fn holds_only_receipts(pointer: &Path, active: &ActiveSetup, setup: &Path) -> Re
     use airk_core::install_record::{
         MAX_SETUP_RECEIPT_BYTES, payload_inventory::MAX_INVENTORY_BYTES,
     };
-    let receipt = |bytes: &[u8]| SetupReceipt::decode(bytes).map_err(refusal);
     files::no_links(setup)?;
     let root = OpenedDirectory::open(setup)?;
     for entry in std::fs::read_dir(setup)? {
@@ -384,33 +383,45 @@ fn holds_only_receipts(pointer: &Path, active: &ActiveSetup, setup: &Path) -> Re
             let bytes =
                 airk_ipc::private_record::read_private_at(&root, name, MAX_SETUP_RECEIPT_BYTES)?
                     .context("not a setup record")?;
-            let receipt = receipt(&bytes)?;
+            let receipt = SetupReceipt::decode(&bytes).map_err(refusal)?;
             if name != format!("{}.json", receipt.operation_id)
-                || receipt.operation_id == active.operation.operation_id
-                    && receipt.operation_sha256 != active.operation_sha256
+                || !receipt_has_owner(pointer, active, &receipt)?
             {
                 return Ok(false);
             }
             continue;
         }
         let folder = root.open_child(OsStr::new(name))?;
+        let limit = if name == "failures" {
+            MAX_SETUP_RECEIPT_BYTES
+        } else {
+            MAX_INVENTORY_BYTES
+        };
         for entry in std::fs::read_dir(setup.join(name))? {
             let saved = entry?.file_name();
             let saved = saved.to_str().context("not a setup record")?;
-            let limit = MAX_INVENTORY_BYTES.max(MAX_RECOVERY_BYTES);
             let bytes = airk_ipc::private_record::read_private_at(&folder, saved, limit)?
                 .context("not a setup record")?;
             let digest = files::digest_bytes(&bytes);
             let known = if name == "failures" {
-                saved == format!("{}-{digest}.json", receipt(&bytes)?.operation_id)
+                let receipt = SetupReceipt::decode(&bytes).map_err(refusal)?;
+                receipt.closed
+                    && receipt.failure.is_some()
+                    && saved == format!("{}-{digest}.json", receipt.operation_id)
+                    && receipt_has_owner(pointer, active, &receipt)?
             } else {
-                let Target::Place { publication } = &active.target else {
+                let Ok(id) = saved.strip_suffix(".json").unwrap_or_default().parse() else {
                     return Ok(false);
                 };
-                let prior = publication.prior.as_ref().context("no earlier package")?;
-                let operation = saved.strip_suffix(".json").unwrap_or_default();
-                operation.parse::<Incarnation>().is_ok()
-                    && replacement_inventory(pointer, prior)? == Some(digest)
+                setup_record_owner(pointer, active, id, |owner| {
+                    let Target::Place { publication } = &owner.target else {
+                        return Ok(false);
+                    };
+                    let Some(prior) = &publication.prior else {
+                        return Ok(false);
+                    };
+                    Ok(replacement_inventory(pointer, prior)? == Some(digest))
+                })?
             };
             if !known {
                 return Ok(false);
@@ -418,6 +429,78 @@ fn holds_only_receipts(pointer: &Path, active: &ActiveSetup, setup: &Path) -> Re
         }
     }
     Ok(true)
+}
+
+fn receipt_has_owner(pointer: &Path, active: &ActiveSetup, receipt: &SetupReceipt) -> Result<bool> {
+    setup_record_owner(pointer, active, receipt.operation_id, |owner| {
+        Ok(receipt.operation_sha256 == owner.operation_sha256
+            && receipt.kind == owner.operation.kind
+            && receipt.expires_unix_ms == owner.operation.expires_unix_ms)
+    })
+}
+
+/// Older records can stay in a reused state folder only when the private
+/// takeover archive holds their original operation and binds the same folder.
+fn setup_record_owner(
+    pointer: &Path,
+    active: &ActiveSetup,
+    id: Incarnation,
+    matches_record: impl Fn(&ActiveSetup) -> Result<bool>,
+) -> Result<bool> {
+    if id == active.operation.operation_id {
+        return matches_record(active);
+    }
+    let state_root = binding_root(&active.selected_roots.state);
+    if !matches!(state_root, RootObservation::Present { .. }) {
+        return Ok(false);
+    }
+    let parent = pointer.parent().context("pointer parent")?;
+    let authority = OpenedDirectory::open(parent)?;
+    airk_ipc::endpoint::require_private_directory_handle(authority.as_file())?;
+    let authority_identity = native(&authority)?;
+    let open = |parent: &OpenedDirectory, name: &str| -> Result<Option<OpenedDirectory>> {
+        match parent.open_child(OsStr::new(name)) {
+            Ok(folder) => {
+                airk_ipc::endpoint::require_private_directory_handle(folder.as_file())?;
+                Ok(Some(folder))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    };
+    let Some(history) = open(&authority, "setup-history")? else {
+        return Ok(false);
+    };
+    let Some(superseded) = open(&history, "superseded")? else {
+        return Ok(false);
+    };
+    let prefix = format!("{id}-");
+    for entry in std::fs::read_dir(parent.join("setup-history").join("superseded"))? {
+        let name = entry?.file_name();
+        let Some(name) = name.to_str().filter(|name| name.starts_with(&prefix)) else {
+            continue;
+        };
+        let bytes =
+            airk_ipc::private_record::read_private_at(&superseded, name, MAX_RECOVERY_BYTES)?
+                .context("superseded setup owner missing")?;
+        let owner: ActiveSetup = serde_json::from_slice(&bytes)?;
+        validate_active(&owner)?;
+        ensure!(
+            owner.operation.operation_id == id
+                && name == format!("{id}-{}.json", files::digest_bytes(&bytes))
+                && canonical(&owner) == bytes
+                && owner.authority_root.matches_live(&authority_identity)
+                && owner.stage != Stage::Settled,
+            "setup_owner_refused: superseded setup owner changed"
+        );
+        if owner.operation.locations.state == active.operation.locations.state
+            && binding_root(&owner.selected_roots.state).matches_live(&state_root)
+            && matches_record(&owner)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The version an unfinished placement was installing.

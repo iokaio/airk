@@ -1219,3 +1219,74 @@ fn the_over_denial_of_other_spellings_is_for_agents_only() -> Result<()> {
     assert_eq!(paths(&shown), [".", "Build", "src"]);
     Ok(())
 }
+
+#[test]
+fn owner_tree_pages_at_16_kib_with_many_unexamined_roots() -> Result<()> {
+    use airk_core::identity::Incarnation;
+    use std::collections::BTreeSet;
+
+    let mut request = member(vec![arm("3", "", false)]);
+    request.limit = 1;
+    request.max_bytes = 16 * 1024;
+    let mut roots = vec![TreeRoot {
+        source_root_id: root("3"),
+        aliases: vec![],
+    }];
+    for number in 1..=16 {
+        let id = SourceRootId::from_identity(Incarnation::from_bytes([number; 16]));
+        roots.push(TreeRoot {
+            source_root_id: id,
+            aliases: vec![format!("unexamined-{number:03}")],
+        });
+        request.include.push(EffectiveArm {
+            at: at_root(id, ""),
+            repository: None,
+        });
+    }
+
+    let markers = (0..64)
+        .map(|n| format!("unused/marker-{n:02}-{}", "x".repeat(64)))
+        .collect::<Vec<_>>();
+    let gaps = markers.iter().map(String::as_str).collect::<Vec<_>>();
+    let roster = BTreeMap::from([(root("3"), boundaries(&[], &gaps))]);
+    let mut tokens = BTreeSet::new();
+    for expected in [".", "alpha", "bravo", "charlie"] {
+        let reply = request.answer(|part| {
+            let mut part = part.clone();
+            part.roots.clone_from(&roots);
+            // These roots came from the owner's whole-folder base. Unlike
+            // explicitly typed locations, no caller requires them to resolve.
+            part.required.clear();
+            let mut tree = TreeBuilder::new(&part, &roster)?;
+            for path in ["alpha/a.md", "bravo/b.md", "charlie/c.md"] {
+                tree.push(path)?;
+            }
+            tree.finish(REVISION.parse()?, true)
+        })?;
+        assert_eq!(paths(&reply), [expected]);
+        assert!(serde_json::to_vec(&reply)?.len() <= 16 * 1024);
+        assert!(
+            reply
+                .status
+                .coverage_gaps
+                .contains(&CoverageGap::SizeBudget {})
+        );
+        assert!(
+            reply
+                .status
+                .coverage_gaps
+                .iter()
+                .any(|gap| matches!(gap, CoverageGap::RepositoryUncertain { .. }))
+        );
+        if expected == "charlie" {
+            assert_eq!(reply.continuation, None);
+        } else {
+            let token = reply
+                .continuation
+                .context("required continuation missing")?;
+            assert!(tokens.insert(token.clone()), "a page repeated its token");
+            request.continuation = Some(token);
+        }
+    }
+    Ok(())
+}

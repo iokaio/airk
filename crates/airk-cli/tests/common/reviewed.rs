@@ -946,7 +946,8 @@ pub(super) fn start(
     label: &str,
     owner: &Path,
 ) -> Result<ReviewedService> {
-    let (root, data, owner) = prepare_reviewed_roots(root, data, owner)?;
+    // Check separation with canonical roots, but let native setup resolve the supplied spelling.
+    let (_, data, owner) = prepare_reviewed_roots(root, data, owner)?;
     let client =
         super::i4_fixture::isolated_client(std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT"))?;
     let mut fixture = super::i4_fixture::I4Fixture::prepare(&owner, &client)?;
@@ -976,8 +977,7 @@ pub(super) fn start(
         airk_kernel::service_broker::new_instance_id()?,
     )?);
     let i4 = fixture.start()?;
-    let (project, namespace, scope) =
-        setup_reviewed_project(&control, &owner, &root, &data, label)?;
+    let (project, namespace, scope) = setup_reviewed_project(&control, &owner, root, &data, label)?;
     Ok(ReviewedService {
         install,
         control,

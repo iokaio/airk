@@ -47,6 +47,8 @@ pub(in crate::service_runtime) enum Step {
     Member,
     /// A map has its rows, and nobody looked at the files that they cite.
     Checks,
+    /// An open tree worker session has not handed its answer to the executor.
+    TreeWorker,
     /// A folder tree has every member's answer.
     Tree,
     /// A native Admin chunk is ready, and no byte of it is written.
@@ -61,6 +63,7 @@ impl Step {
             Self::Members => "members",
             Self::Member => "member",
             Self::Checks => "checks",
+            Self::TreeWorker => "tree-worker",
             Self::Tree => "tree",
             Self::Chunk => "chunk",
         }
@@ -140,6 +143,11 @@ pub(in crate::service_runtime) async fn hold(
     let (writing, reached) = (directory.join("writing"), directory.join(step.name()));
     let _ = std::fs::write(&writing, left.as_millis().to_string())
         .and_then(|()| std::fs::rename(&writing, &reached));
+    if matches!(step, Step::TreeWorker) {
+        // Only the read executor can end this outstanding reply. A second
+        // deadline here would mask a missing worker-read timeout.
+        return std::future::pending().await;
+    }
     bounded(context, async {
         while hold.exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -174,4 +182,69 @@ pub(super) async fn park(context: &ReadAttemptContext) -> Result<(), Stopped> {
         Ok(())
     })
     .await
+}
+
+/// Emulate a reader that accepts the frame header and then lets no more bytes
+/// into the native pipe. The Windows pipe quota can grow with a pending write,
+/// so filling it with a large response alone cannot prove backpressure.
+pub(in crate::service_runtime) struct TreePipe<'a, S> {
+    stream: &'a mut S,
+    blocked: Option<(PathBuf, usize)>,
+}
+
+impl<'a, S> TreePipe<'a, S> {
+    pub(in crate::service_runtime) fn new(stream: &'a mut S, is_tree: bool) -> Self {
+        let blocked = GATE.get().and_then(|directory| {
+            (is_tree && directory.join("hold-tree-write").exists())
+                .then(|| (directory.join("tree-write-ended"), 4))
+        });
+        Self { stream, blocked }
+    }
+}
+
+impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for TreePipe<'_, S> {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        bytes: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        use std::{pin::Pin, task::Poll};
+
+        let this = self.get_mut();
+        let Some((_, left)) = &mut this.blocked else {
+            return Pin::new(&mut *this.stream).poll_write(cx, bytes);
+        };
+        if *left == 0 {
+            // The production deadline owns the wake and drops this writer.
+            return Poll::Pending;
+        }
+        let bytes = &bytes[..bytes.len().min(*left)];
+        let result = Pin::new(&mut *this.stream).poll_write(cx, bytes);
+        if let Poll::Ready(Ok(count)) = result {
+            *left -= count;
+        }
+        result
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut *self.get_mut().stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut *self.get_mut().stream).poll_shutdown(cx)
+    }
+}
+
+impl<S> Drop for TreePipe<'_, S> {
+    fn drop(&mut self) {
+        if let Some((ended, 0)) = &self.blocked {
+            let _ = std::fs::write(ended, b"writer ended after the header");
+        }
+    }
 }

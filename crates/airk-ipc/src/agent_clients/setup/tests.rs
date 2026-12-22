@@ -270,8 +270,13 @@ fn only_the_entry_of_airk_changes() {
     let review = home.review(&request).unwrap();
     assert_eq!(review.change.change, EntryChange::Update);
     assert_eq!(review.change.server_key.as_deref(), Some("airk-team"));
-    // Nothing that AIRK did not write is shown.
-    let shown = serde_json::to_string(&review).unwrap();
+    // The preview shows the settings path, but none of the unrelated contents.
+    let mut shown = serde_json::to_value(&review).unwrap();
+    assert_eq!(
+        shown.as_object_mut().unwrap().remove("file"),
+        Some(serde_json::json!(file.to_str().unwrap()))
+    );
+    let shown = shown.to_string();
     for hidden in [
         "other-secret",
         "entry-secret",

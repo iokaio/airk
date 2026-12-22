@@ -48,9 +48,11 @@ cancellation and drain through its existing owner checkpoints.
 ## Quota and progressive coverage
 
 Capture admission reserves at most half of the available collection and root
-quota, up to 32 GiB. With no headroom for a positive reservation, indexing
-refuses before publishing a new batch. An already committed publication stays
-readable when an unpublished service replacement cannot reserve capacity.
+quota, up to 32 GiB. A publication reserves separately and the plain writer
+charges the prepared batch's estimated growth to that grant before writing.
+A batch without sufficient quota returns typed storage pressure. An already
+committed publication stays readable when the replacement cannot reserve or
+charge enough capacity.
 
 An unhinted scan starts with a 32-file publication threshold and a 64 MiB cap
 on pending captured source bytes. A time-based flush can publish an earlier,

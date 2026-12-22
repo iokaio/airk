@@ -464,8 +464,14 @@ impl ReadRequest {
                 if let Some(component) = &args.component {
                     text("component", component, MAX_CLAIM_TEXT)?;
                 }
-                if let Some(at) = &args.at {
-                    document_path("--at", at)?;
+                if let Some(at) = &args.at
+                    && (at.len() > MAX_TOKEN_BYTES || location_selector(at).is_err())
+                {
+                    return Err(CliFailure::usage(
+                        "invalid_location",
+                        "--at is not an indexed location relative to its folder. Use / between parts, . for the folder itself, and FOLDER:PATH to name a folder.",
+                    )
+                    .with_hint("airk overview --in Work --at ."));
                 }
                 optional_token("--continue", args.continuation.as_deref())
             }

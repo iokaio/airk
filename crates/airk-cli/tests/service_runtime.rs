@@ -5405,3 +5405,510 @@ fn an_automatic_start_honors_a_saved_stop() -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(windows)]
+mod watch_recovery {
+    use super::*;
+    use airk_core::{
+        service::{ControlMethod as Method, ControlResponse as Response, JobKind, ProjectBinding},
+        service_events::{EventKind, EventPage},
+        service_watch::{WatchBackend, WatchFailure, WatchObservation},
+    };
+    use std::{path::PathBuf, sync::Arc};
+
+    const DEADLINE: Duration = Duration::from_secs(90);
+
+    struct RunningWatch {
+        children: Children,
+        service: Arc<common::Service>,
+        source: PathBuf,
+        data: PathBuf,
+        project: ProjectBinding,
+    }
+
+    impl RunningWatch {
+        fn new(source: &Path, owner: &Path) -> Result<Self> {
+            let data = owner.join("data");
+            fs::create_dir(&data)?;
+            let service = qualified_process_fixture(source, &data, "watch-recovery")?;
+            let watch = Self::start(source, data, service)?;
+            watch.await_watch("initial native watch and scan", Self::settled)?;
+            Ok(watch)
+        }
+
+        fn start(source: &Path, data: PathBuf, service: Arc<common::Service>) -> Result<Self> {
+            let project = service.project.binding;
+            let children = Children(vec![start_qualified(&service)?]);
+            wait_ready(&service.control)?;
+            let watch = Self {
+                children,
+                service,
+                data,
+                source: source.to_owned(),
+                project,
+            };
+            let answer = watch.request(Method::ConfigureWatch {
+                project,
+                enabled: true,
+            })?;
+            ensure!(
+                matches!(answer, Response::Watch { .. }),
+                "watch enable: {}",
+                serde_json::to_string(&answer)?
+            );
+            Ok(watch)
+        }
+
+        fn request(&self, method: Method) -> Result<Response> {
+            self.service
+                .request_until(method, Instant::now() + Duration::from_secs(10))
+        }
+
+        fn watch(&self) -> Result<WatchObservation> {
+            let answer = self.request(Method::Watch {
+                project: self.project,
+            })?;
+            let Response::Watch {
+                project,
+                observation,
+            } = answer
+            else {
+                anyhow::bail!(
+                    "watch observation unavailable: {}",
+                    serde_json::to_string(&answer)?
+                );
+            };
+            assert_eq!(project, self.project);
+            Ok(observation)
+        }
+
+        fn settled(watch: &WatchObservation) -> bool {
+            watch.backend == WatchBackend::Native
+                && watch.requested_revision > 0
+                && watch.requested_revision == watch.completed_revision
+                && !watch.automatic_retries_exhausted
+                && watch.failure.is_none()
+        }
+
+        fn await_watch(
+            &self,
+            label: &str,
+            ready: impl Fn(&WatchObservation) -> bool,
+        ) -> Result<WatchObservation> {
+            observe(label, || self.watch(), ready)
+        }
+
+        fn dirs(&self) -> Result<u16> {
+            let answer = self.request(Method::SourceStatus)?;
+            let Response::SourceStatus {
+                available: true,
+                watched_directories: Some(count),
+                ..
+            } = answer
+            else {
+                anyhow::bail!(
+                    "source status unavailable: {}",
+                    serde_json::to_string(&answer)?
+                );
+            };
+            Ok(count)
+        }
+
+        fn events(&self) -> Result<EventPage> {
+            let answer = self.request(Method::Events {
+                project: Some(self.project),
+                cursor: None,
+                limit: 32,
+            })?;
+            let Response::Events { page } = answer else {
+                anyhow::bail!(
+                    "project events unavailable: {}",
+                    serde_json::to_string(&answer)?
+                );
+            };
+            ensure!(
+                page.next.is_none() && !page.retained_prefix_lost,
+                "incomplete events: {page:?}"
+            );
+            Ok(page)
+        }
+
+        fn reconciles_since(&self, after: u64) -> Result<(u64, usize)> {
+            let page = self.events()?;
+            let count = page
+                .events
+                .iter()
+                .filter(|event| {
+                    event.sequence > after
+                        && event.kind == EventKind::JobPending
+                        && event.job_kind == Some(JobKind::Reconcile)
+                })
+                .count();
+            Ok((page.snapshot_through, count))
+        }
+
+        fn assert_published_line(&self, path: &str, line: &str, expected: &str) -> Result<()> {
+            let folder = self.service.folder();
+            let reply = self
+                .service
+                .ask(&["read", path, "--in", &folder, "--lines", line])?;
+            assert_eq!(reply["path"], path, "{reply}");
+            let text = reply["text"]
+                .as_str()
+                .context("published line was missing")?;
+            assert_eq!(text.lines().collect::<Vec<_>>(), [expected], "{reply}");
+            Ok(())
+        }
+
+        fn stop(&mut self) -> Result<()> {
+            let answer = self.request(Method::Shutdown)?;
+            ensure!(
+                matches!(answer, Response::Stopping),
+                "shutdown: {}",
+                serde_json::to_string(&answer)?
+            );
+            ensure!(
+                wait_exit(self.children.0.last_mut().context("owned service child")?)?,
+                "service did not drain"
+            );
+            drop(airk_store::service::SourceWatchLease::acquire(
+                &self.service.control,
+            )?);
+            Ok(())
+        }
+
+        fn finish(mut self) -> Result<()> {
+            self.stop()?;
+            finish_qualified_process_fixture(&self.service)
+        }
+    }
+
+    fn observe<T: std::fmt::Debug>(
+        label: &str,
+        mut read: impl FnMut() -> Result<T>,
+        ready: impl Fn(&T) -> bool,
+    ) -> Result<T> {
+        let until = Instant::now() + DEADLINE;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()?;
+        let mut polls =
+            runtime.block_on(async { tokio::time::interval(Duration::from_millis(100)) });
+        loop {
+            runtime.block_on(polls.tick());
+            let seen = read()?;
+            if ready(&seen) {
+                eprintln!("{label}: {seen:?}");
+                return Ok(seen);
+            }
+            ensure!(Instant::now() < until, "awaiting {label}: {seen:?}");
+        }
+    }
+
+    fn fixture_source(owner: &Path) -> Result<PathBuf> {
+        let source = owner.join("Watch-Source");
+        fs::create_dir(&source)?;
+        fs::write(source.join("initial.txt"), "initial copper lighthouse\n")?;
+        Ok(source)
+    }
+
+    #[test]
+    fn trim_watch_recreates_a_deleted_root_without_repeating_reconciles() -> Result<()> {
+        let owner = tempfile::tempdir()?;
+        let source = fixture_source(owner.path())?;
+        let watch = RunningWatch::new(&source, owner.path())?;
+        let before = watch.events()?.snapshot_through;
+        fs::remove_file(source.join("initial.txt"))?;
+        fs::remove_dir(&source)?;
+        let gone = watch.await_watch("removed root", |sample| {
+            sample.failure == Some(WatchFailure::RootUnavailable)
+        })?;
+        assert_eq!(gone.native_roots, 0);
+
+        // Wait for a second completed traversal of the missing root. The refresh
+        // period is ten seconds, and consecutive failure observations must not spin.
+        let at = gone
+            .traversal_observed_unix_ms
+            .context("missing root traversal date")?;
+        let next = watch.await_watch("second missing-root traversal", |sample| {
+            sample
+                .traversal_observed_unix_ms
+                .is_some_and(|date| date > at)
+        })?;
+        let elapsed = next.traversal_observed_unix_ms.unwrap() - at;
+        ensure!(
+            elapsed >= 8_000,
+            "missing-root traversal loop repeated after {elapsed} ms"
+        );
+
+        let (while_missing, missing_jobs) = watch.reconciles_since(before)?;
+        ensure!(
+            missing_jobs <= 3,
+            "missing root repeated reconcile jobs: {missing_jobs}"
+        );
+
+        fs::create_dir(&source)?;
+        fs::write(source.join("restored.txt"), "restored turquoise beacon\n")?;
+        watch.await_watch("recreated root reconciled", |sample| {
+            RunningWatch::settled(sample) && sample.completed_revision > next.requested_revision
+        })?;
+        let (_, recovery_jobs) = watch.reconciles_since(while_missing)?;
+        ensure!(
+            (1..=3).contains(&recovery_jobs),
+            "root recovery reconcile jobs: {recovery_jobs}"
+        );
+        eprintln!("root reconcile jobs: missing={missing_jobs}, recovery={recovery_jobs}");
+        // Recreating the source changes its reviewed root identity. Inspect
+        // the committed publication without renewing or bypassing the scoped grant.
+        {
+            let observer =
+                airk_kernel::Kernel::open_existing_service_observer(&watch.service.project)?;
+            let published = observer.refresh_service_snapshot()?;
+            assert_eq!(published.list_files("", 2, 4096)?.paths, ["restored.txt"]);
+        }
+        watch.finish()
+    }
+
+    #[test]
+    fn trim_watch_follows_a_git_checkout_that_removes_many_directories() -> Result<()> {
+        let owner = tempfile::tempdir()?;
+        let source = fixture_source(owner.path())?;
+        let git = |args: &[&str]| -> Result<()> {
+            let mut command = Command::new("git");
+            common::reviewed::git_environment(&mut command, owner.path());
+            let output = command
+                .current_dir(&source)
+                .args([
+                    "-c",
+                    "user.name=Watch Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .output()?;
+            ensure!(
+                output.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            Ok(())
+        };
+        git(&["init", "--initial-branch=small"])?;
+        git(&["add", "initial.txt"])?;
+        git(&["commit", "-m", "Small tree"])?;
+        git(&["switch", "-c", "large"])?;
+        for index in 0..32 {
+            let dir = source.join(format!("branch-{index}"));
+            fs::create_dir(&dir)?;
+            fs::write(
+                dir.join("tracked.txt"),
+                format!("large checkout entry {index}\n"),
+            )?;
+        }
+        git(&["add", "--all"])?;
+        git(&["commit", "-m", "Large tree"])?;
+
+        let watch = RunningWatch::new(&source, owner.path())?;
+        let before = watch.watch()?;
+        let large = observe(
+            "large checkout registration",
+            || watch.dirs(),
+            |count| *count == 33,
+        )?;
+        assert_eq!(watch.service.published_status()?["files"], 33);
+        let before_checkout = watch.events()?.snapshot_through;
+        git(&["switch", "small"])?;
+        assert!((0..32).all(|index| !source.join(format!("branch-{index}")).exists()));
+        let small = observe(
+            "small checkout registration",
+            || watch.dirs(),
+            |count| *count == 1,
+        )?;
+        assert_eq!(large - small, 32);
+        watch.await_watch("small checkout reconciled", |sample| {
+            RunningWatch::settled(sample) && sample.completed_revision > before.completed_revision
+        })?;
+        let (_, jobs) = watch.reconciles_since(before_checkout)?;
+        ensure!(
+            (1..=3).contains(&jobs),
+            "branch switch reconcile jobs: {jobs}"
+        );
+        assert_eq!(watch.service.published_status()?["files"], 1);
+        eprintln!("branch switch reconcile jobs: {jobs}; published file count: 1");
+        watch.finish()
+    }
+
+    #[test]
+    fn trim_watch_drains_during_a_source_write_and_restarts_on_the_saved_change() -> Result<()> {
+        use std::io::Write;
+        let owner = tempfile::tempdir()?;
+        let source = fixture_source(owner.path())?;
+        let mut watch = RunningWatch::new(&source, owner.path())?;
+        let resume_from = watch.events()?.snapshot_through;
+
+        // Hold the file open with its first write flushed while shutdown is
+        // admitted. The second write follows admission on that same handle.
+        let mut file = fs::File::create(watch.source.join("during-stop.txt"))?;
+        writeln!(file, "the writer is still active")?;
+        file.flush()?;
+        let answer = watch.request(Method::Shutdown)?;
+        ensure!(
+            matches!(answer, Response::Stopping),
+            "shutdown with writer open: {}",
+            serde_json::to_string(&answer)?
+        );
+        writeln!(file, "final cobalt lantern")?;
+        file.sync_all()?;
+        drop(file);
+
+        ensure!(
+            wait_exit(watch.children.0.last_mut().context("owned service child")?)?,
+            "shutdown did not drain"
+        );
+        drop(airk_store::service::SourceWatchLease::acquire(
+            &watch.service.control,
+        )?);
+        let stopped_revision =
+            airk_store::service::registry::ServiceRegistry::open_saved(&watch.service.control)?
+                .watch(watch.project)?
+                .observation
+                .completed_revision;
+        watch.children.0.push(start_qualified(&watch.service)?);
+        wait_ready(&watch.service.control)?;
+        watch.await_watch("post-shutdown reconciliation", |sample| {
+            RunningWatch::settled(sample) && sample.completed_revision > stopped_revision
+        })?;
+        watch.assert_published_line("during-stop.txt", "2:2", "final cobalt lantern")?;
+        let (_, accepted) = watch.reconciles_since(resume_from)?;
+        ensure!(
+            (1..=3).contains(&accepted),
+            "shutdown repeated reconciliation requests: {accepted}"
+        );
+        watch.finish()
+    }
+
+    #[test]
+    fn trim_watch_accepts_the_real_root_through_a_case_variant_spelling() -> Result<()> {
+        let owner = tempfile::tempdir()?;
+        let source = fixture_source(owner.path())?;
+        let variant = source.with_file_name("wATCH-sOURCE");
+        assert_ne!(source, variant);
+        assert_eq!(source.canonicalize()?, variant.canonicalize()?);
+        let data = owner.path().join("data");
+        fs::create_dir(&data)?;
+        let service = qualified_process_fixture(&variant, &data, "watch-recovery")?;
+        let stored = PathBuf::from(&service.project.root);
+        assert_eq!(stored, source.canonicalize()?);
+
+        // The native setup has stored the original on-disk spelling. A
+        // case-only rename while that service is stopped leaves a live
+        // case-variant root for the watcher to resolve on startup.
+        fs::rename(&source, &variant)?;
+        let actual = stored.canonicalize()?;
+        assert_eq!(actual.file_name(), variant.file_name());
+        assert_ne!(stored.file_name(), actual.file_name());
+        eprintln!("case-variant source: stored={stored:?}, on disk={actual:?}");
+        let watch = RunningWatch::start(&variant, data, service)?;
+        let before = watch.await_watch("native watch of the case-variant root", |sample| {
+            sample.backend == WatchBackend::Native && sample.requested_revision >= 2
+        })?;
+        fs::write(variant.join("after.txt"), "distinct green headlamp\n")?;
+        let noticed = watch.await_watch("write noticed while the spelling differs", |sample| {
+            sample.backend == WatchBackend::Native
+                && sample.requested_revision > before.requested_revision
+        })?;
+        assert_eq!(noticed.completed_revision, before.completed_revision);
+
+        // Source admission requires the exact recorded spelling. Restore it
+        // while monitoring is live without writing the file a second time.
+        fs::rename(&variant, &source)?;
+        assert_eq!(stored.canonicalize()?, stored);
+        watch.await_watch(
+            "case-variant write reconciled after restoring spelling",
+            |sample| {
+                RunningWatch::settled(sample)
+                    && sample.completed_revision >= noticed.requested_revision
+            },
+        )?;
+        watch.assert_published_line("after.txt", "1:1", "distinct green headlamp")?;
+        watch.finish()
+    }
+
+    #[test]
+    fn trim_watch_retries_a_refresh_after_the_storage_ledger_is_unlocked() -> Result<()> {
+        let owner = tempfile::tempdir()?;
+        let source = fixture_source(owner.path())?;
+        let watch = RunningWatch::new(&source, owner.path())?;
+        let before = watch.watch()?.completed_revision;
+        let cursor = watch.events()?.snapshot_through;
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(watch.data.join(".quota-1.4/ledger.lock"))?;
+        lock.try_lock()?;
+        fs::write(
+            source.join("busy.txt"),
+            "changed while quota accounting is busy\n",
+        )?;
+
+        let recovered = observe(
+            "held quota ledger interrupts the first refresh claim",
+            || watch.events(),
+            |page| {
+                page.events.iter().any(|event| {
+                    event.sequence > cursor
+                        && event.kind == EventKind::JobRunning
+                        && event.job_kind == Some(JobKind::Reconcile)
+                        && event.attempts == Some(2)
+                })
+            },
+        )?;
+        let claims: Vec<_> = recovered
+            .events
+            .iter()
+            .filter(|event| {
+                event.sequence > cursor
+                    && event.kind == EventKind::JobRunning
+                    && event.job_kind == Some(JobKind::Reconcile)
+            })
+            .collect();
+        // An interrupted claim is recovered under the original durable receipt.
+        // Releasing the lock only after the second claim proves an actual retry.
+        assert_eq!(claims.len(), 2, "{claims:?}");
+        let first = claims[0];
+        let second = claims[1];
+        assert!(first.job.is_some() && first.job == second.job, "{claims:?}");
+        assert_eq!(first.attempts, Some(1));
+        assert_eq!(second.attempts, Some(2));
+        assert!(
+            recovered.events.iter().any(|event| {
+                event.sequence > first.sequence
+                    && event.sequence < second.sequence
+                    && event.job == first.job
+                    && event.kind == EventKind::JobPending
+            }),
+            "the first claim did not return to pending"
+        );
+        assert_eq!(watch.watch()?.completed_revision, before);
+        lock.unlock()?;
+
+        watch.await_watch("automatic retry reconciles the saved change", |sample| {
+            RunningWatch::settled(sample) && sample.completed_revision > before
+        })?;
+        let events = watch.events()?;
+        ensure!(
+            events
+                .events
+                .iter()
+                .any(|event| event.sequence > second.sequence
+                    && event.kind == EventKind::JobSucceeded
+                    && event.job == second.job
+                    && event.attempts == Some(2)),
+            "the second claim did not settle its original receipt: {events:?}"
+        );
+        assert_eq!(watch.service.published_status()?["files"], 2);
+        watch.finish()
+    }
+}

@@ -49,6 +49,22 @@ post-commit sweep fails. Serializable reports use the stable code
 `current_object_cleanup_failed`. The bound owner-private diagnostic log
 receives the raw cause, including any managed path.
 
+## Plain batch storage admission
+
+Before applying a plain index batch, the writer charges its estimated growth
+to the collection's logical quota grant. The estimate includes compressed
+extractions, prepared file and chunk rows, publication resources, metadata,
+and scan observations. The writer reuses the supplied grant or reserves the
+estimate from the same managed root and collection. It also checks the
+independent volume-space and plain index-size limits. Admission uses estimated
+growth before SQLite writes, with page and WAL sizes measured separately.
+
+An atomic refresh carries the estimated growth that is still absent from the
+WAL inventory into admission for the next batch. The newest grant remains live
+through commit or rollback. A batch that exceeds its grant returns typed quota
+pressure without applying the batch. Progressive scans retain earlier commits
+and a failed explicit refresh retains the previous publication and check.
+
 ## Retired runtime markers
 
 Plain bootstrap publishes atomically. A predecessor bootstrap recipe or SQLite

@@ -39,3 +39,11 @@ The Windows `current_runtime` cases use `airk-kernel/test-support`, disposable
 source folders and a real fixed-volume directory watcher. They check freshness
 before another worker sample and witness loss of the native event buffer,
 followed by a new reconciliation.
+
+## Fixed NTFS notification ordering
+
+`trim_ntfs_posts_a_buffered_directory_completion_before_the_second_mark`
+uses the Windows adapter's real directory handle, read request and
+completion port in the adapter's test-only module. Run with a private
+temporary root on fixed NTFS. The test posts and observes both marks and
+verifies where the notification for the buffered directory creation queues.

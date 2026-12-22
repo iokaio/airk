@@ -78,6 +78,13 @@ async fn guarded<S: AsyncWrite + Unpin>(
         anyhow::bail!("the read lost its custody before its reply started");
     }
     tokio::time::timeout_at(tokio::time::Instant::from_std(context.deadline()), async {
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        let mut fixture_stream = super::evidence_read::delivery_gate::TreePipe::new(
+            stream,
+            matches!(response, ControlResponse::LocationTree { .. }),
+        );
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        let stream = &mut fixture_stream;
         let mut writer = PolicyWriter {
             inner: stream,
             context,
