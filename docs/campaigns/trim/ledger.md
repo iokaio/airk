@@ -2168,3 +2168,12 @@ The packets and full rulings are in the private run folder, P202.
   - For the documentation slice: README.md and the MCP pages list four tools; with this part they are six.
   - Gate fix a45682727 (T15 Sol): the live checks expect six tools; related_code on MCP refuses native `index_ids`, and a protected open map over an unpublished member refuses like an unknown target. Thirteen live tests that failed alone now pass. Small point for part B: the MCP instructions lost the sentence "Every tool only reads."
   - Gate on f26bb5f24 (generation 19): fmt, strict Clippy, test build, airk/airksvc pair, i4_console, 4,746 of 4,746 library tests, 1,093 of 1,093 live tests, all script and Python checks passed.
+
+### Admin sets up agents (21 December, generation 19)
+
+- **T16c, stage 2, landed as cab6451ad** (tree 7b033dc0, 79 paths).
+  - Admin's Agent setup page reviews and applies the MCP entry and skills per agent program, tests the connection in five stages, and controls sign-in startup. Seven Admin operations approved in t16c-stage2-answer.md.
+  - I1 reply variant login_startup_refused {code,message} approved by the coordinator; the I1 version stays 3 (unreleased, Decision 180).
+  - Accepted by Grok and an Antigravity re-review, with the coordinator's check of the captures against docs/drastically-simplify/agents*.png. The writer's landing run passed fmt, strict Clippy of the eight affected crates, both Chromium DOM tests, both live browser scenes and the live CLI test for both configured scopes.
+  - Owed to the final round: macOS and Linux runs of the page; T16d (the same page inside VS Code) follows.
+  - Gate on 2fa1108a1 (T16c with U1 on top, generation 19): fmt, strict Clippy, test build, airk/airksvc pair, i4_console, 1,085 of 1,085 live tests and all script checks passed; 4,799 of 4,801 library tests passed. a_silent_or_endless_listener_ends_by_the_limits failed under load only and passed alone; authored_help_topics_fit_source_byte_limit fails from U1's privacy text (2,004 of 2,000 bytes), not from this commit (T16c leaves the topic at 1,188 bytes). The earlier gate with t14b on top failed only from t14b.
