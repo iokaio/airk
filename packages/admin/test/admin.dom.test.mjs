@@ -276,7 +276,8 @@ test('removing a folder keeps its index, and deleting the stored index is a step
   await page.see('The index is still stored');
   await page.press('Review the stored index');
   await page.press('Review and delete');
-  await page.see('AIRK deletes the index and this folder’s usage counts in C:\\Users\\Public\\airk\\exporter (214 MB in 312 files).');
+  await page.see('AIRK deletes the index in C:\\Users\\Public\\airk\\exporter (214 MB in 312 files).');
+  await page.see('AIRK deletes this folder’s usage counts.');
   await page.see('Your files in D:\\work\\exporter stay untouched.');
   assert.deepEqual(page.sent('catalog.preview').at(-1).catalog_preview.request.operation, { operation: 'purge_index', id: EXPORTER, expected_definition_revision: 5 });
   await page.type('Type Exporter to confirm', 'Exporter');
@@ -332,7 +333,7 @@ test('an index moves to other storage after a review that names both places', op
   await page.press('Review move');
   await page.see('Review the move of Exporter');
   const review = await page.read();
-  for (const words of ['C:\\Users\\Public\\airk\\exporter', 'E:\\indexes\\exporter', 'searches and the Workbench cannot read Exporter', 'AIRK then deletes the old index and this folder’s usage counts there', '1 exclusion stay', 'Your files in D:\\work\\exporter stay untouched']) assert.ok(review.includes(words), words);
+  for (const words of ['C:\\Users\\Public\\airk\\exporter', 'E:\\indexes\\exporter', 'searches and the Workbench cannot read Exporter', 'AIRK then deletes the old index.', '1 exclusion stay', 'Your files in D:\\work\\exporter stay untouched']) assert.ok(review.includes(words), words);
   assert.deepEqual(page.sent('catalog.index_move_draft').at(-1), { catalog_index_move_draft: { selection: { expected_catalog_revision: 41, index_id: EXPORTER, data_root: 'E:\\indexes\\exporter' } } });
   assert.equal(page.sent('catalog.index_setup_apply').length, 0);
   await page.press('Move index', 'Review the move of Exporter');

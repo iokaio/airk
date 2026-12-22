@@ -270,7 +270,7 @@ fn a_move_is_reviewed_and_then_applied() {
     assert_eq!(
         shown,
         format!(
-            "Move the index of folder Docs\n  From: /airk/Docs\n  To: {to}\n  AIRK builds the index again there. Until it is ready, searches and the Workbench cannot read the folder.\n  AIRK then deletes the old index and this folder's usage counts there.\n  Limits that were set only for this folder return to the default.\n  Your files stay.\nApply this change? [y/N] "
+            "Move the index of folder Docs\n  From: /airk/Docs\n  To: {to}\n  AIRK builds the index again there. Until it is ready, searches and the Workbench cannot read the folder.\n  AIRK then deletes the old index.\n  Limits that were set only for this folder return to the default.\n  Your files stay.\nApply this change? [y/N] "
         )
     );
     let (moved, _) = move_docs(&native, Step::Ask, "yes\n");

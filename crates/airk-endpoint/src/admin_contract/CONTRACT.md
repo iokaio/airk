@@ -22,7 +22,7 @@ path or ID.
 | --- | --- |
 | `/admin` | The page that suits the state of AIRK |
 | `/admin/workbench` | Workbench |
-| `/admin/manage/folders`, `groups`, `diagnostics`, `agents` | Admin |
+| `/admin/manage/folders`, `groups`, `diagnostics`, `agents`, `usage` | Admin |
 | `/admin/help`, `/admin/help/<topic>` | Help |
 
 A topic is up to 96 characters of lowercase letters, digits, `.`, `_` and
@@ -86,6 +86,15 @@ chooses the file and the verified address. The reviewed request is repeated
 with `request_id` for a save. Startup saves change one setting at a time.
 The [Admin plane](../../../airk-https/src/admin_plane/CONTRACT.md#agent-setup)
 owns admission and failure handling.
+
+## Counts of agent calls
+
+`POST /admin/api/v1/call/usage.read` accepts only the empty object
+(`AgentUsageRequest`). The result is `AgentUsage` of `airk_core::agent_usage`.
+The row is admin-only with `admin_local_read` authorization and no request key.
+On the listener it needs the browser cookie, and a Bearer is refused with
+`admin_session_invalid`. The rules are in the
+[admin plane contract](../../../airk-https/src/admin_plane/CONTRACT.md#counts-of-agent-calls).
 
 ## Index status
 

@@ -44,6 +44,7 @@ const REASONS: Record<string, string> = {
   index_purge_pending: 'AIRK is already deleting this index.',
   index_already_purged: 'AIRK has already deleted this index.',
   index_move_same_storage: 'The index is already in this folder.',
+  usage_counts_unavailable: 'The counts file is busy or could not be opened. Check Diagnostics if the problem continues.',
   index_move_busy: 'Another change to this folder is not finished. After a move, wait until the new index is complete and AIRK has deleted the old one. Then try again.',
 };
 

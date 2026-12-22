@@ -6,7 +6,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preac
 import { ADD_FOLDER, pathOf, placeAt, type ManagePage } from '../../../admin/src/address';
 import { HelpPage } from '../../../admin/src/help/HelpPage';
 import { Logo } from '../../../admin/src/icons';
-import { AdminPage, LIST, type View } from '../../../admin/src/manage/AdminPage';
+import { ADMIN_TABS, AdminPage, LIST, type View } from '../../../admin/src/manage/AdminPage';
+import { createUsageMemory } from '../../../admin/src/manage/usageData';
+import { onSessionChange } from '../../../admin/src/session';
 import { Link, type Go } from '../../../admin/src/navigation';
 import { setPageHost } from '../../../admin/src/pageHost';
 import { SETUP_PATH } from '../views/protocol';
@@ -17,7 +19,6 @@ import { act, app, followService, initial, keep, kept, onCommand, ready } from '
 import { SetupPage } from './setupPage';
 import './admin.css';
 
-const TABS: readonly [ManagePage, string][] = [['folders', 'Folders'], ['groups', 'Groups'], ['diagnostics', 'Diagnostics'], ['agents', 'Agent setup']];
 type At = { path: string; view: View };
 /** `#add` names the Add folder form of Folders. An address without a page of this tab shows Folders. */
 function placed(to: string): At {
@@ -33,18 +34,21 @@ function Admin(): JSX.Element {
   // A tab that VS Code restored waits for a press before it runs the installer's review.
   const asked = useRef(initial.path === SETUP_PATH);
   if (connection.open) shown.current = true;
-  const go: Go = useCallback(to => {
+  const usage = useRef(createUsageMemory());
+  useLayoutEffect(() => onSessionChange(session => { if (session === null) usage.current = createUsageMemory(); }), []);
+  const go: Go = useCallback((to, firstView) => {
     if (to !== SETUP_PATH && placeAt(to.split('#')[0]!).page === 'workbench') { act({ kind: 'workbench', opening: null }); return; }
     asked.current = to === SETUP_PATH;
     moved.current = true;
-    setAt(placed(to));
+    const target = placed(to);
+    setAt(firstView ? { ...target, view: firstView } : target);
   }, []);
   const show = useCallback((view: View) => { moved.current = true; setAt(now => ({ ...now, view })); }, []);
   useLayoutEffect(() => onCommand(command => {
     if (command.type === 'go') go(command.path);
     else if (command.type === 'changed') setChanges(now => now + 1);
   }), []);
-  useEffect(() => keep(at), [at]);
+  useEffect(() => keep(at.view.name === 'sharing' && at.view.fromUsage ? { ...at, view: LIST } : at), [at]);
   const heading = JSON.stringify(at);
   useLayoutEffect(() => {
     if (!moved.current) return;
@@ -58,7 +62,7 @@ function Admin(): JSX.Element {
     <a class="skip" href="#main" onClick={event => { event.preventDefault(); main.current?.focus(); }}>Skip to the page</a>
     <header class="bar">
       <Link to={pathOf('folders')} go={go} look="brand"><Logo /><span>AIRK</span></Link>
-      <nav aria-label="Admin">{TABS.map(([name, label]) => <Link key={name} to={pathOf(name)} go={go} current={page === name}>{label}</Link>)}</nav>
+      <nav aria-label="Admin">{ADMIN_TABS.map(([name, label]) => <Link key={name} to={pathOf(name)} go={go} current={page === name}>{label}</Link>)}</nav>
       <span class="grow" />
       <AppearanceMenu button />
       <ActionMenu label="More actions" items={[
@@ -71,7 +75,7 @@ function Admin(): JSX.Element {
       {setup ? <SetupPage go={go} asked={asked.current} />
         : place?.page === 'help' ? <HelpPage topic={place.topic} go={go} />
         : !shown.current ? <div class="page"><ServiceStep compact={false} /></div>
-        : <AdminPage page={page as ManagePage} view={at.view} show={show} go={go} epoch={connection.turn + changes} />}
+        : <AdminPage usage={usage.current} usageSession={connection.turn} usageAvailable={connection.open} page={page as ManagePage} view={at.view} show={show} go={go} epoch={connection.turn + changes} />}
     </main>
   </>;
 }

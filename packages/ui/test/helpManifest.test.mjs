@@ -11,7 +11,9 @@ const { engineGuides, nativeHelpContent, sharedHelpManifest } = createRequire(im
 test('the bundled Help names no page or control of the retired Workbench', async () => {
   const manifest = JSON.parse(await readFile(new URL('../generated/help-manifest.json', import.meta.url), 'utf8'));
   for (const topic of manifest.native.topics) {
-    assert.doesNotMatch(topic.text, /\*\*(?:Records|New review|Add to context|Activity|Usage|Jobs and logs|Indexes|Projects|Project dispositions|Management)\*\*|Open citation and check|excerpt for chat|agent turn credential/i, topic.id);
+    // Usage is a current page when reached from Admin.
+    const withoutAdminUsage = topic.text.replaceAll('**Admin**, then **Usage**', '**Admin**');
+    assert.doesNotMatch(withoutAdminUsage, /\*\*(?:Records|New review|Add to context|Activity|Usage|Jobs and logs|Indexes|Projects|Project dispositions|Management)\*\*|Open citation and check|excerpt for chat|agent turn credential/i, topic.id);
   }
 });
 

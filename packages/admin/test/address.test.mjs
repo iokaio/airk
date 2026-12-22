@@ -16,7 +16,7 @@ test('AIRK opens on Add folder without a folder, and on the Workbench with one',
 });
 
 test('each page has one address, and an address without a page chooses the landing page', () => {
-  const pages = { workbench: '/admin/workbench', folders: '/admin/manage/folders', groups: '/admin/manage/groups', diagnostics: '/admin/manage/diagnostics', agents: '/admin/manage/agents', help: '/admin/help' };
+  const pages = { workbench: '/admin/workbench', folders: '/admin/manage/folders', groups: '/admin/manage/groups', diagnostics: '/admin/manage/diagnostics', agents: '/admin/manage/agents', usage: '/admin/manage/usage', help: '/admin/help' };
   for (const [page, path] of Object.entries(pages)) {
     assert.equal(pathOf(page), path);
     assert.deepEqual(placeAt(path), { page, topic: '' });

@@ -119,14 +119,14 @@ export function Field({ id: own, label, value, onInput, note, mono, wide, input,
 }
 
 /** Copies text and says so. When that fails, the text is selected so that the person can copy it. */
-export function CopyButton({ text, label = 'Copy', look = 'link', source }: { text: string | (() => string); label?: string; look?: ButtonProps['look']; source?: { current: HTMLElement | null } }): JSX.Element {
+export function CopyButton({ text, label = 'Copy', look = 'link', source, disabled }: { text: string | (() => string); label?: string; look?: ButtonProps['look']; source?: { current: HTMLElement | null }; disabled?: boolean }): JSX.Element {
   const [said, setSaid] = useState('');
   const copy = async () => {
     if (await pageHost().copy(typeof text === 'string' ? text : text())) { setSaid('Copied'); return; }
     if (source?.current) getSelection()?.selectAllChildren(source.current);
     setSaid(source?.current ? 'Press Ctrl+C or Command+C to copy the selected text.' : 'The text was not copied.');
   };
-  return <span class="copy"><Button look={look} icon="copy" onClick={() => void copy()}>{label}</Button><span role="status">{said}</span></span>;
+  return <span class="copy"><Button look={look} icon="copy" disabled={disabled} onClick={() => void copy()}>{label}</Button><span role="status">{said}</span></span>;
 }
 export function Command({ children }: { children: string }): JSX.Element {
   const code = useRef<HTMLElement>(null);

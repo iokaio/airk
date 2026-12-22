@@ -408,6 +408,7 @@ async fn catalog_start_transfers_the_open_registry_without_reopening_it() -> any
             control,
             registry,
             eyes: airk_store::service::registry::catalog::look::eyes_here(),
+            on_missing_retired: None,
         }),
         None,
     )?;
@@ -532,6 +533,7 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
             control,
             registry,
             eyes: airk_store::service::registry::catalog::look::eyes_here(),
+            on_missing_retired: None,
         }),
         Some(Box::new(move || {
             let _ = entered.send(());

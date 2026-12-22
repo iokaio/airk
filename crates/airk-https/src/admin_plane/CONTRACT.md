@@ -76,7 +76,7 @@ connection closes, and what it held is released.
 ## Pages and the opening
 
 The shell is served at `/admin`, `/admin/workbench`,
-`/admin/manage/{folders,groups,diagnostics,agents}`, `/admin/help` and
+`/admin/manage/{folders,groups,diagnostics,agents,usage}`, `/admin/help` and
 `/admin/help/<topic>`. No address carries a question, folder or path. An
 address of an earlier release, `/admin/spaces` and everything below it, with
 or without a query, answers 303 to `/admin/` with `no-store` and carries
@@ -181,6 +181,22 @@ installs, updates and removes the released skills in the known personal folders.
 - `with_browser_skills` injects the profile and the state folder. Without it
   the four answer `not_yet_served`.
 
+## Counts of agent calls
+
+`usage.rs` serves `usage.read` (Decision 191). The body is `{}` and the result is
+`airk_core::agent_usage::AgentUsage`. [What is
+counted](../../../airk-service/src/service_runtime/CONTRACT.md#counts-of-agent-calls-decision-191)
+belongs to the service.
+
+- An admitted browser session and the editor's native Admin session reach it. No
+  agent does: the pipe has no control method for it, `/mcp`, `/api/v1` and
+  `airk mcp call` have no such tool, and `airk batch` has no such command. A
+  Bearer without a browser session is 401 `admin_session_invalid`.
+- A read that outlives its browser session answers 401.
+- `usage_counts_unavailable` and `registry_busy` are retryable.
+- `with_agent_usage` injects the reader. Without it the operation answers
+  `not_yet_served`.
+
 ## Writes that no page can make
 
 Policy writes of the owner stay outside HTTP dispatch, also through reviewed
@@ -190,7 +206,7 @@ execution requires the authenticated owner channel at the policy effect.
 ## Interface
 
 The reviewed operation table is `fixtures/split/i3/admin_operations.json`,
-which `admission_cases.py` generates. It has 78 rows, of which 44 serve
+which `admission_cases.py` generates. It has 78 rows, of which 45 serve
 Admin. Operations without the Admin surface return `admin_operation_unknown`
 to HTTP and native Admin clients. Each admitted method names a
 native ControlMethod or one of the approved mappings below. Destructive rows
@@ -258,6 +274,7 @@ The authenticated `service.health` operation returns the native Health observati
   | `evidence.read` | `EvidenceRead` | the plane's own handler (`Served::Local`), for the page only |
   | `evidence.locations` | `LocationTree` | the plane's own handler (`Served::Local`), for the page only |
   | `skills.list`, `skills.preview`, `skills.apply`, `skills.compare` | `SkillsList`, `SkillsPreview`, `SkillsApply`, `SkillsCompare` | the plane's own handler (`Served::Local`), for the page only |
+  | `usage.read` | `AgentUsage` | the plane's own handler (`Served::Local`), for the page and the private native session |
 
   A `Served::Local` row has its own route and a Rust-owned typed request. Its
   body is never a `ControlMethod`, so the generic call path answers 400

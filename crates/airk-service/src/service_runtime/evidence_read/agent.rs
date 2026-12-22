@@ -8,7 +8,7 @@
 //! none, the saved default of its working folders. An agent can only narrow
 //! it. A base that is missing, unknown, ambiguous or withheld, and a place that
 //! is withheld or absent, all refuse with one code and one text.
-use super::*;
+use super::{super::agent_usage, *};
 use airk_core::{
     agent_scope::{CatalogListing, NamedScope},
     agent_tools,
@@ -44,13 +44,38 @@ pub(in crate::service_runtime) async fn answer(
     call: AgentCall,
     context: ReadAttemptContext,
 ) -> Value {
-    if call.tool == agent_tools::HELP {
-        return airk_mcp::help::agent_answer(call.arguments);
+    let (client, tool) = (call.client, call.tool.clone());
+    let caller = context.cancellation().clone();
+    let mut asked = Asked::default();
+    let reply = if tool == agent_tools::HELP {
+        let answer = airk_mcp::help::agent_answer(call.arguments);
+        asked.accepted = answer.accepted;
+        answer.result
+    } else {
+        match Box::pin(evidence(state, call, context, &mut asked)).await {
+            Ok(reply) => airk_mcp::response::success(reply),
+            Err(error) => refused(*error),
+        }
+    };
+    // The reply is ready. A caller who left gets none, so nothing is counted.
+    if asked.accepted && !caller.is_cancelled() {
+        let answered = agent_usage::Answered {
+            client,
+            tool,
+            folders: asked.evaluated.used(),
+            failed: reply["isError"] == true,
+        };
+        state.usage.count(agent_usage::today(), answered);
     }
-    match Box::pin(evidence(state, call, context)).await {
-        Ok(reply) => airk_mcp::response::success(reply),
-        Err(error) => refused(*error),
-    }
+    reply
+}
+
+/// What the owner's counts learn of a call while it is answered.
+#[derive(Default)]
+struct Asked {
+    /// Its arguments were valid, whatever happened after that.
+    accepted: bool,
+    evaluated: Evaluated,
 }
 
 /// A refusal as an agent receives it.
@@ -66,6 +91,7 @@ async fn evidence(
     state: &Arc<State>,
     call: AgentCall,
     context: ReadAttemptContext,
+    asked: &mut Asked,
 ) -> Result<Value, Stopped> {
     live(&context)?;
     let request = agent_tools::request(
@@ -76,6 +102,7 @@ async fn evidence(
     )?;
     let limits = request.check().map_err(stop)?;
     validate_continuation(&request)?;
+    asked.accepted = true;
     // Everything from here to the last byte ends by the read's own limit.
     let context = context.narrowed(Instant::now() + Duration::from_millis(limits.time_ms));
     let held = bounded(&context, leased(state, &call.selection, &context)).await?;
@@ -86,6 +113,7 @@ async fn evidence(
         Shape::Agent,
         &context,
         ReadAudience::Agent,
+        &mut asked.evaluated,
     );
     let reply = deliverable(&context, Box::pin(reading).await).map_err(|mut error| {
         // The arguments were valid, so only the answer can be wrong.

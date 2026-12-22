@@ -13,6 +13,7 @@ import { HelpPage } from './help/HelpPage';
 import { Icon, Logo } from './icons';
 import { discardedAtEnd } from './kept';
 import { AdminPage, LIST, type View } from './manage/AdminPage';
+import { createUsageMemory } from './manage/usageData';
 import type { SignOutState } from './manage/Diagnostics';
 import { approvedFolders } from './manage/catalog';
 import { Button, Command, Notice } from './manage/parts';
@@ -27,7 +28,7 @@ const RETRY_MS = 3000, IDLE_MS = 10_000;
 /** Why the page asks the service for its state and, with that, whether this session goes on. */
 type Why = 'open' | 'retry' | 'idle' | 'return' | 'doubt';
 const viewIn = (state: unknown): View => (state as { view?: View } | null)?.view ?? LIST;
-const TITLES = { workbench: 'Workbench', folders: 'Folders', groups: 'Groups', diagnostics: 'Diagnostics', agents: 'Agent setup', help: 'Help' } as const;
+const TITLES = { workbench: 'Workbench', folders: 'Folders', groups: 'Groups', diagnostics: 'Diagnostics', agents: 'Agent setup', usage: 'Usage', help: 'Help' } as const;
 export const titleOf = (place: Place): string => 'page' in place && place.page in TITLES ? `${TITLES[place.page as keyof typeof TITLES]} - AIRK` : 'AIRK';
 
 export function App({ appearance, first, opening: name }: { appearance: BrowserAppearance; first: { path: string; view: View }; /** The one-use name of a CLI opening. */ opening: string | null }): JSX.Element {
@@ -38,21 +39,30 @@ export function App({ appearance, first, opening: name }: { appearance: BrowserA
   const [returned, setReturned] = useState(0), [signingOut, setSigningOut] = useState<SignOutState['state']>('none');
   const main = useRef<HTMLElement>(null), held = useRef<WorkbenchHandle | null>(null), moved = useRef(false), hidden = useRef<{ focus: Element | null } | null>(null), place = placeAt(path), stopped = gate === 'stopped' || gate === 'ready' && !answers;
 
-  const go: Go = useCallback(to => {
-    const [target, fragment] = to.split('#') as [string, string?], next: View = fragment === ADD_FOLDER.slice(1) ? { name: 'add' } : LIST;
-    history.pushState({ view: next }, '', target);
+  const usage = useRef(createUsageMemory());
+  const sharingVisits = useRef(new Map<number, View>()), nextVisit = useRef(0);
+  const savedView = (next: View) => {
+    if (next.name !== 'sharing' || !next.fromUsage) return { view: next };
+    const visit = ++nextVisit.current;
+    sharingVisits.current.set(visit, next);
+    return { visit };
+  };
+  const go: Go = useCallback((to, firstView) => {
+    const [target, fragment] = to.split('#') as [string, string?], next: View = firstView ?? (fragment === ADD_FOLDER.slice(1) ? { name: 'add' } : LIST);
+    history.pushState(savedView(next), '', target);
     moved.current = true;
     setPath(target); setView(next);
   }, []);
   const show = useCallback((next: View) => {
     // Another choice in the same view replaces it, so that Back leaves the view.
-    const same = viewIn(history.state).name === next.name;
-    history[same ? 'replaceState' : 'pushState']({ view: next }, '');
+    const same = next.name === 'sharing' && next.fromUsage ? true : viewIn(history.state).name === next.name;
+    if (same) sharingVisits.current.delete(history.state?.visit);
+    history[same ? 'replaceState' : 'pushState'](savedView(next), '');
     moved.current = !same;
     setView(next);
   }, []);
   useEffect(() => {
-    const back = () => { moved.current = true; setPath(location.pathname); setView(viewIn(history.state)); };
+    const back = () => { moved.current = true; setPath(location.pathname); setView(sharingVisits.current.get(history.state?.visit) ?? viewIn(history.state)); };
     window.addEventListener('popstate', back);
     return () => window.removeEventListener('popstate', back);
   }, []);
@@ -112,6 +122,8 @@ export function App({ appearance, first, opening: name }: { appearance: BrowserA
     if (session !== null) { setEnd(undefined); return; }
     turn.current++; asking.current = false; doubt.current = old.current = false; settling.current = 0; hidden.current = null;
     held.current?.endSession(); forgetWorkbenchViews();
+    usage.current = createUsageMemory(); sharingVisits.current.clear();
+    if (history.state?.visit !== undefined) { history.replaceState({ view: LIST }, ''); setView(LIST); }
     setChecking(false); setCovered(false); setGate('signed_out');
     setEnd(before => before === 'logged_out_unsaved' ? before : how);
   }), []);
@@ -182,6 +194,7 @@ export function App({ appearance, first, opening: name }: { appearance: BrowserA
     if (!moved.current) return;
     moved.current = false;
     window.scrollTo(0, 0);
+    if (place.page === 'usage' || view.name === 'sharing' && view.fromUsage) main.current?.scrollTo(0, 0);
     // The most specific heading that is on the page now names it for a screen reader.
     (main.current?.querySelector<HTMLElement>('h2[tabindex]') ?? main.current?.querySelector<HTMLElement>('h1') ?? main.current)?.focus({ preventScroll: true });
   }, [heading]);
@@ -208,7 +221,7 @@ export function App({ appearance, first, opening: name }: { appearance: BrowserA
         : <>
           {covered && <Panel title="Checking access"><p role="status">AIRK was asked to sign out all browsers. This page continues when AIRK confirms that this browser is still signed in.</p></Panel>}
           <div class="content" hidden={covered}>
-            {place.page !== 'workbench' ? <AdminPage page={place.page} view={view} show={show} go={go} epoch={epoch + seen} doubted={returned} signOut={{ state: signingOut, send: () => void signOut(), clear: () => setSigningOut('none') }} />
+            {place.page !== 'workbench' ? <AdminPage usage={usage.current} usageSession={epoch} usageAvailable={!stopped} page={place.page} view={view} show={show} go={go} epoch={epoch + seen} doubted={returned} signOut={{ state: signingOut, send: () => void signOut(), clear: () => setSigningOut('none') }} />
               : opened ? <WorkbenchPage key={epoch} go={go} opening={opening} hold={hold} /> : <div class="page"><p class="muted" role="status">Opening your search…</p></div>}
           </div>
         </>}

@@ -312,6 +312,58 @@
       ],
       "type": "object"
     },
+    "AgentUsage": {
+      "additionalProperties": false,
+      "description": "What the owner sees of the calls that agents made to AIRK.",
+      "properties": {
+        "first_day": {
+          "$ref": "#/$defs/UtcDay",
+          "description": "The first day that is covered, also when it had no call. A period that\nis longer than the covered days starts here."
+        },
+        "incomplete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UsageLoss"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the counts can be too low. Null when nothing is missing."
+        },
+        "last_day": {
+          "$ref": "#/$defs/UtcDay",
+          "description": "Today, when the counts were read."
+        },
+        "periods": {
+          "description": "One entry for each of [`PERIODS`].",
+          "items": {
+            "$ref": "#/$defs/UsagePeriod"
+          },
+          "type": "array"
+        },
+        "tools": {
+          "description": "The tools that agents have now, in the order of the catalog.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "first_day",
+        "last_day",
+        "incomplete",
+        "tools",
+        "periods"
+      ],
+      "type": "object"
+    },
+    "AgentUsageRequest": {
+      "additionalProperties": false,
+      "description": "The read takes no choice: both periods come from one moment.",
+      "type": "object"
+    },
     "Authorization": {
       "oneOf": [
         {
@@ -384,6 +436,44 @@
         "note"
       ],
       "type": "object"
+    },
+    "ClientFamily": {
+      "oneOf": [
+        {
+          "enum": [
+            "unknown",
+            "native_scheduler",
+            "cli",
+            "vscode",
+            "claude_code",
+            "codex",
+            "cursor",
+            "gemini",
+            "cline",
+            "roo",
+            "junie",
+            "copilot_cli",
+            "open_code",
+            "kilo",
+            "amazon_q",
+            "windsurf",
+            "workbench",
+            "antigravity",
+            "grok"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "explorer",
+          "description": "Historical VS Code evidence-session client. Kept last so\nexisting variant ordering, and therefore report key order, is unchanged.",
+          "type": "string"
+        },
+        {
+          "const": "connection_test",
+          "description": "AIRK's own connection test (`airk mcp test`). Any program can use its\nname, so its calls are counted under it and never left out.",
+          "type": "string"
+        }
+      ]
     },
     "ClientResult": {
       "description": "One change, before or after it was made.",
@@ -2859,6 +2949,134 @@
       ],
       "type": "object"
     },
+    "UsageLoss": {
+      "oneOf": [
+        {
+          "const": "not_saved",
+          "description": "The last save failed, or counts were given up because saving kept failing.",
+          "type": "string"
+        },
+        {
+          "const": "file_replaced",
+          "description": "The file was damaged. AIRK set it aside and began a new one.",
+          "type": "string"
+        },
+        {
+          "const": "other_version",
+          "description": "The file belongs to another version of AIRK. It stays as it is, and this\nversion counts nothing.",
+          "type": "string"
+        }
+      ]
+    },
+    "UsageOf": {
+      "description": "What a row counts. A call to three folders is one call of the agent and one\ncall in each folder, so folder rows never add up to a total.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "All calls of the agent, each one once.",
+          "properties": {
+            "kind": {
+              "const": "agent",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index_id": {
+              "$ref": "#/$defs/IndexId"
+            },
+            "kind": {
+              "const": "folder",
+              "type": "string"
+            },
+            "removed": {
+              "description": "The folder was removed and its index is still stored.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "index_id",
+            "removed"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "UsagePeriod": {
+      "additionalProperties": false,
+      "properties": {
+        "days": {
+          "description": "Its length in days, today included.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "folders_left_out": {
+          "description": "How many agents with a folder are missing from `rows`, because the reply\nis limited. Those with the fewest calls are left out.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/UsageRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "days",
+        "rows",
+        "folders_left_out"
+      ],
+      "type": "object"
+    },
+    "UsageRow": {
+      "additionalProperties": false,
+      "description": "The calls of one agent with one tool. Only rows with calls exist.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/ClientFamily"
+        },
+        "calls": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "failed": {
+          "description": "Those of `calls` that were refused.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "of": {
+          "$ref": "#/$defs/UsageOf"
+        },
+        "tool": {
+          "description": "Also a tool that is no longer in `tools`. It belongs to the sum.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "tool",
+        "of",
+        "calls",
+        "failed"
+      ],
+      "type": "object"
+    },
+    "UtcDay": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "type": "string"
+    },
     "WorkspaceDefault": {
       "additionalProperties": false,
       "description": "One folder's default scope.",
@@ -3207,6 +3425,10 @@
       "path": "/admin/manage/agents"
     },
     {
+      "page": "usage",
+      "path": "/admin/manage/usage"
+    },
+    {
       "page": "help",
       "path": "/admin/help"
     }
@@ -3253,7 +3475,9 @@
     "ConnectionReport",
     "ClientConfig",
     "ClientReview",
-    "ClientResult"
+    "ClientResult",
+    "AgentUsageRequest",
+    "AgentUsage"
   ],
   "title": "airk admin I3 contract"
 }

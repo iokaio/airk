@@ -23,6 +23,10 @@ export const BROWSER_PAGES = [
         "path": "/admin/manage/agents"
     },
     {
+        "page": "usage",
+        "path": "/admin/manage/usage"
+    },
+    {
         "page": "help",
         "path": "/admin/help"
     }

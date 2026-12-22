@@ -14,6 +14,7 @@ mod secrets;
 mod skills;
 #[cfg(test)]
 mod tests;
+mod usage;
 
 #[cfg(test)]
 pub(crate) use access::TEST_SECRET;
@@ -26,6 +27,7 @@ pub use local::BrowserCatalog;
 pub use native::{NativeDispatch, NativeDispatchCheck, NativeServiceLive};
 pub(crate) use peer::ConnectionPeer;
 pub use skills::BrowserSkills;
+pub use usage::AgentUsageReader;
 
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
@@ -149,6 +151,7 @@ pub struct AdminPlane {
     browser_evidence: Option<BrowserEvidence>,
     browser_skills: Option<BrowserSkills>,
     browser_agent_setup: Option<agent_setup::AgentSetup>,
+    agent_usage: Option<AgentUsageReader>,
     delivery_guard_factory: Option<airk_mcp::read_attempt::ReadDeliveryGuardFactory>,
     read_parent: Option<airk_mcp::read_attempt::ReadAttemptContext>,
 }
@@ -253,6 +256,7 @@ impl AdminPlane {
             browser_evidence: None,
             browser_skills: None,
             browser_agent_setup: None,
+            agent_usage: None,
             delivery_guard_factory: None,
             read_parent: None,
         }
@@ -466,6 +470,19 @@ impl AdminPlane {
                 ) {
                     (Ok(body), Some(session)) => self
                         .skills(&operation, &body, session)
+                        .await
+                        .unwrap_or_else(refusal),
+                    (Err(code), _) => refusal(code),
+                    (_, None) => refusal(AdminCode::AdminSessionInvalid),
+                }
+            }
+            Route::Call { operation } if operation == contract::local::USAGE_READ_OPERATION => {
+                match (
+                    read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await,
+                    session,
+                ) {
+                    (Ok(body), Some(session)) => self
+                        .page_usage(&body, session)
                         .await
                         .unwrap_or_else(refusal),
                     (Err(code), _) => refusal(code),
@@ -1143,6 +1160,7 @@ fn needs_session(route: &Route) -> bool {
             is_evidence(operation)
                 || skills::is_skills(operation)
                 || contract::agent_setup::OPERATIONS.contains(&operation.as_str())
+                || operation == contract::local::USAGE_READ_OPERATION
         }
         _ => false,
     }

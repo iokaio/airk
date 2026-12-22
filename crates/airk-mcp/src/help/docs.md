@@ -165,12 +165,13 @@ Removing AIRK never deletes your source files.
 
 ## privacy
 action: What stays on this computer
-words: privacy, local, private, cloud, network, internet, telemetry, data, who can read, source files changed, where is my data, storage location, secrets
+words: privacy, local, private, cloud, network, internet, telemetry, data, who can read, source files changed, where is my data, storage location, secrets, usage counts, count of agent calls
 
 AIRK reads the folders that you approve, builds its indexes on this computer and answers from them. It sends no source text, questions or usage data anywhere. It needs no account and downloads no model.
 
 - **Your files are only read.** AIRK never edits, moves or deletes them.
 - **The index holds text from your files.** It is stored in a private folder of your account. **Admin**, then **Diagnostics**, shows where.
+- **Agent tool calls.** AIRK keeps the UTC day, agent family, tool, folder ID, and call and failure counts for 30 days. It keeps no questions, paths, arguments, results or time of day. AIRK infers the agent family from the program's self-reported name, which does not verify who called. Your own browser and terminal searches are excluded, except `airk mcp call`. Only you can read the counts. In your browser or VS Code Management, open **Admin**, then **Usage**. Choose 7 or 30 UTC days, filter by folder and use **Copy as CSV** to copy the current view. A call counts once for the agent and once for each folder it uses. Purging an index deletes its folder counts.
 - The browser pages come from the service on this computer. Other sites cannot use them.
 - **Your agent is a separate program.** When you let agents read a folder, they receive text from it, and your agent may send that text to its own provider. New folders are closed to agents until you turn them on.
 
@@ -340,9 +341,9 @@ airk folder edit Exporter --storage D:\airk\exporter
 ```
 
 - AIRK builds the index again in the new place. Until it is ready, searches and the Workbench cannot read the folder.
-- Then AIRK deletes the old index and this folder's usage counts there.
+- Then AIRK deletes the old index.
 - If you stop the first build, the old index stays. Refresh the folder to finish the move.
-- The name, exclusions, groups, sharing with agents and watching stay.
+- The name, exclusions, groups, sharing with agents, watching and usage counts stay.
 - Limits that were set only for this folder return to the default.
 
 If the old drive is not connected, AIRK deletes the old index when the drive is back. It cannot tell this for a drive that is mounted inside a folder. Then some old files can stay there, and you can delete them yourself.
@@ -357,7 +358,7 @@ Removing a folder and deleting its index are two steps. Neither touches your sou
 
 **1. Remove the folder.** In **Admin**, then **Folders**, choose the folder, open **Storage and removal** and select **Review removal**. Type the folder's name to confirm. Searches, groups and agents no longer use it. Its index stays on disk.
 
-**2. Delete the stored index.** The folder is now under **Removed folders**. Open it and select **Review and delete**. The review names each storage folder and its size. AIRK then deletes the index and this folder's usage counts. Type the name again to confirm. This cannot be undone, but AIRK can build a new index from your files at any time.
+**2. Delete the stored index.** The folder is now under **Removed folders**. Open it and select **Review and delete**. The review names each storage folder and its size. AIRK then deletes the index and this folder's usage counts. The total of each agent stays. Type the name again to confirm. This cannot be undone, but AIRK can build a new index from your files at any time.
 
 In a terminal, the first command prints the folder ID that the second one needs:
 

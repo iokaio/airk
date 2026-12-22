@@ -182,8 +182,8 @@ export const installManual = manual => { assets = adminBundle(manual); };
  * Serves the app. `exchange(operation, body, state)` can answer a call itself: a result, `{error, httpStatus}`,
  * `{drop:true}` for a reply that breaks off, or a promise of one of them. Undefined keeps the usual answer. `stopped` answers nothing.
  */
-export async function shellFixture({ state = payments(), exchange, stopped = false, opening = null } = {}) {
-  const files = await (assets ??= adminBundle()), { kinds } = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/headers.json', import.meta.url), 'utf8'));
+export async function shellFixture({ state = payments(), exchange, stopped = false, opening = null, bundle } = {}) {
+  const files = bundle ?? await (assets ??= adminBundle()), { kinds } = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/headers.json', import.meta.url), 'utf8'));
   Object.assign(state, { revision: 41, instance: hex('1c', 32), signIn: false, stopped, ...state });
   const requests = [], page = Object.fromEntries(kinds.shell);
   const server = createServer(async (request, reply) => {

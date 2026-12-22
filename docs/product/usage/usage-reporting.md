@@ -1,6 +1,8 @@
 # Local usage, performance and estimated context reduction
 
-This guide describes the retired usage recorder in earlier AIRK versions. Current Trim builds leave its files in place during ordinary use. Confirmed collection purge still removes the recorder files it owns.
+For current Trim builds, open **Admin → Usage** in the browser or VS Code Management to see agent tool calls by program, tool and indexed folder over 7 or 30 UTC days. Use **Copy as CSV** to copy the chosen view. AIRK keeps these counts on this computer for up to 30 days. Purging an index deletes that folder's counts.
+
+The rest of this guide describes the retired usage recorder in earlier AIRK versions. Current Trim builds leave its files in place during ordinary use. Confirmed collection purge still removes the recorder files it owns.
 
 AIRK records content-free local daily aggregates by default. CLI and MCP adapters measure one outer request, including serialized response bytes, and write a separate bounded ledger under the selected collection. Native scheduler jobs record their actual indexing work once under the job collection. Recording failure never changes a retrieval result. There is no network telemetry, provider credential, remote analytics service or external database.
 

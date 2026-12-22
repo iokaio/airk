@@ -79,6 +79,38 @@ export type AgentSetupTest = {
     client: SkillClient;
 };
 
+/**
+ * What the owner sees of the calls that agents made to AIRK.
+ */
+export type AgentUsage = {
+    /**
+     * The first day that is covered, also when it had no call. A period that
+     * is longer than the covered days starts here.
+     */
+    first_day: UtcDay;
+    /**
+     * Why the counts can be too low. Null when nothing is missing.
+     */
+    incomplete: UsageLoss | null;
+    /**
+     * Today, when the counts were read.
+     */
+    last_day: UtcDay;
+    /**
+     * One entry for each of [`PERIODS`].
+     */
+    periods: Array<UsagePeriod>;
+    /**
+     * The tools that agents have now, in the order of the catalog.
+     */
+    tools: Array<string>;
+};
+
+/**
+ * The read takes no choice: both periods come from one moment.
+ */
+export type AgentUsageRequest = Record<string, never>;
+
 export type Authorization = "owner_pipe" | "window_lease" | "admin_local" | "admin_local_read";
 
 export type ClientAction = "connect" | "disconnect";
@@ -102,6 +134,8 @@ export type ClientConfig = {
     scope: Scope;
     text: string;
 };
+
+export type ClientFamily = "unknown" | "native_scheduler" | "cli" | "vscode" | "claude_code" | "codex" | "cursor" | "gemini" | "cline" | "roo" | "junie" | "copilot_cli" | "open_code" | "kilo" | "amazon_q" | "windsurf" | "workbench" | "antigravity" | "grok" | "explorer" | "connection_test";
 
 /**
  * One change, before or after it was made.
@@ -977,6 +1011,55 @@ export type TestedLocation = {
     kind: LocationKind;
     name: string;
 };
+
+export type UsageLoss = "not_saved" | "file_replaced" | "other_version";
+
+/**
+ * What a row counts. A call to three folders is one call of the agent and one
+ * call in each folder, so folder rows never add up to a total.
+ */
+export type UsageOf = {
+    kind: "agent";
+} | {
+    index_id: IndexId;
+    kind: "folder";
+    /**
+     * The folder was removed and its index is still stored.
+     */
+    removed: boolean;
+};
+
+export type UsagePeriod = {
+    /**
+     * Its length in days, today included.
+     */
+    days: number;
+    /**
+     * How many agents with a folder are missing from `rows`, because the reply
+     * is limited. Those with the fewest calls are left out.
+     */
+    folders_left_out: number;
+    rows: Array<UsageRow>;
+};
+
+/**
+ * The calls of one agent with one tool. Only rows with calls exist.
+ */
+export type UsageRow = {
+    agent: ClientFamily;
+    calls: number;
+    /**
+     * Those of `calls` that were refused.
+     */
+    failed: number;
+    of: UsageOf;
+    /**
+     * Also a tool that is no longer in `tools`. It belongs to the sum.
+     */
+    tool: string;
+};
+
+export type UtcDay = string;
 
 /**
  * One folder's default scope.

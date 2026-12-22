@@ -342,8 +342,8 @@ test('a purge names every storage folder that it empties', options, async t => {
   const page = await shellPage(t, { state });
   await page.press('Review the stored index');
   await page.press('Review and delete');
-  await page.see('usage counts in C:\\Users\\Public\\airk\\old exporter (214 MB in 312 files).');
-  await page.see('usage counts in E:\\indexes\\old (at least 1.0 GB in 4,000 files).');
+  await page.see('AIRK deletes the index in C:\\Users\\Public\\airk\\old exporter (214 MB in 312 files).');
+  await page.see('AIRK deletes the index in E:\\indexes\\old (at least 1.0 GB in 4,000 files).');
 });
 
 const NAME = 'Quinn’s "old" $HOME `x`';

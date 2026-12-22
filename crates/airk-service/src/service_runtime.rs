@@ -18,6 +18,7 @@ use tokio::{
 };
 mod agent_plane;
 mod agent_settings;
+mod agent_usage;
 mod agents;
 mod browser_evidence;
 pub(crate) mod checkpoint;
@@ -128,6 +129,8 @@ struct State {
     root_probes: Arc<root_probes::RootProbes>,
     /// Looks at the registered directories for the catalog, with those probes.
     eyes: airk_store::service::registry::catalog::look::Eyes,
+    /// How often agents called AIRK, for the owner.
+    usage: Arc<agent_usage::Usage>,
 }
 
 /// The system clock in Unix milliseconds, as the planes read it.
@@ -1316,7 +1319,10 @@ fn canonical_control(
                 code: "settings_owner_required".into(),
             },
             method => {
-                let response = state.management.request_guarded(method, effect_check).await;
+                let response = agent_usage::management_reply(&state.usage, method, |request| {
+                    state.management.request_guarded(request, effect_check)
+                })
+                .await;
                 setup_preview::attach(response).await
             }
         };
@@ -1327,6 +1333,14 @@ fn canonical_control(
         }
         Ok((response, shutdown))
     })
+}
+
+#[cfg(test)]
+pub(crate) fn usage_retirement_for_test(
+    root: std::path::PathBuf,
+    log: airk_host::service_logs::Log,
+) -> impl Fn(airk_core::index_catalog::IndexId) + Send + Sync {
+    agent_usage::retirement_hook(Arc::new(agent_usage::Usage::new(root, log)))
 }
 
 /// Accepted shutdown belongs to the service, independently of reply delivery.
@@ -1723,6 +1737,7 @@ async fn run_resident(
     let eyes = root_probes::eyes(root_probes.clone());
     // The listener still waits for exact predecessor recovery through Attach
     // and for saved fence restoration by the registry actor.
+    let usage = Arc::new(agent_usage::Usage::new(root.canonicalize()?, log.clone()));
     let catalog_binding = match catalog_at_start {
         Some((gate, registry)) => {
             service_startup_diagnostic(started, "catalog_attach_begin");
@@ -1733,6 +1748,7 @@ async fn run_resident(
                 gate,
                 registry,
                 eyes: eyes.clone(),
+                on_missing_retired: Some(Arc::new(agent_usage::retirement_hook(usage.clone()))),
             })
         }
         None => {
@@ -1826,6 +1842,11 @@ async fn run_resident(
             Box::pin(async move { login::browser_startup(state, change, allowed).await })
         }),
     );
+    let usage_state = reader_state.clone();
+    let admin = admin.with_agent_usage(Arc::new(move || {
+        let state = usage_state.get().and_then(std::sync::Weak::upgrade);
+        Box::pin(async move { agent_usage::read(&*state.ok_or("service_draining")?).await })
+    }));
     let policy_state = reader_state.clone();
     let admin = admin.with_delivery_guard_factory(Arc::new(move |context| {
         let state = policy_state
@@ -1876,6 +1897,7 @@ async fn run_resident(
         agents: Mutex::new(agents(instance, catalog_gate_for_agents)),
         root_probes,
         eyes,
+        usage,
     });
     agent_settings::install_settings(&state.control_root);
     let _ = reader_state.set(Arc::downgrade(&state));
@@ -1909,6 +1931,9 @@ async fn run_resident(
     agent_sweep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut idle_tick = tokio::time::interval(Duration::from_secs(1));
     idle_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut usage_tick = tokio::time::interval(agent_usage::SAVE_EVERY);
+    usage_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut usage_save = JoinSet::new();
     let mut restart_after_checkpoint = false;
     loop {
         tokio::select! {
@@ -1962,6 +1987,10 @@ async fn run_resident(
             },
             signal = tokio::signal::ctrl_c() => { signal.context(terminal::Failure::Signal)?; log.record(airk_core::service_logs::LogKind::SignalExit,None,None);break; },
             _ = connections.join_next(), if !connections.is_empty() => {},
+            _ = usage_tick.tick(), if usage_save.is_empty() => {
+                usage_save.spawn(agent_usage::tick(state.clone()));
+            },
+            _ = usage_save.join_next(), if !usage_save.is_empty() => {},
         }
     }
     state
@@ -1979,6 +2008,11 @@ async fn run_resident(
     })
     .await;
     connections.shutdown().await;
+    // No call is answered any more, so this save has the last counts.
+    usage_save.shutdown().await;
+    let usage = state.usage.clone();
+    let last = tokio::task::spawn_blocking(move || usage.save(agent_usage::today()));
+    let _ = tokio::time::timeout(stop_budget::USAGE_SAVE, last).await;
     // Service end (selection authority §3.3): revoke every window grant's
     // nonce before the workers drain; no handler holds the windows lock now.
     let ended = match state.windows.lock() {

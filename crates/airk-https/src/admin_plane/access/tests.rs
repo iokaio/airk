@@ -55,6 +55,7 @@ async fn a_locked_page_names_its_own_open_command() -> anyhow::Result<()> {
         (Page::Folders, "airk open admin"),
         (Page::Groups, "airk open admin"),
         (Page::Agents, "airk open admin"),
+        (Page::Usage, "airk open admin"),
         (Page::Diagnostics, "airk open diagnostics"),
         (Page::Help, "airk open help"),
     ] {

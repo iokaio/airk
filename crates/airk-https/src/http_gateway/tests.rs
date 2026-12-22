@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+mod agent_usage;
 mod browser_evidence;
 mod browser_skills;
 use super::*;
@@ -1849,7 +1850,7 @@ async fn workbench_help_resolves_a_frozen_guide_without_project_on_mcp() -> anyh
                 Box::pin(async move {
                     assert_eq!(read.tool, "airk_help");
                     assert_eq!(*read.context.agent_selection(), Default::default());
-                    Ok(airk_mcp::help::agent_answer(read.arguments))
+                    Ok(airk_mcp::help::agent_answer(read.arguments).result)
                 })
             })))
         })

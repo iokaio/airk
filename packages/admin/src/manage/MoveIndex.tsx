@@ -70,7 +70,7 @@ function Approval({ setup, old, onSent, onBack, onAgain, onDone, onPending }: { 
     <dl class="summary"><dt>From</dt><dd class="mono">{old}</dd><dt>To</dt><dd class="mono">{setup.storage}</dd></dl>
     <ul class="effects">
       <li>AIRK builds the index again in the new folder. Until it is ready, searches and the Workbench cannot read {setup.name}.</li>
-      <li>AIRK then deletes the old index and this folder’s usage counts there.</li>
+      <li>AIRK then deletes the old index.</li>
       <li>The name, the groups, sharing with AI agents{setup.exclusions.length > 0 ? `, watching and ${plural(setup.exclusions.length, 'exclusion')}` : ' and watching'} stay as they are.</li>
       <li>Limits that were set only for this folder return to the default.</li>
       <li>Your files in <span class="mono">{setup.root}</span> stay untouched.</li></ul>

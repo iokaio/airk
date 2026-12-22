@@ -26,28 +26,37 @@ pub enum ClientFamily {
     /// existing variant ordering, and therefore report key order, is unchanged.
     Explorer,
     Workbench,
+    Antigravity,
+    Grok,
+    /// AIRK's own connection test (`airk mcp test`). Any program can use its
+    /// name, so its calls are counted under it and never left out.
+    ConnectionTest,
 }
 
 impl ClientFamily {
     /// Normalize informational labels; arbitrary client strings are never stored.
+    /// A label is what the program calls itself. It proves nothing about it.
     pub fn from_label(label: &str) -> Self {
         match label.to_ascii_lowercase().as_str() {
             "cli" => Self::Cli,
-            "vscode" => Self::Vscode,
+            "vscode" | "visual studio code" | "visual studio code - insiders" => Self::Vscode,
             "claude" | "claude-code" | "claude_code" => Self::ClaudeCode,
-            "codex" => Self::Codex,
-            "cursor" => Self::Cursor,
-            "gemini" => Self::Gemini,
+            "codex" | "codex-mcp-client" => Self::Codex,
+            "cursor" | "cursor-vscode" => Self::Cursor,
+            "gemini" | "gemini-cli-mcp-client" => Self::Gemini,
             "cline" => Self::Cline,
-            "roo" => Self::Roo,
+            "roo" | "roo code" => Self::Roo,
             "junie" => Self::Junie,
             "copilot-cli" => Self::CopilotCli,
             "opencode" => Self::OpenCode,
-            "kilo" => Self::Kilo,
+            "kilo" | "kilo code" => Self::Kilo,
             "amazon-q" => Self::AmazonQ,
             "windsurf" => Self::Windsurf,
             "airk-explorer" => Self::Explorer,
             "airk-workbench" => Self::Workbench,
+            "antigravity" | "google antigravity" => Self::Antigravity,
+            "grok" | "grok-cli" | "grok cli" => Self::Grok,
+            crate::agent_clients::check::CLIENT => Self::ConnectionTest,
             _ => Self::Unknown,
         }
     }
@@ -132,5 +141,32 @@ mod tests {
             ClientFamily::Explorer
         );
         assert!(ClientFamily::Windsurf < ClientFamily::Explorer);
+    }
+
+    /// `seen` says whether a run of that client has shown the label. The others
+    /// come from what is known about it, and a wrong one shows as Other.
+    #[test]
+    fn each_client_label_names_one_family() {
+        for (label, family, seen) in [
+            ("claude-code", ClientFamily::ClaudeCode, false),
+            ("codex-mcp-client", ClientFamily::Codex, false),
+            ("cursor-vscode", ClientFamily::Cursor, false),
+            ("gemini-cli-mcp-client", ClientFamily::Gemini, false),
+            ("Visual Studio Code", ClientFamily::Vscode, false),
+            ("Visual Studio Code - Insiders", ClientFamily::Vscode, false),
+            ("Cline", ClientFamily::Cline, false),
+            ("Roo Code", ClientFamily::Roo, false),
+            ("Kilo Code", ClientFamily::Kilo, false),
+            ("opencode", ClientFamily::OpenCode, false),
+            ("antigravity", ClientFamily::Antigravity, false),
+            ("grok-cli", ClientFamily::Grok, false),
+            ("airk-connection-test", ClientFamily::ConnectionTest, true),
+            // Only a whole label counts, so a longer name is no agent's.
+            ("codex-mcp-client-2", ClientFamily::Unknown, true),
+            ("C:/private/agent.exe", ClientFamily::Unknown, true),
+            ("", ClientFamily::Unknown, true),
+        ] {
+            assert_eq!(ClientFamily::from_label(label), family, "{label} {seen}");
+        }
     }
 }

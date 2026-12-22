@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod agent_usage;
 pub mod data_scope;
 
 pub mod collection;

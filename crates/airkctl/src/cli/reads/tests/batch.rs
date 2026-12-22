@@ -255,6 +255,9 @@ fn a_line_that_changes_something_runs_nothing() {
         r#"{"id":"w","command":"skills.list","args":{"client":"codex","shared":false}}"#,
         r#"{"id":"w","command":"skills.preview","args":{"client":"codex","shared":false,"action":"install","selection":{"kind":"all"}}}"#,
         r#"{"id":"w","command":"skills.compare","args":{"client":"codex","shared":false,"name":"airk-review"}}"#,
+        // The counts of agent calls are for the signed-in owner.
+        r#"{"id":"w","command":"usage.read","args":{}}"#,
+        r#"{"id":"w","command":"usage"}"#,
         r#"{"id":"w","command":"search","args":{"query":"x","apply":"req_1"}}"#,
         r#"{"id":"w","command":"read","args":{"path":"a.rs","confirm":"Docs"}}"#,
         r#"{"id":"w","command":"search","apply":"req_1","args":{"query":"x"}}"#,

@@ -11,7 +11,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your 
 ## What AIRK includes
 
 - **The AIRK service and the `airk` CLI.** One per-user service, `airksvc`, owns indexing, storage and reads. It runs in the background and is the only AIRK process that stays resident. Its SQLite registry uses write-ahead logging (WAL), so writes can commit alongside saved readers. The `airk` command-line client, installed with the default shortcut `rk`, covers indexing, search, scope, agent setup and the Workbench. [CLI guide](docs/cli.md) · [CLI reference](docs/cli-reference.md) · [Running AIRK headless](docs/headless-cli.md) · [Process ownership](docs/architecture/process-model.md)
-- **Admin and Workbench in the browser.** Run `airk open` for Admin or `airk open workbench` for Workbench. Both are served on loopback.
+- **Admin and Workbench in the browser.** Run `airk open` for Admin or `airk open workbench` for Workbench. Both are served on loopback. In Admin, open **Usage** to see agent tool calls by program and indexed folder for the last 7 or 30 UTC days.
 - **The VS Code extension (optional).** The extension adds the Workbench and Management views to VS Code 1.140 or later. Install AIRK Service first. Use the **Dark** switch at the right of the AIRK title bar to choose Dark or Light. Dark is the default. VS Code views share the user setting, and the browser remembers its own choice.<sup>[1](#notes)</sup>
 - **MCP tools for coding agents.** Claude Code, Codex and GitHub Copilot in VS Code connect to the service over MCP and read the indexes you assign. See [Connect a coding agent](#connect-a-coding-agent).
 

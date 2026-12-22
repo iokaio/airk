@@ -348,15 +348,15 @@ before the service is asked. The service checks the kind on disk
 setup review (`CatalogIndexMoveDraft`, then the apply and the receipt of a new
 folder), so its `request_id` has the setup kind and no name is asked for. The
 proposal says that reads of the folder stop until the first build has ended, that
-the old index and the usage counts there are deleted after it, and that limits set
-only for this folder return to the default. Its refusals include
+the old index is deleted after it, and that limits set only for this folder return
+to the default. The folder keeps its usage counts. Its refusals include
 `index_move_same_storage`, `index_move_busy` and
 `index_setup_too_many_exclusions`. `index_move_busy` also holds until the files of
 the last move are deleted, and its text says so.
 
 `index purge --in <removed folder>` deletes what a removed folder left: the index
-and this folder's usage counts, in every storage folder that
-`preview.retained_index` names. `--in` takes the stable ID, or a name that exactly
+in every storage folder that `preview.retained_index` names, and this folder's
+usage counts, which the service keeps beside its registry. `--in` takes the stable ID, or a name that exactly
 one removed folder has. Two are `scope_name_ambiguous` with their IDs in the
 message, and a folder that is still in the library is `index_not_removed`. The
 deletion runs in the service after the change is applied. A second purge is

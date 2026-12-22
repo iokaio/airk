@@ -52,6 +52,7 @@ export const CALLS = {
   logsExport: 'logs.export',
   scopeDefaults: 'scope.defaults',
   scopeDefault: 'scope.default',
+  usageRead: 'usage.read',
   skillsList: 'skills.list',
   skillsPreview: 'skills.preview',
   skillsApply: 'skills.apply',

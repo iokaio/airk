@@ -13,10 +13,13 @@ import { AgentSetup } from './AgentSetup';
 import type { SkillsView } from './skills';
 import { readHealth, type Health } from './health';
 import type { Failure } from './native';
+import { Sharing } from './Sharing';
+import { Usage } from './Usage';
+import type { UsageMemory } from './usageData';
 import { Button, Notice, Trouble, useRead } from './parts';
 
 /** What a page shows below its tab. It lives in the browser's history, so Back works, and never in the address. */
-export type View = { name: 'list' } | { name: 'add' } | { name: 'sharing' | 'exclusions' | 'storage' | 'move'; folder: string } | { name: 'group'; group: string | null } | SkillsView;
+export type View = { name: 'list' } | { name: 'add' } | { name: 'exclusions' | 'storage' | 'move'; folder: string } | { name: 'sharing'; folder: string; fromUsage?: boolean } | { name: 'group'; group: string | null } | SkillsView;
 export const LIST: View = { name: 'list' };
 export type PageProps = {
   catalog: Catalog; health: ReadonlyMap<string, Health>; view: View; go: Go;
@@ -27,7 +30,7 @@ export type PageProps = {
   checked: string | null;
 };
 
-const TABS: readonly [ManagePage, string][] = [['folders', 'Folders'], ['groups', 'Groups'], ['diagnostics', 'Diagnostics'], ['agents', 'Agent setup']];
+export const ADMIN_TABS: readonly [ManagePage, string][] = [['folders', 'Folders'], ['groups', 'Groups'], ['diagnostics', 'Diagnostics'], ['agents', 'Agent setup'], ['usage', 'Usage']];
 const POLL_MS = 2_000, SETTLE_MS = 5_000;
 
 /** The state of every folder, read a few folders at a time. Folders with work in progress are read again until it ends,
@@ -73,13 +76,15 @@ function useHealth(folders: readonly Folder[] | null): { health: ReadonlyMap<str
  * AIRK answers. `doubted` is the time from which an older state is no longer called the present one, which a return sets at once.
  * An editor has neither a return nor a sign-out.
  */
-export function AdminPage({ page, view, show, go, epoch, doubted: since = 0, signOut }: { page: ManagePage; view: View; show(view: View): void; go: Go; epoch: number; doubted?: number; signOut?: SignOutState }): JSX.Element {
-  const catalog = useRead(readCatalog, [epoch]), folders = catalog.value?.folders ?? null, health = useHealth(folders);
+export function AdminPage({ page, view, show, go, epoch, doubted: since = 0, signOut, usage, usageSession, usageAvailable }: { page: ManagePage; view: View; show(view: View): void; go: Go; epoch: number; doubted?: number; signOut?: SignOutState; usage: UsageMemory; usageSession: number; usageAvailable: boolean }): JSX.Element {
+  const usageSharing = page === 'folders' && view.name === 'sharing' && view.fromUsage;
+  const hasOwnCatalog = page === 'usage' || usageSharing;
+  const catalog = useRead(hasOwnCatalog ? null : readCatalog, [epoch, hasOwnCatalog]), folders = catalog.value?.folders ?? null, health = useHealth(hasOwnCatalog ? null : folders);
   const first = useRef(true), [doubted, setDoubted] = useState(0);
   useLayoutEffect(() => { if (!first.current) setDoubted(Date.now()); }, [epoch]);
   useEffect(() => { if (first.current) first.current = false; else health.again(); }, [epoch]);
   // The last state counts as old until both reads have answered since.
-  const read = catalog.at !== null && (folders?.length ? health.at !== null : true) ? Math.min(catalog.at, folders?.length ? health.at! : catalog.at) : null;
+  const read = catalog.at !== null && (!hasOwnCatalog && folders?.length ? health.at !== null : true) ? Math.min(catalog.at, !hasOwnCatalog && folders?.length ? health.at! : catalog.at) : null;
   const old = read !== null && read < Math.max(doubted, since), seen = useRef(read);
   if (!old) seen.current = read;
   const checked = old && seen.current !== null ? `Last checked at ${new Date(seen.current).toLocaleTimeString([], { timeStyle: 'short' })}` : null;
@@ -95,15 +100,28 @@ export function AdminPage({ page, view, show, go, epoch, doubted: since = 0, sig
     return () => clearTimeout(timer);
   }, [deleting, catalog.busy]);
   const props: PageProps | null = listed && { catalog: listed, purging: id => setPurges(now => new Set(now).add(id)), health: health.health, view, go, show, reload: catalog.again, reloadHealth: health.again, checked };
-  return <div class="page">
-    <div class="page-title"><h1 tabIndex={-1}>Admin</h1><span class="muted" role="status">{checked && `${checked}.${catalog.failure ? '' : ' Checking again…'}`}</span></div>
-    <nav class="tabs" aria-label="Admin">{TABS.map(([name, label]) => <Link key={name} to={pathOf(name)} go={go} current={name === page}>{label}</Link>)}</nav>
+  return <div class={page === 'usage' ? 'page usage-page' : 'page'}>
+    <div class="page-title"><h1 tabIndex={-1}>Admin</h1><span class="muted" role="status">{!hasOwnCatalog && checked && `${checked}.${catalog.failure ? '' : ' Checking again…'}`}</span></div>
+    <nav class="tabs" aria-label="Admin">{ADMIN_TABS.map(([name, label]) => <Link key={name} to={pathOf(name)} go={go} current={name === page}>{label}</Link>)}</nav>
     <LeftChanges after={() => { catalog.again(); health.again(); refreshSkills(now => now + 1); }} />
-    <Trouble failure={catalog.failure} again={catalog.again} />
-    {page === 'agents' ? <AgentSetup view={view} show={show} go={go} epoch={epoch + skillsRefresh} /> : page === 'diagnostics' ? <Diagnostics catalog={catalog.value} health={health.health} reload={catalog.again} reloadHealth={health.again} epoch={epoch} checked={checked} signOut={signOut} />
+    {!hasOwnCatalog && <Trouble failure={catalog.failure} again={catalog.again} />}
+    {page === 'usage' ? usageAvailable && <Usage key={usageSession} memory={usage} epoch={epoch + skillsRefresh} go={go} />
+      : page === 'folders' && view.name === 'sharing' && view.fromUsage ? <UsageSharing key={view.folder} fresh={epoch} view={view} go={go} show={show} />
+      : page === 'agents' ? <AgentSetup view={view} show={show} go={go} epoch={epoch + skillsRefresh} /> : page === 'diagnostics' ? <Diagnostics catalog={catalog.value} health={health.health} reload={catalog.again} reloadHealth={health.again} epoch={epoch} checked={checked} signOut={signOut} />
       : props === null ? catalog.failure ? null : <p class="muted" role="status">Reading your folders…</p>
       : page === 'folders' ? <Folders {...props} /> : <Groups {...props} />}
   </div>;
+}
+
+/** A Usage link must confirm that the exact folder still exists before opening its switch. */
+function UsageSharing({ fresh, view, go, show }: { fresh: number; view: Extract<View, { name: 'sharing' }>; go: Go; show(view: View): void }): JSX.Element {
+  const catalog = useRead(readCatalog, [fresh]);
+  const back = <Link to={pathOf('usage')} go={go} look="button link">Back to Usage</Link>;
+  if (catalog.failure) return <>{back}<Trouble failure={catalog.failure} again={catalog.again} /></>;
+  if (!catalog.value) return <>{back}<p role="status">Reading your folders…</p></>;
+  if (!catalog.value.folders.some(folder => folder.id === view.folder)) return <Notice action={back}>This folder was removed.</Notice>;
+  return <Sharing catalog={catalog.value} view={view} go={go} show={next => show(next.name === 'sharing' ? { ...next, fromUsage: true } : next)}
+    folder={view.folder} fromUsage health={new Map()} checked={null} reload={catalog.again} reloadHealth={() => {}} purging={() => {}} />;
 }
 
 /** Changes that Admin follows: their page was left, or AIRK still works on them. */

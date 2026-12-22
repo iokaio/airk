@@ -4,6 +4,7 @@
 //! checked before the first byte is written. It follows no redirect, reads a
 //! bounded reply and ends by the deadline of the whole test.
 use crate::tcp_peer;
+use airk_core::agent_clients::check::CLIENT;
 use serde_json::{Value, json};
 use std::{
     io::{ErrorKind, Read, Write},
@@ -114,7 +115,7 @@ impl Session {
         let hello = json!({
             "protocolVersion": PROTOCOL,
             "capabilities": {},
-            "clientInfo": {"name": "airk-connection-test", "version": env!("CARGO_PKG_VERSION")},
+            "clientInfo": {"name": CLIENT, "version": env!("CARGO_PKG_VERSION")},
         });
         let answer = session
             .request("initialize", hello, first)

@@ -341,6 +341,7 @@ impl AdminPlane {
             browser_evidence: None,
             browser_skills: None,
             browser_agent_setup: None,
+            agent_usage: self.agent_usage.clone(),
             delivery_guard_factory: self.delivery_guard_factory.clone(),
             read_parent: Some(read_context.clone()),
             native_admission: Some(Arc::new(move || {
@@ -358,9 +359,11 @@ impl AdminPlane {
             })),
         };
         let prepared = async {
-            // This read has its own request type, so the generic call has no handler for it.
+            // These reads have their own request types, so the generic call has no handler for them.
             let reply = if operation == contract::local::INDEX_STATUS_OPERATION {
                 view.index_status(body.get().as_bytes()).await
+            } else if operation == contract::local::USAGE_READ_OPERATION {
+                view.agent_usage(body.get().as_bytes()).await
             } else {
                 view.call(
                     &operation,

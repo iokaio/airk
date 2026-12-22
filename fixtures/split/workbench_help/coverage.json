@@ -5,6 +5,7 @@
     {"kind": "browser_page", "id": "groups", "name": "Groups", "topic": "groups", "section": "search-several-folders-together"},
     {"kind": "browser_page", "id": "diagnostics", "name": "Diagnostics", "topic": "service", "section": "start-stop-and-check-the-service"},
     {"kind": "browser_page", "id": "agents", "name": "Agent setup", "topic": "agents", "section": "connect-a-coding-agent"},
+    {"kind": "browser_page", "id": "usage", "name": "Usage", "topic": "privacy", "section": "what-stays-on-this-computer"},
     {"kind": "browser_page", "id": "help", "name": "Help", "topic": "getting-started", "section": "in-a-terminal"},
     {"kind": "cli_command", "id": "batch", "topic": "scripting", "section": "use-airk-in-a-script"},
     {"kind": "cli_command", "id": "completion", "topic": "cli", "section": "cli-scope-and-invocation"},

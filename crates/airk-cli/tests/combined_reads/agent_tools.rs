@@ -30,7 +30,7 @@ pub(super) struct Chosen {
     pub(super) workspace: Option<String>,
 }
 
-fn scope(name: impl ToString) -> Chosen {
+pub(super) fn scope(name: impl ToString) -> Chosen {
     Chosen {
         scope: Some(name.to_string()),
         workspace: None,
@@ -38,7 +38,12 @@ fn scope(name: impl ToString) -> Chosen {
 }
 
 /// The complete tool result over the protected pipe.
-async fn piped(fixture: &Fixture, chosen: &Chosen, tool: &str, arguments: &Value) -> Result<Value> {
+pub(super) async fn piped(
+    fixture: &Fixture,
+    chosen: &Chosen,
+    tool: &str,
+    arguments: &Value,
+) -> Result<Value> {
     let method = ControlMethod::AgentTool {
         name: tool.into(),
         arguments: serde_json::from_value(arguments.clone())?,
@@ -100,7 +105,7 @@ pub(super) async fn agent(
 }
 
 /// One call of the JSON route with exactly these extra headers.
-async fn posted(
+pub(super) async fn posted(
     host: &str,
     headers: &[(&str, &str)],
     tool: &str,
@@ -237,7 +242,7 @@ async fn rooted_search(host: &str, roots: &[&str], arguments: &Value) -> Result<
     anyhow::bail!("MCP ended without the tool reply")
 }
 
-async fn host(fixture: &Fixture) -> Result<String> {
+pub(super) async fn host(fixture: &Fixture) -> Result<String> {
     let ControlResponse::HttpEndpoint {
         endpoint: Some(endpoint),
         ..
@@ -250,7 +255,12 @@ async fn host(fixture: &Fixture) -> Result<String> {
 
 /// `airk mcp call` with its input in a file. A refusal is the CLI's own error
 /// envelope with exit status 1.
-async fn called(fixture: &Fixture, name: &str, tool: &str, arguments: &Value) -> Result<Value> {
+pub(super) async fn called(
+    fixture: &Fixture,
+    name: &str,
+    tool: &str,
+    arguments: &Value,
+) -> Result<Value> {
     let input = fixture.owner.path().join("tool-input.json");
     fs::write(&input, arguments.to_string())?;
     let input = input.to_str().context("input path")?;

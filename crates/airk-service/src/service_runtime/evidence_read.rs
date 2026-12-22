@@ -283,6 +283,7 @@ pub(super) async fn response(
         Shape::Native,
         &context,
         audience,
+        &mut Evaluated::default(),
     ))
     .await;
     match deliverable(&context, answer) {
@@ -639,6 +640,8 @@ pub(super) struct Evaluated {
     /// The folder that a document read is about, when its selection or its path
     /// did not resolve and one folder is known all the same.
     about: Option<IndexId>,
+    /// The folders that the operation is for, once the selection is proved.
+    selected: Vec<IndexId>,
 }
 
 #[derive(Clone, Default)]
@@ -707,6 +710,18 @@ impl Evaluated {
             folder.contradicted.get_or_insert_with(|| freshness.clone());
         } else if let Some(before) = &folder.contradicted {
             *freshness = before.clone();
+        }
+    }
+
+    /// The folders that the read used, for the owner's counts. A read that was
+    /// refused before it had a selection used those that it asked.
+    fn used(&self) -> BTreeSet<IndexId> {
+        if !self.selected.is_empty() {
+            return self.selected.iter().copied().collect();
+        }
+        match self.about {
+            Some(folder) => [folder].into(),
+            None => self.folders.keys().copied().collect(),
         }
     }
 
@@ -799,6 +814,7 @@ impl Evaluated {
                 .collect(),
             mixed: self.mixed,
             about: self.about,
+            selected: self.selected.clone(),
         }
     }
 
@@ -864,6 +880,7 @@ async fn read(
     shape: Shape,
     context: &ReadAttemptContext,
     audience: ReadAudience,
+    evaluated: &mut Evaluated,
 ) -> Result<EvidenceReadReply, Stopped> {
     live(context)?;
     let reader = Reader {
@@ -972,8 +989,7 @@ async fn read(
         shape,
         context,
     };
-    let mut evaluated = Evaluated::default();
-    let deciding = evaluate(state, call, &selection, &custody, &mut evaluated);
+    let deciding = evaluate(state, call, &selection, &custody, evaluated);
     let outcome = match Box::pin(deciding).await {
         Err(error) if evidence_free(&error) => return Err(error),
         // The catalog alone decided it, and the catalog is held.
@@ -1036,6 +1052,15 @@ async fn evaluate(
             let changed = Box::pin(rebound).await?;
             return Err(changed.unwrap_or_else(|| unproven(call, refused, unpublished, evaluated)));
         }
+    };
+    evaluated.selected = match (&request.operation, resolution.target()) {
+        // The other folders only helped to find the file.
+        (EvidenceOperation::Read(_), Some((read, _))) => vec![read.index.id],
+        _ => resolution
+            .members
+            .iter()
+            .map(|member| member.index.id)
+            .collect(),
     };
     let scope = resolution.scope.digest().map_err(|error| failed(&error))?;
     if let Some(sent) = &request.context
@@ -2679,6 +2704,7 @@ pub(super) async fn tool(
         Shape::Legacy(legacy.shape_bytes()),
         &context,
         audience,
+        &mut Evaluated::default(),
     ))
     .await;
     // Delivery is judged exactly as for the pipe's reply.

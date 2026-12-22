@@ -434,6 +434,10 @@
       "/admin/manage/agents"
     ],
     [
+      "usage",
+      "/admin/manage/usage"
+    ],
+    [
       "help",
       "/admin/help"
     ]
@@ -466,6 +470,10 @@
     [
       "/admin/manage/agents",
       "agents"
+    ],
+    [
+      "/admin/manage/usage",
+      "usage"
     ],
     [
       "/admin/help",

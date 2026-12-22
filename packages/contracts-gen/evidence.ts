@@ -152,7 +152,7 @@ export type ClaimBasis = "observed" | "documented" | "inferred" | "unknown";
 
 export type ClaimGap = "no_supporting_evidence" | "conflicting" | "ambiguous" | "outside_selection" | "unsupported_format" | "budget";
 
-export type ClientFamily = "unknown" | "native_scheduler" | "cli" | "vscode" | "claude_code" | "codex" | "cursor" | "gemini" | "cline" | "roo" | "junie" | "copilot_cli" | "open_code" | "kilo" | "amazon_q" | "windsurf" | "workbench" | "explorer";
+export type ClientFamily = "unknown" | "native_scheduler" | "cli" | "vscode" | "claude_code" | "codex" | "cursor" | "gemini" | "cline" | "roo" | "junie" | "copilot_cli" | "open_code" | "kilo" | "amazon_q" | "windsurf" | "workbench" | "antigravity" | "grok" | "explorer" | "connection_test";
 
 /**
  * Why a read could not examine everything it was asked to. A further page is

@@ -41,7 +41,8 @@ export function Storage({ catalog, folder, health, show, reload, reloadHealth, p
         <li>Your files in <span class="mono">{folder.path}</span> stay untouched.</li>
         <li>The index stays in <span class="mono">{folder.storage}</span> until you delete it.</li></ul>
         : <ul class="effects">
-          {storedIn(staged.change.preview).map(kept => <li key={kept.path}>AIRK deletes the index and this folder’s usage counts in <span class="mono">{kept.path}</span> ({kept.size}).</li>)}
+          {storedIn(staged.change.preview).map(kept => <li key={kept.path}>AIRK deletes the index in <span class="mono">{kept.path}</span> ({kept.size}).</li>)}
+          <li>AIRK deletes this folder’s usage counts. The total of each agent stays.</li>
           <li>Your files in <span class="mono">{folder.path}</span> stay untouched.</li>
           <li>To search this folder again, add it. AIRK then builds a new index.</li></ul>}</Review>
       : folder.removed ? <section class="card"><h3>Stored index</h3>

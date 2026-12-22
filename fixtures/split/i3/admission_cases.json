@@ -90,6 +90,16 @@
    }
   },
   {
+   "target": "/admin/manage/usage",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "page",
+     "page": "usage"
+    }
+   }
+  },
+  {
    "target": "/admin/help",
    "expect": {
     "match": "route",
@@ -339,7 +349,7 @@
    }
   },
   {
-   "target": "/admin/manage/usage",
+   "target": "/admin/manage/usage/",
    "expect": {
     "match": "not_found"
    }

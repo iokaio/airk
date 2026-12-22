@@ -871,7 +871,7 @@ fn setup_proposal(draft: &IndexSetupDraft, from: Option<&str>) -> String {
     let to = shown_path(&request.registration.data_root);
     if let Some(from) = from {
         return format!(
-            "Move the index of folder {}\n  From: {}\n  To: {to}\n  AIRK builds the index again there. Until it is ready, searches and the Workbench cannot read the folder.\n  AIRK then deletes the old index and this folder's usage counts there.\n  Limits that were set only for this folder return to the default.\n  Your files stay.\n",
+            "Move the index of folder {}\n  From: {}\n  To: {to}\n  AIRK builds the index again there. Until it is ready, searches and the Workbench cannot read the folder.\n  AIRK then deletes the old index.\n  Limits that were set only for this folder return to the default.\n  Your files stay.\n",
             request.name,
             shown_path(from),
         );

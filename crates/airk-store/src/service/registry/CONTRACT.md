@@ -126,9 +126,10 @@ caller chooses only the new storage folder.
 - **Removal before the build.** Removing the folder deletes neither storage. Both
   stay retained, the purge lists both with their paths and sizes, and only the
   purge deletes them.
-- **What goes with the files.** The record of the exclusions, the owner file and
-  the usage counts, unlike with a removed folder, which keeps the record. A file
-  that AIRK does not know stops the deletion.
+- **What goes with the files.** The record of the exclusions and the owner file,
+  unlike with a removed folder, which keeps the record. A file that AIRK does not
+  know stops the deletion. The usage counts belong to the folder and stay
+  ([`agent_usage/CONTRACT.md`](../agent_usage/CONTRACT.md)).
   A move writes no row in `service_removed_projects`.
 - **Old drive.** If the old data folder does not exist, for example because the
   drive is not connected, the deletion waits for it. A volume that is mounted in
@@ -158,8 +159,9 @@ place. The registration row holds the cleanup guard
 touched. The catalog detail of the folder then reports `retained`.
 
 A reviewed `PurgeIndex` with the folder's typed name exchanges that guard for
-the ordinary cleanup guard, and the removal owner deletes the index files and
-the usage counts. If a retired usage recorder left files in the collection,
+the ordinary cleanup guard, and the removal owner deletes the index files. The
+service deletes the folder's usage counts before it answers
+([`agent_usage/CONTRACT.md`](../agent_usage/CONTRACT.md)). If a retired usage recorder left files in the collection,
 purge removes the owned files through the same held directory inventory.
 A linked or hard-linked usage.lock refuses the turn before any deletion.
 The recorder is gone, so purge neither writes the lock nor takes it.

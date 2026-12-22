@@ -161,7 +161,7 @@ pub(crate) fn commit_history_binding(
 /// Percent-encode the entire native UTF-8 filename, including separators. SQLite
 /// decodes it after URI parsing, preserving Windows extended paths without treating
 /// UNC prefixes as URI authorities or filename '?'/'#' bytes as URI syntax.
-fn open_immutable_catalog(path: &Path) -> Result<Connection> {
+pub(crate) fn open_immutable(path: &Path) -> Result<Connection> {
     use std::fmt::Write;
     let path = path.canonicalize()?;
     let native = path.to_str().context("non-UTF-8 catalog path")?;
@@ -172,7 +172,9 @@ fn open_immutable_catalog(path: &Path) -> Result<Connection> {
     uri.push_str("?mode=ro&immutable=1");
     Ok(Connection::open_with_flags(
         uri,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?)
 }
 impl std::ops::Deref for PinnedConnection {
@@ -327,7 +329,7 @@ fn read_transaction_once(directory: &Path) -> Result<PinnedConnection> {
                 .join(&header.revision)
                 .join("catalog.sqlite");
             let inner = if is_v2_root(version) {
-                open_immutable_catalog(&catalog_path)?
+                open_immutable(&catalog_path)?
             } else {
                 Connection::open_with_flags(catalog_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?
             };
@@ -506,7 +508,7 @@ pub(crate) fn verify_prepared_catalog(
     directory: &Path,
     receipt: &airk_core::identity::PublicationReceipt,
 ) -> Result<()> {
-    let conn = open_immutable_catalog(&directory.join("catalog.sqlite"))?;
+    let conn = open_immutable(&directory.join("catalog.sqlite"))?;
     validate_v2_catalog(&conn, &receipt.token, &receipt.inventory_digest)?;
     let integrity: String = conn.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
     ensure!(
@@ -522,7 +524,7 @@ pub(crate) fn file_in_catalog(
     path: &str,
 ) -> Result<Option<airk_core::publication::InventoryFile>> {
     ensure!(path.len() <= 4096, "metadata path exceeds bound");
-    let conn = open_immutable_catalog(
+    let conn = open_immutable(
         &directory
             .join("generations")
             .join(receipt.token.revision.to_string())
@@ -550,7 +552,7 @@ pub(crate) fn file_by_artifact_in_catalog(
     receipt: &airk_core::identity::PublicationReceipt,
     id: airk_core::identity::ArtifactId,
 ) -> Result<Option<(String, airk_core::publication::InventoryFile)>> {
-    let conn = open_immutable_catalog(
+    let conn = open_immutable(
         &directory
             .join("generations")
             .join(receipt.token.revision.to_string())
@@ -574,7 +576,7 @@ pub(crate) fn continuity_in_catalog(
     receipt: &airk_core::identity::PublicationReceipt,
     key: airk_core::continuity::ContinuityKey,
 ) -> Result<Option<(String, airk_core::continuity::ContinuityRecord)>> {
-    let conn = open_immutable_catalog(
+    let conn = open_immutable(
         &directory
             .join("generations")
             .join(receipt.token.revision.to_string())

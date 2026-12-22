@@ -224,12 +224,13 @@ The native drain has these stages
 (`stop_budget.rs`):
 
 1. Stop ingress and give open connections up to 10 s to drain.
-2. Wait up to 5 s for the selection owner to revoke ended grants.
-3. Drop the supervisor. Its actor notices within 250 ms and asks in-process
+2. Save the last counts of agent calls, for up to 3 s.
+3. Wait up to 5 s for the selection owner to revoke ended grants.
+4. Drop the supervisor. Its actor notices within 250 ms and asks in-process
    owners to stop together. It polls them every 100 ms, with a 10 s grace
    and a 20 s drain before quarantine.
 
-The drain model takes about 45.25 s at these limits. Service stop, restart
+The drain model takes about 48.25 s at these limits. Service stop, restart
 and setup drain each wait 90 s for process exit. The stop budget test
 checks the modeled native drain and both waiters.
 
@@ -543,12 +544,52 @@ the same `scoped_read_unavailable` reply.
 The reply leaves out `context`, also in an error, and `max_bytes` bounds the
 reply without it. The session relay and the remote console refuse `AgentTool`.
 
-`agent::evidence` is the one place that knows a whole call: the client program
-(`AgentCall::client`), the tool, and, when the reply is ready, the folders that it
-used (`status.members`) or the code of its refusal with the base that it leased.
-The client is a name of the closed list `ClientFamily`. Over MCP it comes from
-`clientInfo`, over the pipe from `usage_client`. `/api/v1` has no client name, so
-it is `unknown`. Nothing counts calls yet.
+## Counts of agent calls (Decision 191)
+
+`agent::answer` is the one place that knows a whole call, and it counts the call
+when its reply is ready. [What is stored, and for how
+long](../../../airk-store/src/service/agent_usage/CONTRACT.md) belongs to the
+store. `agent_usage.rs` has the rest.
+
+- **What counts.** A call whose arguments were accepted, once, also when it was
+  refused after that. A refusal is a failed call. Unknown tools and invalid
+  arguments are not counted. A caller who left before the reply gets none, and
+  its call is not counted. `EvidenceRead`, `ToolsCall`, the session relay and the
+  browser are the owner's reads and are not counted. `airk mcp call` is an agent
+  call, with the client `cli`.
+- **Folders.** The call counts once for the agent and once in each folder that it
+  used: the folder of the file for `read_source`, and otherwise every folder of
+  the resolved selection. A call that was refused before it had a selection
+  counts in the folders that it asked for the place, or in none.
+- **Client.** A name of the closed list `ClientFamily`. Over MCP it comes from
+  `clientInfo`, over the pipe from `usage_client`. `/api/v1` has no client name,
+  so it is `unknown`. It is what the program calls itself and proves nothing.
+  AIRK's own connection test has its own name, `connection_test`. A program that
+  uses the name of an AIRK surface which has no agent call is `unknown`.
+- **No effect on a call.** Counting locks a map in memory, opens no file and has no
+  error. A save runs on its own thread, every 10 s when something waits and once
+  when the service stops, for at most 3 s. A crash loses the calls since the last
+  save.
+- **A save that fails.** The batch stays in memory and the next save has it. One
+  log line is written until saving works again, and the reply says `not_saved`.
+  At most 20,000 count keys wait, including the batch in the writer. A call
+  without room is given up, and its day stays `not_saved` in the file. A failed
+  save discards expired or far-future counts and loss markers.
+- **Purge.** The service deletes the counts of a folder when `CatalogApply` has
+  applied `PurgeIndex` or retired a folder whose source was confirmed missing,
+  before it answers. When the file is busy, the folder leaves every reply at
+  once and the next save deletes its rows. The service also compares its counts
+  with the catalog on every read and once a day.
+- **Read.** `read` gives `airk_core::agent_usage::AgentUsage`: two periods of 7 and
+  30 days at one moment, with counts that no save has seen yet. A period lists at
+  most 2,000 agents with a folder. `folders_left_out` has the number of the
+  others, which have the fewest calls. The totals of the agents are never left
+  out. Only the Admin plane calls it, as `usage.read`. There is no
+  `ControlMethod`. A file that cannot be read now is `usage_counts_unavailable`.
+
+Tests: `service_runtime/agent_usage/tests.rs` and
+`agent_calls_are_counted_for_the_owner_until_the_index_is_purged` in
+`crates/airk-cli/tests/combined_reads/agent_usage.rs`.
 
 ## Open reads through index sets
 

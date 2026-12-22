@@ -264,7 +264,7 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
             "index-move",
             vec![
                 "airk folder edit Exporter --storage D:\\airk\\exporter",
-                "this folder's usage counts",
+                "watching and usage counts stay",
                 "If you stop the first build, the old index stays.",
                 "a drive that is mounted inside a folder",
             ],

@@ -14,6 +14,7 @@ mod content_cases;
 mod docs;
 mod topics;
 const SKILLS: &str = "skills";
+const INVALID_ARGUMENTS: &str = "invalid_help_arguments";
 type CliCatalog = BTreeMap<String, String>;
 static CLI: OnceLock<CliCatalog> = OnceLock::new();
 
@@ -414,20 +415,45 @@ fn error(code: &str) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(refusal(code).to_string())])
 }
 
+/// The tool result of one Help call of an agent.
+pub struct AgentAnswer {
+    pub result: Value,
+    /// Whether the arguments were valid. An accepted call can still be refused.
+    pub accepted: bool,
+}
+
 /// The `airk_help` tool of an agent. It reads no folder and no setting of one.
-pub fn agent_answer(arguments: serde_json::Map<String, Value>) -> Value {
+pub fn agent_answer(arguments: serde_json::Map<String, Value>) -> AgentAnswer {
     if let Err(error) = airk_core::agent_tools::accept(airk_core::agent_tools::HELP, &arguments) {
-        return crate::response::evidence_failure(&error);
+        return AgentAnswer {
+            result: crate::response::evidence_failure(&error),
+            accepted: false,
+        };
     }
     let answer = serde_json::from_value(Value::Object(arguments))
-        .map_err(|_| "invalid_help_arguments")
+        .map_err(|_| INVALID_ARGUMENTS)
         .and_then(|args| answer_with_catalog(args, Some(crate::agent::tools())));
     match answer {
-        Ok(value) => crate::response::success(value),
+        Ok(value) => AgentAnswer {
+            result: crate::response::success(value),
+            accepted: true,
+        },
         Err(code) => {
             let body = refusal(code);
-            json!({"content":[{"type":"text","text":body.to_string()}],
-                "structuredContent":body,"isError":true})
+            AgentAnswer {
+                result: json!({"content":[{"type":"text","text":body.to_string()}],
+                    "structuredContent":body,"isError":true}),
+                accepted: !matches!(
+                    code,
+                    INVALID_ARGUMENTS
+                        | "invalid_help_budget_or_start_line"
+                        | "invalid_help_question"
+                        | "conflicting_help_selectors"
+                        | "invalid_help_selector"
+                        | "invalid_cli_command_path"
+                        | "skill_name_invalid"
+                ),
+            }
         }
     }
 }
@@ -438,7 +464,7 @@ pub(crate) fn validate_detail_selector(
 ) -> anyhow::Result<()> {
     if arguments.contains_key("detail") {
         return Err(airk_core::read_arguments::ReadArgumentError::new(
-            "invalid_help_arguments",
+            INVALID_ARGUMENTS,
             "detail",
             "omit detail for native Help, which returns full bounded content",
         )
@@ -458,7 +484,7 @@ pub fn call(arguments: Value) -> CallToolResult {
     }
     match serde_json::from_value(arguments) {
         Ok(args) => reply(args),
-        Err(_) => error("invalid_help_arguments"),
+        Err(_) => error(INVALID_ARGUMENTS),
     }
 }
 
@@ -472,7 +498,7 @@ pub fn call_with_catalog(arguments: Value, tools: Vec<rmcp::model::Tool>) -> Cal
             Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
             Err(code) => error(code),
         },
-        Err(_) => error("invalid_help_arguments"),
+        Err(_) => error(INVALID_ARGUMENTS),
     }
 }
 
@@ -664,7 +690,7 @@ mod tests {
             let Value::Object(arguments) = arguments else {
                 panic!("an argument object");
             };
-            agent_answer(arguments)
+            agent_answer(arguments).result
         };
         let listed = ask(json!({"topic":"skills"}));
         let skills = listed["structuredContent"]["skills"].as_array().unwrap();
@@ -693,10 +719,45 @@ mod tests {
             "Ask again with a larger max_bytes, up to 32768."
         );
     }
+    /// The owner's counts leave out a call whose arguments were not valid.
+    #[test]
+    fn help_says_whether_the_arguments_were_accepted() {
+        for (arguments, accepted, failed) in [
+            (json!({}), true, false),
+            (
+                json!({"topic":"skills","skill":"airk-no-such-skill"}),
+                true,
+                true,
+            ),
+            (json!({"topic":"no-such-topic"}), true, true),
+            (
+                json!({"topic":"skills","skill":"../airk-plan"}),
+                false,
+                true,
+            ),
+            (json!({"topics":"cli"}), false, true),
+            (json!({"max_bytes":"many"}), false, true),
+            (json!({"max_bytes":0}), false, true),
+            (json!({"start_line":0}), false, true),
+            (json!({"question":""}), false, true),
+            (json!({"detail":"guide"}), false, true),
+            (json!({"topic":"skills","command":"search"}), false, true),
+            (json!({"command":"search","tool":"search"}), false, true),
+            (json!({"topic":"a".repeat(81)}), false, true),
+            (json!({"command":"search!"}), false, true),
+        ] {
+            let answer = agent_answer(arguments.as_object().unwrap().clone());
+            assert_eq!(
+                (answer.accepted, answer.result["isError"] == true),
+                (accepted, failed),
+                "{arguments}"
+            );
+        }
+    }
     /// The published arguments of the agent tool are the accepted ones.
     #[test]
     fn every_published_help_argument_is_accepted_and_used() {
-        let ask = |arguments: &Value| agent_answer(arguments.as_object().unwrap().clone());
+        let ask = |arguments: &Value| agent_answer(arguments.as_object().unwrap().clone()).result;
         let calls = [
             (
                 "question",

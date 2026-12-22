@@ -2,7 +2,9 @@
 // One shared list of what AI agents may read. A folder is on or off for every
 // client, and a subfolder can be left out. A group never changes it.
 import type { JSX } from 'preact';
-import { useMemo, useState } from 'preact/hooks';
+import { useLayoutEffect, useMemo, useState } from 'preact/hooks';
+import { pathOf } from '../address';
+import { Link } from '../navigation';
 import { Icon } from '../icons';
 import { useDraft } from '../kept';
 import { LIST, type PageProps } from './AdminPage';
@@ -25,7 +27,7 @@ const inForce = ({ sharing }: Folder): string => !sharing.on || sharing.review ?
 const stillInForce = (folder: Folder): string => !folder.sharing.on || folder.sharing.review || !folder.sharing.exceptions.length ? inForce(folder)
   : `All indexed content is available except ${folder.sharing.exceptions.map(at => at.path || 'the whole folder').join(', ')}.`;
 
-export function Sharing(props: PageProps & { folder: string }): JSX.Element {
+export function Sharing(props: PageProps & { folder: string; fromUsage?: boolean }): JSX.Element {
   const { catalog, show, reload, checked } = props, folder = catalog.folders.find(item => item.id === props.folder) ?? catalog.folders[0];
   const kept = useDraft('sharing', () => ({ of: new Map() as ReadonlyMap<string, SharingDraft> })), drafts = kept.value.of, [adding, setAdding] = useState(false), [defaults, setDefaults] = useState(false);
   const [staged, setStaged] = useState<{ folder: Folder; draft: SharingDraft; change: Reviewed }[]>([]), [saved, setSaved] = useState(''), work = useAction();
@@ -39,12 +41,13 @@ export function Sharing(props: PageProps & { folder: string }): JSX.Element {
   const start = () => next && void work.run(() => review(catalog.revision, sharingRequest(next, draftOf(next)), `changing what AI agents may read in ${next.name}`),
     change => setStaged([{ folder: next, draft: draftOf(next), change }]));
   const now = staged[0];
+  useLayoutEffect(() => { if (props.fromUsage) document.querySelector<HTMLElement>('.choice[aria-pressed="true"] ~ [role="switch"]')?.focus(); }, [props.folder, props.fromUsage]);
   const names = useMemo(() => new Map([...catalog.folders].map(item => [item.id, item.name])), [catalog]);
   if (!folder) return <Notice action={<Button look="link" onClick={() => show(LIST)}>All folders</Button>}>Add a folder first.</Notice>;
   const draft = draftOf(folder), unsaved = (item: Folder) => changed.includes(item) && <Pill tone="wait">Not saved</Pill>;
   const held = folder.sharing.exceptions, settled = (at: Location) => held.some(other => sameLocation(at, other)), dropped = held.filter(at => !draft.exceptions.some(other => sameLocation(at, other)));
   return <>
-    <nav class="crumbs" aria-label="Location"><Button look="link" onClick={() => show(LIST)}>Folders</Button><span aria-hidden="true">/</span><span>Available to AI agents</span></nav>
+    <nav class="crumbs" aria-label="Location">{props.fromUsage ? <Link to={pathOf('usage')} go={props.go} look="button link">Back to Usage</Link> : <Button look="link" onClick={() => show(LIST)}>Folders</Button>}<span aria-hidden="true">/</span><span>Available to AI agents</span></nav>
     <header class="page-head"><div><h2 tabIndex={-1}>Available to AI agents</h2><p class="muted">Any local program that can reach the MCP or HTTP tools can read what you enable here.</p></div>
       <Button look="link" icon="person" onClick={() => setDefaults(open => !open)}>Set client defaults</Button></header>
     {defaults && <Defaults {...props} onClose={() => setDefaults(false)} />}

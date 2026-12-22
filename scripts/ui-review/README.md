@@ -9,6 +9,7 @@ These scripts use the browser pages the way a person does: they press visible co
 | `admin-steps.mjs`, `workbench-steps.mjs` | The steps of a person in the header, Admin, Help and the Workbench. The journey, the captures and the browser tests share them |
 | `workbench-private-service.mjs` | A private service with folders and groups of its own, for a check of the editor pages |
 | `admin-captures.mjs`, `workbench-captures.mjs` | Pictures of each designed view, wide and narrow, light and dark, from fictional replies |
+| `usage-captures.mjs` | Browser and VS Code Management Usage captures at 1440 × 960 and 390 × 960, using the Payments study |
 
 ## The browser journey
 
@@ -31,6 +32,8 @@ A case needs the ones before it. The first failure ends the run and leaves `fail
 ## Captures
 
 `node scripts/ui-review/admin-captures.mjs <empty directory> [scene…]` draws the header, Admin and Help. `node scripts/ui-review/workbench-captures.mjs <empty directory> [scene…]` draws the Workbench. Each view is drawn at 1080 × 720 and 390 × 844, in light and dark. The Workbench scene `side-bar` shows the narrowest side bars of an editor, 240 and 300 pixels, also in high contrast. The Workbench pages have a clipboard of their own, so a run never touches yours. The images show the design and prove nothing about a real service. Compare them with the studies in [docs/drastically-simplify](../../docs/drastically-simplify/README.md).
+
+Build Admin and compile the extension before running `node scripts/ui-review/usage-captures.mjs <empty directory> [data empty folder unused partial error]`. It screenshots the sealed browser bundle and compiled Management tab with equivalent hand-written replies.
 
 A whole run takes some minutes. To shorten it, run several processes with different scene names and one directory.
 

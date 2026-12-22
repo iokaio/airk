@@ -41,6 +41,113 @@ use tokio::sync::{Semaphore, mpsc};
 
 const INSTANCE: Incarnation = Incarnation::from_bytes([31; 16]);
 
+#[tokio::test]
+async fn confirmed_missing_retirement_purges_usage_before_the_metadata_turn_finishes() -> Result<()>
+{
+    use airk_catalog_control::catalog_source_change_control::NativeMissingSourceEvent;
+    use airk_core::{agent_usage::UtcDay, usage::ClientFamily};
+    use airk_store::service::agent_usage::{AgentUsageFile, Batch, CallKey, Calls};
+
+    let usage_owner = airk_host::test_support::tempdir()?;
+    let directory = usage_owner.path().canonicalize()?;
+    let milliseconds = std::time::UNIX_EPOCH.elapsed()?.as_millis().try_into()?;
+    let day = UtcDay::from_unix_ms(milliseconds);
+    let (reply, mut settled) = mpsc::unbounded_channel();
+    let usage = AgentUsageFile::new(&directory);
+    let (log, _logs) = airk_host::service_logs::Log::start(directory.clone(), INSTANCE);
+    let retire = crate::service_runtime::usage_retirement_for_test(directory, log);
+    let service = Service::with_retirement_observer(
+        eyes_here(),
+        Some(Arc::new(move |folder| {
+            retire(folder);
+            let _ = reply.send(folder);
+        })),
+    )?;
+    let folder = service.folders[0];
+    let detail = service
+        .saved()?
+        .catalog_detail(&CatalogEntity::Index { id: folder }, None)?;
+    let Some(CatalogItem::Index(index)) = detail.item else {
+        anyhow::bail!("fixture index absent");
+    };
+    let binding = index.backing.binding;
+    let response = service
+        .management
+        .request(ControlMethod::ConfigureWatch {
+            project: binding,
+            enabled: true,
+        })
+        .await;
+    assert!(
+        matches!(response, ControlResponse::Watch { .. }),
+        "{}",
+        serde_json::to_string(&response)?
+    );
+    let watch = service.saved()?.watch(binding)?;
+    let search = |folder| CallKey {
+        day,
+        agent: ClientFamily::Codex,
+        tool: "search".into(),
+        folder,
+    };
+    usage
+        .save(
+            day,
+            &Batch {
+                counted: [Some(folder), None]
+                    .into_iter()
+                    .map(|folder| {
+                        (
+                            search(folder),
+                            Calls {
+                                calls: 1,
+                                failed: 0,
+                            },
+                        )
+                    })
+                    .collect(),
+                ..Batch::default()
+            },
+        )
+        .expect("seed the usage database");
+    let source = PathBuf::from(&index.backing.root);
+    let fixture = service._owner.path().canonicalize()?;
+    assert!(source.starts_with(fixture));
+    std::fs::rename(&source, source.with_extension("missing"))?;
+    let event = NativeMissingSourceEvent::observed(
+        &service.saved()?,
+        binding,
+        watch.project.fencing_generation,
+        watch.configuration_epoch,
+    )?
+    .context("no confirmed missing source")?;
+    assert!(
+        service
+            .management
+            .missing_reporter()
+            .try_report(event)
+            .is_ok()
+    );
+    let retired = tokio::time::timeout(Duration::from_secs(30), settled.recv())
+        .await?
+        .context("no retirement completion")?;
+    assert_eq!(retired, folder);
+    let stored = usage.read(day).expect("read counts after retirement");
+    assert_eq!(
+        stored.periods[0],
+        [(
+            (ClientFamily::Codex, "search".into(), None),
+            Calls {
+                calls: 1,
+                failed: 0
+            }
+        )]
+        .into()
+    );
+    assert!(!service.saved()?.is_registered(binding)?);
+    Ok(())
+}
+
 /// The owner of the registry and the supervisor of a service with two folders
 /// that agents may read.
 struct Service {
@@ -56,6 +163,13 @@ struct Service {
 
 impl Service {
     fn start(eyes: Eyes) -> Result<Self> {
+        Self::with_retirement_observer(eyes, None)
+    }
+
+    fn with_retirement_observer(
+        eyes: Eyes,
+        on_missing_retired: Option<super::MissingRetired>,
+    ) -> Result<Self> {
         let owner = airk_host::test_support::tempdir()?;
         let base = owner.path().canonicalize()?;
         let root = base.join("control");
@@ -109,6 +223,7 @@ impl Service {
                 control,
                 registry,
                 eyes,
+                on_missing_retired,
             }),
             None,
         )?;

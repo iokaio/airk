@@ -575,6 +575,7 @@ pub enum Page {
     Groups,
     Diagnostics,
     Agents,
+    Usage,
     /// `/admin/help`, or a bundled topic below it.
     Help,
 }

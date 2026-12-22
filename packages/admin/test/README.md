@@ -3,6 +3,8 @@
 
 Run `npm test --prefix packages/admin`, or `node --test <files>` in `packages/admin` for some of them. The tests that open pages use the shared Chromium harness and need `AIRK_BROWSER` set to the absolute path of Playwright Chromium. Without it they are skipped and say so. [Browser harness](../../ui/test/README.md)
 
+The Usage tests use the Payments study and hand-written owner reads in `usageFixture.mjs`. The VS Code Management test and the capture driver use the same fixture.
+
 ## The whole app
 
 `shellFixture.mjs` serves the app from its sources on loopback, under the headers that ship, and answers it with replies written by hand. It holds the folders and groups of the Payments studies and refuses what the service refuses, such as a missing confirmation. `shellPageTest.mjs` opens a page of it for one test, with one browser for a whole file.

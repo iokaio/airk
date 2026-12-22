@@ -5,6 +5,8 @@ framed editor session, and HTTP MCP. The management runtime case checks native
 `find_code` and `related_code` results for explicit response modes.
 `agent_tools.rs` checks the agent tools: the same pages over MCP, JSON HTTP and
 `airk mcp call`, what a withheld folder leaves out, and lost access.
+`agent_usage.rs` checks the owner's counts of those calls through a stop, a
+removal and a purge.
 
 Run the focused case with `cargo nextest run --profile ci -p airk-cli --test combined_reads --locked --timings -E 'test(explicit_response_modes_answer_natively_and_stay_refused_on_mcp)'`.
 Windows foreground cases require the debug `airk-cli/test-i4-fixture`

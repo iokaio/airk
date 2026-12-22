@@ -9,6 +9,7 @@ pub mod agent_clients;
 pub mod agent_manual;
 pub mod agent_scope;
 pub mod agent_tools;
+pub mod agent_usage;
 pub mod agent_workspace;
 pub mod binding;
 pub mod catalog_fences;

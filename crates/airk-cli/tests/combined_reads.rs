@@ -22,6 +22,8 @@ mod combined_reads {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod agent_tools;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    mod agent_usage;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod console_projects;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     pub(super) mod evidence_delivery;
@@ -2690,12 +2692,16 @@ impl McpSession {
         )
     }
     fn start_transport(f: &Fixture, transport: http::HttpMcpSession) -> Result<Self> {
+        Self::start_as(f, transport, "airk-combined-fixture")
+    }
+    /// `client` is what the program calls itself.
+    fn start_as(f: &Fixture, transport: http::HttpMcpSession, client: &str) -> Result<Self> {
         let mut session = Self {
             transport,
             negotiated_protocol: String::new(),
             control: f.control.clone(),
         };
-        let initialized = session.request(1, "initialize", json!({"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"airk-combined-fixture","version":"1"}}))?;
+        let initialized = session.request(1, "initialize", json!({"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":client,"version":"1"}}))?;
         ensure!(
             initialized.get("error").is_none(),
             "initialize failed: {initialized}"

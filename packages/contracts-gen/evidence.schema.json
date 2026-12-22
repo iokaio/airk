@@ -386,13 +386,20 @@
             "kilo",
             "amazon_q",
             "windsurf",
-            "workbench"
+            "workbench",
+            "antigravity",
+            "grok"
           ],
           "type": "string"
         },
         {
           "const": "explorer",
           "description": "Historical VS Code evidence-session client. Kept last so\nexisting variant ordering, and therefore report key order, is unchanged.",
+          "type": "string"
+        },
+        {
+          "const": "connection_test",
+          "description": "AIRK's own connection test (`airk mcp test`). Any program can use its\nname, so its calls are counted under it and never left out.",
           "type": "string"
         }
       ]

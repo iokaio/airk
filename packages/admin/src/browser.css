@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* The browser shell, Admin and Help. The shared Workbench brings its own rules. */
 @import './workbenchPage.css';
+@import './manage/usage.css';
 
 :root {
   --canvas: #f3f7f8; --card: #ffffff; --well: #e6eef1; --ink: #142f3c; --muted: #4c6471; --edge: #cfdee2; --control: #788d98;

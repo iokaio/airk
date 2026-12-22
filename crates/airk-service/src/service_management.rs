@@ -239,10 +239,20 @@ impl MissingWork {
         native
             .coordinator
             .apply_fenced(registry, &draft.request, draft.preview_digest)?;
+        // The watcher commits directly on the metadata actor, without a
+        // CatalogApply request returning through the service listener.
+        if let Some(on_retired) = &native.on_missing_retired
+            && let airk_core::catalog_management::CatalogOperation::RetireIndex { id, .. } =
+                draft.request.operation
+        {
+            on_retired(id);
+        }
         native.reconcile(registry)?;
         Ok(())
     }
 }
+
+type MissingRetired = Arc<dyn Fn(airk_core::index_catalog::IndexId) + Send + Sync>;
 
 pub(crate) struct CatalogBinding {
     pub gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
@@ -251,12 +261,14 @@ pub(crate) struct CatalogBinding {
     /// What a call looks at the registered directories with, before it goes to
     /// the owner of the registry.
     pub eyes: Eyes,
+    pub on_missing_retired: Option<MissingRetired>,
 }
 struct CatalogRuntime {
     gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
     control: airk_supervisor::project_supervisor::CatalogControlHandle,
     coordinator: airk_supervisor::project_supervisor::NativeCatalogCoordinator,
     policy_completions_pending: bool,
+    on_missing_retired: Option<MissingRetired>,
 }
 
 /// A saved terminal receipt describes an immutable completed operation, not
@@ -309,6 +321,7 @@ impl CatalogRuntime {
         control: airk_supervisor::project_supervisor::CatalogControlHandle,
         registry: &mut ServiceRegistry,
         source: airk_supervisor::source_supervisor::SourceWake,
+        on_missing_retired: Option<MissingRetired>,
     ) -> Result<Self> {
         let control = control.with_source_wake(source);
         let state = registry
@@ -342,6 +355,7 @@ impl CatalogRuntime {
             // The first maintenance turn establishes whether policy bookkeeping
             // is still pending. It does not gate admission of the listener.
             policy_completions_pending: true,
+            on_missing_retired,
         })
     }
     /// Native accepted-result bookkeeping belongs to the existing metadata
@@ -1452,11 +1466,18 @@ impl Management {
                         control,
                         mut registry,
                         eyes: _,
+                        on_missing_retired,
                     }) => {
                         let result = registry.with_busy_deadline(
                             bootstrap_deadline - Duration::from_millis(500),
                             |registry| {
-                                CatalogRuntime::initialize(gate, control, registry, source.clone())
+                                CatalogRuntime::initialize(
+                                    gate,
+                                    control,
+                                    registry,
+                                    source.clone(),
+                                    on_missing_retired,
+                                )
                             },
                         );
                         match result {

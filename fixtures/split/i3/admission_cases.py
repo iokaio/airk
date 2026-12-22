@@ -88,7 +88,8 @@ def path_cases():
     yield path("/admin/", route(PAGE("landing")))
     for target, page in (("/admin/workbench", "workbench"), ("/admin/manage/folders", "folders"),
                          ("/admin/manage/groups", "groups"), ("/admin/manage/diagnostics", "diagnostics"),
-                         ("/admin/manage/agents", "agents"), ("/admin/help", "help"),
+                         ("/admin/manage/agents", "agents"), ("/admin/manage/usage", "usage"),
+                         ("/admin/help", "help"),
                          ("/admin/help/service.stopped", "help"), ("/admin/help/" + "a" * 64, "help")):
         yield path(target, route(PAGE(page)))
     # Addresses of an earlier release: one redirect, no handler behind it.
@@ -115,7 +116,7 @@ def path_cases():
     yield path("/admin/api/v1/workbench/bootstrap/", gone)
     yield path("/admin/api/v1/workbench/renew?credential=synthetic", gone)
     for target in ("/admin/workbench/", "/admin/workbench?q=x", "/admin/workbench#open=x", "/admin/manage",
-                   "/admin/manage/", "/admin/manage/usage", "/admin/manage/folders/x", "/admin/help/", "/admin/help/A",
+                   "/admin/manage/", "/admin/manage/usage/", "/admin/manage/folders/x", "/admin/help/", "/admin/help/A",
                    "/admin/help/a/b", "/admin/help/..", "/admin/help/a..b", "/admin/help/" + "a" * 65, "/admin/spacesuit",
                    "/admin/spaces.old/a", "/admin/spaces/%2e%2e/x", "/admin/api/v1/spaces/x/events", "/admin/api/v1/session/opening/"):
         yield path(target, gone)
@@ -532,6 +533,8 @@ def operations():
         yield row(operation, method, "management", ["admin"], "read", "read", read_m, local_read=True)
     for operation, method in (("agents.apply", "AgentsApply"), ("service.startup_set", "StartupSet")):
         yield row(operation, method, "management", ["admin"], "mutation", "operation_digest", digest)
+    # The counts of agent calls (Decision 191): the signed-in owner and nobody else.
+    yield row("usage.read", "AgentUsage", "management", ["admin"], "read", "read", read_m, local_read=True)
     management_operations = [
         ("indexes.prepare_storage", "PrepareStorage", LOCAL, "mutation", "natural", natural),
         ("indexes.register", "Register", LOCAL, "mutation", "natural", natural),

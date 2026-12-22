@@ -561,7 +561,7 @@ pub(super) fn locked(page: Page) -> HttpResponse {
     let command = match page {
         Page::Landing => "airk open",
         Page::Workbench => "airk open workbench",
-        Page::Folders | Page::Groups | Page::Agents => "airk open admin",
+        Page::Folders | Page::Groups | Page::Agents | Page::Usage => "airk open admin",
         Page::Diagnostics => "airk open diagnostics",
         Page::Help => "airk open help",
     };

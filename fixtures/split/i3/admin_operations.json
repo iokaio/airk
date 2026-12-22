@@ -1122,6 +1122,24 @@
    ]
   },
   {
+   "operation": "usage.read",
+   "method": "AgentUsage",
+   "plane": "management",
+   "surfaces": [
+    "admin"
+   ],
+   "authorization": [
+    "admin_local_read"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ]
+  },
+  {
    "operation": "indexes.prepare_storage",
    "method": "PrepareStorage",
    "plane": "management",

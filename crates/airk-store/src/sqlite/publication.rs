@@ -682,7 +682,7 @@ fn reuse_catalog(
         return Ok(None);
     }
     crate::blobs::verify_v2_for_query(directory, receipt)?;
-    let conn = open_immutable_catalog(
+    let conn = open_immutable(
         &directory
             .join("generations")
             .join(receipt.token.revision.to_string())

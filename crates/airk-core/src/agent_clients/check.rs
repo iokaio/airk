@@ -11,6 +11,9 @@ use super::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// What the test calls itself when it opens a session.
+pub const CLIENT: &str = "airk-connection-test";
+
 /// The stages in their order. The first one that does not pass ends the test.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

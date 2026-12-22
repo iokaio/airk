@@ -16,6 +16,7 @@ pub const SKILLS_LIST_OPERATION: &str = "skills.list";
 pub const SKILLS_PREVIEW_OPERATION: &str = "skills.preview";
 pub const SKILLS_APPLY_OPERATION: &str = "skills.apply";
 pub const SKILLS_COMPARE_OPERATION: &str = "skills.compare";
+pub const USAGE_READ_OPERATION: &str = "usage.read";
 pub const MAX_HELP_TOPIC_BYTES: usize = 64;
 
 /// One page address. The browser takes this list from the generated types, so
@@ -36,6 +37,7 @@ pub const BROWSER_PAGES: &[BrowserPage] = &[
     browser_page(Page::Groups, "/admin/manage/groups"),
     browser_page(Page::Diagnostics, "/admin/manage/diagnostics"),
     browser_page(Page::Agents, "/admin/manage/agents"),
+    browser_page(Page::Usage, "/admin/manage/usage"),
     browser_page(Page::Help, "/admin/help"),
 ];
 

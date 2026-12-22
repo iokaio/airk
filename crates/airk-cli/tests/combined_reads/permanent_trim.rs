@@ -77,7 +77,7 @@ pub(super) async fn policy_rpc_cli(f: &Fixture, method: ControlMethod) -> Result
     .await?
 }
 
-async fn policy_draft(
+pub(super) async fn policy_draft(
     f: &Fixture,
     nonce: u8,
     change: SourceMutationSelection,
@@ -123,7 +123,7 @@ async fn policy_draft(
     Ok(draft)
 }
 
-async fn apply_policy(f: &Fixture, draft: &SourceMutationDraft) -> Result<()> {
+pub(super) async fn apply_policy(f: &Fixture, draft: &SourceMutationDraft) -> Result<()> {
     // Mutating IPC is submitted once. Its saved request/preview are retained for
     // exact receipt recovery; transport uncertainty does not allocate another key.
     let mut response = crate::common::registry::request(
@@ -204,7 +204,7 @@ async fn apply_policy(f: &Fixture, draft: &SourceMutationDraft) -> Result<()> {
 
 /// The reviewed purge of removed folder 2. Its removal alone must have kept the
 /// index files and their storage record; only the purge deletes both.
-async fn purge_retained_index(f: &Fixture, nonce: u8) -> Result<()> {
+pub(super) async fn purge_retained_index(f: &Fixture, nonce: u8) -> Result<()> {
     use airk_core::{
         catalog_management::{CatalogEntity, CatalogItem, CatalogRequest},
         index_catalog::RemovedIndexData,

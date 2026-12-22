@@ -47,6 +47,7 @@ The AIRK view in the Activity Bar lists your folders and groups. **AIRK: Open Ad
 - Combine folders into a group.
 - Choose which folders AI agents may search.
 - Check the service, index status, storage and diagnostics.
+- Review agent tool calls by folder in **Usage** and copy the selected period as CSV.
 
 **AIRK: Open Admin in Browser** opens the same Admin in your default browser.
 
