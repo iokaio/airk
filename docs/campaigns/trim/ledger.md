@@ -2444,3 +2444,10 @@ The packets and full rulings are in the private run folder, P202.
   - Witnesses for native refresh interruption, checkpoint and watcher freshness: 8 owed rows pass; A-REFUSE is obsolete; A-CKPT and A-CONTRADICT are partial. Kernel and supervisor source changed only where the witnesses needed a seam.
   - Antigravity did not accept the first freeze (0 blockers, 4 should fix, 2 possible witnesses); the corrections 7fa15aaf3 were accepted (P202/FINAL/review/h2-review-2.md). The writer rebased onto 8b813db0e (2e29c9e20) and resolved two README conflicts with h5, keeping both entries.
   - Full gate on c531010b8: fmt, strict Clippy, test build, pair, i4_console and all script checks passed; library 4,636/4,636; live 1,080/1,080.
+
+### Final-round UI and VS Code packaging repairs land (22 December, generation 21)
+
+- **Final round, repair rp-ui (rows 7, 23, 24), landed as 40950aacd** (tree f23532dd, 21 paths).
+  - Generated skill clients stay inside the packaged VS Code module (no runtime import of the generated catalog); UI journeys select the private I4 console; Admin session browser tests are isolated; Admin and editor UI contract checks fixed.
+  - Antigravity did not accept the first freeze (1 blocker: VSIX runtime import of the generated catalog; 1 should fix; 1 note); corrections 132c73dd4 accepted with no findings (P202/FINAL/review/rp-ui-review-2.md).
+  - Full gate on the stacked rp-ui + rp-scripts-a commit 9ce63a31c: fmt, strict Clippy, test build, pair, i4_console, all script checks and the five changed Python test files passed; library 4,636/4,636; live 1,066/1,080: 14 failed in one batch (11 with os error 10048, port exhaustion; 3 deadline/connect) and all 14 passed together on the same build (intermittent, repair row 46).
