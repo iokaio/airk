@@ -2437,3 +2437,10 @@ The packets and full rulings are in the private run folder, P202.
   - Exact container inputs for the Admin Usage files; the local HTTP smoke fixture matches the six agent tools; the retired usage measurement is out of the Nextest exclusions and the skip inventory; the published-release fixture supplies its own screenshots while a real release still needs captured ones; VS Code parse5 and semver advisories patched within the locked ranges; two stale Rust advisory exceptions retired; the CONTRIBUTING exclusion count corrected.
   - Antigravity accepted (P202/FINAL/review/rp-scripts-b-review.md); the coordinator checked the CONTRIBUTING count fix 43535eab6.
   - Full gate on f2b66268c: fmt, strict Clippy, test build, pair, i4_console and all script checks passed; live 1,070/1,070. Library 4,635/4,636: airk-ingest provider_process::tests::limited_child_memory_and_immediate_descendants_are_contained failed once and passed alone (intermittent, repair row 36). The five changed Python test files were passed to the gate with paths instead of names and selected nothing (exit 5); rerun correctly on the same checkout they passed 15, 35, 3, 5 and 19 tests.
+
+### Native refresh interruption and watcher freshness witnesses land (22 December, generation 21)
+
+- **Final round, harness h2-fresh, landed as ba58b06c5** (tree 45fcf2b3, 18 paths).
+  - Witnesses for native refresh interruption, checkpoint and watcher freshness: 8 owed rows pass; A-REFUSE is obsolete; A-CKPT and A-CONTRADICT are partial. Kernel and supervisor source changed only where the witnesses needed a seam.
+  - Antigravity did not accept the first freeze (0 blockers, 4 should fix, 2 possible witnesses); the corrections 7fa15aaf3 were accepted (P202/FINAL/review/h2-review-2.md). The writer rebased onto 8b813db0e (2e29c9e20) and resolved two README conflicts with h5, keeping both entries.
+  - Full gate on c531010b8: fmt, strict Clippy, test build, pair, i4_console and all script checks passed; library 4,636/4,636; live 1,080/1,080.
