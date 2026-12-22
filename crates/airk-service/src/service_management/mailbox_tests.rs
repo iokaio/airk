@@ -1,14 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    ControlMethod, Envelope, ManagementReply,
+    ControlMethod, ControlResponse, Envelope, Management, ManagementReply,
     mailbox::{self, Event, Turn},
 };
 use airk_core::identity::Sha256Digest;
-use std::{sync::mpsc::TrySendError, time::Instant};
+use std::{
+    sync::mpsc::TrySendError,
+    time::{Duration, Instant},
+};
 
 fn request(method: ControlMethod) -> Envelope {
     let (tx, _rx) = tokio::sync::oneshot::channel();
     Envelope::Request(Box::new(method), ManagementReply::Control(tx), None)
+}
+
+/// Whether to repeat a saved read. The service contract gives one read 500 ms
+/// and lets the caller repeat it after `registry_busy`. A loaded computer uses
+/// up that time without any lock. A refusal that came sooner fails here.
+fn read_again(response: &ControlResponse, asked: Instant, until: Instant) -> bool {
+    let busy = matches!(response, ControlResponse::Retry(retry) if retry.code == "registry_busy");
+    let waited = asked.elapsed();
+    assert!(
+        !busy || waited >= Duration::from_millis(500),
+        "a saved read was refused after {waited:?}, before its time was over"
+    );
+    busy && Instant::now() < until
+}
+
+impl Management {
+    /// The answer to a saved read, or its last refusal. A test that holds
+    /// maintenance or a writer across the call still proves that the read waits
+    /// for neither, because such a read is refused every time.
+    pub(super) async fn answer(&self, method: ControlMethod) -> ControlResponse {
+        let until = Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(30));
+        loop {
+            let asked = Instant::now();
+            let response = self.request(method.clone()).await;
+            if !read_again(&response, asked, until) {
+                return response;
+            }
+        }
+    }
 }
 
 #[test]
@@ -69,7 +101,7 @@ fn retirement_draft_after_restart_waits_for_the_writable_registry() -> anyhow::R
         service::{ControlResponse, ProjectRegistration, RequestKey},
     };
     use airk_host::catalog_test_fixture::{authority_one, reviewed_index};
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     let dir = airk_host::test_support::tempdir()?;
     let base = dir.path().canonicalize()?;
@@ -159,24 +191,31 @@ fn retirement_draft_after_restart_waits_for_the_writable_registry() -> anyhow::R
         rx
     };
     let mut rx = submit(ControlMethod::CatalogSourceMutationDraft { selection });
-    let mut status = submit(ControlMethod::CatalogPolicyStatus { index_id: index.id });
-    let pending = AtomicUsize::new(2);
-    let Event::Request(next) = inbox.next(mailbox::WaitFor::Maintenance, Some(Instant::now()))
-    else {
-        anyhow::bail!("committed policy status was unavailable during maintenance");
+    let pending = AtomicUsize::new(1);
+    let until = Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(30));
+    let status = loop {
+        let asked = Instant::now();
+        let mut status = submit(ControlMethod::CatalogPolicyStatus { index_id: index.id });
+        pending.fetch_add(1, Ordering::AcqRel);
+        let Event::Request(next) = inbox.next(mailbox::WaitFor::Maintenance, Some(Instant::now()))
+        else {
+            anyhow::bail!("committed policy status was unavailable during maintenance");
+        };
+        inbox.settle_observation(observations.serve(&root, next, &pending, false));
+        let status = status.try_recv()?;
+        if !read_again(&status, asked, until) {
+            break status;
+        }
     };
-    inbox.settle_observation(observations.serve(&root, next, &pending, false));
     if let Ok(premature) = rx.try_recv() {
         anyhow::bail!(
             "source draft answered during maintenance: {}",
             serde_json::to_string(&premature)?
         );
     }
-    assert!(
-        matches!(status.try_recv()?, ControlResponse::CatalogPolicyStatus {
+    assert!(matches!(status, ControlResponse::CatalogPolicyStatus {
         index_id, snapshot: None, job: None,
-    } if index_id == index.id)
-    );
+    } if index_id == index.id));
     assert!(matches!(
         inbox.next(mailbox::WaitFor::Maintenance, Some(Instant::now())),
         Event::Timeout
@@ -413,7 +452,7 @@ async fn catalog_start_transfers_the_open_registry_without_reopening_it() -> any
         None,
     )?;
     let page = management
-        .request(ControlMethod::CatalogPage {
+        .answer(ControlMethod::CatalogPage {
             request: CatalogPageRequest {
                 kind: CatalogKind::Projects,
                 index_id: None,
@@ -591,7 +630,7 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
     let expected = ControlResponse::Job {
         job: ServiceRegistry::open_saved(&root)?.job(job.id)?,
     };
-    let observed = management.request(ControlMethod::Job { id: job.id }).await;
+    let observed = management.answer(ControlMethod::Job { id: job.id }).await;
     assert_eq!(
         serde_json::to_value(observed)?,
         serde_json::to_value(expected)?
@@ -614,7 +653,7 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
     );
     let current_revision = saved.catalog_revision;
     let observed = management
-        .request(ControlMethod::CatalogPage {
+        .answer(ControlMethod::CatalogPage {
             request: request.clone(),
         })
         .await;
@@ -630,12 +669,12 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         ..request
     };
     assert!(matches!(
-        management.request(ControlMethod::CatalogPage { request: stale }).await,
+        management.answer(ControlMethod::CatalogPage { request: stale }).await,
         ControlResponse::Failure { code } if code == "catalog_revision_changed"
     ));
     let new_project = QueryProjectId::from_identity(Incarnation::from_bytes([75; 16]));
     let detail = management
-        .request(ControlMethod::CatalogDetail {
+        .answer(ControlMethod::CatalogDetail {
             entity: CatalogEntity::Project { id: new_project },
             expected_catalog_revision: Some(current_revision),
         })
@@ -647,7 +686,7 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         )
     );
     let receipt = management
-        .request(ControlMethod::CatalogReceipt {
+        .answer(ControlMethod::CatalogReceipt {
             caller: instance,
             key: key(74),
         })
@@ -658,13 +697,13 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         )
     );
     let progress = management
-        .request(ControlMethod::Progress { project: binding })
+        .answer(ControlMethod::Progress { project: binding })
         .await;
     assert!(matches!(progress, ControlResponse::Progress {
         project_paused: Some(true), pending_job: Some(pending), queued_jobs, ..
     } if pending.id == job.id && queued_jobs.iter().any(|queued| queued.id == job.id)));
     let console = management
-        .request(ControlMethod::Console {
+        .answer(ControlMethod::Console {
             after: None,
             revision: None,
             limit: 32,
@@ -675,7 +714,7 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
             && page.projects[0].failed_observations.is_empty()
     ));
     let accepted = management
-        .request(ControlMethod::RequestReceipt {
+        .answer(ControlMethod::RequestReceipt {
             caller: instance,
             key: key(73),
             project: Some(binding),
@@ -795,11 +834,11 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         (ControlMethod::Logs { limit: 16 }, "logs"),
     ] {
         let label = serde_json::to_value(&method)?;
-        let response = serde_json::to_value(management.request(method).await)?;
+        let response = serde_json::to_value(management.answer(method).await)?;
         assert_eq!(response["status"], expected_status, "{label}: {response}");
     }
     let missing = management
-        .request(ControlMethod::CatalogSourceChangeObservation {
+        .answer(ControlMethod::CatalogSourceChangeObservation {
             begin_operation: Incarnation::from_bytes([84; 16]),
         })
         .await;

@@ -2231,7 +2231,7 @@ mod tests {
         .await;
         assert!(submitted.is_pending());
         let virtual_start = tokio::time::Instant::now();
-        let response = management.request(ControlMethod::Job { id }).await;
+        let response = management.answer(ControlMethod::Job { id }).await;
         let expected = serde_json::to_value(ControlResponse::Job { job: committed })?;
         assert_eq!(
             serde_json::to_value(response)?,
@@ -2297,7 +2297,7 @@ mod tests {
         end_lock.send(())?;
         released.recv_timeout(Duration::from_secs(15))?;
         assert_eq!(
-            serde_json::to_value(management.request(ControlMethod::Job { id }).await)?,
+            serde_json::to_value(management.answer(ControlMethod::Job { id }).await)?,
             expected
         );
         assert_eq!(tokio::time::Instant::now(), virtual_start);
