@@ -345,7 +345,15 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
         ),
         (
             "ts-agent-no-tools",
-            vec!["airk mcp status", "Reload the client."],
+            vec![
+                "airk mcp status",
+                "Reload the client.",
+                "a network folder is withheld from agents",
+                "cannot prove the folders do not overlap",
+                "You can still search your other folders yourself.",
+                "Reconnect the network folder or plug the drive back in.",
+                "remove it from AIRK",
+            ],
         ),
     ] {
         let every = all_topics();

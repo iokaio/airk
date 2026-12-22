@@ -18,3 +18,7 @@ AIRK indexes approved folders and searches their code and documents locally. Thi
 Choose a standalone installer, a VSIX that contains the matching platform installer, or a portable ZIP. The portable launcher runs the extracted copy without registering it with Setup.
 
 When replacing a managed 1.9 installation, approve the source folders again to rebuild their indexes. The old Workbench records stay on disk. Setup refuses retired portable registrations and preserves the extracted files. Follow the recovery steps if Setup reports one. [Installation and recovery](../product/setup/service-installation.md#retired-portable-registrations)
+
+## Known issues
+
+- **A disconnected drive or private network folder can block agent reads.** If a folder you added becomes unreachable, or an online network folder is withheld from agents, agents can lose access to other folders too. AIRK cannot prove that the folders do not overlap, so it refuses the reads to protect your private files. Searching other folders yourself still works. Reconnect the network folder or drive, or remove the folder from AIRK if it needs to stay private or you no longer need it there. For more help, run `airk help ts-agent-no-tools`.

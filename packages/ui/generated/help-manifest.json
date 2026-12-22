@@ -1142,14 +1142,18 @@
         "reload",
         "restart client",
         "trust prompt",
-        "connection"
+        "connection",
+        "agent reads refused",
+        "scoped_read_unavailable",
+        "disconnected drive",
+        "network folder"
       ],
       "applicability": "implemented",
       "relatedAirkHelp": [
         "ts-agent-no-tools"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# My agent shows no AIRK tools\n\n1. Check that the service runs: `airk service status`. A saved connection does not start it.\n2. Check the connection: `airk mcp status`. If your client is not listed, connect it: `airk help agents`.\n3. Reload the client. Most clients read their tool list only when they start.\n4. Accept the client's question about AIRK. Until then it hides the tools.\n5. Connect again if the address changed: `airk mcp connect codex --in group:Payments`.\n\nIf the tools are there but every read is refused, the client's start location is not available to agents. See `airk help sharing`."
+      "body": "# My agent shows no AIRK tools\n\n1. Check that the service runs: `airk service status`. A saved connection does not start it.\n2. Check the connection: `airk mcp status`. If your client is not listed, connect it: `airk help agents`.\n3. Reload the client. Most clients read their tool list only when they start.\n4. Accept the client's question about AIRK. Until then it hides the tools.\n5. Connect again if the address changed: `airk mcp connect codex --in group:Payments`.\n\nIf the tools are there but reads are refused, check the client's start location and **Available to AI agents** in Admin. See `airk help sharing`.\n\n### A disconnected drive can block agent reads\n\nIf AIRK cannot reach a folder you added, or a network folder is withheld from agents, AIRK can refuse agent reads across the library. To protect private files, AIRK blocks those reads when it cannot prove the folders do not overlap. You can still search your other folders yourself.\n\nReconnect the network folder or plug the drive back in. If a network folder needs to stay private, or you no longer need the folder in AIRK, remove it from AIRK. This leaves your files on disk."
     },
     {
       "id": "service",
@@ -3946,7 +3950,11 @@
             "reload",
             "restart client",
             "trust prompt",
-            "connection"
+            "connection",
+            "agent reads refused",
+            "scoped_read_unavailable",
+            "disconnected drive",
+            "network folder"
           ],
           "ts-not-indexed": [
             "no results",
@@ -5005,7 +5013,7 @@
       },
       {
         "id": "ts-agent-no-tools",
-        "text": "1. Check that the service runs: `airk service status`. A saved connection does not start it.\n2. Check the connection: `airk mcp status`. If your client is not listed, connect it: `airk help agents`.\n3. Reload the client. Most clients read their tool list only when they start.\n4. Accept the client's question about AIRK. Until then it hides the tools.\n5. Connect again if the address changed: `airk mcp connect codex --in group:Payments`.\n\nIf the tools are there but every read is refused, the client's start location is not available to agents. See `airk help sharing`.",
+        "text": "1. Check that the service runs: `airk service status`. A saved connection does not start it.\n2. Check the connection: `airk mcp status`. If your client is not listed, connect it: `airk help agents`.\n3. Reload the client. Most clients read their tool list only when they start.\n4. Accept the client's question about AIRK. Until then it hides the tools.\n5. Connect again if the address changed: `airk mcp connect codex --in group:Payments`.\n\nIf the tools are there but reads are refused, check the client's start location and **Available to AI agents** in Admin. See `airk help sharing`.\n\n### A disconnected drive can block agent reads\n\nIf AIRK cannot reach a folder you added, or a network folder is withheld from agents, AIRK can refuse agent reads across the library. To protect private files, AIRK blocks those reads when it cannot prove the folders do not overlap. You can still search your other folders yourself.\n\nReconnect the network folder or plug the drive back in. If a network folder needs to stay private, or you no longer need the folder in AIRK, remove it from AIRK. This leaves your files on disk.",
         "title": "My agent shows no AIRK tools"
       },
       {

@@ -888,7 +888,7 @@ If all of these are right, try fewer words or `--match exact` with one identifie
 
 ## ts-agent-no-tools
 action: My agent shows no AIRK tools
-words: tools missing, no tools, agent does not see airk, mcp not connected, tool not found, reload, restart client, trust prompt, connection
+words: tools missing, no tools, agent does not see airk, mcp not connected, tool not found, reload, restart client, trust prompt, connection, agent reads refused, scoped_read_unavailable, disconnected drive, network folder
 
 1. Check that the service runs: `airk service status`. A saved connection does not start it.
 2. Check the connection: `airk mcp status`. If your client is not listed, connect it: `airk help agents`.
@@ -896,7 +896,13 @@ words: tools missing, no tools, agent does not see airk, mcp not connected, tool
 4. Accept the client's question about AIRK. Until then it hides the tools.
 5. Connect again if the address changed: `airk mcp connect codex --in group:Payments`.
 
-If the tools are there but every read is refused, the client's start location is not available to agents. See `airk help sharing`.
+If the tools are there but reads are refused, check the client's start location and **Available to AI agents** in Admin. See `airk help sharing`.
+
+### A disconnected drive can block agent reads
+
+If AIRK cannot reach a folder you added, or a network folder is withheld from agents, AIRK can refuse agent reads across the library. To protect private files, AIRK blocks those reads when it cannot prove the folders do not overlap. You can still search your other folders yourself.
+
+Reconnect the network folder or plug the drive back in. If a network folder needs to stay private, or you no longer need the folder in AIRK, remove it from AIRK. This leaves your files on disk.
 
 ## service
 action: Start, stop and check the service

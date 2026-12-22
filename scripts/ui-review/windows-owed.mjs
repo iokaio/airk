@@ -472,6 +472,10 @@ async function networkAvailability() {
   const remoteSession = await agentSession(groupCase ? 'OwedNetRemoteGroup' : folders[0].name);
   const query = { query: 'Networkavailabilitywitness' };
   const ok = (answer, file) => assert.ok(answer.result?.output.results.some(row => row.path === file), JSON.stringify(answer));
+  const assertWithheld = answer => {
+    assert.equal(answer.error?.code, 'scoped_read_unavailable', JSON.stringify(answer));
+    assert.equal(answer.error?.retryable, false, JSON.stringify(answer));
+  };
   const attempt = async session => {
     const start = performance.now();
     const answer = await session.tool('search', query);
@@ -527,16 +531,31 @@ async function networkAvailability() {
         await applyChange('folder', 'edit', row.name, '--mcp', 'off');
         console.log(JSON.stringify({ scenario, phase: 'off', folder: row.name, elapsed_ms: Math.round(performance.now() - start) }));
       }
-      let refusal;
-      try { await applyChange('folder', 'edit', local.name, '--mcp', 'on'); }
-      catch (error) { refusal = error.stdout ?? error.message; }
-      assert.match(refusal ?? '', /registry_busy/);
+      // A completed look lets the owner record the local choice. The shared
+      // containment check still withholds it from agents during this outage.
+      const enabled = await applyChange('folder', 'edit', local.name, '--mcp', 'on');
+      const { folder } = await service.cli('folder', 'show', local.name);
+      assert.equal(folder?.index?.id, local.id, JSON.stringify(folder));
+      assert.equal(folder.availability?.enabled, true, JSON.stringify(folder));
+      const unavailable = await attempt(localSession);
+      console.log(JSON.stringify({ scenario, phase: 'local-on', enabled, availability: folder.availability, unavailable }));
+      assertWithheld(unavailable.answer);
     } else if (scenario === 'net-eight') {
-      const [remote, other] = await Promise.all([attempt(remoteSession), attempt(localSession)]);
-      console.log(JSON.stringify({ scenario, remote, other }));
-      ok(other.answer, 'local.md');
-      assert.equal(remote.answer.error?.retryable, true, JSON.stringify(remote));
-      assert.ok(other.elapsed_ms < remote.elapsed_ms, 'Unrelated group waited for the disconnected server');
+      const [remote, other, owner] = await Promise.all([
+        attempt(remoteSession),
+        attempt(localSession),
+        service.cli('search', query.query, '--in', 'OwedNetLocalGroup'),
+        assert.rejects(
+          service.cli('search', query.query, '--in', 'OwedNetRemoteGroup'),
+          /"code":"group_review_required"/,
+        ),
+      ]);
+      console.log(JSON.stringify({ scenario, remote, other, owner }));
+      // Group-rule lookup is scoped to the owner's selection. Agent admission
+      // must also apply the shared availability projection across all roots.
+      assert.ok(owner.results?.some(row => row.path === 'local.md'), JSON.stringify(owner));
+      assertWithheld(remote.answer);
+      assertWithheld(other.answer);
     } else if (scenario === 'group-share') {
       const start = performance.now();
       let refused;
@@ -544,7 +563,12 @@ async function networkAvailability() {
       catch (error) { refused = error.stdout ?? error.message; }
       console.log(JSON.stringify({ scenario, phase: 'group-look', elapsed_ms: Math.round(performance.now() - start), refused }));
       assert.match(refused ?? '', /group_review_required/);
-      await applyChange('folder', 'remove', folders[0].name);
+      const name = folders[0].name;
+      const removal = ['folder', 'remove', name];
+      const preview = await service.cli(...removal, '--preview');
+      assert.ok(preview.request_id, JSON.stringify(preview));
+      assert.equal(preview.confirm, name);
+      await service.cli(...removal, '--apply', preview.request_id, '--confirm', name);
       const group = await service.cli('group', 'show', 'OwedNetRepair');
       const member = group.members?.find(entry => entry.index_id === folders[0].id);
       assert.equal(member?.rules.length, 1, JSON.stringify(group));
@@ -556,12 +580,15 @@ async function networkAvailability() {
     } else {
       const unavailable = await attempt(localSession);
       console.log(JSON.stringify({ scenario, unavailable }));
-      assert.equal(unavailable.answer.error?.retryable, true, JSON.stringify(unavailable));
+      // The removed share answers with an unknown place. A look that never
+      // answers is retryable and is covered by the bounded root-probe tests.
+      assertWithheld(unavailable.answer);
       const owner = await service.cli('search', query.query, '--in', local.name);
       assert.ok(owner.results?.some(row => row.path === 'local.md'), JSON.stringify(owner));
       if (scenario === 'net-return') {
         await connect();
         ok(await localSession.tool('search', query), 'local.md');
+        ok(await remoteSession.tool('search', query), 'remote.md');
       }
     }
   } catch (error) {
