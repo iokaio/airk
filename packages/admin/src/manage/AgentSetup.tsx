@@ -8,9 +8,9 @@ import { Icon } from '../icons';
 import { Link, type Go } from '../navigation';
 import { pageHost } from '../pageHost';
 import type { View } from './AdminPage';
-import { Button, Command } from './parts';
+
 import { AgentConnection } from './AgentConnection';
-import { ChooseSkills, ReviewSkills, SkillsByHand, SkillsCard, SkillsElsewhere } from './SkillPages';
+import { ChooseSkills, ReviewSkills, SkillsByHand, SkillsCard } from './SkillPages';
 import { CLIENT_IDS, CLIENTS, type Folder } from './skills';
 
 /** `other` is a client whose folders AIRK does not know. */
@@ -35,25 +35,22 @@ export function ClientChoice({ chosen, choose, known }: { chosen: Chosen; choose
 export function AgentSetup({ view, show, go, epoch }: { view: View; show(view: View): void; go: Go; epoch: number }): JSX.Element {
   const [chosen, setChosen] = useState<Chosen>(remembered);
   const choose = (next: Chosen) => { remembered = next; setChosen(next); };
-  const { skills, agentSetup, openBrowser } = pageHost();
+  const { agentSetup } = pageHost();
   const [details, setDetails] = useState(false);
-  if (skills && view.name === 'skill-review') return <ReviewSkills key={view.turn} view={view} show={show} />;
+  if (view.name === 'skill-review') return <ReviewSkills key={view.turn} view={view} show={show} />;
   const parts = chosen === 'other' ? null : chosen, key = parts ? `${parts.client} ${parts.shared}` : 'other';
-  if (skills && view.name === 'skills' && parts) return <ChooseSkills folder={parts} choice={<ClientChoice chosen={chosen} choose={choose} known />} show={show} go={go} epoch={epoch} />;
+  if (view.name === 'skills' && parts) return <ChooseSkills folder={parts} choice={<ClientChoice chosen={chosen} choose={choose} known />} show={show} go={go} epoch={epoch} />;
   return <>
     <header class="page-head"><div><h2 tabIndex={-1}>Agent setup</h2><p class="muted">Connect a coding agent to the folders that you made available, and give it the AIRK skills.</p></div><ClientChoice chosen={chosen} choose={choose} /></header>
-    {parts && agentSetup ? <AgentConnection key={parts.client} client={parts.client} calls={agentSetup} go={go} epoch={epoch}
+    {parts ? <AgentConnection key={parts.client} client={parts.client} calls={agentSetup} go={go} epoch={epoch}
       details={details} showDetails={setDetails} /> : <section class="card">
-      <div class="section-head"><h3>Connect an MCP client</h3>{openBrowser && <Button icon="arrow" onClick={openBrowser}>Open Admin in browser</Button>}</div>
+      <h3>Connect an MCP client</h3>
       <p>Any local program that reaches AIRK can read the folders you make available to agents.</p>
-      {parts ? <><p>Open Agent setup in the browser to review and test the connection, or print its settings with this command.</p>
-        <Command>{'airk mcp config ' + parts.client}</Command></> :
-        <p>Add AIRK as an MCP server in the client’s own settings. Its setup guide explains where to enter the address.</p>}
+      <p>Add AIRK as an MCP server in the client’s own settings. Its setup guide explains where to enter the address.</p>
       <p><Link to={topicPath('agents')} go={go} look="button link"><Icon name="book" /><span>Agent setup guide</span></Link></p>
     </section>}
-    {(!details || !parts || !agentSetup) && <>
-      {parts && !skills ? <SkillsElsewhere folder={parts} openBrowser={openBrowser} go={go} />
-        : parts ? <SkillsCard key={key} folder={parts} show={show} go={go} epoch={epoch} /> : <SkillsByHand go={go} />}
+    {(!details || !parts) && <>
+      {parts ? <SkillsCard key={key} folder={parts} show={show} go={go} epoch={epoch} /> : <SkillsByHand go={go} />}
       <p class="muted">Review the destination before you install. Connecting a client never adds skills, and AIRK leaves personal skills in place when you disconnect or upgrade.</p>
     </>}
   </>;

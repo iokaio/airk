@@ -313,3 +313,12 @@ fn a_line_without_a_scope_names_the_batch() {
         "{hint}"
     );
 }
+
+#[test]
+fn a_batch_cannot_decode_an_owner_startup_setting() {
+    let line =
+        br#"{"id":"startup","command":"startup_settings","args":{"setting":"login","to":false}}"#;
+    let failure = parse(line).unwrap_err();
+    assert_eq!(failure.class, crate::contract::ExitClass::Usage);
+    assert!(failure.error.message.contains("startup"));
+}

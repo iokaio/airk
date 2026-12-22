@@ -464,3 +464,129 @@ fn settings_reports_the_typed_sign_in_ownership_remedy() {
         }
     }
 }
+
+#[test]
+fn reviewed_startup_requires_one_setting_and_preserves_the_native_remedy() {
+    use crate::cli::Cli;
+    use clap::Parser;
+    for flags in [
+        vec![
+            "--setup",
+            "--login",
+            "on",
+            "--keep-running",
+            "off",
+            "--preview",
+            "--json",
+        ],
+        vec!["--setup", "--login", "on", "--preview"],
+    ] {
+        assert!(
+            Cli::try_parse_from(["airk", "service", "settings"].into_iter().chain(flags)).is_err()
+        );
+    }
+    assert_eq!(
+        startup_request(Some(true), None, false, None)
+            .unwrap_err()
+            .error
+            .code,
+        "review_required",
+    );
+    let native = Library::new().script(
+        "startup_settings",
+        [Ok(ControlResponse::LoginStartupRefused {
+            code: "login_startup_ownership_unproven".into(),
+            message: "AIRK cannot prove ownership: Review the entry in sign-in settings.".into(),
+        })],
+    );
+    let error = reviewed_settings(
+        &native,
+        StartupRequest::Apply {
+            setting: StartupSetting::Login,
+            to: true,
+            request_id: "test".into(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.error.code, "login_startup_ownership_unproven");
+    assert!(
+        error
+            .error
+            .message
+            .contains("Review the entry in sign-in settings.")
+    );
+}
+
+macro_rules! startup_guidance_case {
+    ($test:ident, $code:literal, $expected:literal) => {
+        #[test]
+        fn $test() {
+            let native = Library::new().script(
+                "startup_settings",
+                [Ok(ControlResponse::Failure { code: $code.into() })],
+            );
+            let refusal = reviewed_settings(&native, StartupRequest::Status {}).unwrap_err();
+            assert_eq!(refusal.error.code, $code);
+            assert_eq!(refusal.error.message, $expected);
+        }
+    };
+}
+
+startup_guidance_case!(
+    reviewed_startup_settings_unavailable,
+    "settings_unavailable",
+    "AIRK could not review the startup setting."
+);
+startup_guidance_case!(
+    reviewed_startup_login_not_installed,
+    "login_startup_not_installed",
+    "This service does not run from an AIRK installation's state folder. Open the intended installation to change sign-in startup."
+);
+startup_guidance_case!(
+    reviewed_startup_login_identity_mismatch,
+    "login_startup_identity_mismatch",
+    "The installation changed before AIRK could change its sign-in entry. Run airk service status to check the active installation."
+);
+startup_guidance_case!(
+    reviewed_startup_login_failed,
+    "login_startup_failed",
+    "AIRK could not confirm the sign-in startup result. Run airk service settings to check its status."
+);
+startup_guidance_case!(
+    reviewed_startup_login_unavailable,
+    "login_startup_unavailable",
+    "AIRK could not confirm the sign-in startup result. Run airk service settings to check its status."
+);
+
+startup_guidance_case!(
+    reviewed_startup_review_changed,
+    "review_changed",
+    "The setting changed. Review it again."
+);
+startup_guidance_case!(
+    reviewed_startup_review_expired,
+    "review_expired",
+    "This review expired. Review the setting again."
+);
+
+#[test]
+fn reviewed_startup_login_unsupported_preserves_the_platform_detail() {
+    const DETAIL: &str = "AIRK does not manage sign-in startup on Linux. Use --login-startup during a fresh installation.";
+    let native = Library::new().script(
+        "startup_settings",
+        [Ok(ControlResponse::LoginStartupRefused {
+            code: "login_startup_unsupported".into(),
+            message: DETAIL.into(),
+        })],
+    );
+    let refusal = reviewed_settings(
+        &native,
+        StartupRequest::Preview {
+            setting: StartupSetting::Login,
+            to: true,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(refusal.error.code, "login_startup_unsupported");
+    assert_eq!(refusal.error.message, DETAIL);
+}

@@ -4,7 +4,7 @@ use super::{
     super::{Context, Selection, VERSION, project_folders},
     Answer, Catalog, JsonOutput, Native, Outcome, Pages, connect as connect_service, finish,
     folder::access_text,
-    reads, refusal, refused,
+    observe, reads, refusal, refused,
     service::installed_control,
     value,
 };
@@ -16,6 +16,7 @@ use crate::{
     },
 };
 use airk_core::{
+    agent_clients::admin::AgentSetupStatus,
     agent_tools,
     service::{ControlMethod, ControlResponse, MAX_TOOLS_CALL_REQUEST_BYTES},
 };
@@ -40,6 +41,9 @@ pub(in crate::cli) enum McpCommand {
         /// Also check the client files of this project folder (repeatable; default: the current folder).
         #[arg(long = "project-folder", value_name = "PATH")]
         projects: Vec<PathBuf>,
+        /// Use the Agent setup JSON view of personal settings and default locations.
+        #[arg(long, requires = "json", conflicts_with = "projects")]
+        setup: bool,
         #[command(flatten)]
         output: JsonOutput,
     },
@@ -94,15 +98,38 @@ pub(in crate::cli) enum AccessCommand {
 pub(in crate::cli) fn run(cx: &mut Context, selection: &Selection, command: McpCommand) -> u8 {
     let settings = ClientSettings::of_process;
     let service = || connect_service(selection).map(|native| Box::new(native) as Box<dyn Native>);
+    let observed = || observe(selection).map(|native| Box::new(native) as Box<dyn Native>);
     match command {
-        McpCommand::Status { projects, output } => {
-            let outcome = installed_control(selection)
-                .and_then(|control| status(&control, project_folders(&projects)?));
+        McpCommand::Status {
+            projects,
+            setup,
+            output,
+        } => {
+            let outcome = if setup {
+                observe(selection).and_then(|native| setup_status(&native, &settings()))
+            } else {
+                installed_control(selection)
+                    .and_then(|control| status(&control, project_folders(&projects)?))
+            };
             finish(cx, "mcp status", output, outcome)
         }
-        McpCommand::Config(command) => setup::config(cx, &settings(), &service, command),
-        McpCommand::Connect(command) => setup::connect(cx, &settings(), &service, command),
-        McpCommand::Disconnect(command) => setup::disconnect(cx, &settings(), command),
+        McpCommand::Config(command) => {
+            let service = if command.setup {
+                &observed as setup::Service<'_>
+            } else {
+                &service
+            };
+            setup::config(cx, &settings(), service, command)
+        }
+        McpCommand::Connect(command) => {
+            let service = if command.setup {
+                &observed as setup::Service<'_>
+            } else {
+                &service
+            };
+            setup::connect(cx, &settings(), service, command)
+        }
+        McpCommand::Disconnect(command) => setup::disconnect(cx, &settings(), &observed, command),
         McpCommand::Test(command) => check::test(
             cx,
             &settings(),
@@ -244,6 +271,16 @@ fn answered(response: &ControlResponse) -> Outcome {
 
 /// Clients, endpoint and defaults. A service that is down leaves out only
 /// what it alone knows.
+fn setup_status(native: &dyn Native, settings: &ClientSettings) -> Outcome {
+    let endpoint = setup::endpoint(native)?;
+    let choices = Catalog::read(native)?.agent_places(native)?;
+    let clients = settings.status(&endpoint);
+    Answer::new(
+        value(&AgentSetupStatus::new(endpoint, clients, choices))?,
+        "",
+    )
+}
+
 fn status(control: &Path, projects: Vec<PathBuf>) -> Outcome {
     let clients = manage::list(&manage::Inputs {
         control,

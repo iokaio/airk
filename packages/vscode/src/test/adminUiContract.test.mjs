@@ -55,11 +55,16 @@ test('a page cannot close the Admin session that the views share', () => {
   assert.equal(actual.parseAdminUiRequest({ v: 1, type: 'admin.close', requestId: 'close_1', epoch: 3 }), null);
 });
 
-test('a view may send every Admin operation of the shared pages but the two evidence reads', () => {
+test('the shared pages reserve evidence and Agent setup operations for their own hosts', () => {
   const pages = Object.values(CALLS);
-  assert.deepEqual(pages.filter(operation => !actual.OPERATIONS.has(operation)).sort(), ['evidence.locations', 'evidence.read', 'skills.apply', 'skills.compare', 'skills.list', 'skills.preview']);
+  const withheld = [
+    'agents.apply', 'agents.config', 'agents.preview', 'agents.status', 'agents.test',
+    'evidence.locations', 'evidence.read', 'service.startup', 'service.startup_set',
+    'skills.apply', 'skills.compare', 'skills.list', 'skills.preview',
+  ];
+  assert.deepEqual(pages.filter(operation => !actual.OPERATIONS.has(operation)).sort(), withheld);
   assert.deepEqual([...actual.OPERATIONS].filter(operation => !pages.includes(operation)), []);
-  for (const operation of ['evidence.read', 'evidence.locations', 'skills.list', 'skills.preview', 'skills.apply', 'skills.compare', 'service.resources', 'session.login', 'session.logout', 'admin.shutdown']) {
+  for (const operation of [...withheld, 'service.resources', 'session.login', 'session.logout', 'admin.shutdown']) {
     assert.equal(actual.parseAdminUiRequest(request({ operation })), null, operation);
   }
 });

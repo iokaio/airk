@@ -140,11 +140,12 @@ fn parse(text: &str) -> anyhow::Result<Vec<Skill>> {
     Ok(release.skills)
 }
 
+/// Whole-name syntax shared with the generated Management input guard.
+pub const SKILL_NAME_PATTERN: &str = "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$";
+
 fn is_name(name: &str) -> bool {
-    (1..=64).contains(&name.len())
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        && !name.starts_with('-')
-        && !name.ends_with('-')
+    static PATTERN: OnceLock<regex::Regex> = OnceLock::new();
+    PATTERN
+        .get_or_init(|| regex::Regex::new(SKILL_NAME_PATTERN).expect("valid skill name pattern"))
+        .is_match(name)
 }

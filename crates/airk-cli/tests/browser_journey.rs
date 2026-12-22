@@ -74,6 +74,59 @@ fn a_person_adds_searches_shares_and_removes_folders_in_the_browser() -> Result<
     journey
 }
 
+/// The same owner commands that the VS Code Management host uses, against
+/// the private real CLI, with test folders and sign-in registration isolated.
+#[test]
+#[ignore = "needs the private I4 client and compiled VS Code host"]
+fn the_editor_agent_setup_runs_the_reviewed_owner_commands() -> Result<()> {
+    let client = isolated_client(std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT"))?;
+    let parent = std::env::temp_dir().canonicalize()?;
+    let install = I4Fixture::prepare(&parent, &client)?;
+    drop(airk_host::catalog_test_fixture::authority_one(
+        &install.control,
+        Incarnation::from_bytes([0x54; 16]),
+    )?);
+    let service = install.start()?;
+    let result = (|| -> Result<()> {
+        wait_for_pages(&service)?;
+        let install = service.installation();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let status = Command::new("node")
+            .creation_flags(NO_WINDOW)
+            .current_dir(&root)
+            .arg("packages/vscode/src/test/agentSetup.live.mjs")
+            .arg(&install.root)
+            .arg(&install.airkctl)
+            .stdin(Stdio::null())
+            .status()?;
+        ensure!(
+            status.success(),
+            "VS Code Agent setup journey ended with {status}"
+        );
+
+        let mut mcp = HttpMcpSession::start_configured(&install.control, "Specs")?;
+        mcp.request(
+            1,
+            "initialize",
+            json!({
+                "protocolVersion":"2025-11-25", "capabilities": {},
+                "clientInfo":{"name":"agent-setup-test","version":"1"}
+            }),
+        )?;
+        mcp.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+        let reply = mcp.request(
+            2,
+            "tools/call",
+            json!({"name":"startup_settings","arguments":{}}),
+        )?;
+        common::http::assert_open_read_refused(&reply)?;
+        mcp.close()?;
+        Ok(())
+    })();
+    service.shutdown()?;
+    result
+}
+
 /// The service answers its control pipe before its loopback listener is up.
 fn wait_for_pages(service: &I4Service) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(30);

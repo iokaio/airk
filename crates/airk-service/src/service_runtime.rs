@@ -1048,6 +1048,9 @@ fn canonical_control(
             ControlMethod::LoginStartup { action } => {
                 login::answer(&state, action, None, effect_check).await
             }
+            ControlMethod::StartupSettings { request } => {
+                login::owner_startup(state.clone(), request, effect_check).await
+            }
             ControlMethod::KeepRunning { change } => {
                 keep_running::answer(&state, change, effect_check).await
             }
@@ -1839,7 +1842,7 @@ async fn run_resident(
         },
         Arc::new(move |change, allowed| {
             let state = startup_state.get().and_then(std::sync::Weak::upgrade);
-            Box::pin(async move { login::browser_startup(state, change, allowed).await })
+            Box::pin(async move { login::startup_settings(state, change, allowed).await })
         }),
     );
     let usage_state = reader_state.clone();

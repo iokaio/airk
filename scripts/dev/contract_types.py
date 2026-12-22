@@ -261,6 +261,10 @@ def main(argv=None):
             print(f"{schema.relative_to(ROOT).as_posix()} requires a nonempty browser_pages list",
                   file=sys.stderr)
             return 1
+        pattern = document.get("skill_name_pattern")
+        if not isinstance(pattern, str) or not pattern:
+            print("I3 requires the Rust skill name pattern", file=sys.stderr)
+            return 1
         routes_target = schema.with_name("i3.routes.ts")
         routes_source = HEADER.format(schema=schema.relative_to(ROOT).as_posix(),
                                       title=document["title"])
@@ -271,6 +275,18 @@ def main(argv=None):
             routes_target.write_text(routes_source, encoding="utf-8", newline="\n")
         elif not routes_target.exists() or routes_target.read_text(encoding="utf-8") != routes_source:
             print(f"{routes_target.relative_to(ROOT).as_posix()} differs from its schema; run --write after review",
+                  file=sys.stderr)
+            return 1
+        skill_name_target = alias.with_name("skillName.ts")
+        skill_name_source = HEADER.format(schema=schema.relative_to(ROOT).as_posix(),
+                                          title=document["title"])
+        skill_name_source += "export const SKILL_NAME_PATTERN = " + json.dumps(pattern) + ";\n"
+        if args.write:
+            skill_name_target.parent.mkdir(parents=True, exist_ok=True)
+            skill_name_target.write_text(skill_name_source, encoding="utf-8", newline="\n")
+        elif (not skill_name_target.exists()
+              or skill_name_target.read_text(encoding="utf-8") != skill_name_source):
+            print(f"{skill_name_target.relative_to(ROOT).as_posix()} differs from its schema; run --write after review",
                   file=sys.stderr)
             return 1
         if "AgentCatalogRow" in document.get("roots", []):

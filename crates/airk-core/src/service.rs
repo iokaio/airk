@@ -416,6 +416,10 @@ pub enum ControlMethod {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         change: Option<crate::service_lifecycle::KeepRunningChange>,
     },
+    /// Owner-only startup status and reviewed changes.
+    StartupSettings {
+        request: crate::startup_settings::StartupRequest,
+    },
     /// M24: the folders in `path` (folders only, links never followed), or
     /// the starting list without a path, for the admin pages' Browse dialog
     /// and `airk folders`. Read-only.
@@ -574,6 +578,7 @@ impl ControlMethod {
             | Self::StoragePurge { .. }
             | Self::LoginStartup { .. }
             | Self::KeepRunning { .. }
+            | Self::StartupSettings { .. }
             | Self::FolderBrowse { .. }
             | Self::AgentEndpoint {}
             | Self::WorkspaceScopeDefault(_)
@@ -1220,6 +1225,9 @@ pub enum ControlResponse {
         keep_running: bool,
         /// What keeps it running now, whatever the choice is.
         needed_by: Vec<crate::service_lifecycle::ServiceNeed>,
+    },
+    StartupSettings {
+        settings: Box<crate::startup_settings::StartupStatus>,
     },
     /// M24.
     FolderListing {

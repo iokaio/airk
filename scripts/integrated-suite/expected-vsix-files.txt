@@ -3,6 +3,7 @@ images/airk.svg
 out/adminCalls.js
 out/adminUiContract.js
 out/adminUiHost.js
+out/agentSetupHost.js
 out/airkctl/adminChunks.js
 out/airkctl/index.js
 out/airkctl/install.js
@@ -18,6 +19,7 @@ out/evidence.js
 out/extension.js
 out/extensionUpdateLoader.js
 out/generated/readBudget.js
+out/generated/skillName.js
 out/legacyShim.js
 out/legacyShimScript.js
 out/mcpProvider.js

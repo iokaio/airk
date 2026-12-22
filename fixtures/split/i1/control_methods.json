@@ -879,6 +879,60 @@
       ]
     },
     {
+      "variant": "startup_settings",
+      "method": "T16d",
+      "methods": [
+        {
+          "name": "status",
+          "bytes": "{\"startup_settings\":{\"request\":{\"action\":\"status\"}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        },
+        {
+          "name": "preview",
+          "bytes": "{\"startup_settings\":{\"request\":{\"action\":\"preview\",\"setting\":\"keep_running\",\"to\":false}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        },
+        {
+          "name": "apply",
+          "bytes": "{\"startup_settings\":{\"request\":{\"action\":\"apply\",\"setting\":\"keep_running\",\"to\":false,\"request_id\":\"startup_example\"}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "preview_without_target",
+          "bytes": "{\"startup_settings\":{\"request\":{\"action\":\"preview\",\"setting\":\"keep_running\"}}}"
+        },
+        {
+          "name": "two_settings",
+          "bytes": "{\"startup_settings\":{\"request\":{\"action\":\"apply\",\"setting\":\"login\",\"to\":true,\"keep_running\":false,\"request_id\":\"startup_example\"}}}"
+        },
+        {
+          "name": "apply_without_review",
+          "bytes": "{\"startup_settings\":{\"request\":{\"action\":\"apply\",\"setting\":\"login\",\"to\":true}}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "status_with_saved_stop",
+          "bytes": "{\"status\":\"startup_settings\",\"settings\":{\"login\":{\"schema\":1,\"supported\":true,\"registered\":false},\"keep_running\":true,\"explicitly_stopped\":true,\"needed_by\":[]}}"
+        },
+        {
+          "name": "changed",
+          "bytes": "{\"status\":\"failure\",\"code\":\"review_changed\"}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "without_stop_state",
+          "bytes": "{\"status\":\"startup_settings\",\"settings\":{\"login\":{\"schema\":1,\"supported\":true,\"registered\":false},\"keep_running\":true,\"needed_by\":[]}}"
+        }
+      ]
+    },
+    {
       "variant": "folder_browse",
       "method": "M24",
       "methods": [

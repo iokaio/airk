@@ -1204,6 +1204,7 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::StoragePurge { .. }
         | ControlMethod::LoginStartup { .. }
         | ControlMethod::KeepRunning { .. }
+        | ControlMethod::StartupSettings { .. }
         | ControlMethod::FolderBrowse { .. }
         | ControlMethod::AgentEndpoint {}
         | ControlMethod::WorkspaceScopeDefault(_)

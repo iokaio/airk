@@ -40,6 +40,9 @@ pub(in crate::cli) struct ConfigCommand {
     /// Use this project's settings file instead of your user settings.
     #[arg(long, value_name = "PATH")]
     project_folder: Option<PathBuf>,
+    /// Use the Agent setup JSON view of personal settings.
+    #[arg(long, requires = "json", conflicts_with = "project_folder")]
+    pub(super) setup: bool,
     #[command(flatten)]
     output: JsonOutput,
 }
@@ -54,6 +57,9 @@ pub(in crate::cli) struct ConnectCommand {
     /// Use this project's settings file instead of your user settings.
     #[arg(long, value_name = "PATH")]
     project_folder: Option<PathBuf>,
+    /// Use the Agent setup JSON view of personal settings.
+    #[arg(long, requires = "json", conflicts_with = "project_folder")]
+    pub(super) setup: bool,
     #[command(flatten)]
     approval: Approval,
     #[command(flatten)]
@@ -67,6 +73,9 @@ pub(in crate::cli) struct DisconnectCommand {
     /// Use this project's settings file instead of your user settings.
     #[arg(long, value_name = "PATH")]
     project_folder: Option<PathBuf>,
+    /// Use the Agent setup JSON view of personal settings.
+    #[arg(long, requires = "json", conflicts_with = "project_folder")]
+    pub(super) setup: bool,
     #[command(flatten)]
     approval: Approval,
     #[command(flatten)]
@@ -94,11 +103,11 @@ pub(super) fn config(
     command: ConfigCommand,
 ) -> u8 {
     let run = || -> Outcome {
-        let base = command.base.as_deref().map(read_base).transpose()?;
+        let base = command.base.as_deref();
         let project = project(command.project_folder)?;
         let native = service()?;
         let location = base
-            .map(|base| location(native.as_ref(), &base))
+            .map(|base| chosen_location(native.as_ref(), base, command.setup))
             .transpose()?;
         let shown = settings
             .config(
@@ -138,17 +147,17 @@ pub(super) fn connect(
         client,
         base,
         project_folder,
+        setup,
         approval,
         output,
     } = command;
     let request = || -> Result<Request, CliFailure> {
-        let base = read_base(&base)?;
         let native = service()?;
         Ok(Request {
             client,
             project: project(project_folder.clone())?,
             connect: Some(Connection {
-                default: location(native.as_ref(), &base)?,
+                default: chosen_location(native.as_ref(), &base, setup)?,
                 url: endpoint(native.as_ref())?,
             }),
         })
@@ -159,6 +168,7 @@ pub(super) fn connect(
         approval,
         output,
         project_folder.as_deref(),
+        &|wanted| setup_endpoint(setup, wanted, service),
         request,
     );
     write(cx, "mcp connect", output, outcome)
@@ -167,11 +177,13 @@ pub(super) fn connect(
 pub(super) fn disconnect(
     cx: &mut Context,
     settings: &ClientSettings,
+    service: Service<'_>,
     command: DisconnectCommand,
 ) -> u8 {
     let DisconnectCommand {
         client,
         project_folder,
+        setup,
         approval,
         output,
     } = command;
@@ -188,6 +200,7 @@ pub(super) fn disconnect(
         approval,
         output,
         project_folder.as_deref(),
+        &|wanted| setup_endpoint(setup, wanted, service),
         request,
     );
     write(cx, "mcp disconnect", output, outcome)
@@ -204,18 +217,22 @@ fn change(
     approval: Approval,
     output: JsonOutput,
     given_project: Option<&Path>,
+    endpoint: &dyn Fn(&Request) -> Result<Option<String>, CliFailure>,
     request: impl Fn() -> Result<Request, CliFailure>,
 ) -> Outcome {
     if approval.apply.is_none() && !approval.preview && !can_ask(cx, output) {
         return Err(review_required());
     }
     let mut wanted = request()?;
+    let mut address = endpoint(&wanted)?;
     let request_id = if let Some(id) = approval.apply {
         id
     } else {
-        let review = settings
-            .preview(&wanted, now_unix_ms())
-            .map_err(|refusal| by_hand(refusal, &wanted))?;
+        let review = match &address {
+            Some(address) => settings.preview_for_browser(&wanted, now_unix_ms(), address),
+            None => settings.preview(&wanted, now_unix_ms()),
+        }
+        .map_err(|refusal| by_hand(refusal, &wanted))?;
         let mut text = review_text(&review.change, given_project);
         if approval.preview {
             text.push_str(&next(&review));
@@ -228,16 +245,55 @@ fn change(
             }
             .agrees(&text, None)?;
             wanted = request()?;
+            address = endpoint(&wanted)?;
         }
         review.request_id
     };
-    let result = settings
-        .apply(&wanted, &request_id, now_unix_ms())
-        .map_err(|refusal| by_hand(refusal, &wanted))?;
+    let result = match &address {
+        Some(address) => {
+            settings.apply_for_browser(&wanted, &request_id, now_unix_ms(), address, &|| true)
+        }
+        None => settings.apply(&wanted, &request_id, now_unix_ms()),
+    }
+    .map_err(|refusal| by_hand(refusal, &wanted))?;
     Answer::new(
         value(&result)?,
         result_text(&result.change, wanted.project.is_some()),
     )
+}
+
+fn setup_endpoint(
+    setup: bool,
+    wanted: &Request,
+    service: Service<'_>,
+) -> Result<Option<String>, CliFailure> {
+    if !setup {
+        return Ok(None);
+    }
+    match &wanted.connect {
+        Some(connection) => Ok(Some(connection.url.clone())),
+        None => endpoint(service()?.as_ref()).map(Some),
+    }
+}
+
+fn chosen_location(
+    native: &dyn Native,
+    base: &str,
+    setup: bool,
+) -> Result<DefaultLocation, CliFailure> {
+    if !setup {
+        return location(native, &read_base(base)?);
+    }
+    Catalog::read(native)?
+        .agent_places(native)?
+        .into_iter()
+        .find(|place| place.id == base)
+        .ok_or_else(|| {
+            refused(
+                "default_unusable",
+                "The default search location is unavailable.",
+            )
+        })
 }
 
 pub(super) fn project(folder: Option<PathBuf>) -> Result<Option<PathBuf>, CliFailure> {

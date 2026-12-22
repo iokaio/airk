@@ -121,14 +121,14 @@ test('the header of Admin is worked with the keyboard, and each page takes the f
   await f.user.key('ArrowUp');
   assert.equal(await f.focused(), 'Show AIRK log');
   await f.user.key('Home'); await f.user.key('ArrowDown'); await f.user.key('ArrowDown');
-  assert.equal(await f.focused(), 'Open Admin in browser');
+  assert.equal(await f.focused(), 'Show AIRK log');
   await f.user.key('Escape');
   assert.equal(await f.focused(), 'More actions');
   await f.user.key('Enter');
   await f.user.see(`document.activeElement.innerText === 'Help'`);
   await f.user.key('ArrowDown'); await f.user.key('ArrowDown');
   await f.user.key('Enter');
-  await did('browser');
+  await did('setup-log');
   await f.user.press(control('More actions'));
   await f.user.press(control('Help'));
   await f.says('Searches the installed manual only.');
@@ -153,23 +153,6 @@ for (const [path, words] of [['folders', 'The index matches the saved files'], [
     }
   });
 }
-
-test('Agent setup in the editor changes no skill and leads to the browser, a terminal and the guides', options, async t => {
-  const { f, browser, did } = await open(t, 'admin', { path: '/admin/manage/agents' });
-  await f.says('11 skills for Codex');
-  await f.user.choose(control('Client'), 'grok');
-  await f.user.choose(control('Skills folder'), 'shared');
-  await f.says('11 skills for Grok CLI');
-  await f.user.press(`document.querySelector('.skills .command button')`);
-  await f.until(() => f.copied.length);
-  assert.deepEqual(f.copied, ['airk skills install grok --all --shared']);
-  await f.user.press(control('Open Admin in browser'));
-  assert.deepEqual(await did('browser'), { kind: 'browser' });
-  await f.user.press(control('Review'));
-  await f.says('Use without installing');
-  assert.equal(await browser.evaluate(`document.querySelectorAll('#skills-install-all, #skills-choose').length`), 0);
-  for (const operation of ['skills.list', 'skills.preview', 'skills.apply', 'skills.compare']) assert.deepEqual(f.sent(operation), []);
-});
 
 test('a high contrast theme draws borders and marks the current page and the focus', options, async t => {
   const { f, browser } = await open(t, 'admin', { theme: 'contrast' });

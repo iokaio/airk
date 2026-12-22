@@ -4,10 +4,12 @@
 import { CALLS } from './adminCalls';
 
 /**
- * Operations of the shared pages that a view never sends as an Admin call: it asks for evidence through the evidence
- * relay, and personal skills are changed only by a signed-in browser.
+ * Evidence uses its own relay. Management sends Agent setup requests to the
+ * owner CLI through its dedicated host.
  */
-export const WITHHELD: ReadonlySet<string> = new Set(['evidence.read', 'evidence.locations', 'skills.list', 'skills.preview', 'skills.apply', 'skills.compare']);
+export const WITHHELD: ReadonlySet<string> = new Set(Object.values(CALLS).filter(operation =>
+    operation === CALLS.evidenceRead || operation === CALLS.evidenceLocations
+    || operation.startsWith('skills.') || operation.startsWith('agents.') || operation.startsWith('service.startup')));
 /** What a view may send as an Admin call. */
 export const OPERATIONS: ReadonlySet<string> = new Set(Object.values(CALLS).filter(operation => !WITHHELD.has(operation)));
 

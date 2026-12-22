@@ -226,9 +226,9 @@ export class Airkctl {
     }
 
     /** One public command. The complete `airk.cli/1` result returns, also for a failure. */
-    async command(argv: readonly string[], timeoutMs = 60_000): Promise<CommandResult> {
+    async command(argv: readonly string[], timeoutMs = 60_000, signal?: AbortSignal): Promise<CommandResult> {
         this.requireRunnable();
-        return this.run(argv, timeoutMs);
+        return this.run(argv, timeoutMs, signal);
     }
     /** The `data` of a public command; a failure throws its complete result. */
     async data(argv: readonly string[], timeoutMs = 60_000): Promise<unknown> {
@@ -258,12 +258,12 @@ export class Airkctl {
         if (gate) { throw new AirkctlUnavailable(gate); }
     }
 
-    private async run(argv: readonly string[], timeoutMs: number): Promise<CommandResult> {
-        const result = await this.process([...argv, '--json'], timeoutMs);
+    private async run(argv: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<CommandResult> {
+        const result = await this.process([...argv, '--json'], timeoutMs, signal);
         return commandResult(result.exitCode, result.stdout.toString('utf8'), result.timedOut ? 'timeout' : result.overflow ? 'overflow' : undefined);
     }
     /** Run the verified image, which is verified again (cached by file identity) before and after. */
-    private async process(argv: readonly string[], timeoutMs: number): Promise<ProcessResult> {
+    private async process(argv: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<ProcessResult> {
         this.requireConsent();
         if (this.replacing !== undefined) { throw new AirkctlUnavailable('updating'); }
         const expected = this.verified, epoch = this.bindingEpoch;
@@ -273,9 +273,10 @@ export class Airkctl {
         if (verification.state !== 'verified' || !sameInstallation(expected, verification) || this.bindingEpoch !== epoch) {
             this.installationChanged(epoch);
         }
+        signal?.throwIfAborted();
         const result = await this.spawner(verification.airkctl, argv, {
             env: airkctlEnvironment(), cwd: path.dirname(verification.airkctl),
-            timeoutMs, maxStdout: 16 * 1024 * 1024, maxStderr: 64 * 1024,
+            timeoutMs, maxStdout: 16 * 1024 * 1024, maxStderr: 64 * 1024, ...(signal && { signal }),
         });
         if (this.replacing !== undefined) { throw new AirkctlUnavailable('updating'); }
         const after = await this.verifier.verify();

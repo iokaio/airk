@@ -48,7 +48,7 @@ function Admin(): JSX.Element {
     if (command.type === 'go') go(command.path);
     else if (command.type === 'changed') setChanges(now => now + 1);
   }), []);
-  useEffect(() => keep(at.view.name === 'sharing' && at.view.fromUsage ? { ...at, view: LIST } : at), [at]);
+  useEffect(() => keep(at.view.name === 'skill-review' || (at.view.name === 'sharing' && at.view.fromUsage) ? { ...at, view: LIST } : at), [at]);
   const heading = JSON.stringify(at);
   useLayoutEffect(() => {
     if (!moved.current) return;
@@ -67,7 +67,7 @@ function Admin(): JSX.Element {
       <AppearanceMenu button />
       <ActionMenu label="More actions" items={[
         { label: 'Help', run: () => go(pathOf('help')) }, { label: 'Local setup', run: () => go(SETUP_PATH) },
-        { label: 'Open Admin in browser', run: () => act({ kind: 'browser' }) }, { label: 'Show AIRK log', run: () => act({ kind: 'setup-log' }) },
+        { label: 'Show AIRK log', run: () => act({ kind: 'setup-log' }) },
       ]}><svg class="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor"><circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" /></svg></ActionMenu>
     </header>
     {!connection.open && shown.current && !setup && page !== 'help' && <Away />}

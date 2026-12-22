@@ -319,6 +319,23 @@ impl Catalog {
     }
 
     /// The folders in the library. A removed one is not listed.
+    pub fn agent_places(
+        &self,
+        native: &dyn Native,
+    ) -> Result<Vec<airk_core::agent_clients::setup::DefaultLocation>, CliFailure> {
+        let available = Pages::at(native, self.revision).availability()?;
+        Ok(airk_core::agent_clients::admin::choices(
+            &self.listing.indexes,
+            &self.listing.projects,
+            &self.listing.memberships,
+            |id| {
+                available
+                    .get(id)
+                    .is_some_and(|row| row.enabled && row.review.is_none())
+            },
+        ))
+    }
+
     pub fn folders(&self) -> impl Iterator<Item = &IndexDefinition> {
         self.listing.indexes.iter().filter(|index| !index.tombstone)
     }

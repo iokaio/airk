@@ -23,12 +23,9 @@ export type PageHost = {
   copy(text: string): Promise<boolean>;
   /** False when the file was not saved, also when the person cancelled. */
   saveText(name: string, text: string): Promise<boolean>;
-  /** The requests for personal skills. Null while this program has no way for them. */
-  skills: SkillCalls | null;
-  /** Agent setup can be served by a browser or by the CLI-backed editor host. */
-  agentSetup?: AgentSetupCalls;
-  /** Only in an editor: opens Admin in the browser, for what needs its sign-in. */
-  openBrowser?(): void;
+  /** The requests for personal skills and Agent setup. */
+  skills: SkillCalls;
+  agentSetup: AgentSetupCalls;
 };
 
 const browser: PageHost = {

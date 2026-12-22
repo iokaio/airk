@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The entries of AIRK in agent settings files, with strict decode and schema
 //! rules. `airk_ipc::agent_clients` reads and edits the files.
+pub mod admin;
 pub mod check;
 pub mod setup;
 

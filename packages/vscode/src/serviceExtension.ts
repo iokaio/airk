@@ -8,6 +8,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { AdminUiObservation } from './adminUiContract';
 import { AdminUiHost } from './adminUiHost';
+import { AgentSetupHost } from './agentSetupHost';
 import { currentAppearance, saveAppearance } from './appearance';
 // The update loader resolves only `x`, `x.js` and `x.json`, so an index module is named.
 import { Airkctl, errorOf, type AirkctlState } from './airkctl/index';
@@ -83,6 +84,7 @@ export class AirkWindow implements vscode.Disposable, PageHost {
     readonly surfaces: Surfaces;
     private readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
     private readonly admins: AdminUiHost;
+    private readonly agentSetup = new AgentSetupHost();
     private readonly setup: SetupController;
     private readonly subscriptions: vscode.Disposable[] = [];
     private starting = false;
@@ -169,6 +171,14 @@ export class AirkWindow implements vscode.Disposable, PageHost {
         switch (ask.kind) {
             case 'evidence': case 'tree': return this.read(ask.kind, ask.request, signal);
             case 'open-original': return this.original(ask, signal);
+            case 'agent-setup': {
+                const access = this.access;
+                return this.agentSetup.call(ask.operation, ask.body,
+                    (argv, timeout, read) => this.airkctl.command(argv, timeout, read),
+                    () => this.access === access && !this.disposed && this.airkctl.state.kind === 'ready'
+                        && vscode.workspace.isTrusted && nativeExecutionAllowed(),
+                    AbortSignal.any([signal, access.signal]));
+            }
             case 'copy': if (signal.aborted) { return false; } await vscode.env.clipboard.writeText(String(ask.text)); return true;
             case 'save': {
                 const folder = vscode.workspace.workspaceFolders?.[0]?.uri, name = path.basename(String(ask.name));
@@ -216,7 +226,7 @@ export class AirkWindow implements vscode.Disposable, PageHost {
         // The page opens again with the state that follows, whether it changed or not.
         void this.airkctl.check().catch(error => this.log(`AIRK discovery: ${errorOf(error).code}`)).then(() => this.changed());
     }
-    private endAccess(): void { this.access.abort(); this.access = new AbortController(); }
+    private endAccess(): void { this.agentSetup.endAccess(); this.access.abort(); this.access = new AbortController(); }
     async act(action: Action): Promise<void> {
         switch (action.kind) {
             case 'appearance': await saveAppearance(action.value); return;
@@ -227,7 +237,6 @@ export class AirkWindow implements vscode.Disposable, PageHost {
             case 'start': await this.setup.start(); return;
             case 'trust': await vscode.commands.executeCommand('workbench.trust.manage'); return;
             case 'enable-native': await this.enableNativeExecution(); return;
-            case 'browser': await vscode.commands.executeCommand('airk.openAdminInBrowser'); return;
             case 'update-extension': await vscode.commands.executeCommand('airk.updateExtension'); return;
             case 'setup-later': await this.later(); this.surfaces.closeAdmin(); return;
             case 'setup-open': await this.setup.open(); return;

@@ -6,11 +6,14 @@
 //! answers `supported: false` on this service-facing management surface. Blocking.
 use super::{State, keep_running, native_admin};
 use airk_core::service_lifecycle::KeepRunningChange;
+use airk_core::startup_settings::{
+    STARTUP_REVIEW_MS, StartupChange, StartupCustody, StartupRequest, StartupSetting,
+    StartupStatus, startup_review_expiry,
+};
 use airk_core::{
     service::ControlResponse,
     storage_admin::{LoginStartupAction, LoginStartupStatus, STORAGE_SCHEMA},
 };
-use airk_endpoint::admin_contract::agent_setup::{StartupSetting, StartupStatus};
 use airk_https::admin_plane::{NativeDispatchCheck, StartupWrite};
 use anyhow::{Result, bail};
 use std::{path::Path, sync::Arc};
@@ -231,11 +234,100 @@ pub(super) async fn answer(
     }
 }
 
+/// Owner pipe entry. The browser enters the same compare-and-save through its
+/// session-verified review. Neither entry starts the runtime or clears Stop.
+pub(super) async fn owner_startup(
+    state: Arc<State>,
+    request: StartupRequest,
+    allowed: Option<NativeDispatchCheck>,
+) -> ControlResponse {
+    let allowed = allowed.unwrap_or_else(|| Arc::new(|| Ok(())));
+    match owner_settings(&state, request, allowed).await {
+        Ok(status) => ControlResponse::StartupSettings {
+            settings: Box::new(status),
+        },
+        Err(response) => *response,
+    }
+}
+
+async fn owner_settings(
+    state: &Arc<State>,
+    request: StartupRequest,
+    allowed: NativeDispatchCheck,
+) -> Result<StartupStatus, Box<ControlResponse>> {
+    reviewed_startup(request, state.instance, super::unix_ms, |write| {
+        startup_settings(Some(Arc::clone(state)), write, Arc::clone(&allowed))
+    })
+    .await
+}
+
+async fn reviewed_startup<F>(
+    request: StartupRequest,
+    instance: airk_core::identity::Incarnation,
+    clock: impl FnOnce() -> u64,
+    mut settings: impl FnMut(Option<StartupWrite>) -> F,
+) -> Result<StartupStatus, Box<ControlResponse>>
+where
+    F: Future<Output = Result<StartupStatus, Box<ControlResponse>>> + Send,
+{
+    use airk_core::startup_settings::StartupReviewRefusal;
+
+    let status = settings(None).await?;
+    let now = clock();
+    let result = |code| Box::new(failure(code));
+    let rejected = |error: StartupReviewRefusal| match error {
+        StartupReviewRefusal::Unsupported(_) => Box::new(ControlResponse::LoginStartupRefused {
+            code: error.code().into(),
+            message: error.message().into(),
+        }),
+        _ => result(error.code()),
+    };
+    match request {
+        StartupRequest::Status {} => Ok(status),
+        StartupRequest::Preview { setting, to } => {
+            let mut status = status;
+            let review = status
+                .review(
+                    StartupChange { setting, to },
+                    now.saturating_add(STARTUP_REVIEW_MS),
+                    instance,
+                    StartupCustody::Owner,
+                )
+                .map_err(rejected)?;
+            status.review = Some(review);
+            Ok(status)
+        }
+        StartupRequest::Apply {
+            setting,
+            to,
+            request_id,
+        } => {
+            let expiry = startup_review_expiry(&request_id).map_err(rejected)?;
+            if now >= expiry {
+                return Err(result("review_expired"));
+            }
+            let change = StartupChange { setting, to };
+            let review = status
+                .review(change, expiry, instance, StartupCustody::Owner)
+                .map_err(rejected)?;
+            if review.request_id != request_id || review.from == to {
+                return Err(result("review_changed"));
+            }
+            let write = StartupWrite {
+                change,
+                login: status.login,
+                keep_running: status.keep_running,
+            };
+            settings(Some(write)).await
+        }
+    }
+}
+
 fn failure(code: &str) -> ControlResponse {
     ControlResponse::Failure { code: code.into() }
 }
 
-pub(super) async fn browser_startup(
+pub(super) async fn startup_settings(
     state: Option<Arc<State>>,
     write: Option<StartupWrite>,
     allowed: NativeDispatchCheck,
@@ -389,5 +481,213 @@ mod tests {
             ));
         }
         Ok(())
+    }
+
+    struct StartupDesk {
+        root: tempfile::TempDir,
+        instance: airk_core::identity::Incarnation,
+        login: LoginStartupStatus,
+        writes: std::cell::Cell<usize>,
+    }
+
+    impl StartupDesk {
+        fn new() -> Self {
+            use airk_store::service::registry::ServiceRegistry;
+            let root = tempfile::tempdir().unwrap();
+            let instance = airk_core::identity::Incarnation::from_bytes([1; 16]);
+            ServiceRegistry::open(root.path(), instance).unwrap();
+            Self {
+                root,
+                instance,
+                login: observed(false, "fixture".into()),
+                writes: std::cell::Cell::new(0),
+            }
+        }
+
+        fn stop(&self) {
+            use super::super::lifecycle::{accept, finish_drain};
+            use airk_core::{
+                identity::Incarnation, service::RequestKey, service_lifecycle::LifecycleAction,
+            };
+            use airk_store::service::registry::ServiceRegistry;
+            let saved = ServiceRegistry::open_saved(self.root.path()).unwrap();
+            let (namespace, epoch) = saved.saved_request_epoch().unwrap();
+            drop(saved);
+            let record = accept(
+                self.root.path(),
+                self.instance,
+                &"04".repeat(32),
+                LifecycleAction::Stop,
+                Incarnation::from_bytes([2; 16]),
+                RequestKey {
+                    namespace,
+                    epoch,
+                    nonce: Incarnation::from_bytes([3; 16]),
+                },
+            )
+            .unwrap();
+            finish_drain(self.root.path(), &record).unwrap();
+        }
+
+        async fn run(
+            &self,
+            request: StartupRequest,
+            now: u64,
+        ) -> Result<StartupStatus, Box<ControlResponse>> {
+            use airk_store::service::registry::ServiceRegistry;
+            reviewed_startup(
+                request,
+                self.instance,
+                || now,
+                |write| {
+                    if let Some(write) = write {
+                        assert_eq!(write.change.setting, StartupSetting::KeepRunning);
+                        self.writes.set(self.writes.get() + 1);
+                        super::super::lifecycle::set_keep_running(
+                            self.root.path(),
+                            KeepRunningChange {
+                                from: write.keep_running,
+                                to: write.change.to,
+                            },
+                            || Ok(()),
+                        )
+                        .unwrap();
+                    }
+                    let registry = ServiceRegistry::open_saved(self.root.path()).unwrap();
+                    std::future::ready(Ok(StartupStatus {
+                        login: self.login.clone(),
+                        keep_running: registry.keep_running().unwrap(),
+                        explicitly_stopped: registry.service_explicitly_stopped().unwrap(),
+                        needed_by: Vec::new(),
+                        review: None,
+                    }))
+                },
+            )
+            .await
+        }
+
+        async fn preview(&self, to: bool) -> airk_core::startup_settings::StartupReview {
+            accepted(
+                self.run(
+                    StartupRequest::Preview {
+                        setting: StartupSetting::KeepRunning,
+                        to,
+                    },
+                    1,
+                )
+                .await,
+            )
+            .review
+            .unwrap()
+        }
+    }
+
+    fn accepted(result: Result<StartupStatus, Box<ControlResponse>>) -> StartupStatus {
+        result.unwrap_or_else(|response| {
+            panic!(
+                "unexpected startup refusal: {}",
+                serde_json::to_value(response).unwrap()
+            )
+        })
+    }
+
+    fn apply(review: &airk_core::startup_settings::StartupReview) -> StartupRequest {
+        StartupRequest::Apply {
+            setting: review.change.setting,
+            to: review.change.to,
+            request_id: review.request_id.clone(),
+        }
+    }
+
+    #[tokio::test]
+    async fn owner_startup_save_keeps_a_saved_stop() {
+        let desk = StartupDesk::new();
+        desk.stop();
+        let review = desk.preview(false).await;
+        assert!(review.from);
+        let saved = accepted(desk.run(apply(&review), 2).await);
+        assert!(saved.explicitly_stopped);
+        assert!(!saved.keep_running);
+        assert_eq!(desk.writes.get(), 1);
+        let read = accepted(desk.run(StartupRequest::Status {}, 3).await);
+        assert!(read.explicitly_stopped);
+        assert!(!read.keep_running);
+    }
+
+    #[tokio::test]
+    async fn owner_startup_a_new_stop_invalidates_the_review() {
+        let desk = StartupDesk::new();
+        let review = desk.preview(false).await;
+        desk.stop();
+        let refused = desk.run(apply(&review), 2).await.unwrap_err();
+        assert!(matches!(*refused, ControlResponse::Failure { code } if code == "review_changed"));
+        assert_eq!(desk.writes.get(), 0);
+        assert!(accepted(desk.run(StartupRequest::Status {}, 3).await).explicitly_stopped);
+    }
+
+    #[tokio::test]
+    async fn owner_startup_refuses_an_expired_review() {
+        let desk = StartupDesk::new();
+        let review = desk.preview(false).await;
+        let refused = desk
+            .run(apply(&review), review.expires_at_unix_ms)
+            .await
+            .unwrap_err();
+        assert!(matches!(*refused, ControlResponse::Failure { code } if code == "review_expired"));
+        assert_eq!(desk.writes.get(), 0);
+    }
+
+    #[tokio::test]
+    async fn owner_startup_refuses_a_replayed_review() {
+        let desk = StartupDesk::new();
+        let review = desk.preview(false).await;
+        accepted(desk.run(apply(&review), 2).await);
+        let refused = desk.run(apply(&review), 3).await.unwrap_err();
+        assert!(matches!(*refused, ControlResponse::Failure { code } if code == "review_changed"));
+        assert_eq!(desk.writes.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn owner_startup_refuses_an_unchanged_setting() {
+        let desk = StartupDesk::new();
+        let review = desk.preview(true).await;
+        assert!(review.from && review.change.to);
+        let refused = desk.run(apply(&review), 2).await.unwrap_err();
+        assert!(matches!(*refused, ControlResponse::Failure { code } if code == "review_changed"));
+        assert_eq!(desk.writes.get(), 0);
+    }
+
+    #[tokio::test]
+    async fn owner_startup_unsupported_keeps_platform_and_portable_detail() {
+        let mut desk = StartupDesk::new();
+        let ControlResponse::LoginStartup { login: portable } =
+            portable(LoginStartupAction::Status)
+        else {
+            panic!("portable service status is unavailable");
+        };
+        for (status, expected) in [
+            (
+                unsupported(),
+                "AIRK does not manage sign-in startup on Linux. Use --login-startup during a fresh installation.",
+            ),
+            (portable, "the portable AIRK starts only when you start it"),
+        ] {
+            desk.login = status;
+            let refused = desk
+                .run(
+                    StartupRequest::Preview {
+                        setting: StartupSetting::Login,
+                        to: true,
+                    },
+                    1,
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(*refused, ControlResponse::LoginStartupRefused { code, message }
+                if code == "login_startup_unsupported" && message == expected)
+            );
+        }
+        assert_eq!(desk.writes.get(), 0);
     }
 }

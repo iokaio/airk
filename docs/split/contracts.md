@@ -142,12 +142,14 @@ Existing methods reused unchanged: `Health`, `Shutdown`, `Register`,
 `NativeRead`, `CatalogDetail` and the rest of the catalog family, `Events`,
 `HttpEndpoint`, `HttpEnroll`, `HttpRevoke`, `Logs` [V `service.rs:123-427`, 78 variants].
 
-For a sign-in startup change whose ownership cannot be proved, M21 replies
-with `login_startup_refused { code, message }`. The stable code is
-`login_startup_ownership_unproven`. The message carries only the fixed remedy
-and any entry or path known to the owner. It is bounded like other native
-messages, and renderers escape control characters. It settles as a refusal
-without successful mutation progress. The I1 protocol remains version 3.
+M21 replies with `login_startup_refused { code, message }` when ownership
+cannot be proved (`login_startup_ownership_unproven`). The owner
+`StartupSettings` review uses that reply for `login_startup_unsupported`
+and includes the platform or portable detail already shown in status.
+The message carries only AIRK's guidance and any entry or path known to the
+owner. It is bounded like other native messages, and renderers escape
+control characters. It settles as a refusal without successful mutation
+progress. The I1 protocol remains version 3.
 
 ### 2.3 How C2 lands variants before handlers
 

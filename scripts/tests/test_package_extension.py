@@ -128,6 +128,7 @@ class VsixContracts(unittest.TestCase):
 
     def test_the_loader_rule_and_import_resolution_refuse_near_names(self):
         for importer, request, module in (("airkctl/session.js", "../generated/readBudget", "generated/readBudget.js"),
+                                          ("agentSetupHost.js", "./generated/skillName", "generated/skillName.js"),
                                           ("views/page.js", "./assets", "views/assets.js"),
                                           ("extension.js", "./setup/controller.js", "setup/controller.js")):
             self.assertEqual(package.resolve_import(importer, request), module)
@@ -141,11 +142,12 @@ class VsixContracts(unittest.TestCase):
             with self.subTest(request=request):
                 self.assertIsNone(package.resolve_import("airkctl/session.js", request))
 
-    def test_vsix_manifest_includes_only_the_exact_native_budget_generated_module(self):
+    def test_vsix_manifest_includes_only_the_reviewed_generated_runtime_modules(self):
         source = json.loads((package.EXTENSION / "package.json").read_text(encoding="utf-8"))
         files = package.runtime_package(source)["files"]
         # compile.cjs also writes modules that hold only types, and the tests.
-        self.assertEqual([name for name in files if "generated" in name], ["out/generated/readBudget.js"])
+        self.assertEqual([name for name in files if "generated" in name],
+                         ["out/generated/readBudget.js", "out/generated/skillName.js"])
         self.assertEqual([name for name in files if "**" in name], [])
 
     def test_the_module_list_is_staged_exactly_and_a_missing_or_extra_import_refuses(self):

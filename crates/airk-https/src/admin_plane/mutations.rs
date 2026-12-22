@@ -449,6 +449,7 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::StoragePurged { .. }
         | ControlResponse::LoginStartup { .. }
         | ControlResponse::KeepRunning { .. }
+        | ControlResponse::StartupSettings { .. }
         | ControlResponse::FolderListing { .. }
         | ControlResponse::ClientRequestPrepared { .. }
         | ControlResponse::ClientRequests { .. }

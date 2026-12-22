@@ -107,5 +107,6 @@ pub fn document() -> serde_json::Value {
         "$defs": definitions,
         "browser_pages": super::local::BROWSER_PAGES,
         "agent_catalog": airk_core::workbench_owner::agent_catalog::static_catalog(),
+        "skill_name_pattern": airk_core::skill_catalog::SKILL_NAME_PATTERN,
     })
 }

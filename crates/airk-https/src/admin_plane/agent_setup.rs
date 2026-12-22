@@ -5,11 +5,9 @@ use super::*;
 use airk_core::{
     agent_clients::{
         check::ConnectionReport,
-        setup::{Client, ClientAction, DefaultLocation, LocationKind, SetupRefusal},
+        setup::{Client, ClientAction, DefaultLocation, SetupRefusal},
     },
-    agent_scope::CatalogListing,
     catalog_management::{CatalogItem, CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES},
-    identity::framed_digest,
     index_catalog::{IndexId, MAX_SELECTION, QueryProjectId},
     index_freshness::FreshnessReason,
     service::JobState,
@@ -21,13 +19,12 @@ use airk_ipc::agent_clients::{
 };
 use contract::{
     Authorization,
-    agent_setup::{self as wire, StartupChange, StartupReview, StartupSetting, StartupStatus},
+    agent_setup::{self as wire, StartupChange, StartupCustody, StartupStatus},
     local::{IndexStatusRequest, decode_object},
 };
 use std::{collections::BTreeSet, time::Instant};
 use tokio::{runtime::Handle, task::spawn_blocking};
 
-const REVIEW_MS: u64 = 60 * 60 * 1000;
 type Sessions = Arc<Mutex<BTreeSet<[u8; 32]>>>;
 
 #[derive(Clone)]
@@ -86,6 +83,12 @@ impl From<AdminCode> for Refused {
     }
 }
 
+impl From<wire::StartupReviewRefusal> for Refused {
+    fn from(error: wire::StartupReviewRefusal) -> Self {
+        failure(error.code(), error.message())
+    }
+}
+
 impl From<SetupRefusal> for Refused {
     fn from(error: SetupRefusal) -> Self {
         Self::Setup(error)
@@ -117,16 +120,15 @@ fn encode(value: impl serde::Serialize) -> Answer<Value> {
 fn rejected(operation: &str, error: Refused) -> HttpResponse {
     match error {
         Refused::Admin(code) => refusal(code),
-        Refused::Control(response) if matches!(response.as_ref(), ControlResponse::Failure { code } if code == "login_startup_in_use") => {
-            rejected(
-                operation,
-                failure(
-                    "login_startup_in_use",
-                    "AIRK was started at sign-in. Run airk service stop, then airk service start, then airk service settings --login off.",
-                ),
-            )
+        Refused::Control(response) => {
+            if let ControlResponse::Failure { code } = response.as_ref()
+                && matches!(operation, "service.startup" | "service.startup_set")
+                && let Some(message) = wire::startup_refusal_guidance(code)
+            {
+                return rejected(operation, failure(code, message));
+            }
+            native(operation, *response)
         }
-        Refused::Control(response) => native(operation, *response),
         Refused::Unknown => outcome_unknown(None),
         Refused::Setup(error) if error.code == "admin_session_invalid" => {
             refusal(AdminCode::AdminSessionInvalid)
@@ -225,21 +227,10 @@ impl AdminPlane {
                 let endpoint = self.agent_address().await?;
                 let places = self.agent_places().await?;
                 let (settings, address) = (setup.settings.clone(), endpoint.clone());
-                let mut clients = spawn_blocking(move || settings.status(&address))
+                let clients = spawn_blocking(move || settings.status(&address))
                     .await
                     .map_err(|_| AdminCode::AdminInternal)?;
-                for client in &mut clients {
-                    client.default = client
-                        .configured_scope
-                        .as_deref()
-                        .and_then(|id| places.iter().find(|place| place.id == id))
-                        .cloned();
-                }
-                encode(wire::AgentSetupStatus {
-                    endpoint,
-                    clients,
-                    choices: places,
-                })
+                encode(wire::AgentSetupStatus::new(endpoint, clients, places))
             }
             wire::CONFIG => {
                 let wire::AgentSetupConfig { client, default } = decode_object(body)?;
@@ -310,32 +301,36 @@ impl AdminPlane {
                     .await
                     .map_err(|error| control_error(*error))?;
                 if let Some(change) = change {
-                    let until = (self.clock)().saturating_add(REVIEW_MS);
-                    status.review = Some(self.startup_review(&status, change, session, until)?);
+                    let until = (self.clock)().saturating_add(wire::STARTUP_REVIEW_MS);
+                    status.review = Some(status.review(
+                        change,
+                        until,
+                        self.instance,
+                        StartupCustody::Browser(&session.identity()),
+                    )?);
                 }
                 encode(status)
             }
             wire::STARTUP_SET => {
                 let wire::StartupSave { change, request_id } = decode_object(body)?;
-                let expiry = review_expiry(&request_id)?;
+                let expiry = wire::startup_review_expiry(&request_id)?;
                 if (self.clock)() >= expiry {
-                    return Err(failure(
-                        "review_expired",
-                        "This review expired. Review the setting again.",
-                    ));
+                    return Err(wire::StartupReviewRefusal::Expired.into());
                 }
                 let status = (setup.startup)(None, Arc::new(|| Ok(())))
                     .await
                     .map_err(|error| control_error(*error))?;
-                if self
-                    .startup_review(&status, change, session, expiry)?
+                if status
+                    .review(
+                        change,
+                        expiry,
+                        self.instance,
+                        StartupCustody::Browser(&session.identity()),
+                    )?
                     .request_id
                     != request_id
                 {
-                    return Err(failure(
-                        "review_changed",
-                        "The setting changed. Review it again.",
-                    ));
+                    return Err(wire::StartupReviewRefusal::Changed.into());
                 }
                 if !self.browser_access.holds(session).await {
                     return Err(AdminCode::AdminSessionInvalid.into());
@@ -454,7 +449,14 @@ impl AdminPlane {
                 }
             }
             match page.continuation {
-                None => return Ok(choices(listing, &available)),
+                None => {
+                    return Ok(wire::choices(
+                        &listing.indexes,
+                        &listing.projects,
+                        &listing.memberships,
+                        |id| available.contains(id),
+                    ));
+                }
                 Some(next) if after.as_ref().is_none_or(|last| last.after < next.after) => {
                     after = Some(next)
                 }
@@ -575,87 +577,6 @@ impl AdminPlane {
         .ok()?;
         (reason == FreshnessReason::NeverIndexed).then_some(IndexCause::Missing)
     }
-
-    fn startup_review(
-        &self,
-        status: &StartupStatus,
-        change: StartupChange,
-        session: &access::SessionWatch,
-        expiry: u64,
-    ) -> Answer<StartupReview> {
-        let (from, login) = match change.setting {
-            StartupSetting::Login => {
-                if !status.login.supported {
-                    return Err(failure(
-                        "login_startup_unsupported",
-                        status
-                            .login
-                            .detail
-                            .as_deref()
-                            .unwrap_or("AIRK does not manage sign-in startup here."),
-                    ));
-                }
-                (status.login.registered, Some(&status.login))
-            }
-            StartupSetting::KeepRunning => (status.keep_running, None),
-        };
-        let material =
-            serde_json::to_vec(&(change, from, login, status.explicitly_stopped, expiry))
-                .map_err(|_| AdminCode::AdminInternal)?;
-        let digest = framed_digest(
-            b"airk.admin.startup.review/1",
-            &[&session.identity(), self.instance.as_bytes(), &material],
-        );
-        Ok(StartupReview {
-            change,
-            from,
-            request_id: format!("startup_{expiry:016x}{digest}"),
-            expires_at_unix_ms: expiry,
-        })
-    }
-}
-
-fn review_expiry(request_id: &str) -> Answer<u64> {
-    let hex = request_id
-        .strip_prefix("startup_")
-        .filter(|s| {
-            s.len() == 80
-                && s.bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
-        .ok_or_else(|| failure("invalid_request_id", "This is not a startup review ID."))?;
-    u64::from_str_radix(&hex[..16], 16)
-        .map_err(|_| failure("invalid_request_id", "This is not a startup review ID."))
-}
-
-fn choices(listing: CatalogListing, available: &BTreeSet<IndexId>) -> Vec<DefaultLocation> {
-    let count = |n| u32::try_from(n).unwrap_or(u32::MAX);
-    let mut choices = Vec::new();
-    for folder in listing.indexes.iter().filter(|folder| !folder.tombstone) {
-        choices.push(DefaultLocation {
-            kind: LocationKind::Folder,
-            id: folder.id.to_string(),
-            name: folder.name.clone(),
-            folders: 1,
-            available: u32::from(available.contains(&folder.id)),
-        });
-    }
-    for group in listing.projects {
-        let members: BTreeSet<_> = listing
-            .memberships
-            .iter()
-            .filter(|member| member.project_id == group.id)
-            .map(|member| member.index_id)
-            .collect();
-        choices.push(DefaultLocation {
-            kind: LocationKind::Group,
-            id: group.id.to_string(),
-            name: group.name,
-            folders: count(members.len()),
-            available: count(members.intersection(available).count()),
-        });
-    }
-    choices
 }
 
 #[cfg(test)]
@@ -714,12 +635,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn startup_review_refusals_keep_the_guidance() {
+        let plane = plane(Arc::new(|write, _| {
+            assert!(write.is_none(), "a refused startup review reached a write");
+            Box::pin(async {
+                Ok(StartupStatus {
+                    login: LoginStartupStatus {
+                        schema: 1,
+                        supported: true,
+                        registered: false,
+                        command: None,
+                        detail: None,
+                    },
+                    keep_running: false,
+                    needed_by: vec![],
+                    explicitly_stopped: false,
+                    review: None,
+                })
+            })
+        }));
+        for (expiry, code, guidance) in [
+            (
+                0,
+                "review_expired",
+                "This review expired. Review the setting again.",
+            ),
+            (
+                u64::MAX,
+                "review_changed",
+                "The setting changed. Review it again.",
+            ),
+        ] {
+            let (status, reply) = answer(
+                &plane,
+                post(
+                    "/admin/api/v1/call/service.startup_set",
+                    cookie(),
+                    json!({
+                        "change": { "setting": "keep_running", "to": true },
+                        "request_id": format!("startup_{expiry:016x}{}", "0".repeat(64)),
+                    })
+                    .to_string(),
+                ),
+            )
+            .await;
+            assert_eq!(status, 409, "{reply}");
+            assert_eq!(reply["error"]["code"], code);
+            assert_eq!(reply["error"]["native"]["message"], guidance);
+        }
+    }
+
+    #[tokio::test]
     async fn startup_preview_is_read_only_and_admin_receives_the_sign_in_remedy() {
         const MESSAGE: &str = "launchd absence unverified. Check the AIRK entry in the system sign-in settings before trying again.";
         let plane = plane(Arc::new(|write, _| {
             Box::pin(async move {
                 if let Some(write) = write {
-                    assert_eq!(write.change.setting, StartupSetting::Login);
+                    assert_eq!(write.change.setting, wire::StartupSetting::Login);
                     assert!(!write.change.to);
                     let reply: ControlResponse = serde_json::from_value(json!({
                         "status":"login_startup_refused",

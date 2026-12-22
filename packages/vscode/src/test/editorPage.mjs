@@ -93,6 +93,7 @@ export async function editorPage(browser, name, { state, view = {}, theme = 'dar
           if (answer.kind === 'restarted') page.post({ type: 'restarted' });
           return answer;
         }
+        case 'agent-setup': return { kind: 'no_session' };
         case 'copy': copied.push(question.text); return true;
         case 'open-original': return { opened: true };
         default: return true;

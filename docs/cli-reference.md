@@ -1105,6 +1105,9 @@ Options:
       --project-folder <PATH>
           Use this project's settings file instead of your user settings
 
+      --setup
+          Use the Agent setup JSON view of personal settings
+
       --json
           Write one airk.cli/1 JSON document to stdout
 
@@ -1129,6 +1132,9 @@ Options:
 
       --project-folder <PATH>
           Use this project's settings file instead of your user settings
+
+      --setup
+          Use the Agent setup JSON view of personal settings
 
       --preview
           Print the change and its request ID. Changes nothing
@@ -1177,6 +1183,9 @@ Options:
       --project-folder <PATH>
           Use this project's settings file instead of your user settings
 
+      --setup
+          Use the Agent setup JSON view of personal settings
+
       --preview
           Print the change and its request ID. Changes nothing
 
@@ -1200,6 +1209,9 @@ Usage: airk mcp status [OPTIONS]
 Options:
       --project-folder <PATH>
           Also check the client files of this project folder (repeatable; default: the current folder)
+
+      --setup
+          Use the Agent setup JSON view of personal settings and default locations
 
       --json
           Write one airk.cli/1 JSON document to stdout
@@ -1634,6 +1646,15 @@ Options:
           Keep the service running while nothing uses it. With off it ends after 3 minutes without use. A watched folder keeps it running, and AIRK watches every folder you add
 
           [possible values: on, off]
+
+      --setup
+          Use the Agent setup JSON view
+
+      --preview
+          Review one Agent setup startup setting without saving it
+
+      --apply <REQUEST-ID>
+          Save the single setting named by this Agent setup review
 
       --json
           Write one airk.cli/1 JSON document to stdout

@@ -120,6 +120,7 @@ fn settlement(method: &Method) -> Settlement {
         | Method::RestartProject { .. }
         | Method::WorkspaceScopeDefault(_)
         | Method::KeepRunning { .. }
+        | Method::StartupSettings { .. }
         | Method::StoragePurge { .. }
         | Method::RecordClientError { .. }
         | Method::ClientRequestForget { .. }

@@ -94,11 +94,12 @@ const change = (operation: string) => ({ request: { operation: { operation } } }
 /** Written by hand from the pages: message, and the views that may send it. */
 const MESSAGES: [string, object, string][] = [
     ['evidence', ask(EVIDENCE), 'workbench'], ['locations', ask({ kind: 'tree', request: {} }), 'workbench'], ['an original', ask(ORIGINAL), 'workbench'],
+    ['Agent setup', ask({ kind: 'agent-setup', operation: 'service.startup', body: {} }), 'admin'],
     ['copy', ask({ kind: 'copy', text: 'a' }), 'workbench admin'], ['save', ask({ kind: 'save', name: 'a.md', text: '' }), 'admin'],
     ['appearance', act({ kind: 'appearance', value: 'dark' }), 'folders workbench admin'], ['preferences', act({ kind: 'preferences', value: {} }), 'workbench'],
     ['an Admin page', act({ kind: 'admin', path: '/admin/manage/folders#add' }), 'folders workbench admin'], ['the Workbench', act({ kind: 'workbench', opening: NAMED }), 'folders admin'],
     ['a check', act({ kind: 'check' }), 'folders workbench admin'], ['a start', act({ kind: 'start' }), 'folders workbench admin'], ['trust', act({ kind: 'trust' }), 'folders workbench admin'],
-    ['the browser', act({ kind: 'browser' }), 'admin'], ['the extension page', act({ kind: 'update-extension' }), 'admin'], ['a review', act({ kind: 'setup-review' }), 'admin'], ['an approval', act(APPROVAL), 'admin'],
+    ['the extension page', act({ kind: 'update-extension' }), 'admin'], ['a review', act({ kind: 'setup-review' }), 'admin'], ['an approval', act(APPROVAL), 'admin'],
     ['the folder list', calls('catalog.page'), 'folders workbench admin'], ['a folder state', calls('indexes.status'), 'folders admin'], ['progress', calls('indexes.progress'), 'folders workbench admin'],
     ['a new group', calls('catalog.preview', { catalog_preview: change('create_group') }), 'workbench admin'], ['a changed group', calls('catalog.apply', { method: { catalog_apply: change('set_group_rules') }, review: 'a' }), 'workbench admin'],
     ['a removed folder', calls('catalog.preview', { catalog_preview: change('remove_index') }), 'admin'], ['its approval', calls('catalog.apply', { method: { catalog_apply: change('remove_index') }, review: 'a' }), 'admin'],
@@ -136,6 +137,25 @@ test('a message with a field that the window uses wrongly, or with one that it d
     assert.deepEqual(views.workbench.posts, [{ type: 'answer', id: 7, value: null }, { type: 'admin-result', requestId: 'page-1', result: { refusal: 'admin_ui_invalid_request' } }]);
     assert.equal(f.log.at(-1), 'AIRK workbench: the page sent a message that it may not send.');
     surfaces.dispose();
+});
+test('Management refuses malformed Agent setup asks and its operations on admin.call', () => {
+    const { passes, surfaces } = pages();
+    try {
+        const question = { kind: 'agent-setup', operation: 'service.startup', body: {} };
+        for (const invalid of [
+            { ...question, operation: '' },
+            { ...question, operation: 7 },
+            { ...question, operation: 'a'.repeat(65) },
+            { ...question, body: null },
+            { ...question, body: [] },
+            { ...question, path: '/private' },
+            { kind: question.kind, operation: question.operation },
+        ]) assert.equal(passes('admin', ask(invalid)), false, JSON.stringify(invalid));
+        for (const operation of ['agents.status', 'agents.config', 'agents.preview', 'agents.apply', 'agents.test',
+            'service.startup', 'service.startup_set']) {
+            assert.equal(passes('admin', calls(operation)), false, operation);
+        }
+    } finally { surfaces.dispose(); }
 });
 test('Open original takes only a place that a citation can name', () => {
     const { passes, surfaces } = pages(), sheet = (name: string, row: number) => ({ WorksheetRow: { sheet: name, row } });

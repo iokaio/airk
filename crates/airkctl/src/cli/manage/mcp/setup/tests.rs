@@ -108,7 +108,7 @@ impl Desk {
         let code = match command {
             McpCommand::Config(command) => config(&mut cx, &settings, service, command),
             McpCommand::Connect(command) => connect(&mut cx, &settings, service, command),
-            McpCommand::Disconnect(command) => disconnect(&mut cx, &settings, command),
+            McpCommand::Disconnect(command) => disconnect(&mut cx, &settings, service, command),
             _ => panic!("a setup command"),
         };
         TERMINAL.set(None);
@@ -440,4 +440,92 @@ fn the_review_shows_a_path_on_one_line() {
     assert_eq!(argument(Path::new("/a b/c")), "\"/a b/c\"");
     assert_eq!(argument(Path::new("/a\n b")), "PATH");
     assert_eq!(argument(Path::new("/$(x)")), "PATH");
+}
+
+#[test]
+fn setup_json_flag_and_review_modes_are_closed() {
+    use clap::error::ErrorKind;
+    let parse = |flags: &[&str]| {
+        Cli::try_parse_from(["airk", "mcp"].into_iter().chain(flags.iter().copied()))
+    };
+    for subcommand in [
+        &["status"][..],
+        &["config", "codex"],
+        &["connect", "codex", "--in", DOCS, "--preview"],
+        &["disconnect", "codex", "--preview"],
+    ] {
+        assert!(
+            matches!(parse(&[subcommand, &["--setup"]].concat()), Err(error)
+            if error.kind() == ErrorKind::MissingRequiredArgument)
+        );
+        assert!(
+            parse(&[subcommand, &["--setup", "--json"]].concat()).is_ok(),
+            "{subcommand:?}"
+        );
+    }
+    let conflicting = [
+        "connect",
+        "codex",
+        "--in",
+        DOCS,
+        "--setup",
+        "--json",
+        "--preview",
+        "--apply",
+        "id",
+    ];
+    assert!(
+        matches!(parse(&conflicting), Err(error) if error.kind() == ErrorKind::ArgumentConflict)
+    );
+
+    let desk = Desk::new();
+    for command in [
+        &["connect", "codex", "--in", DOCS][..],
+        &["disconnect", "codex"],
+    ] {
+        let (code, stdout, stderr) =
+            desk.run_alone(&[command, &["--setup", "--json"]].concat(), None);
+        assert_ne!(code, 0);
+        assert!(stderr.is_empty());
+        let result: Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(result["error"]["code"], "review_required");
+    }
+    assert!(!desk.codex().exists());
+}
+
+#[test]
+fn setup_conflicts_with_a_project_folder() {
+    use clap::error::ErrorKind;
+    for command in [
+        &["config", "codex"][..],
+        &["connect", "codex", "--in", DOCS, "--preview"],
+        &["disconnect", "codex", "--preview"],
+    ] {
+        let args = [
+            &["airk", "mcp"][..],
+            command,
+            &["--setup", "--json", "--project-folder", "."],
+        ]
+        .concat();
+        assert!(
+            matches!(Cli::try_parse_from(args), Err(error) if error.kind() == ErrorKind::ArgumentConflict)
+        );
+    }
+}
+
+#[test]
+fn setup_refuses_a_file_changed_after_the_review() {
+    let desk = Desk::new();
+    let command = ["connect", "codex", "--in", DOCS, "--setup"];
+    fs::write(desk.codex(), "# Original settings\n").unwrap();
+    let (status, review) = desk.json(&[&command[..], &["--preview"]].concat());
+    assert_eq!(status, 0, "{review}");
+    let id = review["data"]["request_id"].as_str().unwrap();
+    assert_eq!(review["data"]["change"], "add");
+    let changed = "# A new line in the same settings file\n";
+    fs::write(desk.codex(), changed).unwrap();
+    let (status, refused) = desk.json(&[&command[..], &["--apply", id]].concat());
+    assert_ne!(status, 0, "{refused}");
+    assert_eq!(refused["error"]["code"], "review_changed", "{refused}");
+    assert_eq!(fs::read_to_string(desk.codex()).unwrap(), changed);
 }

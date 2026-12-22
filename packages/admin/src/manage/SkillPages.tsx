@@ -67,18 +67,6 @@ export function SkillsCard({ folder, show, go, epoch }: { folder: Folder; show: 
   </section>;
 }
 
-/** For a program that has no way for the requests, so nothing is asked and no state is claimed. */
-export function SkillsElsewhere({ folder, openBrowser, go }: { folder: Folder; openBrowser: (() => void) | undefined; go: Go }): JSX.Element {
-  return <section aria-label="AIRK skills" class="skills">
-    <h2>AIRK skills <Pill tone="quiet">Optional</Pill></h2>
-    <div class="card"><div class="section-head"><h3>{plural(ALL.length, 'skill')} for {CLIENTS[folder.client].label}</h3>{openBrowser && <Button icon="arrow" onClick={openBrowser}>Open Admin in browser</Button>}</div>
-      <p>You install, update and remove them in Agent setup in the browser, or with a command. Both show the changes and ask first:</p>
-      <Command>{command('install', folder, ' --all')}</Command>
-      <Recommended go={go} />
-      <div class="actions well"><GuideOnce go={go} /><span class="muted">No installation needed.</span></div></div>
-  </section>;
-}
-
 /** A client whose folders AIRK does not know. */
 export const SkillsByHand = ({ go }: { go: Go }): JSX.Element => <section aria-label="AIRK skills" class="skills">
   <h2>AIRK skills <Pill tone="quiet">Optional</Pill></h2>

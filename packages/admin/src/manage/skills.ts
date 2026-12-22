@@ -36,7 +36,7 @@ export const command = (words: string, { client, shared }: Folder, more = ''): s
 
 /** The service explains its own refusals, so its words are shown. */
 async function ask<T>(request: keyof SkillCalls, body: object, doing: string, holds: string, signal?: AbortSignal): Promise<Reply<T>> {
-  const reply = await pageHost().skills![request](body, signal);
+  const reply = await pageHost().skills[request](body, signal);
   const refused = reply.kind === 'failed' ? rec(reply.envelope.error.native) : null, said = str(refused?.message);
   if (reply.kind === 'failed' && said !== null) return { ok: false, failure: { code: reply.envelope.error.code, message: visibleText(said), unknown: isUnconfirmedChange(reply) } };
   return pickReply(reply, doing, result => Array.isArray(result[holds]) && rec(result.destination) ? result as unknown as T : null);

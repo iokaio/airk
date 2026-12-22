@@ -23,6 +23,7 @@ use airk_core::{
     service::{ControlMethod, ControlResponse},
     service_lifecycle::{KeepRunningChange, LifecycleAction, ServiceNeed},
     service_logs::{LogRecord, PreviousServiceExit, ScopedLogRequest},
+    startup_settings::{StartupRequest, StartupSetting},
     storage_admin::{LoginStartupAction, LoginStartupStatus},
 };
 use clap::Subcommand;
@@ -77,6 +78,15 @@ pub(in crate::cli) enum ServiceCommand {
         /// Keep the service running while nothing uses it. With off it ends after 3 minutes without use. A watched folder keeps it running, and AIRK watches every folder you add.
         #[arg(long, value_parser = ["on", "off"], conflicts_with = "login")]
         keep_running: Option<String>,
+        /// Use the Agent setup JSON view.
+        #[arg(long, requires = "json")]
+        setup: bool,
+        /// Review one Agent setup startup setting without saving it.
+        #[arg(long, requires = "setup", conflicts_with = "apply")]
+        preview: bool,
+        /// Save the single setting named by this Agent setup review.
+        #[arg(long, requires = "setup", value_name = "REQUEST-ID")]
+        apply: Option<String>,
         #[command(flatten)]
         output: JsonOutput,
     },
@@ -147,11 +157,20 @@ pub(in crate::cli) fn run(cx: &mut Context, selection: Selection, command: Servi
         ServiceCommand::Settings {
             login,
             keep_running,
+            setup,
+            preview,
+            apply,
             output,
         } => {
             let on = |value: Option<String>| value.map(|value| value == "on");
-            let outcome = observe(&selection)
-                .and_then(|native| settings(&native, on(login), on(keep_running)));
+            let (login, keep) = (on(login), on(keep_running));
+            let outcome = if setup {
+                startup_request(login, keep, preview, apply).and_then(|request| {
+                    observe(&selection).and_then(|native| reviewed_settings(&native, request))
+                })
+            } else {
+                observe(&selection).and_then(|native| settings(&native, login, keep))
+            };
             finish(cx, "service settings", output, outcome)
         }
         ServiceCommand::Repair {
@@ -420,6 +439,57 @@ fn write_new(path: &Path, page: &impl serde::Serialize) -> anyhow::Result<u64> {
     Ok(bytes)
 }
 
+fn startup_request(
+    login: Option<bool>,
+    keep: Option<bool>,
+    preview: bool,
+    apply: Option<String>,
+) -> Result<StartupRequest, CliFailure> {
+    let setting = login
+        .map(|to| (StartupSetting::Login, to))
+        .or_else(|| keep.map(|to| (StartupSetting::KeepRunning, to)));
+    match (setting, preview, apply) {
+        (None, false, None) => Ok(StartupRequest::Status {}),
+        (Some((setting, to)), true, None) => Ok(StartupRequest::Preview { setting, to }),
+        (Some((setting, to)), false, Some(request_id)) => Ok(StartupRequest::Apply {
+            setting,
+            to,
+            request_id,
+        }),
+        _ => Err(CliFailure::usage(
+            "review_required",
+            "Choose one startup setting and use --preview or --apply with its review ID.",
+        )),
+    }
+}
+
+fn reviewed_settings(native: &dyn Native, request: StartupRequest) -> Outcome {
+    let writes = matches!(&request, StartupRequest::Apply { .. });
+    let method = ControlMethod::StartupSettings { request };
+    let response = if writes {
+        native.change(method, "airk service settings --setup")?
+    } else {
+        native.ask(method)?
+    };
+    match response {
+        ControlResponse::StartupSettings { settings } => Answer::new(value(&settings)?, ""),
+        ControlResponse::LoginStartupRefused { code, message } => {
+            Err(refused(&code, &crate::contract::literal::visible(&message)))
+        }
+        response => Err(startup_failure(&response)),
+    }
+}
+
+fn startup_failure(response: &ControlResponse) -> CliFailure {
+    let mut error = refusal(response);
+    if let ControlResponse::Failure { code } = response
+        && let Some(message) = airk_core::startup_settings::startup_refusal_guidance(code)
+    {
+        error.error.message = message.into();
+    }
+    error
+}
+
 fn settings(native: &dyn Native, login: Option<bool>, keep: Option<bool>) -> Outcome {
     const COMMAND: &str = "airk service settings";
     let action = match login {
@@ -439,26 +509,7 @@ fn settings(native: &dyn Native, login: Option<bool>, keep: Option<bool>) -> Out
                 action: LoginStartupAction::Status,
             })?
         }
-        ControlResponse::Failure { ref code } => {
-            let guidance = match code.as_str() {
-                "login_startup_in_use" => {
-                    "AIRK was started at sign-in. Run airk service stop, then airk service start, then airk service settings --login off."
-                }
-                "login_startup_not_installed" => {
-                    "This service does not run from an AIRK installation's state folder. Open the intended installation to change sign-in startup."
-                }
-                "login_startup_identity_mismatch" => {
-                    "The installation changed before AIRK could change its sign-in entry. Run airk service status to check the active installation."
-                }
-                "login_startup_failed" | "login_startup_unavailable" => {
-                    "AIRK could not confirm the sign-in startup result. Run airk service settings to check its status."
-                }
-                _ => return Err(refusal(&response)),
-            };
-            let mut failure = refusal(&response);
-            failure.error.message = guidance.into();
-            return Err(failure);
-        }
+        ControlResponse::Failure { .. } => return Err(startup_failure(&response)),
         response => response,
     };
     let ControlResponse::LoginStartup { login: status } = &response else {

@@ -33,8 +33,8 @@ export const ALLOWED: Readonly<Record<ViewName, Allowed>> = {
         operations: named('catalogPage', 'catalogPreview', 'catalogApply', 'jobsEnqueue', 'jobsGet', 'jobsCancel', 'indexProgress'),
     },
     admin: {
-        messages: [...ALWAYS, 'ask', 'cancel'], asks: ['copy', 'save'],
-        actions: [...SERVICE, 'appearance', 'workbench', 'browser', 'update-extension', 'setup-open', 'setup-review', 'setup-approve', 'setup-guide', 'setup-log', 'setup-later'],
+        messages: [...ALWAYS, 'ask', 'cancel'], asks: ['copy', 'save', 'agent-setup'],
+        actions: [...SERVICE, 'appearance', 'workbench', 'update-extension', 'setup-open', 'setup-review', 'setup-approve', 'setup-guide', 'setup-log', 'setup-later'],
         operations: OPERATIONS,
     },
 };
@@ -84,6 +84,10 @@ function askAllowed(view: ViewName, value: unknown): boolean {
     switch (kind) {
         case 'evidence': case 'tree': return record(exact(value, 'kind', 'request')?.request) !== null;
         case 'copy': return typeof exact(value, 'kind', 'text')?.text === 'string';
+        case 'agent-setup': {
+            const row = exact(value, 'kind', 'operation', 'body');
+            return text(row?.operation, 64) && record(row?.body) !== null;
+        }
         case 'save': { const row = exact(value, 'kind', 'name', 'text'); return text(row?.name) && typeof row?.text === 'string'; }
         case 'open-original': {
             const row = exact(value, 'kind', 'at', 'location', 'shown'), at = exact(row?.at, 'index_id', 'source_root_id', 'path'), shown = exact(row?.shown, 'base', 'locations', 'context');

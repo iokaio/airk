@@ -613,6 +613,7 @@ pub trait EmbeddingProvider: Send + Sync {
 pub mod folder_browse;
 pub mod service_console;
 pub mod service_lifecycle;
+pub mod startup_settings;
 pub mod storage_admin;
 pub mod storage_format;
 

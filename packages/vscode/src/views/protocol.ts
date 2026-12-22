@@ -61,7 +61,8 @@ export type Ask =
     | { readonly kind: 'tree'; readonly request: unknown }
     | { readonly kind: 'open-original' } & OriginalAsk
     | { readonly kind: 'copy'; readonly text: string }
-    | { readonly kind: 'save'; readonly name: string; readonly text: string };
+    | { readonly kind: 'save'; readonly name: string; readonly text: string }
+    | { readonly kind: 'agent-setup'; readonly operation: string; readonly body: unknown };
 export type Action =
     | { readonly kind: 'appearance'; readonly value: Appearance }
     | { readonly kind: 'preferences'; readonly value: unknown }
@@ -69,7 +70,7 @@ export type Action =
     | { readonly kind: 'admin'; readonly path: string }
     /** Null shows the view as it is. */
     | { readonly kind: 'workbench'; readonly opening: unknown }
-    | { readonly kind: 'check' | 'start' | 'trust' | 'enable-native' | 'browser' | 'update-extension' }
+    | { readonly kind: 'check' | 'start' | 'trust' | 'enable-native' | 'update-extension' }
     /** `setup-later` is Not now. */
     | { readonly kind: 'setup-open' | 'setup-review' | 'setup-guide' | 'setup-log' | 'setup-later' }
     /** `review` is the ID of the review that the user saw. */
