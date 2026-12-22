@@ -7,10 +7,10 @@ AIRK crate in `Cargo.lock`, the Admin and VS Code package manifests, and both
 root entries in each package lockfile. Compiled images, runtime metadata,
 native packages and VSIX must match that source version. Allocate one approved unused version per changed installable candidate and preserve earlier binary, package and receipt identities.
 
-The source is at **1.9.201**, the first private Trim test build.
+The source is at **1.9.202**, the final-round private Trim build.
 
 ```console
-python scripts/release-version.py check --expected 1.9.201
+python scripts/release-version.py check --expected 1.9.202
 ```
 
 After a version or interface change, regenerate native Help, the native-emitted
