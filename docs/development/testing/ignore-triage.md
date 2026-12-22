@@ -126,6 +126,11 @@ See the [retained decision](../../history/v2-incremental-catalog-experiment.md) 
 [current qualification scope](../ci-and-builds.md).
 The original snapshot/count remains historical evidence. The retired measurement
 has no live or renamed test and is not an executed qualification pass.
+**21 December 2026 correction:** T03c commit `41a09232b` retired the 1.9 usage
+recorder and `compact_measurements_compare_small_reads_from_large_catalog` with
+it. The CI profile now excludes the current-edit plateau and manual-backlog
+campaigns only.
+
 `test_skip_inventory.py` checks the independently reviewed current owner map
 and proves each configured exclusion still names a live test function.
 

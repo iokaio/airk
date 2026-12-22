@@ -9,14 +9,11 @@ SPEC = importlib.util.spec_from_file_location("airk_skip_inventory", Path(__file
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
-# Reviewed current campaign owners. The historical fourth belonged to the
-# uncalled catalog_experiment target deleted by accepted R2 commit 69677a29.
-# Keep these expectations independent of the configured filter/source scan.
+# Reviewed current campaign owners. Keep these expectations independent of the
+# configured filter and source scan.
 EXPECTED_ROUTINE_EXCLUSION_OWNERS = {
     "two_hundred_current_edits_reach_object_and_database_plateau":
         "crates/airk-kernel/tests/integration/retention_lifecycle_v2.rs",
-    "compact_measurements_compare_small_reads_from_large_catalog":
-        "crates/airk-kernel/src/usage.rs",
     "manual_backlog_larger_than_one_page_advances_without_unprotected_deletion":
         "crates/airk-store/tests/history_controls.rs",
 }
@@ -56,6 +53,8 @@ class SkipInventoryTests(unittest.TestCase):
         self.assertCountEqual(exclusions, EXPECTED_ROUTINE_EXCLUSION_OWNERS)
         self.assertNotIn("measure_small_and_larger_sparse_catalog_edits", exclusions,
                          "accepted R2 retirement must not remain a dangling filter")
+        self.assertNotIn("compact_measurements_compare_small_reads_from_large_catalog", exclusions,
+                         "T03c usage recorder retirement must not remain a dangling filter")
         for name in exclusions:
             with self.subTest(campaign=name):
                 source = MODULE.ROOT / EXPECTED_ROUTINE_EXCLUSION_OWNERS[name]

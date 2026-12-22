@@ -191,6 +191,7 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/src/logWords.ts
 !packages/admin/src/manage/AddFolder.tsx
 !packages/admin/src/manage/AdminPage.tsx
+!packages/admin/src/manage/AgentConnection.tsx
 !packages/admin/src/manage/AgentSetup.tsx
 !packages/admin/src/manage/Defaults.tsx
 !packages/admin/src/manage/Diagnostics.tsx
@@ -199,6 +200,9 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/src/manage/Groups.tsx
 !packages/admin/src/manage/Sharing.tsx
 !packages/admin/src/manage/Storage.tsx
+!packages/admin/src/manage/Usage.tsx
+!packages/admin/src/manage/UsageFolderPicker.tsx
+!packages/admin/src/manage/UsageTable.tsx
 !packages/admin/src/manage/actions.ts
 !packages/admin/src/manage/catalog.ts
 !packages/admin/src/manage/change.ts
@@ -206,6 +210,8 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/src/manage/native.ts
 !packages/admin/src/manage/parts.tsx
 !packages/admin/src/manage/paths.tsx
+!packages/admin/src/manage/usage.css
+!packages/admin/src/manage/usageData.ts
 !packages/admin/src/navigation.tsx
 !packages/admin/src/omissions.ts
 !packages/admin/src/pageHost.ts

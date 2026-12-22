@@ -219,7 +219,8 @@ class ActualHttpSmokeTests(unittest.TestCase):
                         result = {'protocolVersion': '2025-11-25', 'serverInfo': {'name': 'airk', 'version': '1.8.14'}}
                     elif method == 'tools/list':
                         result = {'tools': [{'name': name} for name in
-                                            ('project_overview', 'search', 'read_source', 'airk_help')]}
+                                            ('project_overview', 'search', 'read_source',
+                                             'map_change', 'related_code', 'airk_help')]}
                     else:
                         name = value['params']['name']
                         output = ({'kind': 'document', 'path': 'README.md', 'revision': 'exact-saved-revision',
@@ -248,7 +249,7 @@ class ActualHttpSmokeTests(unittest.TestCase):
                 self.assertEqual(result['revision'], 'exact-saved-revision')
                 self.assertEqual(result['codex_client_execution'], 'not_run')
                 self.assertEqual(result['transport'], 'http')
-                self.assertEqual(result['tool_count'], 4)
+                self.assertEqual(result['tool_count'], 6)
                 asked = [call['params'] for call in calls if call.get('method') == 'tools/call']
                 self.assertEqual(asked, [
                     {'name': 'read_source', 'arguments': {'path': 'README.md'}},

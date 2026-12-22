@@ -35,6 +35,7 @@ class PublishedRelease(unittest.TestCase):
         context = patch.dict("os.environ", {"GITHUB_REF": "refs/heads/main"})
         context.start()
         self.addCleanup(context.stop)
+        fixtures.use_own_screenshots(self, fixtures.release)
 
     def published_set(self, name, channel="stable"):
         """One complete release from the real packagers and release assembly."""

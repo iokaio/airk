@@ -155,6 +155,7 @@ COPY packages/admin/src/icons.tsx ./packages/admin/src/icons.tsx
 COPY packages/admin/src/logWords.ts ./packages/admin/src/logWords.ts
 COPY packages/admin/src/manage/AddFolder.tsx ./packages/admin/src/manage/AddFolder.tsx
 COPY packages/admin/src/manage/AdminPage.tsx ./packages/admin/src/manage/AdminPage.tsx
+COPY packages/admin/src/manage/AgentConnection.tsx ./packages/admin/src/manage/AgentConnection.tsx
 COPY packages/admin/src/manage/AgentSetup.tsx ./packages/admin/src/manage/AgentSetup.tsx
 COPY packages/admin/src/manage/Defaults.tsx ./packages/admin/src/manage/Defaults.tsx
 COPY packages/admin/src/manage/Diagnostics.tsx ./packages/admin/src/manage/Diagnostics.tsx
@@ -163,6 +164,9 @@ COPY packages/admin/src/manage/Folders.tsx ./packages/admin/src/manage/Folders.t
 COPY packages/admin/src/manage/Groups.tsx ./packages/admin/src/manage/Groups.tsx
 COPY packages/admin/src/manage/Sharing.tsx ./packages/admin/src/manage/Sharing.tsx
 COPY packages/admin/src/manage/Storage.tsx ./packages/admin/src/manage/Storage.tsx
+COPY packages/admin/src/manage/Usage.tsx ./packages/admin/src/manage/Usage.tsx
+COPY packages/admin/src/manage/UsageFolderPicker.tsx ./packages/admin/src/manage/UsageFolderPicker.tsx
+COPY packages/admin/src/manage/UsageTable.tsx ./packages/admin/src/manage/UsageTable.tsx
 COPY packages/admin/src/manage/actions.ts ./packages/admin/src/manage/actions.ts
 COPY packages/admin/src/manage/catalog.ts ./packages/admin/src/manage/catalog.ts
 COPY packages/admin/src/manage/change.ts ./packages/admin/src/manage/change.ts
@@ -170,6 +174,8 @@ COPY packages/admin/src/manage/health.ts ./packages/admin/src/manage/health.ts
 COPY packages/admin/src/manage/native.ts ./packages/admin/src/manage/native.ts
 COPY packages/admin/src/manage/parts.tsx ./packages/admin/src/manage/parts.tsx
 COPY packages/admin/src/manage/paths.tsx ./packages/admin/src/manage/paths.tsx
+COPY packages/admin/src/manage/usage.css ./packages/admin/src/manage/usage.css
+COPY packages/admin/src/manage/usageData.ts ./packages/admin/src/manage/usageData.ts
 COPY packages/admin/src/navigation.tsx ./packages/admin/src/navigation.tsx
 COPY packages/admin/src/omissions.ts ./packages/admin/src/omissions.ts
 COPY packages/admin/src/pageHost.ts ./packages/admin/src/pageHost.ts
