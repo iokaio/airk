@@ -23,6 +23,10 @@ fn nonce(value: u8) -> Incarnation {
 
 impl Folder {
     fn new() -> Result<Self> {
+        Self::named("one")
+    }
+
+    fn named(name: &str) -> Result<Self> {
         let owner = airk_host::test_support::tempdir()?;
         let base = owner.path().canonicalize()?;
         let (runtime, root, data) = (base.join("run"), base.join("source"), base.join("data"));
@@ -33,13 +37,13 @@ impl Folder {
         let registration = ProjectRegistration::new(
             root.to_str().context("root")?.into(),
             data.to_str().context("data")?.into(),
-            "one".into(),
+            name.into(),
         )?;
         let mut registry = ServiceRegistry::open(&runtime, nonce(1))?;
         registry.register(&registration)?;
         Ok(Self {
             _owner: owner,
-            kernel: Kernel::open_service_collection(&root, Some(data), "one")?,
+            kernel: Kernel::open_service_collection(&root, Some(data), name)?,
             project: registration.binding,
             runtime,
             root,
@@ -277,5 +281,160 @@ fn a_startup_wait_leaves_the_job_pending_until_its_time() -> Result<()> {
         job.id,
         &Err(anyhow::anyhow!("waiting for indexing capacity"))
     )?);
+    Ok(())
+}
+
+#[test]
+fn automatic_jobs_defer_and_resume_at_each_folders_restart_time() -> Result<()> {
+    use airk_ingest::file_checks::{NativeValues, Observation, ValueSource};
+    use std::{cell::RefCell, fs::File, rc::Rc, time::UNIX_EPOCH};
+
+    struct Clock {
+        wall_ns: i64,
+        elapsed_ns: i64,
+        step_back: bool,
+        native: NativeValues,
+    }
+    impl ValueSource for Clock {
+        fn file(&mut self, file: &File, path: &Path) -> Observation {
+            self.native.file(file, path)
+        }
+        fn now_unix_ns(&mut self) -> i64 {
+            let now = self.wall_ns;
+            if self.step_back {
+                self.wall_ns -= 2_000_000_000;
+                self.step_back = false;
+            }
+            now
+        }
+        fn elapsed_ns(&mut self) -> i64 {
+            self.elapsed_ns
+        }
+    }
+
+    let clock = |wall_ms: u64, elapsed_ms: u64, step_back| {
+        Rc::new(RefCell::new(Clock {
+            wall_ns: i64::try_from(wall_ms).unwrap() * 1_000_000,
+            elapsed_ns: i64::try_from(elapsed_ms).unwrap() * 1_000_000,
+            step_back,
+            native: NativeValues::default(),
+        }))
+    };
+    let delay_of = |name: &str| {
+        let digest =
+            airk_core::identity::framed_digest(b"airk/startup-check/1", &[name.as_bytes()]);
+        u64::from_be_bytes(digest.as_bytes()[..8].try_into().unwrap()) % 120_000
+    };
+    let wall = u64::try_from(UNIX_EPOCH.elapsed()?.as_millis())? + 60_000;
+    let mut pending = Vec::new();
+    for name in ["north", "south"] {
+        let mut folder = Folder::named(name)?;
+        let mut lease = folder.owner()?;
+        // A full read with a clock step persists the record with no process
+        // anchor. The fresh owner thus starts from the persisted record.
+        let (prime, proof) =
+            airk_kernel::with_test_file_values(clock(wall, 0, true), || folder.commit(&lease, 2))?;
+        folder.registry.complete_job(
+            &lease,
+            prime,
+            JobOutcome::Succeeded {
+                revision: Some(proof.publication),
+            },
+        )?;
+        drop(lease);
+        lease = folder.owner()?;
+        let job =
+            folder
+                .registry
+                .enqueue_internal(folder.project, nonce(1), JobKind::Index, nonce(3))?;
+        let claimed = folder
+            .registry
+            .claim_job_id(&lease, job.id)?
+            .context("restart claim")?;
+        let attempted = airk_kernel::with_test_file_values(clock(wall, 0, false), || {
+            execute(
+                &folder.kernel,
+                JobKind::Index,
+                job.id,
+                RefreshRequest {
+                    refresh: Some(RefreshAttempt {
+                        job_id: job.id,
+                        attempt: claimed.attempts,
+                    }),
+                    ..Default::default()
+                },
+            )
+        });
+        let delay = delay_of(name);
+        let error = attempted
+            .as_ref()
+            .expect_err("the recorded folder waits at startup");
+        let wait = error
+            .downcast_ref::<airk_kernel::current::StartupWait>()
+            .context("execute did not propagate StartupWait")?;
+        assert_eq!(wait.ready_unix_ms, wall + delay);
+        assert!(defer_startup_wait(
+            &mut folder.registry,
+            &lease,
+            job.id,
+            &attempted
+        )?);
+        let deferred = folder.registry.job(job.id)?;
+        assert_eq!(
+            (deferred.state, deferred.attempts, deferred.outcome),
+            (JobState::Pending, 0, None)
+        );
+        assert_eq!(folder.kernel.stored_reconciliation()?, Some(proof));
+        pending.push((delay, folder, lease, job.id));
+    }
+    pending.sort_by_key(|(delay, ..)| *delay);
+    assert_ne!(pending[0].0, pending[1].0);
+    let first_ready = wall + pending[0].0;
+    assert!(
+        pending[1]
+            .1
+            .registry
+            .waiting_recoveries(first_ready)?
+            .is_empty()
+    );
+    for (delay, mut folder, lease, job) in pending {
+        let ready = wall + delay;
+        assert!(folder.registry.waiting_recoveries(ready - 1)?.is_empty());
+        let due = folder.registry.waiting_recoveries(ready)?;
+        assert_eq!(due.len(), 1);
+        folder.registry.check_recovery(job, true, ready)?;
+        let claimed = folder
+            .registry
+            .claim_job_id(&lease, job)?
+            .context("released restart claim")?;
+        assert_eq!(claimed.attempts, 1);
+        let outcome = airk_kernel::with_test_file_values(clock(ready, delay, false), || {
+            execute(
+                &folder.kernel,
+                JobKind::Index,
+                job,
+                RefreshRequest {
+                    refresh: Some(RefreshAttempt {
+                        job_id: job,
+                        attempt: 1,
+                    }),
+                    ..Default::default()
+                },
+            )
+        })?;
+        folder.registry.complete_job(&lease, job, outcome)?;
+        assert_eq!(folder.registry.job(job)?.state, JobState::Succeeded);
+        assert_eq!(
+            folder
+                .kernel
+                .stored_reconciliation()?
+                .context("missing restarted scan")?
+                .refresh,
+            Some(RefreshAttempt {
+                job_id: job,
+                attempt: 1
+            }),
+        );
+    }
     Ok(())
 }

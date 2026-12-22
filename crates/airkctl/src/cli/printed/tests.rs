@@ -396,3 +396,86 @@ fn shell_words_read_back_unchanged() {
         assert_eq!(powershell_words(powershell), [value], "{powershell}");
     }
 }
+
+/// Run the same printed words through a real Windows shell and a native argv
+/// reader. The executable paths come from the private qualification runner.
+#[cfg(windows)]
+#[test]
+#[ignore = "requires AIRK_OWED_SHELL, AIRK_OWED_SHELL_MODE and AIRK_TEST_UI_PYTHON"]
+fn printed_arguments_round_trip_through_a_real_windows_shell() {
+    use std::process::Command;
+
+    let shell_path = std::env::var_os("AIRK_OWED_SHELL").expect("absolute shell executable path");
+    let python = std::env::var_os("AIRK_TEST_UI_PYTHON").expect("absolute Python executable path");
+    assert!(std::path::Path::new(&shell_path).is_absolute());
+    assert!(std::path::Path::new(&python).is_absolute());
+    let mode = std::env::var("AIRK_OWED_SHELL_MODE").expect("shell mode");
+    let mut child = Command::new(shell_path);
+    child.env("AIRK_OWED_PYTHON", python);
+    let (shell, prefix) = match mode.as_str() {
+        "powershell51" | "legacy" | "standard" => {
+            child.args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "& ([ScriptBlock]::Create($env:AIRK_OWED_COMMAND))",
+            ]);
+            let prefix = match mode.as_str() {
+                "legacy" => "$PSNativeCommandArgumentPassing = 'Legacy'; ",
+                "standard" => "$PSNativeCommandArgumentPassing = 'Standard'; ",
+                _ => "",
+            };
+            (Shell::PowerShell, prefix)
+        }
+        "git-bash" => {
+            child.args([
+                "--noprofile",
+                "--norc",
+                "-c",
+                r#"eval "$AIRK_OWED_COMMAND""#,
+            ]);
+            child.env("MSYS2_ARG_CONV_EXCL", "*");
+            (Shell::Posix, "")
+        }
+        _ => panic!("unknown shell mode {mode}"),
+    };
+    let mut expected = vec![
+        "overview",
+        "group:Payments",
+        "--at=-draft.md",
+        "Résumé",
+        "folder:My Payments",
+        "owner's app",
+        "a\tb",
+        "a\u{202E}b",
+        "a\u{E0041}b",
+        "it's $x",
+        "a\u{2019}b\u{201B}",
+        "-legacy.old",
+        "it's $x\\a\tb",
+        "a`b$x\u{201C}\tb",
+    ];
+    if shell == Shell::Posix {
+        expected.extend(["", "say \"hi\"", "My App\\", "--"]);
+    }
+    let probe = "import json,sys;print(json.dumps(sys.argv[1:],ensure_ascii=True))";
+    let mut words: Vec<OsString> = ["-c", probe].map(Into::into).into();
+    words.extend(expected.iter().map(OsString::from));
+    let arguments = line(&words, shell).expect("the probe's arguments can be printed");
+    let syntax = match shell {
+        Shell::PowerShell => format!("{prefix}& $env:AIRK_OWED_PYTHON {arguments}"),
+        Shell::Posix => format!("exec \"$AIRK_OWED_PYTHON\" {arguments}"),
+    };
+    let seen = child
+        .env("AIRK_OWED_COMMAND", syntax)
+        .output()
+        .expect("start the selected shell");
+    assert!(
+        seen.status.success(),
+        "{mode}: {}",
+        String::from_utf8_lossy(&seen.stderr)
+    );
+    let actual: Vec<String> = serde_json::from_slice(&seen.stdout).expect("native argv receipt");
+    assert_eq!(actual, expected, "{mode}");
+}

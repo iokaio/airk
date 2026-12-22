@@ -566,3 +566,5 @@ fn retired_rollback_journal_requires_reset_and_preserves_files() -> Result<()> {
     assert_eq!(fs::read(source.join("captured.txt"))?, original);
     Ok(())
 }
+
+mod file_check_measurement;

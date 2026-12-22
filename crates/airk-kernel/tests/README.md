@@ -13,3 +13,22 @@ prepared, applying and committed boundaries and checks the surviving reads.
 checks the native execution receipt, source hash and line location for
 explicit lexical search and default requests. The earlier cross-build
 byte-comparison probe exercised the 1.9 index and reply formats.
+
+## Automatic source-check measurement
+
+`current_fts file_check_measurement::native_automatic_file_read_measurement`
+is a Windows-only ignored test. Run it alone with `airk-core/stage-timing`.
+Use a dedicated NTFS fixture directory containing `h5-owned` with
+`private H5 fixture\n` and an empty `source` child. Set `AIRK_H5_FIXTURE` to
+the absolute fixture directory and use private process homes. The test
+rewrites its four named source inputs and creates a disposable state
+directory per run. Use the same fixture directory for each revision.
+
+Run the candidate with `airk-kernel/test-support` so a deterministic clock
+brackets the scheduled full read without replacing native file identities or
+timestamps. For the instrumented `6ffd012b1` baseline, copy this maintained
+test module into the matching generated source tree, register it in the
+existing `current_fts` target, leave `test-support` disabled and set
+`AIRK_H5_BASELINE=6ffd012b1`. The baseline does not schedule daily or startup
+reads. Every scan reports content and control counters, stage totals, process
+CPU and elapsed time. The separate OS trace uses a process-scoped collector.

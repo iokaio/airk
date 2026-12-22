@@ -127,23 +127,23 @@ pub(crate) fn observing_steps<T>(
 /// The source of file values and clocks for a check: the running system's,
 /// or in tests one installed for this thread.
 type SharedValues = std::rc::Rc<std::cell::RefCell<dyn airk_ingest::file_checks::ValueSource>>;
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn injected_values() -> Option<SharedValues> {
     None
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static VALUES: std::cell::RefCell<Option<SharedValues>> =
         const { std::cell::RefCell::new(None) };
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn injected_values() -> Option<SharedValues> {
     VALUES.with(|values| values.borrow().clone())
 }
 /// Run `work` while every check on this thread takes its file values and its
 /// clocks from `values`.
-#[cfg(test)]
-pub(crate) fn with_file_values<T>(values: SharedValues, work: impl FnOnce() -> T) -> T {
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_file_values<T>(values: SharedValues, work: impl FnOnce() -> T) -> T {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {

@@ -64,3 +64,9 @@ a connection that waits 15 s for a request head. Before a send, the session
 opens a fresh TCP connection when the old one is closed or the previous
 request is 10 s old. No byte of that request was sent, so nothing is
 replayed. A failed exchange is still reported and never resent.
+
+
+`integrity_restart::durable_automatic_check_is_settled_by_the_restarted_native_worker`
+uses the same owned subprocess fixture for a native automatic Index job. It
+stops the first owner after the persisted scan event and checks that the new
+worker settles that exact attempt and publication after a source edit.

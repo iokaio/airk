@@ -497,3 +497,44 @@ fn after_a_restart_each_folder_waits_for_its_own_startup_delay() -> Result<()> {
     }
     Ok(())
 }
+
+/// Both recorded folders see the same restart clock. The first can take its
+/// automatic check while the other still has a pending delay.
+#[test]
+fn restarted_folders_use_separate_delays_on_the_same_process_clock() -> Result<()> {
+    let one = Folder::new("north", &Folder::text(&["a.txt"]))?;
+    let two = Folder::new("south", &Folder::text(&["a.txt"]))?;
+    let earlier = Schedule::of(&one.collection).startup_ms;
+    let later = Schedule::of(&two.collection).startup_ms;
+    assert!(earlier != later && earlier < STARTUP_MS && later < STARTUP_MS);
+    let (fast, slow, first_ms, second_ms) = if earlier < later {
+        (&one, &two, earlier, later)
+    } else {
+        (&two, &one, later, earlier)
+    };
+    let wall_ns = fast.fake.borrow().wall_ns;
+    for folder in [fast, slow] {
+        folder.fake.borrow_mut().wall_ns = wall_ns;
+        folder.check()?;
+        folder.restart();
+        folder.fake.borrow_mut().monotonic_ns = i64::try_from(first_ms)? * MS;
+    }
+
+    fast.check()?;
+    assert_eq!(fast.opened(), ["a.txt"]);
+    let before = slow
+        .reconciliation()?
+        .context("slow folder lost its prior scan")?;
+    let error = slow.check().expect_err("the later folder is still pending");
+    let wait = error
+        .downcast_ref::<StartupWait>()
+        .context("startup deferral")?;
+    assert_eq!(wait.ready_unix_ms, slow.wall_ms() + second_ms - first_ms);
+    assert!(slow.fake.borrow().reads.is_empty());
+    assert_eq!(slow.reconciliation()?, Some(before));
+
+    slow.later(i64::try_from(second_ms - first_ms)? * MS);
+    slow.check()?;
+    assert_eq!(slow.opened(), ["a.txt"]);
+    Ok(())
+}

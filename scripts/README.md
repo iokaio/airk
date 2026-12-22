@@ -96,3 +96,40 @@ policy according to their own inheritance settings. Use TICK-ProbeTICK to inspec
 repository-relative files and directories for remaining grants.
 
 Use the private macOS packager to assemble unsigned DMG or portable ZIP candidates from a verified native pair. [macOS build and check procedure](../docs/development/macos-build.md)
+
+
+## Windows printed-command qualification
+
+The ignored `printed_arguments_round_trip_through_a_real_windows_shell` test
+in `airkctl` runs product-rendered arguments through a selected real shell.
+The output is a JSON array from a native Python process, compared against the
+original arguments. The test needs a private Windows test environment,
+`AIRK_TEST_UI_PYTHON` and `AIRK_OWED_SHELL` set to absolute executable paths,
+and `AIRK_OWED_SHELL_MODE` set to `powershell51`, `legacy`, `standard` or
+`git-bash`. Run the test separately for each shell and mode.
+
+```powershell
+cargo test --locked --offline --timings -p airkctl --lib printed_arguments_round_trip_through_a_real_windows_shell -- --ignored --nocapture
+```
+
+## Windows private-service final-round checks
+
+`node scripts/ui-review/windows-owed.mjs <case> <debug-pair> <empty-private-dir>`
+runs one native Windows case against the repository's private Workbench
+service fixture. Build the pair with `airk-cli/test-i4-fixture` and supply a
+fresh private directory for each invocation. The script prints one JSON
+witness after its assertions and stops the fixture service on exit.
+
+- `tree` reads one row per protected-pipe page at 16 KiB, changes sharing
+  between pages and verifies that a new publication invalidates the old token.
+- `long-path` registers a root longer than 260 characters and proves that
+  native watching advances its revision and makes a new document citable.
+- `short-path` needs `AIRK_TEST_UI_PYTHON`. It registers the volume's actual
+  8.3 alias, proves the same watcher behavior, and exits 77 when the volume
+  supplies no short name.
+- `data-burst` writes 400 files through a source-local junction into
+  registered storage. The revision stays unchanged until a positive-control
+  source edit, which advances it exactly once.
+- `freshness-whole` and `freshness-limited` use the scope-bound loopback HTTP
+  MCP session before and after native watching is disabled. They assert the
+  whole and limited freshness fields and the private document's visibility.

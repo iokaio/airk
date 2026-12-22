@@ -20,6 +20,10 @@ pub mod compression;
 mod continuity;
 pub mod coverage;
 pub mod current;
+/// Run a native-index harness with an explicit file-value and clock source.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use current::indexing::with_file_values as with_test_file_values;
 pub use current::indexing::{RefreshRequest, RetainedCheck, SourceRootChanged};
 pub mod diagnostics;
 mod discovery;
