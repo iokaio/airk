@@ -2485,3 +2485,11 @@ The packets and full rulings are in the private run folder, P202.
   - Antigravity did not accept the first freeze (5 blockers); corrections e018368af and row 34 65aab45cc accepted with 2 notes (P202/FINAL/review/h4-review-2.md: native_unsettled increments after the loss signal, unread in production; a_read_is_bound_to_the_folder_that_it_reads is 5 s read-budget sensitive under two test threads).
   - Moved twice for conflicts in test files with h2 (permanent_trim.rs) and native (evidence_delivery.rs, read_scope_vectors.rs), keeping both sides.
   - Full gate on 5714c55d1: fmt, strict Clippy, test build, pair, i4_console and all script checks passed; library 4,643/4,643; live 1,124/1,124.
+
+### Storage lifecycle script waits for source changes to settle (22 December, generation 21)
+
+- **Final round, repair rp-scripts-c, landed as 7727de28d** (tree 8bce0e8c, 2 paths).
+  - scripts/check-storage-lifecycle.py removed and re-added an alias and was refused with source_change_jobs_pending because the follow-up job was still pending (the store rightly refuses source changes while jobs run). It now waits on the events feed for the refresh and its verification after remove_root, within the review deadline; no blind sleep, no retry of the refused call, no relaxed assertion.
+  - End to end on a fresh model-free debug pair from f7cd1c53c, the lifecycle reached the durable quota wait, recovered the same job on attempt two and completed logical retirement: the first full run of the row 35 quota admission. Physical removal and replacement were not exercised: explicit retirement keeps storage until a separate reviewed purge, which this fixture does not perform.
+  - Coordinator self-review (two script files; event-driven and bounded by SourceReview.pause's deadline).
+  - Full gate on f1fc03943: fmt, strict Clippy, test build, pair, i4_console, all script checks and test_native_script_authority passed; library 4,643/4,643; live 1,124/1,124.
