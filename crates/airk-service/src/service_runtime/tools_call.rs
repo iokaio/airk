@@ -427,10 +427,17 @@ pub(super) async fn open_folder_session(
             let owner = Arc::clone(&owner);
             let request = request.clone();
             Box::pin(async move {
-                owner
-                    .management
-                    .connect_open(request)
-                    .await
+                #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+                super::evidence_read::delivery_gate::trace(format_args!(
+                    "broker grant started {index_id}"
+                ));
+                let delivery = owner.management.connect_open(request).await;
+                #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+                super::evidence_read::delivery_gate::trace(format_args!(
+                    "broker grant returned {index_id} granted={}",
+                    delivery.is_ok()
+                ));
+                delivery
                     .map_err(|error| admission_failure(error, audience))?
                     .take_in_process()
             })

@@ -181,6 +181,15 @@ async fn public_search_in(
     fixture: &Fixture,
     workspace: &Path,
 ) -> Result<std::result::Result<Value, String>> {
+    public_from(fixture, workspace, &["search", "boundaryneedle", "--json"]).await
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+async fn public_from(
+    fixture: &Fixture,
+    workspace: &Path,
+    arguments: &[&str],
+) -> Result<std::result::Result<Value, String>> {
     use std::os::windows::process::CommandExt;
     let mut command = fixture_child_command(
         &fixture
@@ -194,7 +203,7 @@ async fn public_search_in(
         .current_dir(workspace)
         .arg("--service-runtime-dir")
         .arg(&fixture.control)
-        .args(["search", "boundaryneedle", "--json"]);
+        .args(arguments);
     let (command, output) = tokio::task::spawn_blocking(move || {
         read_retry::public_read(&command).map(|output| (command, output))
     })
@@ -269,4 +278,112 @@ fn assert_only_folder(fixture: &Fixture, found: &Value, folder: usize) {
     for (n, index) in fixture.indexes.iter().enumerate() {
         assert_eq!(text.contains(&index.to_string()), n == folder, "{found}");
     }
+}
+
+#[tokio::test]
+async fn t07_workspace_read_compares_long_and_short_spellings() -> Result<()> {
+    t07_workspace_read(WorkspaceSpelling::Short).await
+}
+
+#[tokio::test]
+#[ignore = "requires an owned NTFS directory symbolic link"]
+async fn t07_workspace_read_from_a_linked_spelling() -> Result<()> {
+    t07_workspace_read(WorkspaceSpelling::Link).await
+}
+
+#[tokio::test]
+#[ignore = "set AIRK_TEST_T07_MAPPED_SCRATCH to an existing private SMB drive path for the fixture scratch"]
+async fn t07_workspace_read_from_a_mapped_drive() -> Result<()> {
+    let mapped = std::env::var_os("AIRK_TEST_T07_MAPPED_SCRATCH")
+        .map(PathBuf::from)
+        .context("mapped leg requires an existing private SMB mapping to the fixture scratch")?;
+    let Some(std::path::Component::Prefix(prefix)) = mapped.components().next() else {
+        anyhow::bail!("the mapped scratch must be a drive-letter path");
+    };
+    ensure!(
+        matches!(prefix.kind(), std::path::Prefix::Disk(_)) && mapped.is_absolute(),
+        "the mapped scratch must be an absolute drive-letter path"
+    );
+    ensure!(
+        fs::canonicalize(&mapped)?
+            .to_string_lossy()
+            .starts_with(r"\\?\UNC\"),
+        "the provided scratch spelling must resolve through a mapped network drive"
+    );
+    t07_workspace_read(WorkspaceSpelling::Mapped(mapped)).await
+}
+
+enum WorkspaceSpelling {
+    Short,
+    Link,
+    Mapped(PathBuf),
+}
+
+async fn t07_workspace_read(spelling: WorkspaceSpelling) -> Result<()> {
+    use super::evidence_scenarios::{t07_make_directory_link, t07_short_path};
+    let fixture = Fixture::with_agent_code(true, true)?;
+    let _service = fixture.start().await?;
+    let long = shell_path(&fixture, 0).join("Long Scoped Workspace");
+    fs::create_dir(&long)?;
+    set_default(&fixture, &long, Some(1)).await?;
+    let answer = async |workspace: &Path| {
+        public_from(&fixture, workspace, &["read", "api/policy.md", "--json"]).await
+    };
+    let observed = async |workspace: &Path, expected: usize| -> Result<()> {
+        let reply = answer(workspace)
+            .await?
+            .map_err(|error| anyhow::anyhow!("{}: {error}", workspace.display()))?;
+        assert_only_folder(&fixture, &reply, expected);
+        assert!(
+            reply
+                .to_string()
+                .contains(&format!("boundaryneedle {expected} api")),
+            "{reply}"
+        );
+        Ok(())
+    };
+    let refused = async |workspace: &Path| -> Result<()> {
+        let reply = answer(workspace).await?;
+        assert_eq!(
+            reply,
+            Err("scope_required".to_owned()),
+            "{}",
+            workspace.display()
+        );
+        Ok(())
+    };
+    observed(&long, 1).await?;
+    match spelling {
+        WorkspaceSpelling::Short => {
+            let short = t07_short_path(&long)?;
+            refused(&short).await?;
+            let short_leaf = long.with_file_name(short.file_name().context("8.3 workspace name")?);
+            assert_eq!(fs::canonicalize(&short_leaf)?, fs::canonicalize(&long)?);
+            observed(&short_leaf, 0).await?;
+        }
+        WorkspaceSpelling::Link => {
+            let linked = fixture.owner.path().join("workspace-alias");
+            t07_make_directory_link(&long, &linked)?;
+            assert_eq!(fs::canonicalize(&linked)?, fs::canonicalize(&long)?);
+            let answer = refused(&linked).await;
+            fs::remove_dir(linked)?;
+            answer?;
+        }
+        WorkspaceSpelling::Mapped(mapped) => {
+            let native = std::env::var_os("AIRK_PRIVATE_CENSUS_BASE")
+                .map_or_else(std::env::temp_dir, PathBuf::from)
+                .canonicalize()?;
+            let physical = long.canonicalize()?;
+            let aliased = mapped.join(physical.strip_prefix(&native)?);
+            let witness = airk_kernel::service_broker::new_instance_id()?.to_string();
+            fs::write(long.join("mapped-fixture-witness"), witness.as_bytes())?;
+            assert_eq!(
+                fs::read_to_string(aliased.join("mapped-fixture-witness"))?,
+                witness,
+                "mapped drive does not name this private fixture"
+            );
+            refused(&aliased).await?;
+        }
+    }
+    Ok(())
 }

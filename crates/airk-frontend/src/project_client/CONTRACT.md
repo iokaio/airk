@@ -25,6 +25,15 @@ phase details outside the reply. After the full HTTP or native reply flushes,
 the transport submits the trace to the bounded diagnostic writer without
 waiting. A full or unavailable queue drops the trace.
 
+## Failed protected evidence member exchange
+
+When the protected owner pipe enables member exchange-loss reporting, a closed
+failed channel immediately reports member failure to the read composer. The
+native exchange owner keeps the context and its custody while the supervisor
+settles accepted work by exact worker reap. The failed channel is unusable and
+its query is never resubmitted. The original deadline and delivery fences
+govern the answer.
+
 ## D06 accepted read and connection admission are separate clocks
 
 The existing55-second client reuse cutoff and60-second native broker/worker

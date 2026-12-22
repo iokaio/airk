@@ -70,13 +70,32 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The protected owner pipe uses the supervisor for the exact settlement of
+/// a failed worker exchange. The member still holds the read's custody until
+/// the worker replies or the supervisor observes that worker's reap.
+pub(super) fn native_read_context(
+    request: &EvidenceReadRequest,
+    gate: Option<&airk_catalog_control::catalog_admission::NativeCatalogAdmission>,
+    settle: airk_mcp::read_attempt::WorkerSettlementRequester,
+) -> Result<ReadAttemptContext, Stopped> {
+    let context = read_context(request)?;
+    let Some(gate) = gate.cloned() else {
+        // Without a catalog gate the read cannot acquire custody or open a member.
+        return Ok(context);
+    };
+    Ok(context
+        .with_worker_reap_observer(Arc::new(move |identity| gate.worker_was_reaped(identity)))
+        .with_worker_settlement_requester(settle)
+        .with_worker_exchange_loss_report())
+}
+
 /// The context of this call: the caller's deadline, which the request always
 /// carries, narrowed by the read's own time limit. Every step uses it, from
 /// the catalog listing to the last written byte. An attempt that is malformed
 /// or out of range, or a limit that is, is `invalid_arguments`; one whose
 /// deadline already passed is the retryable `read_attempt_expired` (contract
 /// section 5). A host clock that cannot be read is the service's own fault.
-pub(super) fn read_context(request: &EvidenceReadRequest) -> Result<ReadAttemptContext, Stopped> {
+fn read_context(request: &EvidenceReadRequest) -> Result<ReadAttemptContext, Stopped> {
     let context = sampled(
         request.read_attempt,
         request.operation.tool(),
@@ -268,8 +287,22 @@ pub(super) async fn read_and_release(
 ) -> Option<Result<Value>> {
     let answer = while_awaited(context, read).await;
     let left = answer.is_none();
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    delivery_gate::trace(format_args!(
+        "member backend returned={} remaining_ms={}",
+        !left,
+        context
+            .deadline()
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+    ));
     let answer = answer.unwrap_or_else(|| Err(anyhow::anyhow!("the read ended early")));
     let released = until_deadline(context, tools_call::released(backend, answer)).await;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    delivery_gate::trace(format_args!(
+        "member release returned={}",
+        released.is_some()
+    ));
     released.filter(|_| !left)
 }
 
@@ -1777,11 +1810,26 @@ async fn member_call(
         .await
         .map_err(from_selection)
     };
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    delivery_gate::trace(format_args!("member wrapper opening {}", member.index_id));
     let (backend, _) = bounded(context, Box::pin(session)).await?;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    delivery_gate::trace(format_args!(
+        "member backend invoked {} remaining_ms={}",
+        member.index_id,
+        context
+            .deadline()
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+    ));
     let read = backend.evidence_member(member, context.clone());
     match Box::pin(read_and_release(backend.as_ref(), read, context)).await {
         None => Err(stop(EvidenceRefused::ReadAttemptExpired)),
-        Some(Ok(value)) => member_reply(value),
+        Some(Ok(value)) => {
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            delivery_gate::observe_member_frame(&value).map_err(|error| failed(&error))?;
+            member_reply(value)
+        }
         Some(Err(error)) if error.is::<ScopeReadRefused>() => {
             Err(stop(EvidenceRefused::ScopedReadUnavailable))
         }

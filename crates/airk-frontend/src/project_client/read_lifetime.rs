@@ -3,20 +3,68 @@
 use super::*;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
-pub(super) async fn submit<S>(
+/// Own the exchange independently of its waiter. A protected evidence read can
+/// hear that a member channel failed while the exchange retains its custody.
+pub(super) async fn exchange<S>(
+    stream: S,
+    query: Query,
+    identity: airk_core::service::WorkerIdentity,
+    scope: Option<airk_core::service::ScopedReadRef>,
+    context: airk_mcp::read_attempt::ReadAttemptContext,
+) -> Result<(Result<protocol::QueryResult>, Option<S>)>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let evidence_member = matches!(
+        query.native,
+        Some(airk_core::native_reads::NativeRead::EvidenceRead(_))
+    );
+    let (lost, notice) = if evidence_member && context.reports_worker_exchange_loss() {
+        let (lost, notice) = tokio::sync::oneshot::channel();
+        (Some(lost), Some(notice))
+    } else {
+        (None, None)
+    };
+    let exchange = tokio::spawn(submit(stream, query, identity, scope, context, None, lost));
+    if let Some(notice) = notice
+        && notice.await.is_ok()
+    {
+        return Ok((
+            Err(anyhow::anyhow!("native evidence member exchange failed")),
+            None,
+        ));
+    }
+    exchange.await.context("native read owner failed")
+}
+
+async fn submit<S>(
     mut stream: S,
     query: Query,
     identity: airk_core::service::WorkerIdentity,
     scope: Option<airk_core::service::ScopedReadRef>,
     context: airk_mcp::read_attempt::ReadAttemptContext,
     status: Option<airk_host::read_attempt::member::StatusPhaseObserver>,
+    lost: Option<tokio::sync::oneshot::Sender<()>>,
 ) -> (Result<protocol::QueryResult>, Option<S>)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+    let fixture_trace = query.native.as_ref().and_then(|_| {
+        let directory = std::env::var_os("AIRK_TEST_EVIDENCE_DELIVERY_GATE")?;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(std::path::PathBuf::from(directory).join("read-trace"))
+            .ok()
+    });
     let mark = |phase| {
         if let Some(status) = &status {
             status(phase);
+        }
+        #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+        if let Some(mut file) = fixture_trace.as_ref() {
+            use std::io::Write;
+            let _ = writeln!(file, "{phase} project={}", identity.project);
         }
     };
     mark("member_ipc_submit_started");
@@ -85,6 +133,10 @@ where
     match response {
         Ok(response) => {
             mark("member_ipc_reply_read");
+            #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+            if fixture_trace.is_some() && response.read_admission.is_some() {
+                mark("member_ipc_refused_before_handler");
+            }
             (Ok(response), Some(stream))
         }
         Err(error) => {
@@ -92,7 +144,23 @@ where
             // Drop BOTH directions before observing reap. Never resume a frame
             // after partial write/read or treat EOF/elapsed time as settlement.
             drop(stream);
-            let _actually_reaped = context.wait_for_worker_reap(identity).await;
+            if let Some(lost) = lost {
+                // A failed channel supplies no evidence. The detached owner
+                // below still holds custody and asks for exact worker reap.
+                let _ = lost.send(());
+            }
+            #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+            if let Some(mut file) = fixture_trace.as_ref() {
+                use std::io::Write;
+                let _ = writeln!(
+                    file,
+                    "member_ipc_error project={}: {error:#}",
+                    identity.project
+                );
+            }
+            if context.wait_for_worker_reap(identity).await {
+                mark("member_ipc_exact_reap_observed");
+            }
             (Err(error), None)
         }
     }

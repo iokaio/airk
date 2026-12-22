@@ -1290,3 +1290,97 @@ fn owner_tree_pages_at_16_kib_with_many_unexamined_roots() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn t07_second_tree_member_reaches_the_directory_bound_on_initial_and_resumed_pages() -> Result<()> {
+    const TREE_DIRECTORY_LIMIT: u32 = 262_144;
+    let fixture = member(vec![arm("3", "", false)]);
+    let selection = LocationSet {
+        include: vec![],
+        exclude: vec![],
+    };
+    let first_index = index("1");
+    let second_index = index("2");
+    let revision: RevisionToken = REVISION.parse()?;
+    let published = [first_index, second_index].map(|index_id| MemberPublication {
+        index_id,
+        revision: Some(revision),
+    });
+    let state = state_digest(&fixture.scope, &published, &[TREE_VERSION])?;
+    let token = issue(&fixture.request, &state, 2)?;
+    let roster = roster();
+    for continuation in [None, Some(token.as_str())] {
+        let read = TreeRead {
+            label: "group:two",
+            selection: &selection,
+            scope: fixture.scope,
+            proved: &[],
+            unproved: &[],
+            located: false,
+            undecided: false,
+            mixed: false,
+            request: fixture.request,
+            continuation,
+            limit: 4,
+            max_bytes: 262_144,
+        };
+        let mut cursor = TreeCursor::new(read.position()?, read.limit);
+        assert_eq!(cursor.next().directories, TREE_DIRECTORY_LIMIT);
+        let first = fixture.part(cursor.next());
+        let mut builder = TreeBuilder::new(&first, &roster)?;
+        builder.push("head/readme.md")?;
+        let first = builder.finish(revision, true)?;
+        let LocationTreeMemberReply::Page(page) = &first else {
+            anyhow::bail!("first folder refused: {first:?}");
+        };
+        assert_eq!(page.total, ResultTotal::Exact { count: 2 });
+        cursor.take(page);
+        let share = cursor.next();
+        assert_eq!(share.directories, TREE_DIRECTORY_LIMIT - 2);
+        assert_eq!(share.position, 0);
+
+        let mut second = fixture.part(share);
+        second.index_id = second_index;
+        for arm in &mut second.include {
+            arm.at.index_id = second_index;
+        }
+        for at in &mut second.required {
+            at.index_id = second_index;
+        }
+        let mut builder = TreeBuilder::new(&second, &roster)?;
+        for n in 0..share.directories {
+            builder.push(&format!("dir{n:06}/readme.md"))?;
+        }
+        assert!(builder.full(), "the second folder crossed the shared bound");
+        let second = builder.finish(revision, true)?;
+        let reply = read.reply(vec![
+            TreeAnswer {
+                index_id: first_index,
+                name: "First".into(),
+                reply: Some(first),
+            },
+            TreeAnswer {
+                index_id: second_index,
+                name: "Second".into(),
+                reply: Some(second),
+            },
+        ])?;
+        assert_eq!(
+            reply.total,
+            ResultTotal::AtLeast {
+                count: u64::from(TREE_DIRECTORY_LIMIT)
+            }
+        );
+        assert_eq!(reply.status.coverage_gaps, [CoverageGap::SizeBudget {}]);
+        assert_eq!(reply.continuation, None);
+        if continuation.is_some() {
+            assert!(
+                reply.rows.is_empty(),
+                "resumed page emitted rows despite the cut"
+            );
+        } else {
+            assert_eq!(paths(&reply), [".", "head", ".", "dir000000"]);
+        }
+    }
+    Ok(())
+}

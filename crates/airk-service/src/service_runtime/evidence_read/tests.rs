@@ -1877,6 +1877,56 @@ fn an_attempt_is_judged_once_against_this_host() {
     }
 }
 
+#[tokio::test]
+async fn native_owner_read_requests_and_observes_exact_worker_reap() -> anyhow::Result<()> {
+    use airk_catalog_control::catalog_admission::NativeCatalogAdmission;
+    use airk_core::service::WorkerIdentity;
+
+    let worker = WorkerIdentity {
+        service: Incarnation::from_bytes([11; 16]),
+        worker: Incarnation::from_bytes([12; 16]),
+        project: "ab".repeat(32).parse()?,
+        fencing_generation: 1,
+    };
+    let gate = NativeCatalogAdmission::new(
+        worker.service,
+        Incarnation::from_bytes([13; 16]),
+        CatalogRevision::INITIAL,
+        1,
+    )?;
+    gate.register_worker(worker)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let parent = ReadAttemptContext::new(deadline, Default::default());
+    let mut asked = request();
+    asked.read_attempt =
+        airk_host::read_attempt::encode(&parent, Incarnation::from_bytes([14; 16]))?;
+    let (request_retirement, mut retirement_requests) = tokio::sync::mpsc::unbounded_channel();
+    let context = native_read_context(
+        &asked,
+        Some(&gate),
+        Arc::new(move |identity| Ok(request_retirement.send(identity)?)),
+    )
+    .map_err(|error| anyhow::anyhow!("native read was refused: {}", error.code))?
+    .with_lifetime_guard(Arc::new(()));
+    let reap = context.wait_for_worker_reap(worker);
+    tokio::pin!(reap);
+    let deadline = tokio::time::Instant::from_std(deadline);
+    tokio::select! {
+        result = &mut reap => panic!("worker settled before its reap: {result}"),
+        request = retirement_requests.recv() => {
+            assert_eq!(request, Some(worker), "the supervisor must receive this worker");
+        }
+        () = tokio::time::sleep_until(deadline) => {
+            anyhow::bail!("no exact worker settlement request reached the supervisor");
+        }
+    }
+    assert!(context.native_completion_unsettled());
+    gate.observe_worker_reaped(worker)?;
+    assert!(tokio::time::timeout_at(deadline, reap).await?);
+    assert!(!context.native_completion_unsettled());
+    Ok(())
+}
+
 fn unavailable(n: u16) -> CoverageGap {
     let [high, low] = n.to_be_bytes();
     let mut bytes = [0; 16];

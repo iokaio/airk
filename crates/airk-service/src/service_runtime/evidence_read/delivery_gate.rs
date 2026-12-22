@@ -53,6 +53,8 @@ pub(in crate::service_runtime) enum Step {
     Tree,
     /// A native Admin chunk is ready, and no byte of it is written.
     Chunk,
+    /// The native writer accepted the first byte of a frame.
+    Frame,
 }
 
 impl Step {
@@ -66,6 +68,7 @@ impl Step {
             Self::TreeWorker => "tree-worker",
             Self::Tree => "tree",
             Self::Chunk => "chunk",
+            Self::Frame => "frame",
         }
     }
 }
@@ -106,6 +109,39 @@ fn member_rendezvous(directory: &std::path::Path) -> Option<u16> {
         .strip_prefix("rendezvous:")?
         .parse()
         .ok()
+}
+
+pub(in crate::service_runtime) fn split_frame() -> bool {
+    GATE.get()
+        .is_some_and(|directory| directory.join("hold-frame").exists())
+}
+
+/// Record the phase of a native read only when its owned fixture arms the trace.
+pub(in crate::service_runtime) fn trace(event: std::fmt::Arguments<'_>) {
+    use std::io::Write;
+    let Some(directory) = GATE.get() else {
+        return;
+    };
+    if let Ok(mut output) = std::fs::OpenOptions::new()
+        .append(true)
+        .open(directory.join("read-trace"))
+    {
+        let _ = writeln!(output, "{event}");
+    }
+}
+
+pub(super) fn observe_member_frame(value: &serde_json::Value) -> anyhow::Result<()> {
+    use std::io::Write;
+    let Some(directory) = GATE.get() else {
+        return Ok(());
+    };
+    let path = directory.join("member-frame-bytes");
+    if !path.is_file() {
+        return Ok(());
+    }
+    let mut seen = std::fs::OpenOptions::new().append(true).open(path)?;
+    writeln!(seen, "{}", serde_json::to_vec(value)?.len())?;
+    Ok(())
 }
 
 /// Hold this read at `step` while the test's hold file exists.

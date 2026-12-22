@@ -493,7 +493,11 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
                 }
             },
             ControlMethod::EvidenceRead { request: read } => {
-                match evidence_read::read_context(read) {
+                match evidence_read::native_read_context(
+                    read,
+                    state.catalog_gate.as_ref(),
+                    state.supervisor.read_settlement_requester(),
+                ) {
                     Ok(context) => Some(Ok(context)),
                     // The typed refusal of section 5, never the legacy tool form.
                     Err(error) => {

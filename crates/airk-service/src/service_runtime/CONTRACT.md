@@ -632,9 +632,16 @@ section 5). `evidence_read.rs` is its only executor. Each read follows one order
    chosen. A publication that moved is `read_context_changed` or the token's own
    refusal, and nothing decided from the newer publication is sent. A folder that
    had no publication and has one now is a change. A member whose worker failed,
-   and so did not answer, is not. Nothing stands in for its answer: a resumed
-   page is then partial, with no rows and no token, and nothing is said about the state or
-   the position of its token. When the folder that failed was asked to resolve
+   and so did not answer, is not. The protected owner pipe requests settlement
+   of a failed native exchange from the supervisor and observes reap of that
+   exact worker through the catalog gate. Once the failed channel closes, it
+   contributes that member's failure and the read can query the remaining
+   members within its original deadline. The native exchange owner retains
+   custody until exact reap. The failed exchange is never resubmitted. A resumed page
+   with an answering member is partial, with no rows or token. A resumed search
+   reports an `AtLeast` total, `Unknown` freshness and a `member_unavailable` gap
+   with no cause for the failed member. The reply leaves the failed member's
+   token state and position unresolved. When the folder that failed was asked to resolve
    the selection of a resumed read, and the selection stays unresolved, the read
    is `scoped_read_unavailable`. The pages are then merged
    by `1 / (61 + rank)` and ordered by the requested order key, then score, then

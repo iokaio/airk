@@ -49,6 +49,17 @@ impl Gate {
         self.directory.join("parked").exists()
     }
 
+    pub(super) fn allow_delivery(&self) -> Result<()> {
+        fs::write(self.directory.join("release"), b"release")?;
+        Ok(())
+    }
+
+    pub(super) fn arm_trace(&self) -> Result<PathBuf> {
+        let path = self.directory.join("read-trace");
+        fs::write(&path, b"")?;
+        Ok(path)
+    }
+
     /// Wait until a read is parked, by its own deadline.
     async fn wait_parked(&self) -> Result<()> {
         let until = Instant::now() + Duration::from_secs(60);
@@ -2430,5 +2441,419 @@ async fn owner_tree_pages_through_the_pipe_at_16_kib_with_unexamined_repositorie
             request["continuation"] = json!(token);
         }
     }
+    Ok(())
+}
+
+fn t07_paged_text() -> String {
+    (1..=1400)
+        .map(|line| {
+            format!("Line {line:04} records the settlement of a private synthetic fixture.\n")
+        })
+        .collect()
+}
+
+fn t07_document_text(page: &Value) -> Result<String> {
+    page["result"]["output"]["locations"]
+        .as_array()
+        .with_context(|| format!("missing document locations: {page}"))?
+        .iter()
+        .map(|row| row["text"].as_str().context("missing excerpt text"))
+        .collect::<Result<String>>()
+}
+
+#[tokio::test]
+async fn t07_open_document_resumes_after_reconnect_at_16_kib() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    let document = t07_paged_text();
+    publish(&fixture, 2, &[("docs/t07.md", &document)]).await?;
+    let selected = fixture.indexes[2].to_string();
+    let scope = format!("folder:{selected}");
+    let mut request = json!({"path":"docs/t07.md","max_bytes":16_384});
+    let mut joined = String::new();
+    let mut tokens = std::collections::BTreeSet::new();
+    for page_number in 0..32 {
+        let mut open = McpSession::start_configured(&fixture, &scope)?;
+        let reply = open.call_mcp(2, "read_source", request.clone())?;
+        let page = &reply["result"]["structuredContent"];
+        if page.is_null() {
+            anyhow::bail!("Open did not return structured evidence: {reply}");
+        }
+        assert!(
+            serde_json::to_vec(page)?.len() <= 16_384,
+            "page {page_number}"
+        );
+        let excerpt = t07_document_text(page)?;
+        assert!(!excerpt.is_empty(), "page {page_number}");
+        joined.push_str(&excerpt);
+        assert!(document.starts_with(&joined), "page {page_number}");
+        open.transport.close()?;
+        match page["continuation"].as_str() {
+            Some(token) => {
+                assert!(tokens.insert(token.to_owned()), "repeated continuation");
+                request["continuation"] = json!(token);
+            }
+            None => {
+                ensure!(
+                    page_number > 0,
+                    "the first page did not require a reconnect"
+                );
+                assert_eq!(joined, document);
+                return Ok(());
+            }
+        }
+    }
+    anyhow::bail!("the document did not finish in 32 pages")
+}
+
+#[tokio::test]
+async fn t07_admin_browser_pages_the_document() -> Result<()> {
+    use bytes::Bytes;
+    use http_body_util::{BodyExt, Full};
+    use hyper::{Request, header};
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    let document = t07_paged_text();
+    publish(&fixture, 2, &[("docs/t07.md", &document)]).await?;
+    let endpoint = http::HttpMcpSession::start(&fixture.control, http::Scope::none())?;
+    let host = format!("127.0.0.1:{}", endpoint.endpoint.url.port());
+    let (mut browser, driver, cookie) =
+        open_admin_browser(&fixture.control, &endpoint.endpoint, "/admin/workbench").await?;
+    let mut input = json!({
+        "base":{"kind":"named","name":fixture.indexes[2]},
+        "operation":{"op":"read","input":{"path":"docs/t07.md"}},
+        "limits":{"max_bytes":16_384},
+    });
+    let mut joined = String::new();
+    let mut complete = false;
+    for page_number in 0..32 {
+        let request = Request::post("/admin/api/v1/call/evidence.read")
+            .header(header::HOST, &host)
+            .header(header::ORIGIN, format!("http://{host}"))
+            .header(header::COOKIE, &cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("sec-fetch-site", "same-origin")
+            .header("x-airk-request", "1")
+            .body(Full::new(Bytes::from(input.to_string())))?;
+        let response = browser.send_request(request).await?;
+        let status = response.status();
+        let envelope: Value =
+            serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+        assert_eq!(status, 200, "{envelope}");
+        assert_eq!(envelope["ok"], true, "{envelope}");
+        let page = &envelope["result"]["reply"];
+        assert!(
+            serde_json::to_vec(page)?.len() <= 16_384,
+            "page {page_number}"
+        );
+        let native = ask(&fixture, input.clone(), Duration::from_secs(5))
+            .await?
+            .map_err(|error| anyhow::anyhow!("native owner response: {error:?}"))?;
+        assert_eq!(page["result"], serde_json::to_value(&native.result)?);
+        assert_eq!(page["continuation"], json!(native.continuation));
+        assert_eq!(page["context"], json!(native.context));
+        joined.push_str(&t07_document_text(page)?);
+        assert!(document.starts_with(&joined), "page {page_number}");
+        match page["continuation"].as_str() {
+            Some(token) => input["continuation"] = json!(token),
+            None => {
+                ensure!(page_number > 0, "Admin returned no continuation");
+                complete = true;
+                break;
+            }
+        }
+    }
+    drop(browser);
+    driver.await??;
+    assert!(complete);
+    assert_eq!(joined, document);
+    Ok(())
+}
+
+async fn t07_send_native(
+    fixture: &Fixture,
+    method: ControlMethod,
+) -> Result<airk_cli::local_ipc::Stream> {
+    use airk_cli::local_ipc;
+    use airk_core::service::{ControlRequest, PROTOCOL_VERSION};
+    let mut pipe = local_ipc::connect(&local_ipc::endpoint(&fixture.control, "control")?).await?;
+    local_ipc::write_message(
+        &mut pipe,
+        &ControlRequest {
+            protocol: PROTOCOL_VERSION,
+            expected_instance: None,
+            method,
+        },
+        Duration::from_secs(5),
+    )
+    .await?;
+    Ok(pipe)
+}
+
+#[tokio::test]
+async fn t07_native_read_cancellation_precedes_first_write() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    publish(
+        &fixture,
+        2,
+        &[("api/t07_cancel.md", "# Native cancellation witness\n")],
+    )
+    .await?;
+    let request = || -> Result<ControlMethod> {
+        Ok(ControlMethod::EvidenceRead {
+            request: Box::new(serde_json::from_value(json!({
+                "base":{"kind":"named","name":fixture.indexes[2]},
+                "operation":{"op":"read","input":{"path":"api/t07_cancel.md"}},
+                "usage_client":"unknown",
+                "read_attempt":attempt(Duration::from_secs(5))?,
+            }))?),
+        })
+    };
+    let control = gate
+        .through(async {
+            let mut pipe = t07_send_native(&fixture, request()?).await?;
+            airk_cli::local_ipc::read_message::<_, ControlResponse>(
+                &mut pipe,
+                Duration::from_secs(5),
+            )
+            .await?
+            .context("uncancelled evidence read did not return a frame")
+        })
+        .await?;
+    let ControlResponse::EvidenceRead { reply } = control else {
+        anyhow::bail!("uncancelled evidence read returned a refusal");
+    };
+    assert!(serde_json::to_string(&reply.result)?.contains("Native cancellation witness"));
+
+    let trace = gate.arm_trace()?;
+    let mut changes = super::fixture_changes::FixtureChanges::watch(&gate.directory)?;
+    let pipe = t07_send_native(&fixture, request()?).await?;
+    gate.wait_parked().await?;
+    drop(pipe);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let observed = fs::read_to_string(&trace)?;
+        if observed
+            .lines()
+            .any(|line| line == "unstarted reply closed without fallback")
+        {
+            let delivery = observed
+                .lines()
+                .find(|line| line.starts_with("delivery "))
+                .context("missing outcome of the original frame")?;
+            assert_eq!(
+                delivery, "delivery cancelled=true started=false written=false",
+                "{observed}"
+            );
+            eprintln!("{observed}");
+            return Ok(());
+        }
+        changes
+            .changed(deadline)
+            .await
+            .with_context(|| format!("no cancellation outcome: {observed}"))?;
+    }
+}
+
+#[tokio::test]
+async fn t07_saved_admin_first_chunk_is_suppressed_after_session_revocation() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    publish(&fixture, 2, &[("docs/t07.md", &t07_paged_text())]).await?;
+    let ask_native = |method| crate::common::registry::request(&fixture.control, method);
+    let deadline_ns = airk_process::monotonic::now_ns()? + 60_000_000_000;
+    let ControlResponse::AdminNativeOpened { session, .. } =
+        ask_native(ControlMethod::AdminNativeOpen { deadline_ns }).await?
+    else {
+        anyhow::bail!("native Admin session did not open");
+    };
+    let status_method = |request_id| -> Result<ControlMethod> {
+        Ok(ControlMethod::AdminNativeCall {
+            session: session.clone(),
+            request_id,
+            operation: "indexes.status".into(),
+            body: serde_json::value::RawValue::from_string(
+                json!({"index_id":fixture.indexes[2]}).to_string(),
+            )?,
+            deadline_ns,
+        })
+    };
+    let probe = status_method(Incarnation::from_bytes([0x76; 16]))?;
+    let ControlResponse::AdminNativeChunk { chunk } = ask_native(probe).await? else {
+        anyhow::bail!("a valid native Admin call did not produce its first chunk");
+    };
+    assert_eq!(
+        (chunk.http_status, chunk.offset, chunk.done),
+        (200, 0, true)
+    );
+    let payload: Value = serde_json::from_slice(&chunk.data)?;
+    assert_eq!(payload["ok"], true, "{payload}");
+
+    let request_id = Incarnation::from_bytes([0x77; 16]);
+    // The chunk hold is after the status reply was saved and before its first write.
+    let held = gate.hold("chunk")?;
+    let call = ask_native(status_method(request_id)?);
+    let action = async {
+        held.wait().await?;
+        let acknowledgement = ask_native(ControlMethod::AdminNativeClose {
+            session: session.clone(),
+        })
+        .await?;
+        assert!(matches!(
+            acknowledgement,
+            ControlResponse::AdminNativeClosed {}
+        ));
+        drop(held);
+        Ok::<_, anyhow::Error>(())
+    };
+    let (reply, action) = tokio::join!(call, action);
+    action?;
+    let error = match reply {
+        Err(error) => error,
+        Ok(response) => anyhow::bail!(
+            "the cancelled request wrote a reply: {}",
+            serde_json::to_value(response)?
+        ),
+    };
+    assert_eq!(
+        format!("{error:#}"),
+        "service disconnected before control response"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn t07_midframe_revocation_closes_the_native_pipe_without_a_second_byte() -> Result<()> {
+    use tokio::io::AsyncReadExt;
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    publish(&fixture, 2, &PAGES).await?;
+    let folder = fixture.indexes[2].to_string();
+    for revoke in [false, true] {
+        let held = gate.hold("frame")?;
+        gate.allow_delivery()?;
+        let mut pipe = t07_send_native(
+            &fixture,
+            ControlMethod::AgentTool {
+                name: "search".into(),
+                arguments: serde_json::from_value(json!({"query":"wb_page","kind":"definition"}))?,
+                scope: Some(format!("folder:{folder}")),
+                workspace: None,
+                usage_client: airk_core::usage::ClientFamily::Unknown,
+                read_attempt: serde_json::from_value(attempt(Duration::from_secs(60))?)?,
+            },
+        )
+        .await?;
+        let mut header = [255; 1];
+        tokio::time::timeout(Duration::from_secs(5), pipe.read_exact(&mut header)).await??;
+        held.wait().await?;
+        assert_eq!(
+            header,
+            [0],
+            "the header must start with a native frame length"
+        );
+        if revoke {
+            apply(
+                &fixture,
+                1,
+                airk_core::catalog_management::CatalogOperation::SetAgentAvailability {
+                    id: fixture.indexes[2],
+                    expected_revision: Some(CatalogRevision::INITIAL),
+                    enabled: false,
+                    exclusions: Vec::new(),
+                },
+            )
+            .await?;
+        }
+        drop(held);
+        let mut remaining = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), pipe.read_to_end(&mut remaining)).await??;
+        if revoke {
+            assert!(
+                remaining.is_empty(),
+                "revoked private agent frame continued: {remaining:?}"
+            );
+        } else {
+            let mut frame = std::io::Cursor::new([header.as_slice(), &remaining].concat());
+            let reply: ControlResponse =
+                airk_ipc::frame::read_frame(&mut frame)?.context("unrevoked frame missing")?;
+            assert_eq!(frame.position() as usize, frame.get_ref().len());
+            let ControlResponse::ToolResult { result } = reply else {
+                anyhow::bail!("unrevoked frame was not an agent tool reply");
+            };
+            assert_eq!(found_in(&result), [json!(fixture.indexes[2])], "{result}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn t07_worker_pipe_delivers_the_512_row_long_path_prefix() -> Result<()> {
+    const INNER_FRAME_LIMIT: usize = 1024 * 1024 + 64 * 1024;
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    let dir = format!("{}/{}/", "long-a".repeat(13), "long-b".repeat(13));
+    let names: Vec<_> = (0..512).map(|n| format!("{dir}row_{n:04}.rs")).collect();
+    let files: Vec<_> = names
+        .iter()
+        .map(|name| (name.as_str(), "// trim_pipe_marker\n"))
+        .collect();
+    publish(&fixture, 2, &files).await?;
+    let frame_log = gate.directory.join("member-frame-bytes");
+    fs::write(&frame_log, b"")?;
+    let mut request = json!({
+        "base":{"kind":"named","name":fixture.indexes[2]},
+        "operation":{"op":"search","input":{"query":"trim_pipe_marker","kind":"text","order":"path","limit":32}},
+        "limits":{"max_bytes":1_048_576},
+    });
+    let started = Instant::now();
+    let (pages, remainder) = names.as_chunks::<32>();
+    assert!(remainder.is_empty());
+    for expected in pages {
+        let page = gate
+            .through(ask(&fixture, request.clone(), Duration::from_secs(60)))
+            .await?
+            .map_err(|error| anyhow::anyhow!("worker prefix refused: {error:?}"))?;
+        let body = serde_json::to_value(&page.result)?;
+        let paths: Vec<_> = body["output"]["results"]
+            .as_array()
+            .context("worker search rows")?
+            .iter()
+            .map(|row| row["path"].as_str().context("missing long path"))
+            .collect::<Result<_>>()?;
+        assert_eq!(
+            paths.len(),
+            expected.len(),
+            "prefix stalled at {}: {:?}",
+            expected[0],
+            page.status.coverage_gaps
+        );
+        assert_eq!(paths, expected.as_slice());
+        request["continuation"] = json!(page.continuation);
+    }
+    assert_eq!(request["continuation"], Value::Null);
+    let sizes: Vec<usize> = fs::read_to_string(&frame_log)?
+        .lines()
+        .map(str::parse)
+        .collect::<std::result::Result<_, _>>()?;
+    assert_eq!(sizes.len(), 16, "one worker response per page: {sizes:?}");
+    let peak = *sizes.iter().max().context("no worker frames")?;
+    assert!(
+        sizes[0] < 64 * 1024,
+        "first page should fit the ordinary frame: {sizes:?}"
+    );
+    assert!(
+        (768 * 1024..=INNER_FRAME_LIMIT).contains(&peak),
+        "worker frame bytes: {sizes:?}"
+    );
+    eprintln!(
+        "worker_reply_json_bytes={sizes:?} elapsed_ms={}",
+        started.elapsed().as_millis()
+    );
     Ok(())
 }

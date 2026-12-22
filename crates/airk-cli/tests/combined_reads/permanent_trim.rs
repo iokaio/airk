@@ -1013,3 +1013,69 @@ async fn an_agent_gets_no_evidence_when_the_applied_source_policy_is_unavailable
     assert!(held.is_file());
     Ok(())
 }
+
+#[tokio::test]
+async fn t07_permanent_restriction_hides_whether_unsupported_inputs_exist() -> Result<()> {
+    let run = async |with_pdf: bool| -> Result<Value> {
+        let f = Fixture::new(true)?;
+        let registration = &f.registrations[2];
+        let root = Path::new(&registration.root);
+        fs::write(
+            root.join("api/t07_permitted.md"),
+            "# t07unsupportedcontrol\n",
+        )?;
+        fs::write(
+            root.join("private/t07_hidden.md"),
+            "# t07unsupportedcontrol\n",
+        )?;
+        if with_pdf {
+            fs::write(root.join("private/t07_hidden.pdf"), "%PDF-1.4\n")?;
+        }
+        airk_kernel::Kernel::open_service_collection(
+            root,
+            Some(PathBuf::from(&registration.data_root)),
+            &registration.collection,
+        )?
+        .index()?;
+        let _service = f.start().await?;
+        let draft = policy_draft(&f, 71, trim_selector()).await?;
+        apply_policy(&f, &draft).await?;
+        let settled = wait_policy(&f).await?;
+        settled.validate()?;
+        let folder = f.indexes[2].to_string();
+        let reply = read_envelope(
+            &f,
+            open_selection(&[&folder], &[]),
+            "search",
+            &json!({"query":"t07unsupportedcontrol","kind":"text"}),
+        )
+        .await?;
+        let page = &reply["structuredContent"];
+        let results = page["result"]["output"]["results"]
+            .as_array()
+            .with_context(|| format!("restricted search did not answer: {reply}"))?;
+        assert_eq!(results.len(), 1, "{page}");
+        assert_eq!(results[0]["path"], "api/t07_permitted.md", "{page}");
+        let gaps = page["status"]["coverage_gaps"]
+            .as_array()
+            .context("missing coverage gaps")?;
+        let unsupported: Vec<_> = gaps
+            .iter()
+            .filter(|gap| gap["reason"] == "unsupported_format")
+            .collect();
+        let [unsupported] = unsupported.as_slice() else {
+            anyhow::bail!(
+                "a permanently restricted agent must have one unsupported-format gap: {gaps:?}"
+            );
+        };
+        assert!(unsupported.get("files").is_none(), "{gaps:?}");
+        Ok(json!({
+            "path":results[0]["path"],
+            "total":page["result"]["output"]["total"],
+            "coverage":page["status"]["coverage"],
+            "gaps":gaps.iter().map(|gap| gap["reason"].clone()).collect::<Vec<_>>(),
+        }))
+    };
+    assert_eq!(run(false).await?, run(true).await?);
+    Ok(())
+}

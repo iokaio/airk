@@ -25,6 +25,13 @@ pub(super) async fn write_response<S: AsyncWrite + Unpin>(
 ) -> anyhow::Result<()> {
     let started = AtomicBool::new(false);
     let written = guarded(stream, context, &form, response, limit, &started).await;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    super::evidence_read::delivery_gate::trace(format_args!(
+        "delivery cancelled={} started={} written={}",
+        context.cancellation().is_cancelled(),
+        started.load(Ordering::Relaxed),
+        written.is_ok()
+    ));
     if started.load(Ordering::Relaxed) {
         return written;
     }
@@ -35,7 +42,13 @@ pub(super) async fn write_response<S: AsyncWrite + Unpin>(
         Some(refusal) => {
             crate::local_ipc::write_message_limited(stream, &refusal, WRITE_TIMEOUT, limit).await
         }
-        None => Err(error),
+        None => {
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            super::evidence_read::delivery_gate::trace(format_args!(
+                "unstarted reply closed without fallback"
+            ));
+            Err(error)
+        }
     }
 }
 
@@ -90,6 +103,14 @@ async fn guarded<S: AsyncWrite + Unpin>(
             context,
             started,
         };
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        if super::evidence_read::delivery_gate::split_frame() {
+            write_fixture_frame(&mut writer, response, limit).await?;
+            if !matches!(response, ControlResponse::AdminNativeChunk { chunk } if !chunk.done) {
+                context.complete_delivery();
+            }
+            return Ok(());
+        }
         crate::local_ipc::write_message_limited(&mut writer, response, WRITE_TIMEOUT, limit)
             .await?;
         if !matches!(response, ControlResponse::AdminNativeChunk { chunk } if !chunk.done) {
@@ -99,6 +120,29 @@ async fn guarded<S: AsyncWrite + Unpin>(
     })
     .await
     .context("original native delivery deadline exhausted")?
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+async fn write_fixture_frame<S: AsyncWrite + Unpin>(
+    writer: &mut PolicyWriter<'_, S>,
+    response: &ControlResponse,
+    limit: usize,
+) -> anyhow::Result<()> {
+    use super::evidence_read::delivery_gate::{Step, hold};
+    use tokio::io::AsyncWriteExt;
+    let mut frame = Vec::new();
+    airk_ipc::frame::write_frame_limited(&mut frame, response, limit)?;
+    tokio::time::timeout(WRITE_TIMEOUT, async {
+        writer.write_all(&frame[..1]).await?;
+        hold(Step::Frame, writer.context)
+            .await
+            .map_err(|_| std::io::Error::other("frame rendezvous ended"))?;
+        writer.write_all(&frame[1..]).await?;
+        writer.flush().await
+    })
+    .await
+    .context("native frame write deadline exceeded")??;
+    Ok(())
 }
 
 /// The fixed refusal of a read whose reply may no longer start, or none while

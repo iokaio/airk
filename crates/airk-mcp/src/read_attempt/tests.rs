@@ -1,6 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
+#[tokio::test(start_paused = true)]
+async fn exact_reap_of_one_lost_member_keeps_the_other_unsettled() -> anyhow::Result<()> {
+    use airk_core::{identity::Incarnation, service::WorkerIdentity};
+
+    let first = WorkerIdentity {
+        service: Incarnation::from_bytes([1; 16]),
+        worker: Incarnation::from_bytes([2; 16]),
+        project: "ab".repeat(32).parse()?,
+        fencing_generation: 1,
+    };
+    let second = WorkerIdentity {
+        worker: Incarnation::from_bytes([3; 16]),
+        ..first
+    };
+    let reaps = Arc::new(AtomicUsize::new(0));
+    let observed = reaps.clone();
+    let context =
+        ReadAttemptContext::new(Instant::now() + Duration::from_secs(5), Default::default())
+            .with_worker_reap_observer(Arc::new(move |worker| {
+                let count = observed.load(Ordering::Acquire);
+                Ok((worker == first && count >= 1) || (worker == second && count >= 2))
+            }));
+    let first_reap = context.wait_for_worker_reap(first);
+    let second_reap = context.wait_for_worker_reap(second);
+    tokio::pin!(first_reap, second_reap);
+    assert!(futures::poll!(&mut first_reap).is_pending());
+    assert!(futures::poll!(&mut second_reap).is_pending());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    reaps.store(1, Ordering::Release);
+    assert!(tokio::time::timeout_at(deadline, first_reap).await?);
+    assert!(context.native_completion_unsettled());
+    reaps.store(2, Ordering::Release);
+    assert!(tokio::time::timeout_at(deadline, second_reap).await?);
+    assert!(!context.native_completion_unsettled());
+    Ok(())
+}
+
 #[test]
 fn controlled_deadline_and_shared_member_credit_allow_only_one_wait() {
     let now = Instant::now();

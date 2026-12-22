@@ -3,7 +3,7 @@
 use std::{
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -100,7 +100,8 @@ pub struct ReadAttemptContext {
     source_custody: Arc<SourceCustody>,
     worker_reap_observer: Option<WorkerReapObserver>,
     worker_settlement_requester: Option<WorkerSettlementRequester>,
-    native_unsettled: Arc<AtomicBool>,
+    report_worker_exchange_loss: bool,
+    native_unsettled: Arc<AtomicUsize>,
     read_ceiling: Duration,
     member_capture: Option<Arc<MemberReadCapture>>,
     status_observer: Option<StatusPhaseObserver>,
@@ -143,7 +144,8 @@ impl ReadAttemptContext {
             source_custody: Arc::new(SourceCustody::default()),
             worker_reap_observer: None,
             worker_settlement_requester: None,
-            native_unsettled: Arc::new(AtomicBool::new(false)),
+            report_worker_exchange_loss: false,
+            native_unsettled: Arc::new(AtomicUsize::new(0)),
             read_ceiling: airk_core::read_attempt::MAX_READ_BUDGET,
             member_capture: None,
             status_observer: None,
@@ -518,7 +520,7 @@ impl ReadAttemptContext {
     }
 
     pub fn native_completion_unsettled(&self) -> bool {
-        self.native_unsettled.load(Ordering::Acquire)
+        self.native_unsettled.load(Ordering::Acquire) != 0
     }
 
     pub fn with_worker_settlement_requester(
@@ -529,15 +531,29 @@ impl ReadAttemptContext {
         self
     }
 
+    /// Let an aggregating transport observe a failed channel while its native
+    /// owner keeps custody and waits for exact reap.
+    pub fn with_worker_exchange_loss_report(mut self) -> Self {
+        self.report_worker_exchange_loss = true;
+        self
+    }
+
+    pub fn reports_worker_exchange_loss(&self) -> bool {
+        self.report_worker_exchange_loss
+            && self.worker_reap_observer.is_some()
+            && self.worker_settlement_requester.is_some()
+    }
+
     /// Unknown outcomes retain bounded accepted capacity until the supervisor
     /// confirms this exact worker's reap. Cancellation cannot return credits.
     pub async fn wait_for_worker_reap(&self, identity: airk_core::service::WorkerIdentity) -> bool {
-        self.native_unsettled.store(true, Ordering::Release);
+        // Several failed members can retain custody after reporting channel loss.
+        self.native_unsettled.fetch_add(1, Ordering::AcqRel);
         let mut requested = false;
         loop {
             if let Some(observer) = &self.worker_reap_observer {
                 if observer(identity).unwrap_or(false) {
-                    self.native_unsettled.store(false, Ordering::Release);
+                    self.native_unsettled.fetch_sub(1, Ordering::AcqRel);
                     return true;
                 }
             } else if self.lifetime_guard().is_none() {

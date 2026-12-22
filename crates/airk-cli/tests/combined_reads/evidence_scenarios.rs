@@ -7,7 +7,7 @@
 //! expectation is written out from the files that a test saves.
 use super::{
     super::*,
-    evidence_delivery::{apply, ask, attempt},
+    evidence_delivery::{Gate, apply, ask, attempt},
 };
 use airk_core::{
     catalog_management::{CatalogEntity, CatalogItem, CatalogOperation},
@@ -1045,4 +1045,870 @@ async fn a_group_tree_pages_through_its_folders_and_applies_its_rules() -> Resul
     );
     assert_eq!(edited.status.selection.exclude.len(), 1);
     Ok(())
+}
+
+fn t07_search(base: Value, input: Value) -> Value {
+    json!({"base":{"kind":"named","name":base},"operation":{"op":"search","input":input}})
+}
+
+async fn t07_depth_fixture(fixture: &Fixture, folder: usize, prefix: &str) -> Result<Vec<String>> {
+    let text = "// trim_depth_marker\n";
+    let names: Vec<_> = (0..520).map(|i| format!("{prefix}row_{i:04}.rs")).collect();
+    let files: Vec<_> = names.iter().map(|path| (path.as_str(), text)).collect();
+    publish(fixture, folder, &files).await?;
+    Ok(names)
+}
+
+#[tokio::test]
+async fn t07_large_folder_stops_at_depth_512() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    let names = t07_depth_fixture(&fixture, 2, "scale/").await?;
+    let mut request = t07_search(
+        json!(fixture.indexes[2]),
+        json!({"query":"trim_depth_marker","kind":"text","order":"path","limit":32}),
+    );
+    let started = Instant::now();
+    let mut seen = Vec::new();
+    for page_number in 0..16 {
+        let page_started = Instant::now();
+        let page = found(&fixture, request.clone()).await?;
+        let output = search(&page)?;
+        let total = if page_number < 15 {
+            ResultTotal::Exact { count: 520 }
+        } else {
+            ResultTotal::AtLeast { count: 520 }
+        };
+        assert_eq!(output.total, total);
+        assert_eq!(output.results.len(), 32);
+        seen.extend(paths(&page)?);
+        eprintln!(
+            "depth={} elapsed_ms={}",
+            seen.len(),
+            page_started.elapsed().as_millis()
+        );
+        if page_number < 15 {
+            request["continuation"] = json!(page.continuation.context("next search page")?);
+        } else {
+            assert_eq!(page.continuation, None);
+            let gaps = serde_json::to_value(&page.status)?["coverage_gaps"].clone();
+            assert!(gaps.to_string().contains("\"depth_limit\""), "{gaps}");
+        }
+    }
+    assert_eq!(seen, names[..512]);
+    eprintln!("depth_sequence_ms={}", started.elapsed().as_millis());
+    Ok(())
+}
+
+#[tokio::test]
+async fn t07_definition_among_three_thousand_callers() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let service = fixture.start().await?;
+    let names: Vec<_> = (0..3000)
+        .map(|i| format!("calls/caller_{i:04}.rs"))
+        .collect();
+    let mut files: Vec<_> = names
+        .iter()
+        .map(|path| {
+            (
+                path.as_str(),
+                "pub fn call_target() -> i32 { trim_caller_marker() }\n",
+            )
+        })
+        .collect();
+    files.push((
+        "definition.rs",
+        "pub fn trim_caller_marker() -> i32 { 1 }\n",
+    ));
+    publish(&fixture, 2, &files).await?;
+    let baseline = t07_peak_working_sets(&service)?;
+    let started = Instant::now();
+    let page = found(
+        &fixture,
+        t07_search(
+            json!(fixture.indexes[2]),
+            json!({"query":"trim_caller_marker","kind":"definition"}),
+        ),
+    )
+    .await?;
+    let elapsed = started.elapsed();
+    let peaks = t07_peak_working_sets(&service)?;
+    eprintln!(
+        "definition_search_callers=3000 elapsed_ms={} lifetime_peak_working_sets_before={baseline:?} lifetime_peak_working_sets_after={peaks:?}",
+        elapsed.as_millis()
+    );
+    assert_eq!(paths(&page)?, ["definition.rs"]);
+    assert_eq!(search(&page)?.total, ResultTotal::Exact { count: 1 });
+    assert_eq!(page.continuation, None);
+    Ok(())
+}
+
+const T07_DUPLICATE_PATH: &str = "api/t07_same_path.md";
+
+fn t07_duplicate_request(fixture: &Fixture) -> Value {
+    json!({
+        "base":{"kind":"named","name":fixture.projects[0]},
+        "operation":{"op":"read","input":{"path":T07_DUPLICATE_PATH}}
+    })
+}
+
+#[tokio::test]
+async fn t07_same_path_in_indexed_and_unpublished_folders() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    publish(&fixture, 0, &[(T07_DUPLICATE_PATH, "# Indexed contents\n")]).await?;
+    fs::write(
+        Path::new(&fixture.registrations[1].root).join(T07_DUPLICATE_PATH),
+        "# Unpublished contents\n",
+    )?;
+    let mut request = t07_duplicate_request(&fixture);
+    let automatic = found(&fixture, request.clone()).await?;
+    assert_eq!(automatic.context.publications.len(), 1);
+    assert_eq!(
+        automatic.context.publications[0].index_id,
+        fixture.indexes[0]
+    );
+    let value = serde_json::to_value(&automatic.result)?;
+    assert!(value.to_string().contains("Indexed contents"), "{value}");
+    assert!(
+        !value.to_string().contains("Unpublished contents"),
+        "{value}"
+    );
+
+    request["operation"]["input"]["folder"] = json!(fixture.indexes[1]);
+    let unavailable = refusal(&fixture, request).await?;
+    assert_eq!(
+        (unavailable.code.as_str(), unavailable.retryable),
+        ("index_unavailable", true)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn t07_same_path_with_a_silent_indexed_folder_refuses_owner_and_agent() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    for (folder, text) in [
+        (0, "# First indexed document\n"),
+        (1, "# Second indexed document\n"),
+    ] {
+        let registration = &fixture.registrations[folder];
+        let root = Path::new(&registration.root);
+        fs::write(root.join(T07_DUPLICATE_PATH), text)?;
+        airk_kernel::Kernel::open_service_collection(
+            root,
+            Some(PathBuf::from(&registration.data_root)),
+            &registration.collection,
+        )?
+        .index()?;
+    }
+    // Exercise the settled worker-exhaustion state with the second publication
+    // still present. The service may not treat the silent worker as unindexed.
+    let engine = airk_cli::runtime_pair::engine_identity_at(&fixture.candidate)?;
+    let namespace = ServiceRegistry::open_saved(&fixture.control)?.incarnation()?;
+    let mut registry = ServiceRegistry::open(&fixture.control, namespace)?;
+    let binding = fixture.registrations[1].binding.to_string();
+    for attempt in 1..=3 {
+        let budget = registry.recovery_failed(&binding, engine, attempt)?;
+        assert_eq!(budget.failures, attempt as u32);
+    }
+    drop(registry);
+    let _service = fixture.start().await?;
+
+    let mut request = t07_duplicate_request(&fixture);
+    request["operation"]["input"]["folder"] = json!(fixture.indexes[0]);
+    let control = found(&fixture, request.clone()).await?;
+    assert!(serde_json::to_string(&control.result)?.contains("First indexed document"));
+    let refused = refusal(&fixture, t07_duplicate_request(&fixture)).await?;
+    assert_eq!(refused.code, "location_folder_required", "{refused:?}");
+
+    let group = fixture.projects[0].to_string();
+    let reply = read_envelope(
+        &fixture,
+        open_selection(&[], &[&group]),
+        "read_source",
+        &json!({"path":T07_DUPLICATE_PATH}),
+    )
+    .await?;
+    let fixed = read_envelope(
+        &fixture,
+        open_selection(&[], &[&group]),
+        "read_source",
+        &json!({"path":"api/t07_missing_document.md"}),
+    )
+    .await?;
+    assert_eq!(reply["isError"], true, "{reply}");
+    assert_eq!(
+        reply["structuredContent"]["error"]["code"], "scoped_read_unavailable",
+        "{reply}"
+    );
+    assert_eq!(reply, fixed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn t07_sql_deadline_expires_inside_selected_statement() -> Result<()> {
+    use airk_store::current::lexical::{FileEligibility, MatchBounds};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let owner = source_fixture_owner()?;
+    let root = owner.path().join("source");
+    fs::create_dir(&root)?;
+    for i in 0..2048 {
+        fs::write(
+            root.join(format!("row_{i:04}.md")),
+            "# Sqlinterruptiontoken\n",
+        )?;
+    }
+    let kernel = airk_kernel::Kernel::open(&root, Some(owner.path().join("data")))?;
+    kernel.configure_vectors(false)?;
+    kernel.index()?;
+    let store = airk_store::FileStore::new(
+        kernel
+            .data_dir()
+            .join("collections-1.2")
+            .join(kernel.collection()),
+    );
+    let scope = store
+        .current_scope(
+            kernel.root().to_str().context("fixture path")?,
+            kernel.collection(),
+        )?
+        .context("current fixture scope")?;
+    let read = store.current_read(&scope)?;
+    let corpus = read.selected_corpus(&mut |_, _| FileEligibility::Admitted, || false)?;
+    let bound = MatchBounds {
+        matches: 1,
+        filtered: 0,
+    };
+    let checks = Arc::new(AtomicUsize::new(0));
+    let clock = Arc::clone(&checks);
+    let error = read
+        .selected_matches(&corpus, "sqlinterruptiontoken", true, bound, move || {
+            // The first observation is admission. Expire at SQLite's first progress callback.
+            clock.fetch_add(1, Ordering::SeqCst) >= 1
+        })
+        .err()
+        .context("the SQL statement ignored its deadline")?;
+    let sqlite = error
+        .downcast_ref::<rusqlite::Error>()
+        .context(format!("{error:#}"))?;
+    assert_eq!(
+        sqlite.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::OperationInterrupted)
+    );
+    assert!(checks.load(Ordering::SeqCst) >= 2);
+    let settled = read.selected_matches(&corpus, "sqlinterruptiontoken", true, bound, || false)?;
+    assert_eq!(
+        settled.term_chunks,
+        vec![("sqlinterruptiontoken".into(), 2048)]
+    );
+    assert_eq!(settled.matches.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn t07_large_common_term_with_most_matches_withheld() -> Result<()> {
+    t07_selected_ranking(true).await
+}
+
+#[tokio::test]
+async fn t07_large_common_term_with_most_matches_filtered() -> Result<()> {
+    t07_selected_ranking(false).await
+}
+
+async fn t07_selected_ranking(withhold: bool) -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    let hidden_paths: Vec<_> = (0..2048)
+        .map(|i| format!("discard/row_{i:04}.md"))
+        .collect();
+    let mut files: Vec<_> = hidden_paths
+        .iter()
+        .map(|p| (p.as_str(), "trimranktoken\n"))
+        .collect();
+    files.extend([
+        (
+            "kept/a.rs",
+            "// trimranktoken one two three four five six seven eight\n",
+        ),
+        ("kept/z.rs", "// trimranktoken\n"),
+    ]);
+    publish(&fixture, 2, &files).await?;
+    let input = json!({"query":"trimranktoken","kind":"text","limit":32});
+    let mut narrowed = t07_search(json!(fixture.indexes[2]), input);
+    narrowed["locations"] = json!({"include":[{"mode":"subtree","at":{"path":"kept"}}]});
+    let expected = found(&fixture, narrowed.clone()).await?;
+    assert_eq!(paths(&expected)?, ["kept/z.rs", "kept/a.rs"]);
+    assert_eq!(search(&expected)?.total, ResultTotal::Exact { count: 2 });
+    if withhold {
+        apply(
+            &fixture,
+            1,
+            CatalogOperation::SetAgentAvailability {
+                id: fixture.indexes[2],
+                expected_revision: Some(CatalogRevision::INITIAL),
+                enabled: true,
+                exclusions: vec![location(&fixture, 2, "discard")],
+            },
+        )
+        .await?;
+    }
+    let started = Instant::now();
+    if withhold {
+        let index = fixture.indexes[2].to_string();
+        let reply = read_envelope(
+            &fixture,
+            open_selection(&[&index], &[]),
+            "search",
+            &narrowed["operation"]["input"],
+        )
+        .await?;
+        let page = &reply["structuredContent"];
+        let output = &page["result"]["output"];
+        let results = output["results"]
+            .as_array()
+            .with_context(|| format!("agent search: {page}"))?;
+        assert_eq!(
+            results.iter().map(|row| &row["path"]).collect::<Vec<_>>(),
+            [&json!("kept/z.rs"), &json!("kept/a.rs")]
+        );
+        assert_eq!(output["total"], json!({"kind":"exact","count":2}));
+        assert!(output.get("filtered").is_none(), "{output}");
+        assert!(page["continuation"].is_null(), "{page}");
+        assert!(
+            page["status"]["coverage_gaps"]
+                .to_string()
+                .contains("\"restricted\""),
+            "{page}"
+        );
+    } else {
+        narrowed
+            .as_object_mut()
+            .context("search request")?
+            .remove("locations");
+        narrowed["operation"]["input"]["filters"] = json!({"exclude_extensions":[".md"]});
+        let measured = found(&fixture, narrowed).await?;
+        let output = search(&measured)?;
+        assert_eq!(output.total, ResultTotal::Exact { count: 2 });
+        assert_eq!(output.results, search(&expected)?.results);
+        assert_eq!(measured.continuation, None);
+        let notice = output
+            .filtered
+            .as_ref()
+            .context("filtered document matches")?;
+        assert_eq!(notice.hidden, [ResultCategory::Documents]);
+        assert!(!notice.hid_every_match);
+    }
+    eprintln!(
+        "selected_ranking withhold={withhold} elapsed_ms={}",
+        started.elapsed().as_millis()
+    );
+    Ok(())
+}
+
+/// Windows retains lifetime peaks for the fixture's exact service job members.
+fn t07_peak_working_sets(service: &OwnedProcess) -> Result<Vec<(u32, usize)>> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::{
+        ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+        Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ},
+    };
+    let mut peaks = Vec::new();
+    for pid in service.job.member_pids()? {
+        // SAFETY: read-only access to a PID from the retained private job.
+        let handle =
+            unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid) };
+        ensure!(
+            !handle.is_null(),
+            "open owned process {pid}: {}",
+            std::io::Error::last_os_error()
+        );
+        // SAFETY: a successful OpenProcess transfers ownership to this handle.
+        let process = unsafe { OwnedHandle::from_raw_handle(handle) };
+        if !service.job.member_pids()?.contains(&pid) {
+            anyhow::bail!("process {pid} left the fixture job before observation");
+        }
+        // SAFETY: this zeroed POD record is initialized with its size below.
+        let mut counters: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+        let size = u32::try_from(std::mem::size_of_val(&counters))?;
+        counters.cb = size;
+        // SAFETY: the process handle remains open and the record is writable.
+        let read = unsafe { GetProcessMemoryInfo(process.as_raw_handle(), &mut counters, size) };
+        ensure!(
+            read != 0,
+            "observe owned process {pid}: {}",
+            std::io::Error::last_os_error()
+        );
+        peaks.push((pid, counters.PeakWorkingSetSize));
+    }
+    ensure!(
+        !peaks.is_empty(),
+        "the owned service job had no observable processes"
+    );
+    Ok(peaks)
+}
+
+#[tokio::test]
+async fn t07_large_selection_resumes_after_publication_or_member_loss() -> Result<()> {
+    use airk_core::{
+        evidence_report::{CoverageGap, CoverageState},
+        index_freshness::IndexFreshness,
+    };
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    t07_depth_fixture(&fixture, 2, "scale/").await?;
+    publish(&fixture, 0, &[("api/second.rs", "// trim_depth_marker\n")]).await?;
+    set_rules(
+        &fixture,
+        1,
+        2,
+        &[(2, "", RuleMode::Subtree), (0, "api", RuleMode::Subtree)],
+    )
+    .await?;
+    let initial = t07_search(
+        json!(fixture.projects[2]),
+        json!({"query":"trim_depth_marker","kind":"text","order":"path","limit":32}),
+    );
+    gate.allow_delivery()?;
+    let first = found(&fixture, initial.clone())
+        .await
+        .context("initial 521-result selection")?;
+    assert_eq!(search(&first)?.total, ResultTotal::Exact { count: 521 });
+    let mut resumed = initial;
+    resumed["continuation"] = json!(first.continuation.context("the live combined token")?);
+    // An ordinary revised publication invalidates the previous token.
+    publish(
+        &fixture,
+        2,
+        &[("scale/revised.rs", "// trim_depth_marker\n")],
+    )
+    .await?;
+    gate.allow_delivery()?;
+    let stale = refusal(&fixture, resumed.clone())
+        .await
+        .context("resume after revised publication")?;
+    assert_eq!(stale.code, "stale_continuation", "{stale:?}");
+    eprintln!("the live 521-result selection refused its revised-publication token as stale");
+    resumed
+        .as_object_mut()
+        .context("search request")?
+        .remove("continuation");
+    gate.allow_delivery()?;
+    let next = found(&fixture, resumed.clone())
+        .await
+        .context("first page of the revised selection")?;
+    assert_eq!(search(&next)?.total, ResultTotal::Exact { count: 522 });
+    resumed["continuation"] = json!(next.continuation.context("token for available pair")?);
+    // Move only the owned index storage, leaving the admitted source and group in place.
+    let storage = Path::new(&fixture.registrations[0].data_root);
+    let absent = storage.with_extension("t07-unavailable");
+    let trace = gate.arm_trace()?;
+    gate.allow_delivery()?;
+    fs::rename(storage, &absent).context("move only the first member's owned storage aside")?;
+    let started = Instant::now();
+    let answer = ask(&fixture, resumed, LONG).await;
+    fs::rename(&absent, storage).context("restore the fixture's owned member storage")?;
+    eprintln!(
+        "resumed read elapsed_ms={}\n{}",
+        started.elapsed().as_millis(),
+        fs::read_to_string(trace)?
+    );
+    let reply = answer
+        .context("resume while the first member's storage is absent")?
+        .map_err(|error| {
+            anyhow::anyhow!("a silent member beside a healthy folder refused the read: {error:?}")
+        })?;
+    let results = search(&reply)?;
+    assert!(results.results.is_empty(), "{results:?}");
+    assert!(
+        matches!(results.total, ResultTotal::AtLeast { .. }),
+        "{results:?}"
+    );
+    assert_eq!(reply.status.coverage, CoverageState::Partial);
+    assert_eq!(reply.status.index_freshness, Some(IndexFreshness::Unknown));
+    assert_eq!(reply.continuation, None);
+    assert!(
+        reply
+            .status
+            .members
+            .iter()
+            .any(|member| member.index_id == fixture.indexes[2])
+    );
+    let unavailable: Vec<_> = reply
+        .status
+        .coverage_gaps
+        .iter()
+        .filter(|gap| matches!(gap, CoverageGap::MemberUnavailable { .. }))
+        .cloned()
+        .collect();
+    assert_eq!(
+        unavailable,
+        [CoverageGap::MemberUnavailable {
+            index_id: fixture.indexes[0],
+            cause: None
+        }]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn t07_windows_case_folded_denial_reaches_search_read_and_owner_tree() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    publish(
+        &fixture,
+        2,
+        &[
+            ("api/Allowed/visible.md", "# TrimCaseToken\n"),
+            ("api/Private/secret.md", "# TrimCaseToken\n"),
+        ],
+    )
+    .await?;
+    apply(
+        &fixture,
+        1,
+        CatalogOperation::SetAgentAvailability {
+            id: fixture.indexes[2],
+            expected_revision: Some(CatalogRevision::INITIAL),
+            enabled: true,
+            exclusions: vec![location(&fixture, 2, "api/pRiVaTe")],
+        },
+    )
+    .await?;
+    let id = fixture.indexes[2].to_string();
+    let picked = open_selection(&[&id], &[]);
+    let found = read_envelope(
+        &fixture,
+        picked.clone(),
+        "search",
+        &json!({"query":"TrimCaseToken","kind":"text"}),
+    )
+    .await?;
+    let results = found["structuredContent"]["result"]["output"]["results"]
+        .as_array()
+        .with_context(|| format!("agent did not answer: {found}"))?;
+    let actual: Vec<_> = results.iter().map(|row| row["path"].as_str()).collect();
+    assert_eq!(actual, [Some("api/Allowed/visible.md")]);
+    let denied = read_envelope(
+        &fixture,
+        picked,
+        "read_source",
+        &json!({"path":"api/Private/secret.md"}),
+    )
+    .await?;
+    assert_eq!(
+        denied["structuredContent"]["error"]["code"], "scoped_read_unavailable",
+        "{denied}"
+    );
+    // This is the owner's published tree, so the agent denial leaves it intact.
+    let reply = tree(
+        &fixture,
+        json!({
+            "base":{"kind":"named","name":fixture.projects[2]},
+            "input":{"depth":3,"limit":100},
+        }),
+    )
+    .await?
+    .map_err(anyhow::Error::msg)?;
+    let visible: Vec<_> = reply.rows.iter().map(|row| row.path.as_str()).collect();
+    assert!(
+        visible.contains(&"api/Allowed") && visible.contains(&"api/Private"),
+        "{visible:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn t07_group_in_review_reports_the_missing_denial_beside_permitted_rule() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    let text = "pub fn t07_review_marker() {}\n";
+    publish(&fixture, 0, &[("api/allowed.rs", text)]).await?;
+    publish(&fixture, 2, &[("api/denied.rs", text)]).await?;
+    set_rules(
+        &fixture,
+        1,
+        2,
+        &[(0, "api", RuleMode::Subtree), (2, "api", RuleMode::Subtree)],
+    )
+    .await?;
+    apply(
+        &fixture,
+        2,
+        CatalogOperation::SetAgentAvailability {
+            id: fixture.indexes[2],
+            expected_revision: Some(CatalogRevision::INITIAL),
+            enabled: false,
+            exclusions: vec![],
+        },
+    )
+    .await?;
+    let request = t07_search(
+        json!(fixture.projects[2]),
+        json!({"query":"t07_review_marker","kind":"definition"}),
+    );
+    assert_eq!(
+        search(&found(&fixture, request.clone()).await?)?.total,
+        ResultTotal::Exact { count: 2 }
+    );
+    let root = Path::new(&fixture.registrations[2].root);
+    fs::rename(root, root.with_extension("t07-review"))?;
+    let raw = serde_json::to_value(refusal(&fixture, request).await?)?;
+    assert_eq!(raw["code"], "group_review_required", "{raw}");
+    let rules = raw["details"]["rules"]
+        .as_array()
+        .context("missing rule reviews")?;
+    assert_eq!(rules.len(), 1, "only the denied member needs review: {raw}");
+    let group = fixture.projects[2].to_string();
+    let reply = read_envelope(
+        &fixture,
+        open_selection(&[], &[&group]),
+        "search",
+        &json!({"query":"t07_review_marker","kind":"definition"}),
+    )
+    .await?;
+    let page = &reply["structuredContent"];
+    let rows = page["result"]["output"]["results"]
+        .as_array()
+        .context("agent did not get its allowed member")?;
+    assert_eq!(rows.len(), 1, "{page}");
+    assert_eq!(rows[0]["path"], "api/allowed.rs", "{page}");
+    assert_eq!(
+        page["status"]["coverage_gaps"],
+        json!([
+            {"reason":"unsupported_format","index_id":fixture.indexes[0]},
+            {"reason":"restricted"}
+        ]),
+        "{page}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn t07_delete_a_grouped_folder_then_save_the_repaired_group() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    let text = "pub fn t07_after_group_repair() {}\n";
+    publish(&fixture, 0, &[("api/remaining.rs", text)]).await?;
+    publish(&fixture, 2, &[("api/departing.rs", text)]).await?;
+    set_rules(
+        &fixture,
+        1,
+        2,
+        &[(0, "", RuleMode::Subtree), (2, "", RuleMode::Subtree)],
+    )
+    .await?;
+    let request = t07_search(
+        json!(fixture.projects[2]),
+        json!({"query":"t07_after_group_repair","kind":"definition"}),
+    );
+    assert_eq!(
+        search(&found(&fixture, request.clone()).await?)?.total,
+        ResultTotal::Exact { count: 2 }
+    );
+    let owned = fixture.owner.path().canonicalize()?;
+    let root = Path::new(&fixture.registrations[2].root).canonicalize()?;
+    ensure!(
+        root != owned && root.starts_with(&owned),
+        "refuse to delete a source outside the test fixture"
+    );
+    fs::remove_dir_all(&root)?;
+    assert!(!root.exists(), "the grouped source remained after deletion");
+    assert_eq!(
+        refusal(&fixture, request.clone()).await?.code,
+        "group_review_required"
+    );
+    let id = fixture.indexes[2].to_string();
+    removed(&fixture, &["folder", "remove", &id], "combined2").await?;
+    assert_eq!(
+        refusal(&fixture, request.clone()).await?.code,
+        "group_review_required"
+    );
+    set_rules(&fixture, 2, 2, &[(0, "", RuleMode::Subtree)]).await?;
+    let repaired = found(&fixture, request).await?;
+    assert_eq!(paths(&repaired)?, ["api/remaining.rs"]);
+    assert_eq!(search(&repaired)?.total, ResultTotal::Exact { count: 1 });
+    assert_eq!(repaired.status.members[0].index_id, fixture.indexes[0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn t07_project_scope_reads_one_registered_folder() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    let path = "api/t07_selection.md";
+    publish(&fixture, 0, &[(path, "# Selected project folder\n")]).await?;
+    publish(&fixture, 1, &[(path, "# Unselected project folder\n")]).await?;
+    set_rules(&fixture, 1, 0, &[(0, "api", RuleMode::Subtree)]).await?;
+    let group = fixture.projects[0].to_string();
+    let reply = read_envelope(
+        &fixture,
+        open_selection(&[], &[&group]),
+        "read_source",
+        &json!({"path":path}),
+    )
+    .await?;
+    let seen = &reply["structuredContent"];
+    assert_eq!(
+        seen["status"]["members"].as_array().map(Vec::len),
+        Some(1),
+        "{seen}"
+    );
+    assert_eq!(
+        seen["status"]["members"][0]["index_id"],
+        json!(fixture.indexes[0]),
+        "{seen}"
+    );
+    assert!(
+        seen.to_string().contains("Selected project folder"),
+        "{seen}"
+    );
+    assert!(
+        !seen.to_string().contains("Unselected project folder"),
+        "{seen}"
+    );
+    Ok(())
+}
+
+pub(super) fn t07_short_path(path: &Path) -> Result<PathBuf> {
+    use std::{
+        ffi::OsString,
+        os::windows::ffi::{OsStrExt, OsStringExt},
+    };
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+    let input: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut output = [0_u16; 32768];
+    // SAFETY: the input is NUL-terminated and the output has the reported capacity.
+    let length =
+        unsafe { GetShortPathNameW(input.as_ptr(), output.as_mut_ptr(), output.len() as u32) }
+            as usize;
+    ensure!(
+        length > 0 && length < output.len(),
+        "8.3 lookup for {}: {}",
+        path.display(),
+        std::io::Error::last_os_error()
+    );
+    let short = PathBuf::from(OsString::from_wide(&output[..length]));
+    ensure!(
+        short.file_name() != path.file_name() && short.file_name().is_some(),
+        "NTFS did not supply a distinct 8.3 spelling for {}",
+        path.display()
+    );
+    assert_eq!(fs::canonicalize(&short)?, fs::canonicalize(path)?);
+    Ok(short)
+}
+
+#[tokio::test]
+async fn t07_native_short_registration_observes_the_overlapping_denial() -> Result<()> {
+    t07_alias_denial(false).await
+}
+
+#[tokio::test]
+#[ignore = "requires an owned NTFS directory symbolic link"]
+async fn t07_native_link_registration_observes_the_overlapping_denial() -> Result<()> {
+    t07_alias_denial(true).await
+}
+
+async fn t07_alias_denial(link: bool) -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    let private_folder = "api/Long Sensitive Fixture Folder";
+    let path = format!("{private_folder}/secret.md");
+    let original = "# Native alias denial witness\n";
+    publish(&fixture, 2, &[(&path, original)]).await?;
+    let real = Path::new(&fixture.registrations[2].root).join(private_folder);
+    let spelling = if link {
+        let alias = fixture.owner.path().join("source-link");
+        t07_make_directory_link(&real, &alias)?;
+        alias
+    } else {
+        t07_short_path(&real)?
+    };
+    assert_eq!(fs::canonicalize(&spelling)?, fs::canonicalize(&real)?);
+    assert_eq!(fs::read_to_string(spelling.join("secret.md"))?, original);
+
+    let storage = fixture.owner.path().join("t07-alias-data");
+    let setup = reviewed(
+        &fixture,
+        &[
+            "folder",
+            "add",
+            spelling.to_str().context("source spelling")?,
+            "--name",
+            "t07-alias",
+            "--storage",
+            storage.to_str().context("owned alias storage")?,
+            "--watch",
+            "off",
+        ],
+    )
+    .await?;
+    let receipt: airk_core::catalog_setup::IndexSetupReceipt =
+        serde_json::from_value(setup["receipt"].clone())?;
+    receipt.validate()?;
+    assert_eq!(
+        fs::canonicalize(&receipt.request.registration.root)?,
+        fs::canonicalize(&real)?
+    );
+    let index = receipt.index_id.to_string();
+    let indexed = public(
+        &fixture,
+        &["index", "refresh", "--in", &index, "--wait", "--json"],
+    )
+    .await?;
+    common::ctl::data(&indexed)?;
+    reviewed(&fixture, &["folder", "edit", &index, "--mcp", "on"]).await?;
+
+    let scope = open_selection(&[&index], &[]);
+    let read = async |path: &str| {
+        read_envelope(
+            &fixture,
+            scope.clone(),
+            "read_source",
+            &json!({"path":path}),
+        )
+        .await
+    };
+    let control = read("secret.md").await?;
+    assert_eq!(
+        control["structuredContent"]["status"]["members"][0]["index_id"],
+        json!(receipt.index_id),
+        "{control}"
+    );
+    assert!(
+        control.to_string().contains("Native alias denial witness"),
+        "{control}"
+    );
+    apply(
+        &fixture,
+        1,
+        CatalogOperation::SetAgentAvailability {
+            id: fixture.indexes[2],
+            expected_revision: Some(CatalogRevision::INITIAL),
+            enabled: true,
+            exclusions: vec![location(&fixture, 2, private_folder)],
+        },
+    )
+    .await?;
+    let denied = read("secret.md").await;
+    let missing = read("missing.md").await;
+    if link {
+        fs::remove_dir(&spelling)?;
+    }
+    let denied = denied?;
+    assert_eq!(denied["isError"], true, "{denied}");
+    assert_eq!(
+        denied["structuredContent"]["error"]["code"], "scoped_read_unavailable",
+        "{denied}"
+    );
+    assert_eq!(denied, missing?);
+    Ok(())
+}
+
+pub(super) fn t07_make_directory_link(target: &Path, link: &Path) -> Result<()> {
+    std::os::windows::fs::symlink_dir(target, link)
+        .context("the fixture requires permission to create an owned NTFS directory symbolic link")
 }

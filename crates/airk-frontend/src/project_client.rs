@@ -659,15 +659,14 @@ impl Connection {
                 .context("native query stream unavailable")?;
             // Detaching a canceled outer future must not drop the native stream
             // or accepted capacity while the worker still owns this operation.
-            let exchange = tokio::spawn(read_lifetime::submit(
+            let (result, stream) = read_lifetime::exchange(
                 stream,
                 query.clone(),
                 self.identity,
                 self.read_scope,
                 context.clone(),
-                None,
-            ));
-            let (result, stream) = exchange.await.context("native read owner failed")?;
+            )
+            .await?;
             self.stream = stream;
             let result = result?;
             require_original_read_delivery(&context, Instant::now())?;
