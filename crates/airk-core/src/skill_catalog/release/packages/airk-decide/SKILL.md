@@ -19,7 +19,7 @@ Recommend one option, show what it costs, and say what would change the recommen
 
 1. **Write the question** as a choice with a consequence. Leave out what is already settled.
 2. **Find earlier decisions.** `search` for the subject and its amendments. Open each with `read_source` and note its status and date. Follow a replaced decision to the one in force. If the chain leads back to one you have read, report that and stop.
-3. **Find who depends on it.** Use `search` for exact names from the present behavior. Open the consumers and contracts that the options would touch. A stored sample shows an expectation, not a running consumer.
+3. **Find who depends on it.** Call `map_change` for the present behavior. Open the consumers and contracts that the options would touch. A stored sample shows an expectation, not a running consumer.
 4. **List the limits** that every option must meet. Cite each one, or mark it as an assumption.
 5. **Compare two to four real options** against the same limits. Include keeping things as they are. Describe what each one breaks, costs and makes harder to undo.
 6. **Challenge your choice.** Write the best case for the runner-up. If it wins, change the recommendation.

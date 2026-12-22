@@ -11,11 +11,11 @@ Find the places, contracts and checks that a planned change can affect, before a
 **Limit: 15 reads.** Open the most likely effects first.
 
 1. **State the change** as one visible difference: what is written, returned or accepted today, and what would be afterwards.
-2. **Find the target.** Use `search` for the exact symbol, field or requirement ID. For a description, search the visible behavior and its likely names. Open the definition in the specified path if there are several.
+2. **Map it.** Call `map_change` with the target or the description. If the name has several definitions, use the path. If nothing is found, use an exact `search` for the name first.
 3. **Open the edit site** with `read_source`. Find the statement that produces the output. A variable, comment or type with the right name may not be it.
 4. **Open both ends** of each relationship that you report. If only one end can be read, say which one.
-5. **Follow what leaves the component:** files, columns, messages, interfaces and settings. `search` for the field or format name in the other folders and languages of the task. Search for the exact name at the other end of one open link.
-6. **Find the rule and the checks.** Open the governing document. Search for the target name in tests and read their assertions. Note which end each one exercises. A stored sample shows what someone expects, not that a real consumer runs.
+5. **Follow what leaves the component:** files, columns, messages, interfaces and settings. `search` for the field or format name in the other folders and languages of the task. Use `related_code` for one link that the map left open.
+6. **Find the rule and the checks.** Open the governing document. Call `map_change` with the `tests` focus and read the assertions. Note which end each one exercises. A stored sample shows what someone expects, not that a real consumer runs.
 
 ## Stop when
 

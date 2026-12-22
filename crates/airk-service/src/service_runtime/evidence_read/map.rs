@@ -29,8 +29,41 @@ const MOST_CLOSING: Duration = Duration::from_secs(10);
 /// What one folder said last, with every gap of its answers.
 type Pages<'a> = Vec<(&'a ResolvedRead, Option<EvidenceMemberPage>)>;
 
+/// The service transport, or a local worker in executor tests.
+pub(super) enum MemberReader<'a> {
+    Service(&'a Arc<State>),
+    #[cfg(test)]
+    Fixture(&'a airk_kernel::Kernel),
+}
+
+impl MemberReader<'_> {
+    async fn ask(
+        &self,
+        call: Call<'_>,
+        resolved: &Resolved,
+        read: &ResolvedRead,
+        operation: MemberOperation,
+        evaluated: &mut Evaluated,
+    ) -> Result<Option<EvidenceMemberReply>, Stopped> {
+        match self {
+            Self::Service(state) => call.ask(state, resolved, read, operation, evaluated).await,
+            #[cfg(test)]
+            Self::Fixture(kernel) => {
+                let reply = kernel
+                    .scoped_evidence_member(
+                        read.index.backing.binding,
+                        &call.member(resolved, read, operation),
+                        call.context.deadline(),
+                    )
+                    .map_err(|error| failed(&error))?;
+                Ok(evaluated.answer(read.index.id, Ok(reply)))
+            }
+        }
+    }
+}
+
 pub(super) async fn map(
-    state: &Arc<State>,
+    worker: MemberReader<'_>,
     call: Call<'_>,
     resolved: &Resolved,
     input: &ChangeMapRequest,
@@ -118,8 +151,8 @@ pub(super) async fn map(
             };
             let operation = asking_for(asked.lookups.clone(), Vec::new());
             let started = live(&asking).is_ok();
-            let answered = lookups
-                .ask(state, resolved, read, operation, evaluated)
+            let answered = worker
+                .ask(lookups, resolved, read, operation, evaluated)
                 .await;
             one_publication(call, evaluated)?;
             match answered {
@@ -158,6 +191,9 @@ pub(super) async fn map(
                         if page.is_none() {
                             mapping.unread(asked.index_id);
                         }
+                        if reader.agent {
+                            evaluated.add(asked.index_id, Err(Silence::Lost));
+                        }
                     }
                 }
                 Err(error) => return Err(error),
@@ -175,8 +211,8 @@ pub(super) async fn map(
             None
         } else {
             let operation = asking_for(Vec::new(), Vec::new());
-            match within(&naming)
-                .ask(state, resolved, read, operation, evaluated)
+            match worker
+                .ask(within(&naming), resolved, read, operation, evaluated)
                 .await
             {
                 Err(error) if over(&error) => None,
@@ -195,6 +231,12 @@ pub(super) async fn map(
         }
     }
     call.require_places(resolved, evaluated)?;
+    if reader.agent
+        && airk_kernel::change_map::names_path(&input.subject)
+        && pages.iter().any(|(_, page)| page.is_none())
+    {
+        return Err(stop(EvidenceRefused::ScopedReadUnavailable));
+    }
     if reader.agent
         && let Some(code) = refused
     {
@@ -242,7 +284,7 @@ pub(super) async fn map(
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     delivery_gate::hold(delivery_gate::Step::Checks, context).await?;
     output.verification = checks(
-        state,
+        &worker,
         within(&checking),
         (resolved, &output, &rooms),
         &mut pages,
@@ -310,9 +352,12 @@ fn asking_for(lookups: Vec<MapLookup>, checks: Vec<Location>) -> MemberOperation
 }
 
 /// No map describes two publications of one folder, and none answers a caller
-/// who names another one. Asked after every answer, when some folders have not
-/// answered yet, so a folder without an answer decides nothing here.
-fn one_publication(call: Call<'_>, evaluated: &Evaluated) -> Result<(), Stopped> {
+/// who names another one. A mixed map cannot finish proving an agent's
+/// places, so it refuses before comparing the agent's token or context.
+pub(super) fn one_publication(call: Call<'_>, evaluated: &Evaluated) -> Result<(), Stopped> {
+    if call.reader.agent && evaluated.mixed {
+        return Err(stop(EvidenceRefused::ScopedReadUnavailable));
+    }
     let sent = call.request.context.as_ref();
     if sent.is_some_and(|sent| evaluated.moved(sent)) {
         return Err(call.reader.changed(ChangedBinding::Publication));
@@ -332,7 +377,7 @@ fn one_publication(call: Call<'_>, evaluated: &Evaluated) -> Result<(), Stopped>
 /// folder's freshness is the one of its last answer, which saw these files. A
 /// file that nobody looked at before the time for checks was `over` says so.
 async fn checks(
-    state: &Arc<State>,
+    worker: &MemberReader<'_>,
     call: Call<'_>,
     (resolved, output, rooms): (&Resolved, &ChangeMapReply, &BTreeMap<IndexId, usize>),
     pages: &mut Pages<'_>,
@@ -361,7 +406,7 @@ async fn checks(
                 None
             } else {
                 let operation = asking_for(Vec::new(), files.clone());
-                match call.ask(state, resolved, read, operation, evaluated).await {
+                match worker.ask(call, resolved, read, operation, evaluated).await {
                     Err(error) if over(&error) => {
                         silent = Some(SourceCheckState::BudgetExhausted);
                         None
@@ -380,6 +425,9 @@ async fn checks(
                 // The folder answered the map, and nobody could look at its files.
                 _ => {
                     let state = *silent.get_or_insert(SourceCheckState::Unreadable);
+                    if call.reader.agent {
+                        evaluated.add(read.index.id, Err(Silence::Lost));
+                    }
                     found.extend((files.into_iter()).map(|at| unchecked(at, state)));
                 }
             }

@@ -287,12 +287,17 @@ fn request() -> EvidenceReadRequest {
     .unwrap()
 }
 
-#[tokio::test]
-async fn a_full_agent_status_still_asks_the_worker_to_confirm_the_file() {
+struct AgentEvidenceFixture {
+    source: tempfile::TempDir,
+    _data: tempfile::TempDir,
+    owner: airk_kernel::Kernel,
+    worker: airk_kernel::Kernel,
+    resolved: Resolved,
+}
+
+fn evidence_fixture(files: &[(&str, &str)], withheld: &[&str]) -> AgentEvidenceFixture {
     use airk_core::{
-        evidence_read::MIN_REPLY_BYTES,
         index_catalog::{IndexDefinition, QueryProjectId, SourceImportState},
-        location_selection::{LocationArm, LocationMode},
         location_tree::TreeRoot,
         read_scope::{EffectiveArm, EffectiveMember, EffectiveScope, ResolvedBase},
         scoped_reads::{ReadArm, SourceDescriptor},
@@ -302,8 +307,7 @@ async fn a_full_agent_status_still_asks_the_worker_to_confirm_the_file() {
 
     let source = airk_host::test_support::tempdir().unwrap();
     let data = airk_host::test_support::tempdir().unwrap();
-    let text = "A passage that exceeds the allowance of zero bytes.";
-    for file in ["visible.md", "withheld.md"] {
+    for (file, text) in files {
         std::fs::write(source.path().join(file), text).unwrap();
     }
     let owner = Kernel::open(source.path(), Some(data.path().into())).unwrap();
@@ -332,7 +336,7 @@ async fn a_full_agent_status_still_asks_the_worker_to_confirm_the_file() {
         index_id: folder,
         arms: vec![ReadArm::below(at(""))],
         exclude: Vec::new(),
-        withheld: vec![at("withheld.md")],
+        withheld: withheld.iter().map(|path| at(path)).collect(),
     };
     let grant = SelectionScopeRef {
         owner: SelectionOwnerKind::Agent,
@@ -360,14 +364,6 @@ async fn a_full_agent_status_still_asks_the_worker_to_confirm_the_file() {
             policy_digest: None,
         })
         .unwrap();
-    let binding = backing.binding;
-    // A live source change would ordinarily produce a verification error.
-    // The worker must refuse the zero allowance before that check.
-    std::fs::write(
-        source.path().join("visible.md"),
-        "Edited after publication.",
-    )
-    .unwrap();
     let effective = EffectiveMember {
         index_id: folder,
         source_revision: CatalogRevision::INITIAL,
@@ -379,7 +375,7 @@ async fn a_full_agent_status_still_asks_the_worker_to_confirm_the_file() {
         }],
         exclude: Vec::new(),
     };
-    let mut resolved = Resolved {
+    let resolved = Resolved {
         resolution: Resolution {
             label: "group:Payouts".into(),
             scope: EffectiveScope {
@@ -414,17 +410,15 @@ async fn a_full_agent_status_still_asks_the_worker_to_confirm_the_file() {
                 excluded: Vec::new(),
                 repositories: Vec::new(),
                 shown: LocationSet {
-                    include: (0..80)
-                        .map(|n| LocationArm {
-                            mode: LocationMode::Subtree,
-                            at: at(&format!("padding/{n:03}-{}", "x".repeat(82))),
-                        })
-                        .collect(),
+                    include: vec![airk_core::location_selection::LocationArm {
+                        mode: airk_core::location_selection::LocationMode::Subtree,
+                        at: at(""),
+                    }],
                     exclude: Vec::new(),
                 },
                 effective,
             }],
-            restricted: true,
+            restricted: !withheld.is_empty(),
             target: None,
             unproved: Vec::new(),
         },
@@ -435,6 +429,54 @@ async fn a_full_agent_status_still_asks_the_worker_to_confirm_the_file() {
         },
         just_refreshed: false,
     };
+    AgentEvidenceFixture {
+        source,
+        _data: data,
+        owner,
+        worker,
+        resolved,
+    }
+}
+
+#[tokio::test]
+async fn a_full_agent_status_still_asks_the_worker_to_confirm_the_file() {
+    use airk_core::{
+        evidence_read::MIN_REPLY_BYTES,
+        location_selection::{LocationArm, LocationMode},
+    };
+
+    let text = "A passage that exceeds the allowance of zero bytes.";
+    let AgentEvidenceFixture {
+        source,
+        _data,
+        owner: _owner,
+        worker,
+        mut resolved,
+    } = evidence_fixture(
+        &[("visible.md", text), ("withheld.md", text)],
+        &["withheld.md"],
+    );
+    let folder = index(1);
+    let at = |path: &str| Location {
+        index_id: folder,
+        source_root_id: root(2),
+        path: path.into(),
+    };
+    let read = &mut resolved.resolution.members[0];
+    let binding = read.index.backing.binding;
+    read.shown.include = (0..80)
+        .map(|n| LocationArm {
+            mode: LocationMode::Subtree,
+            at: at(&format!("padding/{n:03}-{}", "x".repeat(82))),
+        })
+        .collect();
+    // A live source change would ordinarily produce a verification error.
+    // The worker must refuse the zero allowance before that check.
+    std::fs::write(
+        source.path().join("visible.md"),
+        "Edited after publication.",
+    )
+    .unwrap();
     let reader = Reader { agent: true };
     let context =
         ReadAttemptContext::new(Instant::now() + Duration::from_secs(30), Default::default());
@@ -1309,6 +1351,218 @@ fn a_folder_that_answers_twice_answers_from_one_publication() {
     for other in [Some(Some(2)), Some(None)] {
         assert!(again(one.clone(), other).mixed, "{other:?}");
     }
+}
+
+#[test]
+fn a_mixed_map_refuses_an_agent_before_comparing_its_page() {
+    let mut request = request();
+    request.operation = serde_json::from_value(json!({
+        "op":"map",
+        "input":{"subject":{"kind":"target","target":"Cargo.toml"}}
+    }))
+    .unwrap();
+    let digest = request.digest(&request.check().unwrap()).unwrap();
+    let state = answered(&[Some(Some(1)), Some(Some(3))]);
+    let mut mixed = state.clone();
+    let newer = answered(&[Some(Some(2))]);
+    mixed.add(
+        index(1),
+        newer.folders[&index(1)].answered.ok_or(Silence::Lost),
+    );
+    assert!(mixed.mixed);
+    request.continuation =
+        Some(read_continuation::issue(&digest, &Sha256Digest::from_bytes([8; 32]), 1).unwrap());
+    let context =
+        ReadAttemptContext::new(Instant::now() + Duration::from_secs(1), Default::default());
+    for (agent, expected) in [
+        (true, "scoped_read_unavailable"),
+        (false, "stale_continuation"),
+    ] {
+        let reader = Reader { agent };
+        let call = Call {
+            request: &request,
+            request_digest: &digest,
+            reader: &reader,
+            cited: None,
+            max_bytes: airk_core::evidence_read::MIN_REPLY_BYTES,
+            shape: if agent { Shape::Agent } else { Shape::Native },
+            context: &context,
+        };
+        assert!(map::one_publication(call, &state).is_ok());
+        assert_eq!(
+            map::one_publication(call, &mixed).unwrap_err().code,
+            expected
+        );
+    }
+}
+
+#[tokio::test]
+async fn map_refuses_a_mixed_publication_before_checking_the_agent_page() {
+    let fixture = evidence_fixture(&[("visible.rs", "pub fn target() {}")], &[]);
+    let map_request = |target: &str| {
+        let mut request = request();
+        request.operation = serde_json::from_value(json!({
+            "op": "map",
+            "input": {"subject": {"kind": "target", "target": target}}
+        }))
+        .unwrap();
+        request
+    };
+    let other = map_request("other.rs");
+    let other_digest = other.digest(&other.check().unwrap()).unwrap();
+    let mut request = map_request("visible.rs");
+    let request_digest = request.digest(&request.check().unwrap()).unwrap();
+    assert_ne!(other_digest, request_digest);
+    let state = Sha256Digest::from_bytes([8; 32]);
+    let token = read_continuation::issue(&other_digest, &state, 1).unwrap();
+    assert!(matches!(
+        read_continuation::position(&token, &request_digest),
+        Err(ContinuationRefused::Mismatch),
+    ));
+    request.continuation = Some(token);
+    let context =
+        ReadAttemptContext::new(Instant::now() + Duration::from_secs(30), Default::default());
+    let call = Call {
+        request: &request,
+        request_digest: &request_digest,
+        reader: &Reader { agent: true },
+        cited: None,
+        max_bytes: airk_core::evidence_read::MIN_REPLY_BYTES,
+        shape: Shape::Agent,
+        context: &context,
+    };
+    let EvidenceOperation::Map(input) = &request.operation else {
+        panic!("expected a map");
+    };
+    let mut earlier = answered(&[Some(Some(1))]);
+    let resolved = &fixture.resolved;
+
+    let failure = map::map(
+        map::MemberReader::Fixture(&fixture.worker),
+        call,
+        resolved,
+        input,
+        &mut earlier,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        earlier.mixed,
+        "the worker answered from a later publication"
+    );
+    assert_eq!(failure.code, "scoped_read_unavailable");
+}
+
+#[tokio::test]
+async fn a_changed_shared_citation_is_refused_like_a_removed_file() {
+    async fn read(
+        fixture: &mut AgentEvidenceFixture,
+        arguments: Value,
+        expected: Option<EvidenceRefused>,
+    ) -> std::result::Result<EvidenceReadReply, Stopped> {
+        let mut request = request();
+        request.operation =
+            serde_json::from_value(json!({"op": "read", "input": arguments})).unwrap();
+        let EvidenceOperation::Read(input) = &request.operation else {
+            panic!("expected a source read");
+        };
+        let cited = input
+            .reference
+            .as_deref()
+            .map(|reference| EvidenceReference::parse(reference).unwrap());
+        fixture.resolved.resolution.target = Some(match &cited {
+            Some(cited) => cited.at.clone(),
+            None => Location {
+                index_id: index(1),
+                source_root_id: root(2),
+                path: input.path.clone().unwrap(),
+            },
+        });
+        let digest = request.digest(&request.check().unwrap()).unwrap();
+        let context =
+            ReadAttemptContext::new(Instant::now() + Duration::from_secs(30), Default::default());
+        let call = Call {
+            request: &request,
+            request_digest: &digest,
+            reader: &Reader { agent: true },
+            cited: cited.as_ref(),
+            max_bytes: airk_core::evidence_read::MIN_REPLY_BYTES,
+            shape: Shape::Agent,
+            context: &context,
+        };
+        let resolved = &fixture.resolved;
+        let worker = &fixture.worker;
+        passage::read_with(
+            call,
+            resolved,
+            input,
+            &mut Evaluated::default(),
+            async |read: &ResolvedRead, operation, evaluated: &mut Evaluated| {
+                let reply = worker
+                    .scoped_evidence_member(
+                        read.index.backing.binding,
+                        &call.member(resolved, read, operation),
+                        context.deadline(),
+                    )
+                    .unwrap();
+                match expected {
+                    Some(wanted) => assert!(
+                        matches!(reply, EvidenceMemberReply::Refused { code, .. } if code == wanted),
+                        "{reply:?}",
+                    ),
+                    None => assert!(matches!(reply, EvidenceMemberReply::Page(_)), "{reply:?}"),
+                }
+                Ok(evaluated.answer(read.index.id, Ok(reply)))
+            },
+        )
+        .await
+    }
+
+    let mut fixture = evidence_fixture(
+        &[
+            ("visible.rs", "pub fn original() {}"),
+            ("remaining.rs", "pub fn remaining() {}"),
+        ],
+        &[],
+    );
+    let path = fixture.source.path().join("visible.rs");
+    let original = read(&mut fixture, json!({"path":"visible.rs"}), None)
+        .await
+        .unwrap();
+    let EvidenceResult::Read(source) = original.result else {
+        panic!("expected a passage");
+    };
+    let ReadOutput::Code(code) = *source else {
+        panic!("expected cited source lines");
+    };
+    let reference = code.reference.expect("the original passage has a citation");
+    let arguments = json!({"ref":reference});
+    read(&mut fixture, arguments.clone(), None).await.unwrap();
+
+    std::fs::write(&path, "pub fn changed() {}").unwrap();
+    fixture.owner.index().unwrap();
+    read(&mut fixture, json!({"path":"visible.rs"}), None)
+        .await
+        .unwrap();
+    let changed = read(
+        &mut fixture,
+        arguments.clone(),
+        Some(EvidenceRefused::ReferenceChanged),
+    )
+    .await
+    .unwrap_err();
+
+    std::fs::remove_file(path).unwrap();
+    fixture.owner.index().unwrap();
+    let removed = read(
+        &mut fixture,
+        arguments,
+        Some(EvidenceRefused::ReferenceNotFound),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(changed.code, "scoped_read_unavailable");
+    assert_eq!(agent::refused(*changed), agent::refused(*removed));
 }
 
 /// One look at a folder that contradicted the index stays the word on it for

@@ -228,7 +228,7 @@ HTTPS_MCP_TOOLS = (MCP_TOOLS - {"projects"}) | {"list_scopes"}
 HTTPS_API_READ_NAMES = {tool_names.public(name) for name in TOOLS} | {"list_scopes"}
 # T15: the tools of an agent, written out here so that the expectation stays
 # independent of the product's catalog. `/mcp` and `/api/v1/tools` list the same.
-AGENT_TOOLS = {"project_overview", "search", "read_source", "airk_help"}
+AGENT_TOOLS = {"project_overview", "search", "read_source", "map_change", "related_code", "airk_help"}
 RETIRED_AGENT_TOOLS = ("find_code", "read_document", "read_work", "trail_query", "search_passages",
                        "find_definition", "find_identifier_occurrences", "read_indexed_range", "read_around",
                        "outline_file", "list_indexed_files", "gather_context", "index_status", "parse",

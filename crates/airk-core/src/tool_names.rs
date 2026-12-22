@@ -12,6 +12,8 @@
 pub const AGENT_PROJECT_OVERVIEW: &str = "project_overview";
 pub const AGENT_SEARCH: &str = "search";
 pub const AGENT_READ_SOURCE: &str = "read_source";
+pub const AGENT_MAP_CHANGE: &str = "map_change";
+pub const AGENT_RELATED_CODE: &str = "related_code";
 pub const AGENT_HELP: &str = "airk_help";
 
 /// `(operation, public)` for every operation whose public MCP name differs
@@ -50,10 +52,12 @@ pub fn catalog_name(mcp: &str) -> &str {
 
 /// The public agent tools in catalog order. Old native spellings keep their
 /// native handlers and are not aliases on this surface.
-pub const MCP_TOOLS: [&str; 4] = [
+pub const MCP_TOOLS: [&str; 6] = [
     AGENT_PROJECT_OVERVIEW,
     AGENT_SEARCH,
     AGENT_READ_SOURCE,
+    AGENT_MAP_CHANGE,
+    AGENT_RELATED_CODE,
     AGENT_HELP,
 ];
 
@@ -186,7 +190,14 @@ mod tests {
         assert!(!on_mcp("help"), "the bare spelling selects nothing on MCP");
         assert_eq!(
             MCP_TOOLS,
-            ["project_overview", "search", "read_source", "airk_help"]
+            [
+                "project_overview",
+                "search",
+                "read_source",
+                "map_change",
+                "related_code",
+                "airk_help",
+            ]
         );
     }
 
@@ -233,7 +244,14 @@ mod tests {
 
     #[test]
     fn mcp_offers_exactly_the_agent_tools_and_help_under_their_spellings() {
-        for public in ["project_overview", "search", "read_source", "airk_help"] {
+        for public in [
+            "project_overview",
+            "search",
+            "read_source",
+            "map_change",
+            "related_code",
+            "airk_help",
+        ] {
             assert!(on_mcp(public), "{public}");
         }
         for native in ["airk_find_code", "airk_read_document", "airk_related_code"] {
@@ -273,7 +291,6 @@ mod tests {
             "airk_explorer_suggest_search",
             "find_references",
             "find_code",
-            "related_code",
             "read_document",
             "read_work",
             "trail_query",

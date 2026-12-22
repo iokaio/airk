@@ -23,7 +23,14 @@ use std::{
 };
 
 /// The tools of an agent, by name.
-pub const AGENT_TOOLS: [&str; 4] = ["airk_help", "project_overview", "read_source", "search"];
+pub const AGENT_TOOLS: [&str; 6] = [
+    "airk_help",
+    "map_change",
+    "project_overview",
+    "read_source",
+    "related_code",
+    "search",
+];
 
 /// An agent has the tools of `airk_core::agent_tools`. A name of the earlier
 /// catalog is an unknown tool, whatever scope or arguments come with it.
@@ -32,20 +39,50 @@ pub fn assert_open_read_refused(response: &Value) -> Result<()> {
     let expected = json!({
         "error": {
             "code": "unknown_tool",
-            "message": "AIRK has these tools: project_overview, search, read_source, airk_help.",
+            "message": "AIRK has these tools: project_overview, search, read_source, map_change, related_code, airk_help.",
             "retryable": false
         }
     });
+    assert_eq!(agent_error(response)?, &expected["error"], "{response}");
+    Ok(())
+}
+
+#[track_caller]
+pub fn assert_agent_argument_refused(response: &Value, argument: &str) -> Result<()> {
+    let error = agent_error(response)?;
+    assert_eq!(error["code"], "invalid_arguments", "{response}");
+    assert_eq!(error["retryable"], false, "{response}");
+    let rejected = format!("unknown argument `{argument}`");
+    assert!(
+        error["message"]
+            .as_str()
+            .is_some_and(|message| message.starts_with(&rejected)),
+        "{response}"
+    );
+    Ok(())
+}
+
+#[track_caller]
+pub fn agent_error(response: &Value) -> Result<&Value> {
     let reply = &response["result"];
     assert_eq!(reply["isError"], true, "{response}");
-    assert_eq!(reply["structuredContent"], expected, "{response}");
+    let structured = reply["structuredContent"]
+        .as_object()
+        .context("MCP refusal body")?;
+    assert_eq!(structured.len(), 1, "{response}");
+    let error = structured.get("error").context("MCP error")?;
+    assert_eq!(
+        error.as_object().context("MCP error object")?.len(),
+        3,
+        "{response}"
+    );
     let content = reply["content"].as_array().context("MCP content")?;
     assert_eq!(content.len(), 1, "{response}");
     assert_eq!(content[0]["type"], "text", "{response}");
     let text: Value =
         serde_json::from_str(content[0]["text"].as_str().context("MCP refusal text")?)?;
-    assert_eq!(text, expected, "{response}");
-    Ok(())
+    assert_eq!(text, reply["structuredContent"], "{response}");
+    Ok(error)
 }
 
 const TIMEOUT: Duration = Duration::from_secs(90);
@@ -162,10 +199,18 @@ impl HttpMcpSession {
     /// --scope`): every request carries `X-AIRK-Scope`, and no read names
     /// indexes of its own (27 November 2026).
     pub fn start_configured(control: &Path, configured_scope: &str) -> Result<Self> {
+        Self::start_configured_with_mode(control, configured_scope, Some("full"))
+    }
+
+    pub fn start_configured_with_mode(
+        control: &Path,
+        configured_scope: &str,
+        mode: Option<&str>,
+    ) -> Result<Self> {
         Self::start_inner(
             control,
             Scope::none(),
-            Some("full"),
+            mode,
             None,
             Some(configured_scope.to_owned()),
         )

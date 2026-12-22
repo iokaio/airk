@@ -122,7 +122,7 @@ pub fn evidence_limit(tool: &str) -> Option<Duration> {
     match tool_names::operation(tool) {
         "find_code" => Some(evidence_read::SEARCH_TIME_MS),
         agent_tools::SEARCH if tool == agent_tools::SEARCH => Some(evidence_read::SEARCH_TIME_MS),
-        "related_code" => Some(evidence_read::MAP_TIME_MS),
+        agent_tools::MAP_CHANGE | agent_tools::RELATED_CODE => Some(evidence_read::MAP_TIME_MS),
         "overview" | agent_tools::PROJECT_OVERVIEW => Some(evidence_read::OVERVIEW_TIME_MS),
         tool_names::READ_DOCUMENT | agent_tools::READ_SOURCE => Some(evidence_read::READ_TIME_MS),
         _ => None,

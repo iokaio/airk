@@ -100,3 +100,8 @@ The sweep of the CI failure classes is recorded in the [Workbench ledger](../cam
 | Product documents that still show retired commands. | `README.md` lines 436 to 470, `docs/product/interfaces/cli-developer-guide.md`, `docs/product/indexing/document-indexing.md`, `local-models.md`, `source-roots.md` and `ingestion-limits.md`, and `docs/architecture/current-index-runtime.md` show `--root … --collection … index`, `tools list --json`, `airk status` or `collections …`. The service help guide `crates/airk-cli/src/help_guide.txt:42` also names `tools list [--json]`. The 1.9 [operations guide](../operations.md) is current. | Rewrite each example against `docs/cli-reference.md`. |
 | Most test waits are not scaled yet. | `airk_host::test_support::scaled_wait` has three callers. [Decision 102](../campaigns/workbench-v2/decisions.md) already schedules the remaining fixture waits for after 1.9. | Convert them as that decision says. |
 | A home or data folder behind a link on Linux is unverified. | The installers pass paths under `$HOME` as given, and native setup refuses a linked ancestor. The macOS case is documented in the portable package. No Linux host with a linked home was tested. | Test one such host and document the result with the macOS note. |
+
+## Known indexing limitation in Trim
+
+AIRK cannot scan a source folder that is itself a Git worktree or submodule
+when the folder has an index exclusion.

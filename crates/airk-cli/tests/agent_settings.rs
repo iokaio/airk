@@ -22,7 +22,8 @@ fn check_unscoped_mcp_calls(service: &common::Service) -> Result<()> {
         true,
     ))?;
 
-    let mut session = common::http::HttpMcpSession::start(&service.control, service.open_scope())?;
+    let mut session =
+        common::http::HttpMcpSession::start(&service.control, common::http::Scope::none())?;
     let initialized = session.request(
         1,
         "initialize",
@@ -33,14 +34,24 @@ fn check_unscoped_mcp_calls(service: &common::Service) -> Result<()> {
     )?;
     assert_eq!(initialized["result"]["serverInfo"]["name"], "airk");
     session.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
-    for (id, name, arguments) in [
-        (2, "find_code", json!({"query":"WidgetBuilder"})),
-        (3, "related_code", json!({"target":"WidgetBuilder"})),
-    ] {
-        let reply =
-            session.request(id, "tools/call", json!({"name":name,"arguments":arguments}))?;
-        common::http::assert_open_read_refused(&reply)?;
-    }
+    let find = session.request(
+        2,
+        "tools/call",
+        json!({"name":"find_code","arguments":{"query":"WidgetBuilder"}}),
+    )?;
+    common::http::assert_open_read_refused(&find)?;
+    let related = session.request(
+        3,
+        "tools/call",
+        json!({"name":"related_code","arguments":{"target":"WidgetBuilder","focus":"callers"}}),
+    )?;
+    assert_eq!(
+        common::http::agent_error(&related)?,
+        &json!({"code":"scoped_read_unavailable",
+            "message":"Nothing that agents may read is there. Check the path, or ask the user to check the default search location and Available to AI agents in Admin.",
+            "retryable":false}),
+        "{related}"
+    );
     session.close()?;
     Ok(())
 }

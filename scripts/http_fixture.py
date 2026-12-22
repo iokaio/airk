@@ -57,7 +57,7 @@ def parity_envelope(envelope):
 
 # The tools of an agent, written out here so that the expectation stays
 # independent of the product's catalog.
-AGENT_TOOLS = ("project_overview", "search", "read_source", "airk_help")
+AGENT_TOOLS = ("project_overview", "search", "read_source", "map_change", "related_code", "airk_help")
 # The one refusal of a place, folder or group that an agent may not read, or
 # that does not exist. It says the same for every cause.
 AGENT_UNAVAILABLE = {"error": {

@@ -373,8 +373,10 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
     let related_args =
         json!({"target":"wb_probe","purpose":"trace","detail":true,"response_mode":"full"});
     let public_result = public.call_mcp(72, "related_code", related_args.clone())?;
-    http::assert_open_read_refused(&public_result)?;
-    let pipe = public.pipe(fixture, "related_code", &related_args).await?;
+    http::assert_agent_argument_refused(&public_result, "index_ids")?;
+    let pipe = public
+        .pipe(fixture, "airk_related_code", &related_args)
+        .await?;
     assert_ne!(pipe["isError"], true, "{pipe}");
     receipts.push(json!({"open_related_arguments":related_args,"public":public_result,"open_native":pipe,"public_catalog":catalog}));
 
@@ -502,9 +504,16 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
         let args =
             json!({"target":"wb_probe","purpose":purpose,"detail":true,"response_mode":"full"});
         let open_mcp = public.call_mcp(id, "related_code", args.clone())?;
-        http::assert_open_read_refused(&open_mcp)?;
-        let open_pipe = public.pipe(fixture, "related_code", &args).await?;
-        assert_ne!(open_pipe["isError"], true, "{open_pipe}");
+        http::assert_agent_argument_refused(&open_mcp, "index_ids")?;
+        let open_pipe = public.pipe(fixture, "airk_related_code", &args).await?;
+        assert_eq!(open_pipe["isError"], true, "{open_pipe}");
+        assert_eq!(
+            body(&open_pipe)?,
+            json!({"error":{"code":"scoped_read_unavailable",
+            "message":"read is outside the installed authority or cannot be safely scoped",
+            "retryable":false}}),
+            "{open_pipe}"
+        );
         receipts
             .push(json!({"open_related_arguments":args,"public":open_mcp,"open_native":open_pipe}));
     }

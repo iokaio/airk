@@ -74,6 +74,8 @@
     {"kind": "mcp_tool", "id": "project_overview", "topic": "tools", "section": "mcp-tool-discovery-and-arguments"},
     {"kind": "mcp_tool", "id": "search", "topic": "tools", "section": "mcp-tool-discovery-and-arguments"},
     {"kind": "mcp_tool", "id": "read_source", "topic": "tools", "section": "mcp-tool-discovery-and-arguments"},
+    {"kind": "mcp_tool", "id": "map_change", "topic": "tools", "section": "mcp-tool-discovery-and-arguments"},
+    {"kind": "mcp_tool", "id": "related_code", "topic": "tools", "section": "mcp-tool-discovery-and-arguments"},
     {"kind": "mcp_tool", "id": "airk_help", "topic": "tools", "section": "mcp-tool-discovery-and-arguments"}
   ],
   "gaps": []

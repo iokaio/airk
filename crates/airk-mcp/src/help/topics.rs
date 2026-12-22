@@ -31,7 +31,7 @@ A read or a change can start an exited service if the installed pair is verified
     Topic {
         id: "tools",
         title: "MCP tool discovery and arguments",
-        text: r#"Check the current client catalog for each tool's inputs. `project_overview` describes the project. `search` finds names, phrases, IDs and values. `read_source` opens a result: lines of a file, or a section, slide, table row or cells of a document. `airk_help` reads these guides.
+        text: r#"Check the current client catalog for each tool's inputs. `project_overview` describes the project. `search` finds names, phrases, IDs and values. `read_source` opens the indexed path and place, or an earlier citation's `ref`. Use `map_change` for a planned change and `related_code` for one kind of link from a known target. `airk_help` reads these guides.
 The terminal has its own commands for the same evidence; run `airk help --all` for the list. `airk mcp call` runs one agent tool with the access that an agent has."#,
     },
     Topic {

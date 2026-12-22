@@ -303,7 +303,14 @@ async fn every_transport_gives_an_agent_the_same_pages() -> Result<()> {
     let paragraphs = format!("# Ledger\n\n{}", long.replace('\n', "\n\n"));
     let files = [
         &PAGES[..],
-        &[("docs/ledger.txt", &long), ("docs/ledger.md", &paragraphs)],
+        &[
+            ("docs/ledger.txt", &long),
+            ("docs/ledger.md", &paragraphs),
+            (
+                "api/journey.rs",
+                "pub fn wb_journey_target() -> i32 { 7 }\npub fn wb_journey_caller() -> i32 { wb_journey_target() }\n",
+            ),
+        ],
     ]
     .concat();
     publish(&fixture, 2, &files).await?;
@@ -379,6 +386,42 @@ async fn every_transport_gives_an_agent_the_same_pages() -> Result<()> {
             .all(|hit| hit.get("verification").is_none()),
         "{search}"
     );
+
+    let target = "wb_journey_target";
+    let journey = read(
+        "search",
+        json!({"query":target,"match":"exact","kind":"definition"}),
+    )
+    .await?;
+    let hit = &journey[0]["result"]["output"]["results"][0];
+    assert_eq!(hit["path"], "api/journey.rs");
+    ensure!(hit["ref"].is_string(), "{hit}");
+    let related = read("related_code", json!({"target":target,"focus":"callers"})).await?;
+    assert!(
+        related[0]["result"]["output"]["relationships"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["support"] == "call")),
+        "{related:?}",
+    );
+    let related_target = related[0]["result"]["output"]["targets"][0]["name"]
+        .as_str()
+        .context("related target")?;
+    assert_eq!(related_target, target);
+    let mapped = read("map_change", json!({"target":related_target,"limit":1})).await?;
+    assert!(mapped.len() > 1, "{mapped:?}");
+    assert_eq!(mapped[0]["result"]["output"]["targets"][0]["name"], target);
+    let reference = mapped
+        .iter()
+        .filter_map(|page| page["result"]["output"]["relationships"].as_array())
+        .flatten()
+        .filter(|row| row["role"] == "edit_site" && row["support"] == "definition")
+        .find_map(|row| row["ref"].as_str())
+        .context("change map definition reference")?;
+    let opened = read("read_source", json!({"ref":reference})).await?;
+    let passage = &opened[0]["result"]["output"];
+    assert_eq!(passage["path"], "api/journey.rs");
+    assert_eq!(passage["text"], "pub fn wb_journey_target() -> i32 { 7 }");
+    assert_eq!(passage["verification"], "matched");
 
     // Lines say where they end. The reader asks for the rest itself.
     for (lines, end, truncated) in [(None, 200, false), (Some("1:900"), 0, true)] {
@@ -845,8 +888,20 @@ async fn withheld_places_leave_no_trace_beside_a_service_without_them() -> Resul
         search_token.is_string() && document_token.is_string(),
         "the authorized reads must both page: {search_token}, {document_token}"
     );
+    let private_ref = agent(
+        &withheld,
+        &folder,
+        "search",
+        json!({"query":"wb_seal","kind":"definition","match":"exact","path":["api/vault"]}),
+    )
+    .await?["result"]["output"]["results"][0]["ref"]
+        .as_str()
+        .context("private fixture reference")?
+        .to_owned();
     let mut cases = [
         ("search", search.clone()),
+        ("map_change", json!({"target":"api/vault/seal.rs","path":["api/vault"]})),
+        ("related_code", json!({"target":"api/vault/seal.rs","focus":"callers","path":["api/vault"]})),
         ("search", json!({"query":"wb_seal","repo":["api/vault"],"limit":1})),
         ("search", json!({"query":"wb_page","exclude_path":["api/vault"],"limit":1})),
         ("search", json!({"query":"wb_seal","path":["api/vault"],"match":"exact","type":["code"],"exclude_type":["tests"],"language":["rust"],"ext":[".rs"],"exclude_ext":[".js"],"sort":"path","detail":true,"max_bytes":16_384})),
@@ -920,6 +975,11 @@ async fn withheld_places_leave_no_trace_beside_a_service_without_them() -> Resul
         ("search", json!({"query":"wb_pay","path":["combined1:api"]})),
         ("project_overview", json!({})),
         ("project_overview", json!({"component":"export-api"})),
+        ("map_change", json!({"target":"api/vault/seal.rs"})),
+        (
+            "related_code",
+            json!({"target":"api/vault/seal.rs","focus":"callers"}),
+        ),
         ("project_overview", json!({"at":"combined1:api"})),
         ("read_source", json!({"path":"api/payouts.rs"})),
         ("read_source", json!({"path":"api/seal.rs"})),
@@ -1093,6 +1153,30 @@ async fn withheld_places_leave_no_trace_beside_a_service_without_them() -> Resul
     }
 
     reached("second pages and both directions");
+
+    let private = json!({"ref":private_ref});
+    let (withheld_ref, absent_ref) = tokio::try_join!(
+        piped(&withheld, &folder, "read_source", &private),
+        piped(&without, &folder, "read_source", &private),
+    )?;
+    assert_eq!(withheld_ref, absent_ref);
+    assert_eq!(content(&absent_ref)?, unavailable());
+
+    let found = agent(
+        &without,
+        &folder,
+        "search",
+        json!({"query":"wb_page","kind":"definition","sort":"path","path":["api/common"],"limit":1}),
+    )
+    .await?;
+    let page = &found["result"]["output"]["results"][0];
+    assert_eq!(page["path"], "api/common/page_a.rs");
+    let removed = page["ref"].as_str().context("reference to remove")?;
+    // Leave the private fixture publication in place. Reopening must still
+    // refuse after the underlying file disappears.
+    fs::remove_file(Path::new(&without.registrations[0].root).join("api/common/page_a.rs"))?;
+    let removed_ref = piped(&without, &folder, "read_source", &json!({"ref":removed})).await?;
+    assert_eq!(removed_ref, absent_ref);
     // The folder, its second registration and an unknown name are one refusal.
     for name in [
         withheld.indexes[1].to_string(),
@@ -1187,6 +1271,40 @@ async fn a_place_in_a_silent_agent_member_is_unavailable() -> Result<()> {
             .is_some_and(|gaps| gaps.contains(&silent)),
         "{answer}",
     );
+
+    for (tool, body) in [
+        ("map_change", json!({})),
+        ("related_code", json!({"focus":"callers"})),
+    ] {
+        for continuation in [None, Some(&search_token)] {
+            let mut expected = None;
+            for target in ["Cargo.toml", "private/policy.rs", "absent/policy.rs"] {
+                let mut request = body.clone();
+                request["target"] = json!(target);
+                if let Some(token) = continuation {
+                    request["continuation"] = token.clone();
+                }
+                let reply = piped(&fixture, &group, tool, &request).await?;
+                assert_eq!(content(&reply)?, unavailable(), "{tool} {target}");
+                assert_eq!(&reply, expected.get_or_insert_with(|| reply.clone()));
+            }
+        }
+    }
+
+    // These are well-formed references to the fixture's silent member.
+    let mut expected = None;
+    for path in ["private/policy.rs", "absent/policy.rs"] {
+        let citation = airk_core::evidence_reference::EvidenceReference {
+            at: location(&fixture, 2, path),
+            content_hash: airk_core::identity::Sha256Digest::from_bytes([7; 32]),
+            location: airk_core::DocumentLocation::Lines { start: 1, end: 1 },
+            cells: None,
+        };
+        let reference = citation.token().context("fixture citation reference")?;
+        let reply = piped(&fixture, &group, "read_source", &json!({"ref":reference})).await?;
+        assert_eq!(content(&reply)?, unavailable(), "{path}");
+        assert_eq!(&reply, expected.get_or_insert_with(|| reply.clone()));
+    }
 
     let only_silent = scope(fixture.indexes[2]);
     for (tool, mut arguments) in [

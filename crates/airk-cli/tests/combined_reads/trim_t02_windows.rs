@@ -42,7 +42,7 @@ const WORKBOOK_BYTES: &[u8] =
 const NAME: &str = "Trim Payments";
 const UNKNOWN_TOOL: (&str, &str) = (
     "unknown_tool",
-    "AIRK has these tools: project_overview, search, read_source, airk_help.",
+    "AIRK has these tools: project_overview, search, read_source, map_change, related_code, airk_help.",
 );
 /// One text for every cause, so it tells an agent nothing.
 const SCOPED_UNAVAILABLE: (&str, &str) = (

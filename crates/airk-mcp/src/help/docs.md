@@ -696,7 +696,9 @@ Your agent gets a short list of tools. They read and never write:
 
 - `project_overview`: what a project contains and how it fits together
 - `search`: code and documents
-- `read_source`: exact lines, sections, slides or cells
+- `read_source`: exact lines, sections, slides or cells, or an earlier citation’s `ref`
+- `map_change`: edit sites, tests, contracts and consumers for a planned change
+- `related_code`: one kind of link, such as callers, from a known target
 - `airk_help`: this manual and the skill guides
 
 No tool adds a folder, starts indexing or changes a setting.

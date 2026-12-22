@@ -95,6 +95,9 @@ pub(super) async fn read_with(
     // member is chosen.
     let own = evaluated.of(read.index.id);
     call.require_places(resolved, evaluated)?;
+    if reader.agent && cited.is_some() && !confirms_reference(&answer) {
+        return Err(stop(EvidenceRefused::ScopedReadUnavailable));
+    }
     if let Some(changed) = call.superseded(resolved.scope, &own, None)? {
         return Err(changed);
     }
@@ -183,6 +186,27 @@ fn follows(
     };
     let more = u64::from(end) < count;
     Ok((more.then_some(end), !more && !whole))
+}
+
+/// For an agent a reference reopens only the original, proved passage.
+/// A withheld, removed, or unknown citation gives the same refusal.
+fn confirms_reference(answer: &Option<EvidenceMemberReply>) -> bool {
+    let Some(EvidenceMemberReply::Page(page)) = answer else {
+        return false;
+    };
+    let MemberOutput::Read(output) = &page.output else {
+        return false;
+    };
+    match output.as_ref() {
+        ReadOutput::Code(code) => {
+            code.verification == airk_core::verification::SourceCheckState::Matched
+        }
+        ReadOutput::Document(document) => matches!(
+            document.outcome,
+            airk_core::agent_assist::document::DocumentOutcome::Found
+        ),
+        ReadOutput::Outline(_) => false,
+    }
 }
 
 /// The selectors that open the passage of a reference. The folder's worker

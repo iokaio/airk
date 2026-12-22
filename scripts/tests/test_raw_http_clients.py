@@ -417,7 +417,7 @@ class RawCaseIntentControls(unittest.TestCase):
             CAMPAIGN.verify_case_reply("search_passages", {}, False, self.envelope({"hits":[]}), "idx", "sentinel")
 
     def test_unknown_route_refusal_cannot_be_substituted_with_service_or_auth_failure(self):
-        unknown = {"error":{"code":"unknown_tool","message":"AIRK has these tools: project_overview, search, read_source, airk_help.","retryable":False}}
+        unknown = {"error":{"code":"unknown_tool","message":"AIRK has these tools: project_overview, search, read_source, map_change, related_code, airk_help.","retryable":False}}
         CAMPAIGN.verify_http_refusal(404, self.envelope(unknown, True))
         for status, body in [(503,self.envelope(unknown, True)),(404,unknown),(404,self.envelope(unknown)),
                              (404,{"schema":"airk.local-api-error/1","error":{"code":"route_not_found"}}),

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "source": "The tools of an agent as reviewed for T15, first part: read_source has no ref yet and requires path. Written by hand; the catalog of airk-core must equal it.",
+  "source": "The six tools reviewed for T15 and read_source citation arguments. Written against the proposal, shape ruling and native T11 limits; the catalog of airk-core must equal it.",
   "tools": [
     {
       "name": "project_overview",
@@ -216,7 +216,7 @@
     },
     {
       "name": "read_source",
-      "description": "Read one indexed file: lines of text or code, or a section, slide, table row or cells of a document. Without a place it starts at the beginning. Use the path of a result.",
+      "description": "Read one indexed file: lines of text or code, or a section, slide, table row or cells of a document. Use a path or reopen a passage with its issued ref.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -276,11 +276,307 @@
             "minimum": 16384,
             "maximum": 65536,
             "description": "Reply size. Default 16384."
+          },
+          "ref": {
+            "type": "string",
+            "description": "An issued citation reference, instead of path and place."
+          }
+        },
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "path"
+            ]
+          },
+          {
+            "required": [
+              "ref"
+            ]
+          }
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "map_change",
+      "description": "Plan a change: find edit sites, requirements, tests, consumers and compatibility, with citations and gaps. Give target or change. To follow just one kind of link from a known target, use related_code.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "A symbol, path, path:line, phrase or requirement ID.",
+            "maxLength": 4096
+          },
+          "change": {
+            "type": "string",
+            "description": "The change in words.",
+            "maxLength": 1024
+          },
+          "focus": {
+            "enum": [
+              "callers",
+              "callees",
+              "tests",
+              "contracts",
+              "consumers",
+              "trace"
+            ],
+            "description": "Follow one kind of link."
+          },
+          "type": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "code",
+                "tests",
+                "configuration",
+                "documents",
+                "misc"
+              ]
+            }
+          },
+          "exclude_type": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "code",
+                "tests",
+                "configuration",
+                "documents",
+                "misc"
+              ]
+            }
+          },
+          "language": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "description": "Indexed languages, such as rust."
+          },
+          "ext": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "description": "File-name endings with the dot, such as .cs."
+          },
+          "exclude_ext": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "description": "As ext."
+          },
+          "sort": {
+            "enum": [
+              "best",
+              "code_first",
+              "documents_first",
+              "category",
+              "path"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32,
+            "description": "Results on a page. Default 4."
+          },
+          "detail": {
+            "type": "boolean",
+            "description": "Relationships already include their evidence."
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "description": "Only these directories: PATH or FOLDER:PATH."
+          },
+          "repo": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "description": "Only these repositories, by directory."
+          },
+          "exclude_path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "description": "Without these directories."
+          },
+          "continuation": {
+            "type": "string",
+            "description": "From the previous reply; repeat the other arguments."
+          },
+          "max_bytes": {
+            "type": "integer",
+            "minimum": 16384,
+            "maximum": 65536,
+            "description": "Reply size. Default 16384."
+          }
+        },
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "target"
+            ]
+          },
+          {
+            "required": [
+              "change"
+            ]
+          }
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "related_code",
+      "description": "Follow one kind of link from a known target, such as callers, tests or contracts. To plan a change across several kinds of link, use map_change.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "A symbol, path, path:line, phrase or requirement ID.",
+            "maxLength": 4096
+          },
+          "focus": {
+            "enum": [
+              "callers",
+              "callees",
+              "tests",
+              "contracts",
+              "consumers",
+              "trace"
+            ],
+            "description": "Follow one kind of link."
+          },
+          "type": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "code",
+                "tests",
+                "configuration",
+                "documents",
+                "misc"
+              ]
+            }
+          },
+          "exclude_type": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "code",
+                "tests",
+                "configuration",
+                "documents",
+                "misc"
+              ]
+            }
+          },
+          "language": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "description": "Indexed languages, such as rust."
+          },
+          "ext": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "description": "File-name endings with the dot, such as .cs."
+          },
+          "exclude_ext": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "description": "As ext."
+          },
+          "sort": {
+            "enum": [
+              "best",
+              "code_first",
+              "documents_first",
+              "category",
+              "path"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32,
+            "description": "Results on a page. Default 4."
+          },
+          "detail": {
+            "type": "boolean",
+            "description": "Relationships already include their evidence."
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "description": "Only these directories: PATH or FOLDER:PATH."
+          },
+          "repo": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "description": "Only these repositories, by directory."
+          },
+          "exclude_path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "description": "Without these directories."
+          },
+          "continuation": {
+            "type": "string",
+            "description": "From the previous reply; repeat the other arguments."
+          },
+          "max_bytes": {
+            "type": "integer",
+            "minimum": 16384,
+            "maximum": 65536,
+            "description": "Reply size. Default 16384."
           }
         },
         "additionalProperties": false,
         "required": [
-          "path"
+          "target",
+          "focus"
         ]
       },
       "annotations": {

@@ -14,7 +14,7 @@ Turn a symptom into the best-supported cause and one check that could prove it w
 1. **Separate the report from facts.** Note what the user saw, what you can see, and any reproduction that was supplied.
 2. **Find where it is raised.** Open a test or line that the user named. Otherwise `search` for the constant part of the message, without IDs, dates and values. If nothing constant is left, for example in a comparison of two values, search for the input's field and for the expected value. Open the place with `read_source`. The closest match in the text is a lead, not the cause.
 3. **Check that the input can get there.** A test with a fixed sample never sees another input. If the reported input cannot reach the place as written, say so, and say which check it would fail first if it did.
-4. **Work back from the condition.** Use `search` for the caller, value or setting named in the code. Open each step.
+4. **Work back from the condition.** Use `related_code` to follow callers, the value and the settings read on the way. Open each step.
 5. **Compare with a case that works:** a passing test, a sample or an older input. Find the first difference.
 6. **Write down up to three explanations.** For each, list the evidence for and against. Drop one that contradicts an observed fact. A writer that could produce the input is a possible source, not the proven one.
 7. **Design the check that could disprove the best one.** Use the smallest input that gives different results if you are right and if you are wrong.

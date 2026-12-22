@@ -59,7 +59,14 @@ async fn a_call_reaches_the_service_as_the_transport_received_it() -> anyhow::Re
         .collect();
     assert_eq!(
         names,
-        ["project_overview", "search", "read_source", "airk_help"]
+        [
+            "project_overview",
+            "search",
+            "read_source",
+            "map_change",
+            "related_code",
+            "airk_help"
+        ]
     );
     assert_eq!(backend.guidance(), airk_mcp::agent::INSTRUCTIONS);
     assert!(!backend.local_help() && !backend.uses_response_mode("search"));

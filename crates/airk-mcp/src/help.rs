@@ -485,7 +485,14 @@ mod tests {
 
     #[test]
     fn help_shows_the_definition_of_every_agent_tool() {
-        for name in ["project_overview", "search", "read_source", "airk_help"] {
+        for name in [
+            "project_overview",
+            "search",
+            "read_source",
+            "map_change",
+            "related_code",
+            "airk_help",
+        ] {
             let reply = answer(args(json!({"tool": name, "max_bytes": 32768}))).unwrap();
             assert_eq!(reply["tool"], name);
             let shown: Value = serde_json::from_str(reply["content"].as_str().unwrap()).unwrap();

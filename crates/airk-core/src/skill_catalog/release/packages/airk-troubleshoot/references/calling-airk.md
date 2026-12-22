@@ -5,8 +5,11 @@
 | Get oriented | `project_overview` with `brief=true` |
 | See what you may read | `project_overview` with the `locations` focus |
 | Find a name, phrase or ID | `search` |
-| See what a change touches or follow a link | `search` the exact symbol, field or interface name and open the matching locations |
-| Open or revisit a place | `read_source` with the indexed path and the lines, section, slide or cells |
+| See what a change touches | `map_change` with a target or a description |
+| Follow one link | `related_code` with the kind of link |
+| Open lines, a section, slide or cells | `read_source` with the indexed path and the place |
+| Reopen a citation | `read_source` with the issued `ref` |
+| Recheck a citation | The read that issued it, with verification required |
 
 `airk_help` gives the exact arguments. If a tool refuses a form shown here, or Help and the service name different releases, report the mismatch and follow the tool's own description.
 

@@ -498,7 +498,7 @@ report `member_deadline_exhausted` if member work exceeds its actual deadline.
 ## Agent tools (T15)
 
 `airk_core::agent_tools` holds the one catalog: `project_overview`, `search`,
-`read_source` and `airk_help`. `ControlMethod::AgentTool` carries one call, and
+`read_source`, `map_change`, `related_code` and `airk_help`. `ControlMethod::AgentTool` carries one call, and
 `evidence_read/agent.rs` is its only entry. `/mcp`, `/api/v1/tools/{name}` and
 `airk mcp call` all go through it, so equal input gives an equal reply.
 
@@ -532,6 +532,14 @@ and offers no protection against same-account programs that can read the
 files directly. Expired or invalid `AgentTool` attempts return `ToolResult`.
 `read_source` has the same five-second admission and read allowance as native
 `EvidenceRead` for documents.
+A map target can name a root file, even without a directory or line suffix,
+so it needs an answer from every member that could hold it. A map that mixes
+publications refuses before comparing an agent's page token. `related_code`
+uses the same map with a required relationship focus.
+`read_source` accepts an issued `ref` instead of `path` and passage selectors.
+The reference grants no access. An agent opens the cited passage only when
+the source can be confirmed. Withheld, removed and unknown citations return
+the same `scoped_read_unavailable` reply.
 The reply leaves out `context`, also in an error, and `max_bytes` bounds the
 reply without it. The session relay and the remote console refuse `AgentTool`.
 

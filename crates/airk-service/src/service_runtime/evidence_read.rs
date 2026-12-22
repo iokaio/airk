@@ -1072,7 +1072,14 @@ async fn evaluate(
             Box::pin(overview::overview(state, call, &resolved, input, evaluated)).await
         }
         EvidenceOperation::Map(input) => {
-            Box::pin(map::map(state, call, &resolved, input, evaluated)).await
+            Box::pin(map::map(
+                map::MemberReader::Service(state),
+                call,
+                &resolved,
+                input,
+                evaluated,
+            ))
+            .await
         }
         EvidenceOperation::Verify(input) => {
             Box::pin(verify::verify(state, call, &resolved, input, evaluated)).await

@@ -8,15 +8,16 @@ async fn explicit_response_modes_answer_natively_and_stay_refused_on_mcp() -> Re
     let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
     let _service = fixture.start().await?;
     set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
-    let scope = http::Scope::indexes([fixture.indexes[0]]);
+    let index = fixture.indexes[0].to_string();
+    let selection = http::Scope::indexes([&index]).open_selection();
     let control = &fixture.control;
     let mut full = McpSession::start_transport(
         &fixture,
-        http::HttpMcpSession::start_with_mode(control, scope.clone(), Some("full"))?,
+        http::HttpMcpSession::start_configured_with_mode(control, &index, Some("full"))?,
     )?;
     let mut terse = McpSession::start_transport(
         &fixture,
-        http::HttpMcpSession::start_with_mode(control, scope, Some("terse"))?,
+        http::HttpMcpSession::start_configured_with_mode(control, &index, Some("terse"))?,
     )?;
 
     for (case, (tool, args)) in [
@@ -39,22 +40,33 @@ async fn explicit_response_modes_answer_natively_and_stay_refused_on_mcp() -> Re
             let mut explicit = args.clone();
             explicit["response_mode"] = json!(mode);
             let label = format!("{tool} {mode}");
-            // Find and Related have one reply, the full one, so a shorter one
-            // is refused by every route instead of being ignored.
             let served = mode == "full";
+            let mut agent_explicit = explicit.clone();
+            let mut agent_default = args.clone();
+            if tool == "related_code" {
+                agent_explicit["focus"] = json!("callers");
+                agent_default["focus"] = json!("callers");
+            }
             let overridden = override_session.request(
                 id,
                 "tools/call",
-                json!({"name":tool,"arguments":explicit}),
+                json!({"name":tool,"arguments":agent_explicit}),
             )?;
-            http::assert_open_read_refused(&overridden)?;
             let selected = default_session.request(
                 id + 1,
                 "tools/call",
-                json!({"name":tool,"arguments":args}),
+                json!({"name":tool,"arguments":agent_default}),
             )?;
-            http::assert_open_read_refused(&selected)?;
-            let native = override_session.pipe(&fixture, tool, &explicit).await?;
+            if tool == "related_code" {
+                http::assert_agent_argument_refused(&overridden, "response_mode")?;
+                assert_ne!(selected["result"]["isError"], true, "{selected}");
+                let answer = body(&selected["result"])?;
+                assert_eq!(answer["result"]["output"]["targets"][0]["name"], "wb_probe", "{answer}");
+            } else {
+                http::assert_open_read_refused(&overridden)?;
+                http::assert_open_read_refused(&selected)?;
+            }
+            let native = read_envelope(&fixture, selection.clone(), tool, &explicit).await?;
             ensure!((native["isError"] != true) == served, "{label}: {native}");
             let native = body(&native)?;
             ensure!(

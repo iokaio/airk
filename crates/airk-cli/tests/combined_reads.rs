@@ -562,7 +562,12 @@ async fn native_refusals_and_help_continuations_are_preserved() -> Result<()> {
         assert_eq!(refused["error"]["retryable"], false, "{native}: {refused}");
         assert_ne!(refused["error"]["query_submitted"], true, "{refused}");
         if let Some(public) = public {
-            http::assert_open_read_refused(&mcp.call_mcp(id, public, args)?)?;
+            let reply = mcp.call_mcp(id, public, args)?;
+            if public == "related_code" {
+                http::assert_agent_argument_refused(&reply, "index_ids")?;
+            } else {
+                http::assert_open_read_refused(&reply)?;
+            }
         }
     }
 
@@ -739,17 +744,33 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
                 &from_window,
                 &window_read(&fixture, &window, "related_code", &args).await?,
             )?;
-            http::assert_open_read_refused(&mcp.call_mcp(id, "related_code", full.clone())?)?;
-            let from_open = body(&mcp.pipe(&fixture, "related_code", &full).await?)?;
-            assert_eq!(
-                from_open["result"]["output"]["relationships"],
-                from_window["result"]["output"]["relationships"]
-            );
-            for (reply, arms, cause) in [
-                (&from_window, &arms, Some("not_indexed")),
-                (&from_open, &[(0, ""), (2, "")], None),
-            ] {
-                assert_traced(&fixture, reply, purpose, arms, &unavailable(cause))?;
+            let related = mcp.call_mcp(id, "related_code", full.clone())?;
+            http::assert_agent_argument_refused(&related, "index_ids")?;
+            assert_traced(
+                &fixture,
+                &from_window,
+                purpose,
+                &arms,
+                &unavailable(Some("not_indexed")),
+            )?;
+            let from_open = mcp.pipe(&fixture, "airk_related_code", &full).await?;
+            if include_unpublished {
+                // Open reads use agent authority. A target might be a file in
+                // the unpublished folder, so the reply cannot disclose a map.
+                assert_eq!(from_open["isError"], true, "{from_open}");
+                assert_eq!(body(&from_open)?, open_refusal, "{from_open}");
+                let mut absent = full.clone();
+                absent["target"] = json!("wb_no_such_trace_entry");
+                let absent = mcp.pipe(&fixture, "airk_related_code", &absent).await?;
+                assert_eq!(absent, from_open, "{absent}");
+            } else {
+                assert_ne!(from_open["isError"], true, "{from_open}");
+                let from_open = body(&from_open)?;
+                assert_eq!(
+                    from_open["result"]["output"]["relationships"],
+                    from_window["result"]["output"]["relationships"]
+                );
+                assert_traced(&fixture, &from_open, purpose, &[(0, ""), (2, "")], &[])?;
             }
         }
     }
@@ -2701,8 +2722,7 @@ impl McpSession {
     }
     fn call(&mut self, id: u64, name: &str, arguments: Value) -> Result<Value> {
         let reply = self.call_mcp(id, name, arguments.clone())?;
-        let public = airk_core::tool_names::public_name_of_native(name).unwrap_or(name);
-        if airk_core::tool_names::on_mcp(public) {
+        if airk_core::tool_names::on_mcp(name) {
             return Ok(reply);
         }
         // MCP offers only the core retrieval tools (27 November 2026). It
@@ -2774,11 +2794,13 @@ impl McpSession {
         let (stripped, scope) = open_read_arguments(arguments, &self.transport.scope)?;
         let mut named = stripped.clone();
         named["index_ids"] = json!(scope.index_ids);
-        let wire = self.call(
-            id,
-            airk_core::tool_names::public_name_of_native(tool).unwrap_or(tool),
-            named,
-        )?;
+        let public = airk_core::tool_names::public_name_of_native(tool).unwrap_or(tool);
+        let name = if airk_core::tool_names::on_mcp(public) && tool.starts_with("airk_") {
+            tool
+        } else {
+            public
+        };
+        let wire = self.call(id, name, named)?;
         ensure!(wire.get("error").is_none(), "{label}: MCP failed: {wire}");
 
         let piped = pipe_read(f, scope.open_selection(), tool, &stripped)
@@ -6066,7 +6088,7 @@ async fn workbench_tools_require_their_own_settings_across_native_and_mcp() -> R
             if *operation == "related_code" {
                 let wire = mcp.call_mcp(mcp_request, operation, args)?;
                 mcp_request += 1;
-                http::assert_open_read_refused(&wire)?;
+                http::assert_agent_argument_refused(&wire, "index_ids")?;
             }
             for envelope in envelopes {
                 let result = body(&envelope)?;
@@ -8057,7 +8079,12 @@ mod surface_closure {
                 json!({"target":"wb_probe"}),
             ),
         ] {
-            http::assert_open_read_refused(&mcp.call_mcp(id, advertised, input.clone())?)?;
+            let wire = mcp.call_mcp(id, advertised, input.clone())?;
+            if advertised == "related_code" {
+                http::assert_agent_argument_refused(&wire, "index_ids")?;
+            } else {
+                http::assert_open_read_refused(&wire)?;
+            }
             let refused = mcp.call_mcp(id + 1, native, input.clone())?;
             http::assert_open_read_refused(&refused)?;
             if matches!(advertised, "find_code" | "related_code") {

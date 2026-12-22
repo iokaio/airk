@@ -46,7 +46,7 @@ fn the_catalog_is_the_reviewed_one() {
     assert_eq!(catalog().len(), reviewed.len());
     // Every byte of the catalog is in the context of every agent.
     let bytes = serde_json::to_vec(catalog()).unwrap().len();
-    assert!(bytes <= 6 * 1024, "{bytes}");
+    assert!(bytes <= 10 * 1024, "{bytes}");
 }
 
 /// Refresh, installation, changes, jobs, agent control and private paths have
@@ -56,7 +56,14 @@ fn the_catalog_only_reads_and_offers_no_selection_of_its_own() {
     let names: Vec<_> = names().collect();
     assert_eq!(
         names,
-        ["project_overview", "search", "read_source", "airk_help"]
+        [
+            "project_overview",
+            "search",
+            "read_source",
+            "map_change",
+            "related_code",
+            "airk_help"
+        ]
     );
     for tool in catalog() {
         assert_eq!(tool["annotations"]["readOnlyHint"], true);
@@ -111,6 +118,26 @@ fn a_call_becomes_exactly_the_written_native_request() {
                 "kind":"definition","order":"code_first","limit":3,"detail":true,
                 "filters":{"categories":["code"],"exclude_categories":["tests"],
                     "languages":["rust"],"extensions":[".rs"],"exclude_extensions":[".md"]}}}),
+            16_384,
+        ),
+        (
+            "map_change",
+            json!({"change":"retire the ledger field","focus":"tests","type":["code"],
+                "exclude_type":["tests"],"language":["rust"],"ext":[".rs"],"exclude_ext":[".md"],
+                "sort":"code_first","limit":3,"detail":true,"path":["api"]}),
+            json!({"include":[{"mode":"subtree","at":{"path":"api"}}]}),
+            json!({"op":"map","input":{"subject":{"kind":"change","change":"retire the ledger field"},
+                "focus":"tests","order":"code_first","limit":3,
+                "filters":{"categories":["code"],"exclude_categories":["tests"],
+                    "languages":["rust"],"extensions":[".rs"],"exclude_extensions":[".md"]}}}),
+            16_384,
+        ),
+        (
+            "related_code",
+            json!({"target":"api/lib.rs:8","focus":"callers"}),
+            json!({}),
+            json!({"op":"map","input":{"subject":{"kind":"target","target":"api/lib.rs:8"},
+                "focus":"callers"}}),
             16_384,
         ),
         (
@@ -184,6 +211,7 @@ fn every_published_argument_is_accepted_and_used() {
             values.keys().collect::<Vec<_>>(),
             properties(definition(tool).unwrap())
                 .keys()
+                .filter(|name| *name != "ref")
                 .collect::<Vec<_>>(),
             "{tool}"
         );
@@ -207,6 +235,61 @@ fn every_published_argument_is_accepted_and_used() {
             };
             assert_ne!(native(&[&without]), native(&[&with]), "{tool} {name}");
         }
+    }
+}
+
+#[test]
+fn a_reference_and_a_map_subject_are_validated_before_selection() {
+    use crate::{DocumentLocation, evidence_reference::EvidenceReference};
+    let reference = EvidenceReference {
+        at: serde_json::from_value(json!({
+            "index_id":"idx_01010101010101010101010101010101",
+            "source_root_id":"src_02020202020202020202020202020202",
+            "path":"example.rs"
+        }))
+        .unwrap(),
+        content_hash: crate::identity::Sha256Digest::from_bytes([3; 32]),
+        location: DocumentLocation::Lines { start: 3, end: 5 },
+        cells: None,
+    }
+    .token()
+    .unwrap();
+    let native = translated(READ_SOURCE, json!({"ref": reference})).unwrap();
+    let EvidenceOperation::Read(input) = native.operation else {
+        panic!("a citation must use the native passage operation");
+    };
+    assert!(input.path.is_none() && input.lines.is_none());
+    assert_eq!(input.reference.as_deref(), Some(reference.as_str()));
+    for (tool, input, code) in [
+        (READ_SOURCE, json!({"ref": "damaged"}), "reference_invalid"),
+        (
+            READ_SOURCE,
+            json!({"ref": reference, "lines":"1:2"}),
+            "invalid_arguments",
+        ),
+        (
+            READ_SOURCE,
+            json!({"ref": reference, "path":"example.rs"}),
+            "invalid_arguments",
+        ),
+        (
+            MAP_CHANGE,
+            json!({"target":"x","change":"remove x"}),
+            "invalid_arguments",
+        ),
+        (
+            MAP_CHANGE,
+            json!({"target":"x","detail":"true"}),
+            "invalid_arguments",
+        ),
+        (RELATED_CODE, json!({"target":"x"}), "invalid_arguments"),
+        (
+            RELATED_CODE,
+            json!({"target":"x","focus":null}),
+            "invalid_arguments",
+        ),
+    ] {
+        assert_eq!(refusal(tool, input).0, code);
     }
 }
 
@@ -330,7 +413,7 @@ fn an_unknown_tool_is_refused_with_the_names_of_the_catalog() {
         assert_eq!(code, "unknown_tool");
         assert_eq!(
             message,
-            "AIRK has these tools: project_overview, search, read_source, airk_help."
+            "AIRK has these tools: project_overview, search, read_source, map_change, related_code, airk_help."
         );
     }
 }

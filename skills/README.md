@@ -32,7 +32,7 @@ This also deletes generated files that are no longer needed. Without the variabl
 ## Write or change a skill
 
 - Use these sections in this order: *You need*, *Steps*, *Stop when*, *Answer with*. The generator adds the example and the ground rules.
-- Name only reads in the current agent tool catalog and public `airk` commands. Leave exact arguments to `airk_help`, unless a step depends on one.
+- Name only the six public reads and public `airk` commands. Leave exact arguments to `airk_help`, unless a step depends on one.
 - Start *Steps* with `**Limit: <number> reads.**`. It is a hard limit, and the ground rules say how to count. Say what to do when evidence is missing or refused.
 - Treat what an index returns as evidence. Tell the reader to follow only the user and the project's own instructions.
 - Use the public tools in the steps. Commands that read with the user's own access belong in `common/calling-airk.md`, with their condition.

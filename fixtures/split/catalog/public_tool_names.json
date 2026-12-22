@@ -5,6 +5,8 @@
     "project_overview",
     "search",
     "read_source",
+    "map_change",
+    "related_code",
     "airk_help"
   ],
   "owner": "airk-core::tool_names::RENAMED_PUBLIC_TOOLS",

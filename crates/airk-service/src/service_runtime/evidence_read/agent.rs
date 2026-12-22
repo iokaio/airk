@@ -111,24 +111,34 @@ fn validate_continuation(request: &EvidenceReadRequest) -> Result<(), Stopped> {
     };
     match &request.operation {
         EvidenceOperation::Read(input) => {
+            let line_reference = input.reference.as_deref().is_some_and(|reference| {
+                EvidenceReference::parse(reference).is_ok_and(|reference| {
+                    matches!(
+                        reference.location,
+                        airk_core::DocumentLocation::Lines { .. }
+                            | airk_core::DocumentLocation::Mapped { .. }
+                    )
+                })
+            });
             if input.lines.is_some()
+                || line_reference
                 || token.len() > 256
                 || token.contains('\0')
                 || airk_core::agent_assist::document::continuation_parts(token)
                     .is_none_or(|(binding, _, _)| binding.parse::<Sha256Digest>().is_err())
             {
                 let mut error = stop(EvidenceRefused::InvalidArguments);
-                error.message = "Argument `continuation` must be a document page token and cannot be used with `lines`.".into();
+                error.message = "Argument `continuation` must be a document page token and cannot be used with a line range or line reference.".into();
                 return Err(error);
             }
             Ok(())
         }
-        EvidenceOperation::Search(_) | EvidenceOperation::Overview(_) => {
+        EvidenceOperation::Search(_)
+        | EvidenceOperation::Overview(_)
+        | EvidenceOperation::Map(_) => {
             read_continuation::check_format(token).map_err(|code| stop(code.into()))
         }
-        EvidenceOperation::Map(_) | EvidenceOperation::Verify(_) => {
-            Err(stop(EvidenceRefused::InvalidArguments))
-        }
+        EvidenceOperation::Verify(_) => Err(stop(EvidenceRefused::InvalidArguments)),
     }
 }
 

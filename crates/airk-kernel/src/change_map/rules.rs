@@ -1632,14 +1632,10 @@ fn gap(gap: ClaimGap, evidence: MissingKind, check: ResolvingCheck) -> MissingEv
     }
 }
 
-/// Whether the map's subject names a path rather than an unqualified name or prose.
+/// A target can name an indexed file even when it has no slash or line suffix.
+/// In particular, a bare name may be a root file in any selected member.
 pub fn names_path(subject: &ChangeSubject) -> bool {
-    match subject {
-        ChangeSubject::Target { target } => {
-            split_line(target.trim()).is_some_and(|(path, line)| explicit_path(path, line))
-        }
-        ChangeSubject::Change { .. } => false,
-    }
+    matches!(subject, ChangeSubject::Target { .. })
 }
 
 fn explicit_path(path: &str, line: Option<usize>) -> bool {

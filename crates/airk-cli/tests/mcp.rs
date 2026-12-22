@@ -55,7 +55,7 @@ fn native_payload(envelope: &Value) -> anyhow::Result<Value> {
 }
 /// The tools of an agent (T15), independently listed.
 fn assert_local_mcp_catalog_names(tools: &[Value]) {
-    let expected = ["airk_help", "project_overview", "read_source", "search"];
+    let expected = common::http::AGENT_TOOLS;
     let mut actual = tools
         .iter()
         .map(|tool| tool["name"].as_str().expect("public tool name"))
@@ -123,7 +123,11 @@ impl Session {
             airk_core::tool_names::native_name_of_public(name)
                 .ok_or_else(|| anyhow::anyhow!("no native operation for {name}"))?
         };
-        let public = airk_core::tool_names::public_name_of_native(name).unwrap_or(name);
+        let public = if name == "airk_related_code" {
+            name
+        } else {
+            airk_core::tool_names::public_name_of_native(name).unwrap_or(name)
+        };
         let name = airk_core::tool_names::mcp_name(public);
         let reply = self.transport.get_mut().unwrap().request_until(
             i64::try_from(id)?,
@@ -134,9 +138,7 @@ impl Session {
         if airk_core::tool_names::on_mcp(name) {
             return Ok(reply);
         }
-        // MCP offers only the core retrieval tools (27 November 2026). It
-        // refuses this operation, which the service keeps: the same native
-        // open read stands in for the MCP reply.
+        // The public refusal and the protected native open read are two observations.
         anyhow::ensure!(
             reply["result"]["structuredContent"]["error"]["code"] == "unknown_tool",
             "MCP must refuse {name}: {reply}"
@@ -1024,7 +1026,8 @@ fn durable_key_reads_match_native_and_mcp_and_reject_filter_combinations() -> an
     Ok(())
 }
 
-/// Trim gates loopback evidence while both native selections retain Find and Related.
+/// The agent's Related call has its own scope and arguments; native selections
+/// retain the older Find and Related argument contracts until Part B.
 #[test]
 fn find_code_and_related_code_are_gated_on_mcp_and_read_alike_natively() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
@@ -1061,7 +1064,7 @@ fn find_code_and_related_code_are_gated_on_mcp_and_read_alike_natively() -> anyh
             "airk.agent.find/2",
         ),
         (
-            "related_code",
+            "airk_related_code",
             "airk_related_code",
             json!({"target":"apply_tariff"}),
             "airk.agent.related/2",
@@ -1088,6 +1091,34 @@ fn find_code_and_related_code_are_gated_on_mcp_and_read_alike_natively() -> anyh
             assert!(text.contains("tariff.py"), "{public}: {text}");
         }
     }
+    let mut agent = common::http::HttpMcpSession::start_configured(
+        &service.control,
+        &service.open_scope().index_ids[0],
+    )?;
+    agent.request(1, "initialize", json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"configured-related","version":"1"}}))?;
+    agent.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+    let valid = agent.request(
+        2,
+        "tools/call",
+        json!({
+            "name":"related_code", "arguments":{"target":"apply_tariff","focus":"callers"}
+        }),
+    )?;
+    assert_ne!(valid["result"]["isError"], true, "{valid}");
+    let answer = native_payload(&valid["result"])?;
+    assert!(
+        answer["result"]["output"]["relationships"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["support"] == "call")),
+        "{answer}"
+    );
+    assert!(answer.to_string().contains("tariff.py"), "{answer}");
+    let invalid_scope = agent.request(3, "tools/call", json!({
+        "name":"related_code",
+        "arguments":{"target":"apply_tariff","focus":"callers","index_ids":service.open_scope().index_ids}
+    }))?;
+    common::http::assert_agent_argument_refused(&invalid_scope, "index_ids")?;
+
     let invalid = json!({"query":"apply_tariff","limit":0});
     session.send(json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
         "params":{"name":"find_code","arguments":invalid}}))?;

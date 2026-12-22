@@ -19,7 +19,7 @@ Compare what a document requires with what the code does and what the tests prov
 1. **Find the original.** Use an exact `search` for the ID. If nothing matches, search for its wording, then ask for the document. Never use a similar ID instead.
 2. **Open the exact place** with `read_source`: the cell, table row, slide or paragraph. Read its header and neighbors for conditions, status and version. A note that mentions the rule is not the rule. If copies differ, say which one is in force and how you know.
 3. **Split it into criteria.** Each one is a statement that can be true or false. Keep the document's words.
-4. **Find the code** for each criterion with `search`. Open the statement that produces the behavior.
+4. **Find the code** for each criterion with `map_change` or `search`. Open the statement that produces the behavior.
 5. **Find the test** for each criterion. Open its assertion and ask whether it would fail if the criterion were broken.
 6. **Look for a contradiction:** a second implementation, a later amendment, or a candidate that is not in use.
 

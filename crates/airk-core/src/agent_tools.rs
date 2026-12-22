@@ -8,6 +8,7 @@
 //! Nothing here knows a folder: an argument is judged before any selection
 //! exists, and its refusal names the argument and never the value.
 use crate::{
+    change_map::{ChangeMapRequest, MAX_CHANGE_BYTES, MAX_TARGET_BYTES},
     evidence_read::{
         DEFAULT_READ_LINES, EvidenceOperation, EvidenceReadError, EvidenceReadRequest,
         EvidenceRefused, LineSpan, MAX_READ_LINES, MIN_REPLY_BYTES, ReadInput, SearchInput,
@@ -24,8 +25,8 @@ use serde_json::{Map, Value, json};
 use std::sync::OnceLock;
 
 pub use crate::tool_names::{
-    AGENT_HELP as HELP, AGENT_PROJECT_OVERVIEW as PROJECT_OVERVIEW,
-    AGENT_READ_SOURCE as READ_SOURCE, AGENT_SEARCH as SEARCH,
+    AGENT_HELP as HELP, AGENT_MAP_CHANGE as MAP_CHANGE, AGENT_PROJECT_OVERVIEW as PROJECT_OVERVIEW,
+    AGENT_READ_SOURCE as READ_SOURCE, AGENT_RELATED_CODE as RELATED_CODE, AGENT_SEARCH as SEARCH,
 };
 
 /// The reply of a read when the call names no size: a page of 8 results from
@@ -104,6 +105,7 @@ pub fn request(
         PROJECT_OVERVIEW => EvidenceOperation::Overview(call.overview()?),
         SEARCH => EvidenceOperation::Search(call.search()?),
         READ_SOURCE => EvidenceOperation::Read(call.read()?),
+        MAP_CHANGE | RELATED_CODE => EvidenceOperation::Map(call.map(tool == RELATED_CODE)?),
         // Help reads no evidence, and `accept` refused every other name.
         _ => return Err(Box::new(EvidenceRefused::ScopedReadUnavailable.error())),
     };
@@ -181,6 +183,40 @@ impl Call {
         Ok(input)
     }
 
+    fn map(&mut self, related: bool) -> Result<ChangeMapRequest, Refused> {
+        let target = self.value::<String>("target")?;
+        let change = self.value::<String>("change")?;
+        let (name, subject) = match (target, change) {
+            (Some(target), None) => ("target", json!({"kind": "target", "target": target})),
+            (None, Some(change)) if !related => {
+                ("change", json!({"kind": "change", "change": change}))
+            }
+            (None, _) if related => return Err(self.refuse("target")),
+            _ => return Err(invalid("Give exactly one of `target` and `change`.".into())),
+        };
+        let subject: crate::change_map::ChangeSubject =
+            serde_json::from_value(subject).map_err(|_| self.refuse(name))?;
+        if related && !self.arguments.contains_key("focus") {
+            return Err(self.refuse("focus"));
+        }
+        // The map already returns the evidence for every relationship. The
+        // compatibility flag selects no extra details.
+        self.value::<bool>("detail")?;
+        self.native(
+            json!({"subject": subject}),
+            &[
+                ("focus", "focus"),
+                ("type", "filters/categories"),
+                ("exclude_type", "filters/exclude_categories"),
+                ("language", "filters/languages"),
+                ("ext", "filters/extensions"),
+                ("exclude_ext", "filters/exclude_extensions"),
+                ("sort", "order"),
+                ("limit", "limit"),
+            ],
+        )
+    }
+
     fn read(&mut self) -> Result<ReadInput, Refused> {
         const PLACES: [&str; 10] = [
             "lines", "section", "slide", "block", "table", "row", "sheet", "range", "column",
@@ -191,9 +227,27 @@ impl Call {
             .filter(|name| self.arguments.contains_key(*name))
             .map(|name| format!("`{name}`"))
             .collect();
+        if let Some(reference) = self.value::<String>("ref")? {
+            if self.arguments.contains_key("path") || !given.is_empty() {
+                return Err(invalid(
+                    "`ref` cannot be used with `path` or a passage selector.".into(),
+                ));
+            }
+            let input: ReadInput =
+                self.native(json!({"ref": reference}), &[("detail", "detail")])?;
+            input.validate().map_err(|error| {
+                Box::new(
+                    error
+                        .downcast::<EvidenceRefused>()
+                        .unwrap_or(EvidenceRefused::InvalidArguments)
+                        .error(),
+                )
+            })?;
+            return Ok(input);
+        }
         let path = self
             .value::<String>("path")?
-            .ok_or_else(|| self.refuse("path"))?;
+            .ok_or_else(|| invalid("Give `path` or `ref`.".into()))?;
         let at = self.place("path", &path)?;
         let mut input = json!({"path": at.path, "folder": at.folder});
         if let Some(lines) = self.value::<String>("lines")? {
@@ -392,6 +446,14 @@ fn tool(name: &str, description: &str, required: &[&str], groups: &[Value]) -> V
     }
     let mut schema =
         json!({"type": "object", "properties": properties, "additionalProperties": false});
+    let alternatives = match name {
+        READ_SOURCE => Some(["path", "ref"]),
+        MAP_CHANGE => Some(["target", "change"]),
+        _ => None,
+    };
+    if let Some([first, second]) = alternatives {
+        schema["oneOf"] = json!([{"required": [first]}, {"required": [second]}]);
+    }
     if !required.is_empty() {
         schema["required"] = json!(required);
     }
@@ -425,6 +487,9 @@ fn definitions() -> Vec<Value> {
             "limit": {"type": "integer", "minimum": 1, "maximum": crate::result_page::MAX_PAGE, "description": format!("Results on a page. Default {default}.")},
         })
     };
+    let map_focus = json!({"enum": ["callers", "callees", "tests", "contracts", "consumers", "trace"], "description": "Follow one kind of link."});
+    let map_target = json!({"type": "string", "maxLength": MAX_TARGET_BYTES, "description": "A symbol, path, path:line, phrase or requirement ID."});
+    let map_detail = json!({"detail": {"type": "boolean", "description": "Relationships already include their evidence."}});
     vec![
         tool(
             PROJECT_OVERVIEW,
@@ -453,17 +518,18 @@ fn definitions() -> Vec<Value> {
                 }),
                 results(crate::result_page::SEARCH_PAGE),
                 json!({"detail": {"type": "boolean", "description": "Add the signature of the enclosing definition."}}),
-                scope,
+                scope.clone(),
                 page.clone(),
             ],
         ),
         tool(
             READ_SOURCE,
-            "Read one indexed file: lines of text or code, or a section, slide, table row or cells of a document. Without a place it starts at the beginning. Use the path of a result.",
-            &["path"],
+            "Read one indexed file: lines of text or code, or a section, slide, table row or cells of a document. Use a path or reopen a passage with its issued ref.",
+            &[],
             &[
                 json!({
                     "path": {"type": "string", "description": "PATH or FOLDER:PATH of the file."},
+                    "ref": {"type": "string", "description": "An issued citation reference, instead of path and place."},
                     "lines": {"type": "string", "description": format!("START:END, such as 81:97. Default 1:{DEFAULT_READ_LINES}. At most {MAX_READ_LINES} lines. Not with a document place.")},
                     "section": {"type": "string", "description": "Heading."},
                     "slide": number, "block": number, "table": number,
@@ -474,6 +540,34 @@ fn definitions() -> Vec<Value> {
                     "phrase": {"type": "string", "description": "The place where this text stands."},
                     "detail": {"type": "boolean"},
                 }),
+                page.clone(),
+            ],
+        ),
+        tool(
+            MAP_CHANGE,
+            "Plan a change: find edit sites, requirements, tests, consumers and compatibility, with citations and gaps. Give target or change. To follow just one kind of link from a known target, use related_code.",
+            &[],
+            &[
+                json!({
+                    "target": map_target,
+                    "change": {"type": "string", "maxLength": MAX_CHANGE_BYTES, "description": "The change in words."},
+                    "focus": map_focus,
+                }),
+                results(crate::result_page::MAP_PAGE),
+                map_detail.clone(),
+                scope.clone(),
+                page.clone(),
+            ],
+        ),
+        tool(
+            RELATED_CODE,
+            "Follow one kind of link from a known target, such as callers, tests or contracts. To plan a change across several kinds of link, use map_change.",
+            &["target", "focus"],
+            &[
+                json!({"target": map_target, "focus": map_focus}),
+                results(crate::result_page::MAP_PAGE),
+                map_detail,
+                scope,
                 page,
             ],
         ),

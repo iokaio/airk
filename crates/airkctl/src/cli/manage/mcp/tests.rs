@@ -108,7 +108,7 @@ fn the_tools_print_their_reviewed_definitions_without_a_service() {
     assert_eq!(failure.error.code, "unknown_tool");
     assert_eq!(
         failure.error.message,
-        "AIRK has these tools: project_overview, search, read_source, airk_help."
+        "AIRK has these tools: project_overview, search, read_source, map_change, related_code, airk_help."
     );
 }
 

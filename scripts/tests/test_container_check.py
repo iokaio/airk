@@ -181,7 +181,7 @@ LEGACY_NATIVE_TOOLS = {
     "airk_query_scope", "airk_read_file", "airk_references", "airk_relationships", "airk_search",
     "airk_status", "airk_diagnostics", "airk_symbols",
 }
-AGENT_TOOLS = {"project_overview", "search", "read_source", "airk_help"}
+AGENT_TOOLS = {"project_overview", "search", "read_source", "map_change", "related_code", "airk_help"}
 
 
 def tool_catalog(names):
@@ -276,7 +276,7 @@ class ContainerCheckTests(unittest.TestCase):
             status = {"members": [{"index_id": index, "revision": "airk-r1:a"}]}
             if tool not in AGENT_TOOLS:
                 body = {"error": {"code": "unknown_tool", "retryable": False,
-                    "message": "AIRK has these tools: project_overview, search, read_source, airk_help."}}
+                    "message": "AIRK has these tools: project_overview, search, read_source, map_change, related_code, airk_help."}}
             elif "index_ids" in arguments:
                 body = {"error": {"code": "invalid_arguments", "retryable": False, "message": "unknown argument"}}
             elif tool == "search":

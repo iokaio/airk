@@ -1643,7 +1643,7 @@ class TokenlessHttpsTests(unittest.TestCase):
             self.assertEqual(len(list(owner.glob("agent-parity-*.json"))), 5)
 
     def test_the_agent_tools_are_the_four_of_this_build_and_no_older_one(self):
-        self.assertEqual(CLIENTS.AGENT_TOOLS, {"project_overview", "search", "read_source", "airk_help"})
+        self.assertEqual(CLIENTS.AGENT_TOOLS, {"project_overview", "search", "read_source", "map_change", "related_code", "airk_help"})
         self.assertEqual(CLIENTS.AGENT_TOOLS, set(CLIENTS.http_transport().AGENT_TOOLS))
         self.assertFalse(CLIENTS.AGENT_TOOLS & set(CLIENTS.RETIRED_AGENT_TOOLS))
         for name in ("find_code", "read_document", "read_work", "trail_query", "index_status", "list_scopes"):

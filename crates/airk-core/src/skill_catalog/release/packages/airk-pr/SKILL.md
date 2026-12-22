@@ -20,7 +20,7 @@ Explain what a change does and what proves each thing it promised.
 
 1. **Read the whole change.** Describe each difference in behavior, and note any the issue does not ask for.
 2. **List the criteria** in the issue's own words and order.
-3. **Open the contracts** the change touches with `read_source`. Use `search` for names from the changed code, and open the places that consume it.
+3. **Open the contracts** the change touches with `read_source`. Call `map_change` for changed behavior, and open the places that consume it.
 4. **Open the assertions** meant to prove each criterion. Ask whether they would fail without the change.
 5. **Match each criterion with proof.** A result counts only for the revision and behavior it covered. Keep an older result with its own revision. A test without a result, or one of something else, proves nothing here.
 6. **Name the effect on others:** compatibility, stored data, settings, and how to undo it. A stored sample shows an expectation. A real consumer stays open until it runs.

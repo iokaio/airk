@@ -2320,7 +2320,7 @@ fn connecting_a_client_never_changes_what_agents_may_read() -> anyhow::Result<()
         assert_eq!(stages[1]["code"], "endpoint_matched", "{reply}");
         assert!(test.status.success(), "{reply}");
         assert_eq!(reply["data"]["verified"], true, "{reply}");
-        assert_eq!(reply["data"]["tools"], 4, "{reply}");
+        assert_eq!(reply["data"]["tools"], 6, "{reply}");
         assert_eq!(reply["data"]["citation"]["path"], "Cargo.toml", "{reply}");
         assert_eq!(reply["data"]["configured_scope"], default.as_str());
         assert_eq!(availability()?, before);

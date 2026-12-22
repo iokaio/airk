@@ -178,7 +178,7 @@ fn skill_listing_leaves_out_guides_and_file_contents() {
     assert_eq!(keys(&review["files"][0]), set(&["path", "bytes", "sha256"]));
     assert_eq!(
         review["requirements"]["tools"],
-        json!(["search", "read_source"])
+        json!(["search", "map_change", "related_code", "read_source"])
     );
 }
 
