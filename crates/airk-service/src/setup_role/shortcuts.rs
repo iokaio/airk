@@ -42,11 +42,10 @@ pub(super) use airk_ipc::install_shortcut::{
 #[cfg(unix)]
 mod unix {
     use super::*;
-    use airk_ipc::{endpoint, private_record};
+    use airk_ipc::{endpoint, install_shortcut::require_private_launcher_handle, private_record};
     use airk_process::directory::OpenedDirectory;
     use std::{
         ffi::OsStr,
-        fs::File,
         io::{Read, Write},
         os::unix::fs::{MetadataExt, PermissionsExt},
     };
@@ -87,25 +86,12 @@ mod unix {
         if receipt {
             endpoint::require_private_metadata_handle(&file)?;
         } else {
-            wrapper_file(&file)?;
+            require_private_launcher_handle(&file)?;
         }
         let mut bytes = Vec::new();
         file.take(LIMIT as u64 + 1).read_to_end(&mut bytes)?;
         ensure!(bytes.len() <= LIMIT, "rk file exceeds bound");
         Ok(Some(bytes))
-    }
-
-    fn wrapper_file(file: &File) -> Result<()> {
-        let metadata = file.metadata()?;
-        // SAFETY: scalar effective identity query.
-        ensure!(
-            metadata.is_file()
-                && metadata.uid() == unsafe { libc::geteuid() }
-                && metadata.nlink() == 1
-                && metadata.mode() & 0o7777 == 0o700,
-            "rk is not the original owner-executable regular file"
-        );
-        Ok(())
     }
 
     pub(crate) fn available(
@@ -204,7 +190,7 @@ mod unix {
                 file.write_all(&body)?;
                 file.set_permissions(std::fs::Permissions::from_mode(0o700))?;
                 file.sync_all()?;
-                wrapper_file(&file)?;
+                require_private_launcher_handle(&file)?;
             }
         }
         checkpoint("staged")?;

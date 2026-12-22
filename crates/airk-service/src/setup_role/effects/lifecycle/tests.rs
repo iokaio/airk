@@ -29,6 +29,7 @@ pub(in crate::setup_role) struct Service {
     /// It receives this method and disconnects without an answer. After a
     /// `shutdown` its process ends.
     pub silent_on: Option<&'static str>,
+    connection_only: bool,
 }
 
 impl Service {
@@ -41,6 +42,7 @@ impl Service {
             user: endpoint::current_user()?,
             shutdown: json!({"status": "stopping"}),
             silent_on: None,
+            connection_only: false,
         })
     }
 
@@ -127,9 +129,17 @@ async fn serve(
     let mut requests = Vec::new();
     ready.send(())?;
     let drained = loop {
-        let mut stream = tokio::select! {
-            accepted = listener.accept() => accepted?,
+        let accepted = tokio::select! {
+            accepted = listener.accept() => accepted,
             _ = &mut stopped => break false,
+        };
+        let mut stream = match accepted {
+            // The presence probe closes without sending a frame. On macOS it can
+            // disconnect before the stand-in listener can inspect its peer.
+            Err(error) if service.connection_only && error.is::<endpoint::PeerRejected>() => {
+                continue;
+            }
+            result => result?,
         };
         let request = tokio::select! {
             // A request that has arrived counts, even when the test has ended.
@@ -409,14 +419,18 @@ async fn a_failed_request_is_not_reported_as_a_lost_answer() -> Result<()> {
 async fn a_kept_installation_refuses_any_answering_service() -> Result<()> {
     for protocol in [1, 2, 9] {
         let root = PrivateTempDir::new()?;
-        let running = Running::start(root.path(), Service::new("1.9.201", protocol, &image(7))?)?;
+        let mut service = Service::new("1.9.201", protocol, &image(7))?;
+        service.connection_only = true;
+        let running = Running::start(root.path(), service)?;
         let error = require_no_service(root.path()).await.unwrap_err();
         assert!(
             error
                 .to_string()
                 .starts_with("clean_break_uninstall_required: ")
         );
-        assert!(!running.finish()?.1);
+        let (requests, stopped) = running.finish()?;
+        assert!(requests.is_empty(), "{requests:?}");
+        assert!(!stopped);
     }
     Ok(())
 }

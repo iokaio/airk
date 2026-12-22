@@ -18,6 +18,15 @@ Ordinary foreground startup returns the retired catalog admission refusal
 before opening a service endpoint. The user must perform fresh setup and
 rebuild every index.
 
+## Native administrative read refusal
+
+If administrative admission determines that the requested binding has no
+current service registration, the first native read returns
+`scoped_read_unavailable`. The registry owner makes that determination before
+requesting a worker grant. A client treats this scoped refusal as final for
+the request. Recoverable admission and channel failures still use
+`native_administrative_connection_rebind`.
+
 ## Exact set selection
 
 W4 validates a nonempty roster of exact index IDs at the requested

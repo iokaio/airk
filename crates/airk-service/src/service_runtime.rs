@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native foreground service control loop, independent of project stores and queries.
 use crate::local_ipc::{self, Listener, Stream};
+use crate::service_management::UnregisteredAdministrativeBinding;
 use airk_core::identity::Incarnation;
 use airk_core::service::{
     ControlMethod, ControlRequest, ControlResponse, PROTOCOL_VERSION, ServiceHealth,
@@ -405,6 +406,11 @@ where
     };
     let result = match produce.await {
         Ok(result) => result,
+        Err(error) if error.is::<UnregisteredAdministrativeBinding>() => {
+            return Ok(Some(ControlResponse::Failure {
+                code: "scoped_read_unavailable".into(),
+            }));
+        }
         Err(error) => {
             native_admin_rebind_diagnostic("producer", &error);
             return Ok(unavailable());

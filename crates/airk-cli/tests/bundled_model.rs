@@ -17,6 +17,7 @@ fn single_model_free_service_starts_and_serves_default_lexical_evidence() -> Res
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     let binary = owner.path().join(airk_cli::install_files::main_name());
+    fs::create_dir_all(binary.parent().context("fixture executable parent")?)?;
     fs::copy(env!("CARGO_BIN_EXE_airksvc"), &binary)?;
     let self_test = Command::new(&binary)
         .args(["__airk_role", "setup-interim", "runtime", "self-test"])

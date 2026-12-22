@@ -43,6 +43,36 @@ fn selected_policy_preview_is_read_only_and_guarded_configuration_requests_publi
     Ok(())
 }
 
+fn foreign_settings_request() -> Result<Method> {
+    Ok(Method::NativeRead {
+        project: serde_json::from_value(json!("ef".repeat(32)))?,
+        request: airk_core::native_reads::NativeRead::Settings {
+            view: serde_json::from_value(json!("extraction_policy"))?,
+            cursor: None,
+            max_bytes: 20 << 10,
+        },
+        usage_client: airk_core::usage::ClientFamily::Cli,
+    })
+}
+
+#[test]
+fn foreign_settings_binding_returns_permanent_scope_refusal() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let state = tempfile::tempdir()?;
+    fs::write(root.path().join("original.rs"), "fn original() {}\n")?;
+    let service = common::Service::reviewed(root.path(), state.path(), "foreign_settings");
+    // Observe the owner's first reply without the fixture's rebind settlement.
+    let reply = common::block_on(airk_cli::service_runtime::request(
+        &service.control,
+        foreign_settings_request()?,
+    ))?;
+    let Response::Failure { code } = reply else {
+        anyhow::bail!("foreign settings should return a scoped refusal");
+    };
+    assert_eq!(code, "scoped_read_unavailable");
+    Ok(())
+}
+
 #[test]
 fn invalid_bounded_policy_files_and_foreign_bindings_preserve_configuration() -> Result<()> {
     let root = tempfile::tempdir()?;
@@ -81,16 +111,11 @@ fn invalid_bounded_policy_files_and_foreign_bindings_preserve_configuration() ->
             .is_err()
     );
     // Another folder's binding never reads this configuration.
-    let foreign = service.request(Method::NativeRead {
-        project: serde_json::from_value(json!("ef".repeat(32)))?,
-        request: airk_core::native_reads::NativeRead::Settings {
-            view: serde_json::from_value(json!("extraction_policy"))?,
-            cursor: None,
-            max_bytes: 20 << 10,
-        },
-        usage_client: airk_core::usage::ClientFamily::Cli,
-    });
-    assert!(!matches!(foreign, Response::NativeRead { .. }));
+    let foreign = service.request(foreign_settings_request()?);
+    let Response::Failure { code } = foreign else {
+        anyhow::bail!("foreign settings should return a scoped refusal");
+    };
+    assert_eq!(code, "scoped_read_unavailable");
     assert_eq!(
         fs::read_to_string(root.path().join("original.rs"))?,
         "fn original() {}\n"

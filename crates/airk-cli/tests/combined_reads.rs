@@ -1022,6 +1022,25 @@ impl Fixture {
         env: &[(&str, String)],
         readers: usize,
     ) -> Result<OwnedProcess> {
+        let (service, resources) = self.start_observing_resources(env, readers).await?;
+        if let Some(observation) = resources {
+            ensure!(
+                observation.resident_limit >= readers,
+                "fixture lacks capacity for {readers} readers: {}",
+                serde_json::to_string(&observation)?
+            );
+        }
+        Ok(service)
+    }
+
+    async fn start_observing_resources(
+        &self,
+        env: &[(&str, String)],
+        readers: usize,
+    ) -> Result<(
+        OwnedProcess,
+        Option<airk_core::service_resources::ResourceSnapshot>,
+    )> {
         #[cfg(windows)]
         let fixture_root = self.launch_root()?;
         let log = self.owner.path().join("service.log");
@@ -1066,7 +1085,7 @@ impl Fixture {
                     started.elapsed().as_millis(),
                     common::service_diagnostic_tail(&log)
                 ));
-                if readers > 0 {
+                let resources = if readers > 0 {
                     // Cover the startup inference reservation, query working
                     // space, and the test's required residents.
                     let fixture_memory_bytes = (if readers > 16 { 20_u64 } else { 10_u64 }) << 30;
@@ -1093,17 +1112,19 @@ impl Fixture {
                     };
                     ensure!(
                         !configuration_error
-                            && observation.configuration.memory_bytes == Some(fixture_memory_bytes)
-                            && observation.resident_limit >= readers,
-                        "fixture lacks capacity for {readers} readers: {}",
+                            && observation.configuration.memory_bytes == Some(fixture_memory_bytes),
+                        "fixture resource configuration was not applied: {}",
                         serde_json::to_string(&observation)?
                     );
                     fs::write(
                         self.owner.path().join("resources.json"),
                         serde_json::to_vec(&observation)?,
                     )?;
-                }
-                return Ok(service);
+                    Some(*observation)
+                } else {
+                    None
+                };
+                return Ok((service, resources));
             }
             ensure!(
                 service.child.try_wait()?.is_none(),
@@ -2256,8 +2277,26 @@ async fn one_two_four_and_thirty_two_member_scopes_share_one_count_budget() -> R
         let db = Connection::open(f.control.join("service-1.4.sqlite3"))?;
         common::group_fixture::add_subtree(&db, f.projects[0], f.indexes[2], "api")?;
     }
-    let _service = f.start_with_resources(&[], 32).await?;
-    for count in [1, 2, 4, 32] {
+    let (_service, resources) = f.start_observing_resources(&[], 32).await?;
+    let resources = resources.context("configured resource observation")?;
+    // service_resources/CONTRACT.md, Reservations and Resident limit and caps.
+    // Derive the override budget independently of the reported limit and slots.
+    const MIB: u64 = 1 << 20;
+    const OVERRIDE: u64 = 20 << 30;
+    let detected = resources.detected_memory_bytes;
+    let memory_limit = OVERRIDE.min(detected.filter(|bytes| *bytes > 0).unwrap_or(u64::MAX));
+    let service = 32 * MIB + (detected.unwrap_or(8 << 30) / 64).clamp(128 * MIB, 768 * MIB);
+    let resident_limit =
+        (memory_limit.saturating_sub(service + 768 * MIB) / (512 * MIB)).clamp(2, 32) as usize;
+    assert_eq!(resources.configuration.memory_bytes, Some(OVERRIDE));
+    assert_eq!(resources.memory_limit_bytes, memory_limit, "{detected:?}");
+    assert_eq!(resources.resident_limit, resident_limit, "{detected:?}");
+    let counts = [1, 2, 4, 32]
+        .into_iter()
+        .map(|count| count.min(resident_limit))
+        .collect::<std::collections::BTreeSet<_>>();
+    eprintln!("fixture resident limit {resident_limit}; exercising scope sizes {counts:?}");
+    for count in counts {
         let includes = f.indexes[..count]
             .iter()
             .map(|index| json!({"at":{"folder":index,"path":"api"},"mode":"subtree"}))

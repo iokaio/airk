@@ -226,24 +226,21 @@ fn observe_at(
         .launcher_path
         .file_name()
         .context("shortcut launcher name missing")?;
-    let actual = read_owner(
+    #[cfg(unix)]
+    let check_launcher = require_private_launcher_handle;
+    #[cfg(not(unix))]
+    let check_launcher = endpoint::require_private_metadata_handle;
+    let actual = read_checked(
         &parent,
         name.to_str()
             .context("shortcut launcher name is not UTF-8")?,
+        check_launcher,
     )?
     .context("the selected shortcut launcher is missing")?;
     ensure!(
         digest(&actual) == selected.launcher_sha256,
         "the selected shortcut launcher changed"
     );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        ensure!(
-            parent.open_file(name)?.metadata()?.permissions().mode() & 0o100 != 0,
-            "the selected shortcut launcher is no longer executable"
-        );
-    }
     Ok(Observation::Selected(selected))
 }
 
@@ -267,15 +264,41 @@ pub fn decode_note(
     Ok((note, expected))
 }
 
+/// Require the original owner-executable mode of a Unix shortcut on its open handle.
+#[cfg(unix)]
+pub fn require_private_launcher_handle(file: &std::fs::File) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = file.metadata()?;
+    // SAFETY: scalar effective identity query.
+    let uid = unsafe { libc::geteuid() };
+    ensure!(
+        metadata.is_file()
+            && metadata.uid() == uid
+            && metadata.nlink() == 1
+            && metadata.mode() & 0o7777 == 0o700,
+        "rk is not the original owner-executable regular file"
+    );
+    Ok(())
+}
+
 /// Reopen a receipt through its held protected installation parent.
 pub fn read_owner(root: &OpenedDirectory, name: &str) -> Result<Option<Vec<u8>>> {
+    read_checked(root, name, endpoint::require_private_metadata_handle)
+}
+
+fn read_checked(
+    root: &OpenedDirectory,
+    name: &str,
+    check: impl FnOnce(&std::fs::File) -> Result<()>,
+) -> Result<Option<Vec<u8>>> {
     endpoint::require_protected_parent_handle(root.as_file())?;
     let file = match root.open_file(OsStr::new(name)) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    endpoint::require_private_metadata_handle(&file)?;
+    check(&file)?;
     #[cfg(windows)]
     root.require_default_stream(OsStr::new(name), &file)?;
     let mut bytes = Vec::new();
@@ -370,6 +393,14 @@ mod tests {
             observe_at(&root, home, &target, id)?,
             Observation::Selected(selected) if selected.alias == "rk7" && selected.launcher_path == path
         ));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let launcher = pinned.open_file(name)?;
+            launcher.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            assert!(observe_at(&root, home, &target, id).is_err());
+            launcher.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+        }
         std::fs::write(&path, b"foreign bytes")?;
         assert!(observe_at(&root, home, &target, id).is_err());
         assert_eq!(std::fs::read(&path)?, b"foreign bytes");

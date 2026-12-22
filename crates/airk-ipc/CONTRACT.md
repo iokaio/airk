@@ -48,6 +48,9 @@ ownership files through protected parents. It checks the installation ID,
 selected alias, canonical client path, exact expected launcher path and
 current launcher digest. Setup uses the same encoding and remains the only
 writer of the shortcut receipts. These observations add no record fields.
+On Unix, setup and observation use the same held-handle launcher check:
+an effective-user-owned regular file with one link and exact mode 0700.
+Shortcut receipts and the note still use the 0600 private-metadata policy.
 The note hash covers text that names the client path. `note_body` spells that
 path with native separators, because the install record names executables with
 `/` and setup does not. A present note file must match the receipt's text. A

@@ -31,6 +31,18 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+/// The registry has no live registration for the requested binding.
+#[derive(Debug)]
+pub(crate) struct UnregisteredAdministrativeBinding;
+
+impl std::fmt::Display for UnregisteredAdministrativeBinding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("native administrative binding is not registered")
+    }
+}
+
+impl std::error::Error for UnregisteredAdministrativeBinding {}
+
 /// The time of one connection, with the look before it.
 const CONNECTION_BUDGET: Duration = Duration::from_secs(15);
 
@@ -1221,9 +1233,13 @@ impl maintenance::RegistryOwner {
         let (method, look, reply, effect_check) = match envelope {
             Envelope::AdministrativeRead(project, sender) => {
                 let result = match (registry.as_ref(), catalog.as_ref()) {
-                    (Ok(registry), Some(native)) => native
-                        .reconcile(registry)
-                        .and_then(|_| native.control.administrative_read(project)),
+                    (Ok(registry), Some(native)) => native.reconcile(registry).and_then(|_| {
+                        anyhow::ensure!(
+                            registry.is_registered(project)?,
+                            UnregisteredAdministrativeBinding
+                        );
+                        native.control.administrative_read(project)
+                    }),
                     _ => Err(anyhow::anyhow!("native administrative catalog unavailable")),
                 };
                 ctx.active.fetch_sub(1, Ordering::AcqRel);
