@@ -2493,3 +2493,12 @@ The packets and full rulings are in the private run folder, P202.
   - End to end on a fresh model-free debug pair from f7cd1c53c, the lifecycle reached the durable quota wait, recovered the same job on attempt two and completed logical retirement: the first full run of the row 35 quota admission. Physical removal and replacement were not exercised: explicit retirement keeps storage until a separate reviewed purge, which this fixture does not perform.
   - Coordinator self-review (two script files; event-driven and bounded by SourceReview.pause's deadline).
   - Full gate on f1fc03943: fmt, strict Clippy, test build, pair, i4_console, all script checks and test_native_script_authority passed; library 4,643/4,643; live 1,124/1,124.
+
+### Final-round Linux test fixture repairs land (22 December, generation 21)
+
+- **Final round, repair rp-linux (rows 38, 41, 42, 43, 44), landed as 722feb862** (tree a6134202, 6 paths, tests only, Linux cfg-gated).
+  - Linux nextest on 68904f12f with the lx compile patch: CI 5,342/5,350, both long workloads passed; 8 failures became rows 37-44 and the missing Linux esbuild package row 45. Rows 37 and 40 were fixed by rp-mac; row 39 did not recur (3/3 alone); row 45 needed only the locked @esbuild/linux-x64 archive in the private npm cache (both VSIX Python cases then passed).
+  - Fixes: wait for the exclusion fixture's backing jobs (38); observe the service cleanup event before reusing a retired source (41); connect the native source supervisor to the real missing-source reporter in the usage retirement test (42); wait for the registry's removal marker after the Store deletes the collection before re-registering (44); prove source separation with device/inode identities for existing paths, with containment cases for missing names on ext4 and btrfs (43). No deadline lengthened, no retry or sleep, no assertion weakened.
+  - Linux evidence by the writer on f149c494f plus the fixes: fmt, Linux strict Clippy, the five rows, all 1,587 tests of the seven affected binaries.
+  - Antigravity accepted with 2 notes (P202/FINAL/review/rp-linux-review.md): row 42 runs 27.7 s of its 30 s dwell; row 39 not reproduced. Neither row 42 nor 44 hides a product ordering defect.
+  - Full Windows gate on 0b2ce1719: fmt, strict Clippy, test build, pair, i4_console and all script checks passed; library 4,643/4,643; live 1,124/1,124.
