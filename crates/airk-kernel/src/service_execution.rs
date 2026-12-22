@@ -358,6 +358,31 @@ pub fn watchdog() -> bool {
     })
     .unwrap_or(false)
 }
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+pub(crate) fn refresh_test_rendezvous(point: u8) {
+    use std::{
+        io::{Read, Write},
+        net::{Ipv4Addr, SocketAddrV4, TcpStream},
+        time::Duration,
+    };
+
+    let Some(port) = std::env::var("AIRK_TEST_REFRESH_RENDEZVOUS_PORT")
+        .ok()
+        .and_then(|value| value.parse().ok())
+    else {
+        return;
+    };
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+    let limit = Duration::from_secs(20);
+    if let Ok(mut stream) = TcpStream::connect_timeout(&address.into(), limit)
+        && stream.set_read_timeout(Some(limit)).is_ok()
+        && stream.set_write_timeout(Some(limit)).is_ok()
+        && stream.write_all(&[point]).is_ok()
+    {
+        let _ = stream.read_exact(&mut [0]);
+    }
+}
+
 pub fn checkpoint() -> Result<()> {
     // A drained in-process owner stops at every safe point: inside a work
     // grant, and equally in its startup, activation and reads, which run
@@ -367,6 +392,8 @@ pub fn checkpoint() -> Result<()> {
         let Some(ttl) = grant_ttl_ms() else {
             return Ok(());
         };
+        #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+        let mut reported_pause = false;
         loop {
             ensure!(!bound_scope_draining(), Draining);
             ensure!(!owner.canceled.load(Ordering::Acquire), Canceled);
@@ -378,6 +405,11 @@ pub fn checkpoint() -> Result<()> {
             );
             if !owner.paused.load(Ordering::Acquire) {
                 return Ok(());
+            }
+            #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+            if !reported_pause {
+                refresh_test_rendezvous(b'p');
+                reported_pause = true;
             }
             std::thread::sleep(Duration::from_millis(100));
         }

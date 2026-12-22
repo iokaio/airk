@@ -70,3 +70,11 @@ replayed. A failed exchange is still reported and never resent.
 uses the same owned subprocess fixture for a native automatic Index job. It
 stops the first owner after the persisted scan event and checks that the new
 worker settles that exact attempt and publication after a source edit.
+
+## Staged refresh on Windows
+
+The `refresh_interruption` cases in `native_worker_storage` use the debug I4
+feature and `airk-kernel/test-support`. They start disposable native project
+workers, keep a physical reader pinned, and observe the real WAL and registry
+around commit, pause, cancel and checkpoint. The loopback rendezvous exists
+only in debug test builds and expects a parent test listening before launch.

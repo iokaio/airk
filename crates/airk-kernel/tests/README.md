@@ -32,3 +32,10 @@ existing `current_fts` target, leave `test-support` disabled and set
 `AIRK_H5_BASELINE=6ffd012b1`. The baseline does not schedule daily or startup
 reads. Every scan reports content and control counters, stage totals, process
 CPU and elapsed time. The separate OS trace uses a process-scoped collector.
+
+## Native watcher freshness
+
+The Windows `current_runtime` cases use `airk-kernel/test-support`, disposable
+source folders and a real fixed-volume directory watcher. They check freshness
+before another worker sample and witness loss of the native event buffer,
+followed by a new reconciliation.

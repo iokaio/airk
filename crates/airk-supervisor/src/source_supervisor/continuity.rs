@@ -62,6 +62,8 @@ struct Board {
     reports: u64,
     /// How many replies of that watcher the reply thread has taken up.
     taken: u64,
+    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+    test_time: Option<Instant>,
     folders: BTreeMap<ProjectBinding, Folder>,
 }
 
@@ -104,6 +106,10 @@ impl ContinuityBoard {
             return;
         }
         board.watcher = next;
+        #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+        {
+            board.test_time = None;
+        }
         board.emptied = None;
         board.taken = 0;
         board.reports += 1;
@@ -223,8 +229,19 @@ impl ContinuityBoard {
     pub fn reading(&self, project: ProjectBinding) -> Option<WatchReading> {
         self.reading_at(project, Instant::now())
     }
+    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+    pub(super) fn test_time(&self, watcher: Incarnation, at: Option<Instant>) {
+        if let Ok(mut board) = self.0.board.lock()
+            && board.watcher == Some(watcher)
+        {
+            board.test_time = at;
+        }
+    }
+
     fn reading_at(&self, project: ProjectBinding, now: Instant) -> Option<WatchReading> {
         let board = self.0.board.lock().ok()?;
+        #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+        let now = board.test_time.unwrap_or(now);
         let folder = board.folders.get(&project)?;
         let heard = board
             .emptied

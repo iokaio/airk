@@ -420,8 +420,12 @@ impl ProgressiveBase<'_> {
             return Ok(());
         };
         reach(Step::Committing)?;
+        #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+        crate::service_execution::refresh_test_rendezvous(b'b');
         self.check_pause()?;
         let token = stage.commit()?;
+        #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+        crate::service_execution::refresh_test_rendezvous(b'a');
         crate::service_execution::progress_committed(self.staged_changes);
         let paths = std::mem::take(&mut self.staged_paths);
         self.note_publication(token, paths.iter().map(String::as_str));

@@ -926,9 +926,15 @@ async fn a_folder_without_an_index_tells_only_the_owner_why() -> Result<()> {
         gaps(None),
         "{shown}"
     );
+    let visible = &shown["structuredContent"];
+    assert_eq!(visible["status"]["members"], json!([]), "{shown}");
+    assert_eq!(visible["status"]["index_freshness"], "unknown", "{shown}");
+    assert!(visible["status"].get("folders").is_none(), "{shown}");
+    assert_eq!(visible["result"]["output"]["results"], json!([]), "{shown}");
     let refused = agent("read_source", json!({"path":"api/plan.md"})).await?;
     assert_eq!(
-        refused["structuredContent"]["error"]["code"], "scoped_read_unavailable",
+        refused["structuredContent"],
+        super::agent_tools::unavailable(),
         "{refused}"
     );
     Ok(())

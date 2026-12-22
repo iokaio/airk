@@ -948,3 +948,68 @@ async fn permanent_trim_quota_failure_preserves_evidence_during_retirement() -> 
     f.assert_sources_unchanged()?;
     Ok(())
 }
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+#[tokio::test]
+async fn an_agent_gets_no_evidence_when_the_applied_source_policy_is_unavailable() -> Result<()> {
+    let fixture = Fixture::new(true)?;
+    let mut service = fixture.start().await?;
+    let registration = &fixture.registrations[2];
+    let query = json!({"path":"api/policy.md"});
+    let draft = policy_draft(&fixture, 84, trim_selector()).await?;
+    apply_policy(&fixture, &draft).await?;
+    let policy = wait_policy(&fixture).await?;
+    assert!(policy.application.is_some());
+    let mut before = McpSession::start_scope(&fixture, http::Scope::indexes([fixture.indexes[2]]))?;
+    let available = policy_agent_reply(&fixture, &mut before, 31, "read_source", &query).await?;
+    drop(before);
+    assert!(
+        available["result"]["output"]["locations"][0]["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("boundaryneedle 2 api")),
+        "{available}"
+    );
+
+    let stopping = common::registry::request(&fixture.control, ControlMethod::Shutdown).await?;
+    assert!(matches!(stopping, ControlResponse::Stopping));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(status) = service.child.try_wait()? {
+            assert!(status.success(), "{status}");
+            break;
+        }
+        ensure!(Instant::now() < deadline, "policy fixture did not stop");
+        tokio::task::yield_now().await;
+    }
+    drop(service);
+    let directory = Path::new(&registration.data_root)
+        .join("collections-1.4")
+        .join(&registration.collection);
+    let capsule = directory.join("source-policy.json");
+    let held = fixture.owner.path().join("retained-policy-capsule.json");
+    assert!(capsule.is_file());
+    fs::rename(&capsule, &held)?;
+    let _service = fixture.start().await?;
+    let owner = policy_index_status(&fixture).await?;
+    assert_eq!(
+        owner["index_error"]["code"], "source_policy_unavailable",
+        "{owner}"
+    );
+    assert!(owner["publication"].is_null(), "{owner}");
+    let mut after = McpSession::start_scope(&fixture, http::Scope::indexes([fixture.indexes[2]]))?;
+    let refused = policy_agent_reply(&fixture, &mut after, 32, "read_source", &query).await?;
+    assert_eq!(
+        refused.as_object().context("agent refusal object")?.len(),
+        1,
+        "{refused}"
+    );
+    let error = refused["error"]
+        .as_object()
+        .context("agent refusal error")?;
+    assert_eq!(error.len(), 3, "{refused}");
+    assert_eq!(error["code"], "scoped_read_unavailable", "{refused}");
+    assert_eq!(error["retryable"], false, "{refused}");
+    assert!(error["message"].is_string());
+    assert!(held.is_file());
+    Ok(())
+}

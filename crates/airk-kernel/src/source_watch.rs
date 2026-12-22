@@ -259,9 +259,14 @@ struct ProjectUsage {
 #[cfg(test)]
 type Refusal = Box<dyn Fn(&Path) -> bool>;
 
+#[cfg(all(windows, feature = "test-support"))]
+type TestEvents = Arc<std::sync::Mutex<Box<dyn FnMut(&notify::Event) + Send>>>;
+
 pub struct SourceWatcher {
     entries: BTreeMap<ProjectBinding, Entry>,
     weight: usize,
+    #[cfg(all(windows, feature = "test-support"))]
+    test_events: Option<TestEvents>,
     root_index: BTreeMap<PathBuf, BTreeSet<ProjectBinding>>,
     watcher: Option<DirectoryWatcher>,
     /// An adapter that this watcher gave up. Ending it can take seconds, so it
@@ -326,6 +331,8 @@ impl SourceWatcher {
         let mut engine = Self {
             entries: BTreeMap::new(),
             weight: 0,
+            #[cfg(all(windows, feature = "test-support"))]
+            test_events: None,
             root_index: BTreeMap::new(),
             watcher: None,
             receiver,
@@ -365,7 +372,15 @@ impl SourceWatcher {
         let overflow = self.overflow.clone();
         let topology = self.topology.clone();
         let moves = self.moves.clone();
+        #[cfg(all(windows, feature = "test-support"))]
+        let test_events = self.test_events.clone();
         let handler = move |event: notify::Result<notify::Event>| {
+            #[cfg(all(windows, feature = "test-support"))]
+            if let Some(observer) = &test_events
+                && let Ok(event) = &event
+            {
+                observer.lock().unwrap()(event);
+            }
             if let Ok(event) = &event
                 && matches!(
                     event.kind,
@@ -395,6 +410,24 @@ impl SourceWatcher {
         let config = notify::Config::default().with_follow_symlinks(false);
         self.watcher = DirectoryWatcher::new(handler, config).ok();
     }
+    #[cfg(all(windows, feature = "test-support"))]
+    pub fn with_test_clock(clock: impl Fn() -> Instant + 'static) -> Self {
+        Self::with_clock(Box::new(clock))
+    }
+
+    #[cfg(all(windows, feature = "test-support"))]
+    pub fn observe_test_windows_events(
+        &mut self,
+        observer: impl FnMut(&notify::Event) + Send + 'static,
+    ) {
+        assert!(
+            self.watched.is_empty(),
+            "install before the first watch turn"
+        );
+        self.test_events = Some(Arc::new(std::sync::Mutex::new(Box::new(observer))));
+        self.connect();
+    }
+
     pub fn install(&mut self, binding: Binding) -> Result<bool> {
         binding.registration.validate()?;
         if let Some(policy) = &binding.source_policy {

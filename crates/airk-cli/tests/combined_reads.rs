@@ -31,6 +31,8 @@ mod combined_reads {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod folder_retirement;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    mod freshness;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     pub(super) mod management_evidence;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod management_help;
@@ -2339,7 +2341,11 @@ async fn wait_fixture_job(f: &Fixture, id: Sha256Digest) -> Result<airk_core::se
     }
 }
 
-async fn fixture_job(f: &Fixture, index: usize, kind: airk_core::service::JobKind) -> Result<()> {
+async fn enqueue_fixture_job(
+    f: &Fixture,
+    index: usize,
+    kind: airk_core::service::JobKind,
+) -> Result<airk_core::service::JobRecord> {
     let request = |method| crate::common::registry::request(&f.control, method);
     let ControlResponse::RequestEpoch { namespace, epoch } =
         request(ControlMethod::RequestEpoch).await?
@@ -2364,6 +2370,11 @@ async fn fixture_job(f: &Fixture, index: usize, kind: airk_core::service::JobKin
             serde_json::to_string(&response)?
         );
     };
+    Ok(job)
+}
+
+async fn fixture_job(f: &Fixture, index: usize, kind: airk_core::service::JobKind) -> Result<()> {
+    let job = enqueue_fixture_job(f, index, kind).await?;
     let job = wait_fixture_job(f, job.id).await?;
     ensure!(
         matches!(

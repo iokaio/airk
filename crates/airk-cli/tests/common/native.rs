@@ -471,3 +471,25 @@ pub fn drop_freshness_report_time(reply: &mut serde_json::Map<String, Value>) {
         let _ = drop_freshness_time(freshness);
     }
 }
+
+// A refresh that is larger than the regular 64 MiB writer cache after LZ4.
+// Distinct ASCII lines avoid reducing the fixture to a tiny repeated payload.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub fn write_spill_corpus(source: &Path) -> Result<()> {
+    let mut sequence = 1u64;
+    let mut bytes = vec![0; 2 << 20];
+    for file in 0..40 {
+        for line in bytes.as_chunks_mut::<2048>().0 {
+            let (newline, text) = line.split_last_mut().context("fixture line")?;
+            for unit in text {
+                sequence ^= sequence << 13;
+                sequence ^= sequence >> 7;
+                sequence ^= sequence << 17;
+                *unit = b'a' + ((sequence >> 32) % 26) as u8;
+            }
+            *newline = b'\n';
+        }
+        std::fs::write(source.join(format!("new-{file:02}.txt")), &bytes)?;
+    }
+    Ok(())
+}

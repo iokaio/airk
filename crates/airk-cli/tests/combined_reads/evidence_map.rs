@@ -811,3 +811,206 @@ async fn an_agent_maps_the_same_change_and_is_told_nothing_of_a_withheld_part() 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn queued_native_notice_changes_only_its_folder_in_combined_evidence() -> Result<()> {
+    use airk_core::{
+        index_freshness::IndexFreshness, service::JobKind, service_watch::WatchBackend,
+    };
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const TARGET: &str = "api/tests/test_export.py";
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    for (index, files) in [&EXPORTER[..3], IMPORTER.as_slice()]
+        .into_iter()
+        .enumerate()
+    {
+        let root = Path::new(&fixture.registrations[index].root);
+        for (relative, text) in files {
+            let path = root.join(relative);
+            fs::create_dir_all(path.parent().context("fixture file parent")?)?;
+            fs::write(path, text)?;
+        }
+    }
+    // The same cited test participates in the Rust change map and in the
+    // Python test-runner evidence gathered by Overview.
+    fs::write(
+        Path::new(&fixture.registrations[0].root).join("api/pyproject.toml"),
+        "[project]\nname = \"exporter-tests\"\nversion = \"1.0.0\"\n",
+    )?;
+    let tests = Path::new(&fixture.registrations[1].root).join("api/tests");
+    fs::create_dir(&tests)?;
+    fs::write(
+        tests.join("test_import.py"),
+        "def test_import():\n    assert 'settlement_date'\n",
+    )?;
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+    let _service = fixture
+        .start_with_env(&[
+            (
+                "AIRK_TEST_WATCH_HOLD_PORT",
+                listener.local_addr()?.port().to_string(),
+            ),
+            ("AIRK_TEST_WATCH_HOLD_TARGET", TARGET.into()),
+        ])
+        .await?;
+    let (mut hold, _) = tokio::time::timeout(LONG, listener.accept()).await??;
+    set_rules(
+        &fixture,
+        72,
+        0,
+        &[(0, "", RuleMode::Subtree), (1, "", RuleMode::Subtree)],
+    )
+    .await?;
+    for registration in &fixture.registrations[..2] {
+        // Native worker activation publishes the configured roots. Start that
+        // owner before expecting the watch to have observed its binding.
+        let ready = common::registry::request(
+            &fixture.control,
+            ControlMethod::IndexStatus {
+                project: registration.binding,
+                read_attempt: common::registry::read_attempt(
+                    Instant::now() + Duration::from_secs(5),
+                )?,
+            },
+        )
+        .await?;
+        ensure!(
+            matches!(ready, ControlResponse::ToolResult { .. }),
+            "index status did not start the watch owner"
+        );
+        let configured = common::registry::request(
+            &fixture.control,
+            ControlMethod::ConfigureWatch {
+                project: registration.binding,
+                enabled: true,
+            },
+        )
+        .await?;
+        ensure!(
+            matches!(configured, ControlResponse::Watch { observation, .. } if observation.enabled)
+        );
+    }
+    for index in 0..2 {
+        let deadline = Instant::now() + LONG;
+        loop {
+            let response = common::registry::request(
+                &fixture.control,
+                ControlMethod::Watch {
+                    project: fixture.registrations[index].binding,
+                },
+            )
+            .await?;
+            let ControlResponse::Watch { observation, .. } = response else {
+                anyhow::bail!("watch observation was refused");
+            };
+            if observation.native_roots == 1 && observation.backend == WatchBackend::Native {
+                break;
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "watch {} did not establish: {observation:?}",
+                index
+            );
+            tokio::task::yield_now().await;
+        }
+        fixture_pause(&fixture, index, false).await?;
+        fixture_job(&fixture, index, JobKind::Index).await?;
+    }
+
+    let requests = [
+        asked(
+            &fixture,
+            json!({"op":"search","input":{"query":"settlement_date","limit":32}}),
+        ),
+        map(&fixture, 32),
+        asked(
+            &fixture,
+            json!({"op":"overview","input":{"focus":"tests","limit":32}}),
+        ),
+    ];
+    let assert_folders = |answer: &EvidenceReadReply, changed| -> Result<()> {
+        assert_eq!(answer.status.members.len(), 2);
+        assert_eq!(answer.status.folders.len(), 2);
+        for (index, expected) in [
+            (
+                fixture.indexes[0],
+                if changed {
+                    IndexFreshness::ChangesDetected
+                } else {
+                    IndexFreshness::Current
+                },
+            ),
+            (fixture.indexes[1], IndexFreshness::Current),
+        ] {
+            let row = answer
+                .status
+                .folders
+                .iter()
+                .find(|row| row.index_id == Some(index))
+                .context("combined result omitted a folder")?;
+            assert_eq!(row.state, expected, "{row:?}");
+        }
+        let sources = match &answer.result {
+            EvidenceResult::Search(output) => &output.verification,
+            EvidenceResult::Map(output) => &output.verification,
+            EvidenceResult::Overview(output) => &output.verification,
+            other => anyhow::bail!("unexpected verification answer: {other:?}"),
+        };
+        let checked = sources
+            .iter()
+            .find(|source| source.at.index_id == fixture.indexes[0] && source.at.path == TARGET)
+            .with_context(|| format!("operation omitted {TARGET}: {sources:?}"))?;
+        assert_eq!(
+            checked.check,
+            if changed {
+                SourceCheckState::Mismatch
+            } else {
+                SourceCheckState::Matched
+            }
+        );
+        Ok(())
+    };
+    let deadline = Instant::now() + LONG;
+    loop {
+        let answer = found(&fixture, requests[0].clone()).await?;
+        if answer.status.folders.len() == 2
+            && answer
+                .status
+                .folders
+                .iter()
+                .all(|folder| folder.state == IndexFreshness::Current)
+        {
+            break;
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "two-folder baseline did not become current: {:?}",
+            answer.status
+        );
+        tokio::task::yield_now().await;
+    }
+    for request in &requests {
+        assert_folders(&found(&fixture, request.clone()).await?, false)?;
+    }
+
+    hold.write_all(b"h").await?;
+    assert_eq!(tokio::time::timeout(LONG, hold.read_u8()).await??, b'h');
+    let target = Path::new(&fixture.registrations[0].root).join(TARGET);
+    let original = fs::read_to_string(&target)?;
+    fs::write(
+        &target,
+        format!("{original}\n# h2 changed the saved source\n"),
+    )?;
+    assert_eq!(tokio::time::timeout(LONG, hold.read_u8()).await??, b'n');
+    for request in &requests {
+        assert_folders(&found(&fixture, request.clone()).await?, true)?;
+        eprintln!(
+            "{} verified the queued edit and kept the other folder current",
+            request["operation"]["op"]
+        );
+    }
+    hold.write_all(b"r").await?;
+    Ok(())
+}

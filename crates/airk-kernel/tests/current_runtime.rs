@@ -371,3 +371,351 @@ fn delayed_progressive_publication_keeps_captures_through_reopen() -> Result<()>
     assert!(!reopened.maintain_current()?.pending);
     Ok(())
 }
+
+#[cfg(all(windows, feature = "test-support"))]
+mod watcher_freshness {
+    use airk_core::{
+        identity::{Incarnation, Sha256Digest},
+        index_freshness::{
+            AttemptOutcome, FreshnessReason as Reason, IndexFreshness as State, RefreshAttempt,
+            SourceAttempt, SourceObservation, WatchEvidence, WatchOpening,
+        },
+        service::{ProjectRegistration, WorkerIdentity},
+        service_watch::{WatchMark, WatchReading},
+    };
+    use airk_kernel::{
+        Kernel, RefreshRequest,
+        source_watch::{Binding, SourceWatcher},
+    };
+    use anyhow::{Context, Result, ensure};
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::{Arc, Mutex, mpsc},
+        time::{Duration, Instant},
+    };
+
+    const LIMIT: Duration = Duration::from_secs(10);
+
+    struct Folder {
+        _fixture: tempfile::TempDir,
+        source: PathBuf,
+        identity: WorkerIdentity,
+        kernel: Kernel,
+        watcher: SourceWatcher,
+        board: Arc<Mutex<Option<WatchReading>>>,
+        clock: Arc<Mutex<Instant>>,
+    }
+
+    impl Folder {
+        fn new() -> Result<Self> {
+            let fixture = tempfile::tempdir()?;
+            let root = fixture.path().canonicalize()?;
+            let source = root.join("source");
+            let data = root.join("data");
+            fs::create_dir(&source)?;
+            fs::create_dir(&data)?;
+            fs::write(source.join("note.txt"), "original lighthouse evidence\n")?;
+            let registration = ProjectRegistration::new(
+                source.to_str().context("source")?.into(),
+                data.to_str().context("data")?.into(),
+                "watch-freshness".into(),
+            )?;
+            let identity = WorkerIdentity {
+                service: Incarnation::from_bytes([1; 16]),
+                worker: Incarnation::from_bytes([2; 16]),
+                project: registration.binding,
+                fencing_generation: 1,
+            };
+            let board = Arc::new(Mutex::new(None));
+            let reading = board.clone();
+            let kernel =
+                Kernel::open_service_collection(&source, Some(data), &registration.collection)?
+                    .with_service_freshness(identity, Arc::new(move || *reading.lock().unwrap()))?;
+            let clock = Arc::new(Mutex::new(Instant::now()));
+            let time = clock.clone();
+            let mut watcher = SourceWatcher::with_test_clock(move || *time.lock().unwrap());
+            assert!(watcher.install(Binding {
+                source_policy: None,
+                registration,
+                epoch: 1,
+                configuration_observed: true,
+                additional_roots: vec![],
+            })?);
+            Ok(Self {
+                _fixture: fixture,
+                source,
+                identity,
+                kernel,
+                watcher,
+                board,
+                clock,
+            })
+        }
+
+        fn turn(&mut self) -> Result<()> {
+            self.watcher.poll()?;
+            self.drain_continuity();
+            Ok(())
+        }
+
+        fn drain_continuity(&mut self) {
+            let mut board = self.board.lock().unwrap();
+            for update in self.watcher.continuity_updates(16) {
+                if update.project != self.identity.project {
+                    continue;
+                }
+                *board = Some(WatchReading {
+                    report: board.map_or(1, |last| last.report + 1),
+                    mark: WatchMark {
+                        watcher: self.identity.worker,
+                        configuration_epoch: update.epoch,
+                        gap_epoch: update.continuity.gap_epoch,
+                        changes: update.continuity.changes,
+                    },
+                    pending: update.continuity.pending,
+                    roots: update.continuity.roots,
+                    closed: update.continuity.closed,
+                });
+            }
+        }
+
+        fn until(&mut self, ready: impl Fn(WatchReading) -> bool) -> Result<WatchReading> {
+            let deadline = Instant::now() + LIMIT;
+            loop {
+                self.turn()?;
+                if let Some(reading) = *self.board.lock().unwrap()
+                    && ready(reading)
+                {
+                    return Ok(reading);
+                }
+                ensure!(Instant::now() < deadline, "watcher report deadline");
+            }
+        }
+
+        fn reconcile(&mut self, ordinal: u8) -> Result<WatchReading> {
+            // Make the native watcher's debounce deadline due without sleeping.
+            let deadline = Instant::now() + LIMIT;
+            let opening = loop {
+                *self.clock.lock().unwrap() += Duration::from_secs(10);
+                self.turn()?;
+                for notice in self.watcher.notices(16)? {
+                    self.watcher
+                        .acknowledge(notice.project, notice.epoch, notice.sequence);
+                }
+                if let Some(reading) = *self.board.lock().unwrap()
+                    && reading.mark.gap_epoch.is_some()
+                    && !reading.pending
+                {
+                    break reading;
+                }
+                ensure!(Instant::now() < deadline, "watcher reconciliation deadline");
+            };
+            let refresh = RefreshAttempt {
+                job_id: Sha256Digest::from_bytes([ordinal; 32]),
+                attempt: 1,
+            };
+            let (_, receipt) = self.kernel.refresh_service_sources(RefreshRequest {
+                explicit: true,
+                refresh: Some(refresh),
+                watch: Some(WatchOpening {
+                    mode: WatchEvidence::Native,
+                    configuration_epoch: 1,
+                    mark: Some(opening.mark),
+                }),
+            })?;
+            self.watcher.close(self.identity.project, refresh.job_id);
+            let closed = self.until(|reading| reading.closed == Some(refresh.job_id))?;
+            self.kernel.observe_service_freshness(
+                self.identity,
+                Some(SourceObservation {
+                    observed_unix_ms: 1,
+                    watch: WatchEvidence::Native,
+                    configuration_epoch: 1,
+                    reading: Some(closed),
+                    pending: false,
+                    paused: false,
+                    active: None,
+                    attempt: Some(SourceAttempt {
+                        job: Some(refresh.job_id),
+                        attempt: Some(refresh.attempt),
+                        outcome: AttemptOutcome::Succeeded,
+                        publication: Some(receipt.proof.publication),
+                        failure: None,
+                    }),
+                }),
+            )?;
+            let state = self.kernel.index_freshness();
+            assert_eq!(state.state, State::Current, "{state:?}");
+            Ok(closed)
+        }
+    }
+
+    #[test]
+    fn watcher_loss_withdraws_current_before_another_worker_sample() -> Result<()> {
+        let mut folder = Folder::new()?;
+        folder.reconcile(1)?;
+        let before = folder.board.lock().unwrap().context("last report")?;
+        assert!(before.closed.is_some() && before.roots.is_some());
+        folder.watcher.fail_adapter();
+        let deadline = Instant::now() + LIMIT;
+        while folder.watcher.poll().is_ok() {
+            ensure!(Instant::now() < deadline, "native adapter did not fail");
+        }
+        folder.watcher.retire_adapter();
+        assert!(folder.watcher.retired());
+        folder.drain_continuity();
+        let withdrawal = folder.board.lock().unwrap().context("adapter withdrawal")?;
+        assert!(withdrawal.report > before.report);
+        assert!(withdrawal.mark.gap_epoch.is_none());
+        assert!(withdrawal.closed.is_none());
+        assert!(withdrawal.roots.is_none());
+        let result = folder.kernel.index_freshness();
+        assert_eq!(
+            (result.state, result.reason),
+            (State::Unknown, Some(Reason::WatchGap)),
+            "{result:?}"
+        );
+        folder.watcher.end_retired();
+        Ok(())
+    }
+
+    #[test]
+    fn real_windows_notice_buffer_loss_withdraws_current_until_another_reconciliation() -> Result<()>
+    {
+        let mut folder = Folder::new()?;
+        let (entered, waiting) = mpsc::sync_channel(1);
+        let (release, resume) = mpsc::sync_channel(0);
+        let (loss, lost) = mpsc::sync_channel(1);
+        let mut first = true;
+        folder.watcher.observe_test_windows_events(move |event| {
+            if event.paths.iter().any(|path| path.ends_with("trigger.txt")) && first {
+                first = false;
+                let _ = entered.send(());
+                let _ = resume.recv_timeout(LIMIT);
+            }
+            if matches!(
+                event.info(),
+                Some("notices discarded" | "notices not recorded")
+            ) {
+                let _ = loss.try_send(());
+            }
+        });
+        // The adapter is shared. Overflow on a second root ends the watch
+        // of the otherwise untouched folder without a known edit in it.
+        let noise = folder
+            .source
+            .parent()
+            .context("fixture root")?
+            .join("noise");
+        fs::create_dir(&noise)?;
+        assert!(
+            folder.watcher.install(Binding {
+                source_policy: None,
+                registration: ProjectRegistration::new(
+                    noise.to_str().context("noise root")?.into(),
+                    folder
+                        .source
+                        .parent()
+                        .context("fixture root")?
+                        .join("noise-data")
+                        .to_str()
+                        .context("noise data")?
+                        .into(),
+                    "noise".into(),
+                )?,
+                epoch: 1,
+                configuration_observed: true,
+                additional_roots: vec![],
+            })?
+        );
+        let before = folder.reconcile(1)?;
+        fs::write(noise.join("trigger.txt"), "wake native adapter")?;
+        waiting
+            .recv_timeout(LIMIT)
+            .context("native adapter did not enter trigger callback")?;
+        // One completion is already waiting while the adapter is blocked. More
+        // than 100 KiB of long-name records then overfill Windows' 16 KiB buffer.
+        for ordinal in 0..200 {
+            fs::write(
+                noise.join(format!("{ordinal:0>240}.txt")),
+                "more notice data",
+            )?;
+        }
+        release.send(())?;
+        lost.recv_timeout(LIMIT)
+            .context("Windows did not report loss of its own buffer")?;
+        let changed = folder.until(|reading| reading.mark.gap_epoch != before.mark.gap_epoch)?;
+        assert_ne!(changed.mark.gap_epoch, before.mark.gap_epoch);
+        let state = folder.kernel.index_freshness();
+        assert_eq!(
+            (state.state, state.reason),
+            (State::Unknown, Some(Reason::WatchGap)),
+            "{state:?}"
+        );
+        let after = folder.reconcile(2)?;
+        assert_ne!(before.mark.gap_epoch, after.mark.gap_epoch);
+        Ok(())
+    }
+
+    #[test]
+    fn queued_native_notice_does_not_mask_verification_of_the_changed_folder() -> Result<()> {
+        use airk_core::verification::{VerificationBudget, VerificationMode, attach_response};
+        use serde_json::to_value;
+
+        let mut changed = Folder::new()?;
+        let mut stable = Folder::new()?;
+        let (queued, received) = mpsc::sync_channel(1);
+        let (release, wait) = mpsc::sync_channel(0);
+        let mut first = true;
+        changed.watcher.observe_test_windows_events(move |event| {
+            if first && event.paths.iter().any(|path| path.ends_with("note.txt")) {
+                first = false;
+                let _ = queued.send(());
+                let _ = wait.recv_timeout(LIMIT);
+            }
+        });
+        changed.reconcile(1)?;
+        stable.reconcile(1)?;
+
+        fs::write(
+            changed.source.join("note.txt"),
+            "replaced lighthouse evidence\n",
+        )?;
+        received
+            .recv_timeout(LIMIT)
+            .context("native notification was not queued")?;
+        for (folder, expected) in [(&changed, "changes_detected"), (&stable, "current")] {
+            let mut reply = to_value(
+                folder
+                    .kernel
+                    .file_info_conditional("note.txt", &Default::default())?,
+            )?;
+            let fresh = folder.kernel.index_freshness();
+            assert_eq!(fresh.state, State::Current, "{fresh:?}");
+            reply["freshness"] = to_value(fresh)?;
+            let verification = folder.kernel.verify_returned_sources(
+                &reply,
+                VerificationBudget {
+                    mode: VerificationMode::Report,
+                    max_sources: 25,
+                    max_bytes: 16 * 1024 * 1024,
+                    deadline_ms: 2000,
+                },
+            )?;
+            assert_eq!(verification.sources.len(), 1);
+            assert_eq!(
+                to_value(verification.sources[0].state)?,
+                if expected == "current" {
+                    "matched"
+                } else {
+                    "mismatch"
+                }
+            );
+            attach_response(&mut reply, verification)?;
+            assert_eq!(reply["freshness"]["state"], expected, "{reply}");
+        }
+        release.send(())?;
+        Ok(())
+    }
+}

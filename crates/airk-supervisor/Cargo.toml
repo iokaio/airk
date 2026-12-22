@@ -13,7 +13,7 @@ publish.workspace = true
 default = []
 parser-training = []
 # Test helpers for the tests of crates built on this one (never production).
-test-support = ["airk-host/test-support", "airk-endpoint/test-support", "airk-catalog-control/test-support", "airk-installer/test-support"]
+test-support = ["airk-kernel/test-support", "airk-host/test-support", "airk-endpoint/test-support", "airk-catalog-control/test-support", "airk-installer/test-support"]
 
 [dependencies]
 airk-host.workspace = true

@@ -128,3 +128,16 @@ own boundaries. The live refusal matrix covers Search, list_scopes and Find on b
 transports. It leaves unscoped Help, changed or omitted headers and other tool
 names outside this live run. The service unit suite checks the Help admission
 predicate.
+
+## Windows freshness witnesses
+
+The foreground checkpoint test pins an index reader, builds a spilling
+refresh through the I4 service, and observes the native checkpoint before
+and after that transaction completes.
+
+The combined freshness test uses a bounded loopback exchange enabled only
+by Windows debug test support. It holds the source watcher's last empty
+turn until the native adapter reports the fixture edit and the service has
+answered Search, Map and Overview for the two folders. The test verifies
+the same cited file on every route and checks each folder's freshness
+individually. The exchange ends on release, connection loss or its deadline.

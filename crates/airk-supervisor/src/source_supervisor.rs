@@ -486,6 +486,10 @@ impl crate::source_worker::Standing for Standing {
     fn settle(&self, sent: u64, limit: Duration) -> bool {
         self.board.settle(self.worker, sent, limit)
     }
+    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+    fn test_time(&self, at: Option<Instant>) {
+        self.board.test_time(self.worker, at);
+    }
 }
 
 impl WatchChild {

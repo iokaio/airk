@@ -48,6 +48,8 @@ pub(crate) trait Standing: Send {
     /// the board no longer accepts this watcher. False if neither happens
     /// within `limit`.
     fn settle(&self, sent: u64, limit: Duration) -> bool;
+    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+    fn test_time(&self, _: Option<Instant>) {}
 }
 
 /// The watcher's replies, and its standing. Dropping them ends that standing
@@ -291,6 +293,101 @@ pub(crate) mod adapter_fault {
     }
 }
 
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+mod test_notice_hold {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::{Ipv4Addr, SocketAddrV4, TcpStream},
+        path::Path,
+    };
+
+    const LIMIT: Duration = Duration::from_secs(20);
+
+    pub(super) struct Hold {
+        socket: TcpStream,
+        armed: Arc<AtomicBool>,
+        noticed: mpsc::Receiver<()>,
+    }
+
+    impl Hold {
+        pub(super) fn connect(watcher: &mut SourceWatcher) -> Result<Option<Self>> {
+            let Some(port) = std::env::var_os("AIRK_TEST_WATCH_HOLD_PORT") else {
+                return Ok(None);
+            };
+            let port = port.to_str().context("test watch hold port")?.parse()?;
+            let target = std::env::var_os("AIRK_TEST_WATCH_HOLD_TARGET")
+                .context("test watch hold relative path")?;
+            let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+            let socket = TcpStream::connect_timeout(&address.into(), LIMIT)?;
+            socket.set_nonblocking(true)?;
+            socket.set_read_timeout(Some(LIMIT))?;
+            socket.set_write_timeout(Some(LIMIT))?;
+            let (notify, noticed) = mpsc::sync_channel(1);
+            let armed = Arc::new(AtomicBool::new(false));
+            let watch_armed = armed.clone();
+            watcher.observe_test_windows_events(move |event| {
+                if watch_armed.load(Ordering::Acquire)
+                    && event
+                        .paths
+                        .iter()
+                        .any(|path| path.ends_with(Path::new(&target)))
+                {
+                    let _ = notify.try_send(());
+                }
+            });
+            Ok(Some(Self {
+                socket,
+                armed,
+                noticed,
+            }))
+        }
+
+        pub(super) fn after_pulse(
+            &mut self,
+            reply: &Outgoing,
+            emptied: Option<Instant>,
+        ) -> Result<()> {
+            let Some(emptied) = emptied else {
+                return Ok(());
+            };
+            let mut command = [0];
+            match self.socket.read(&mut command) {
+                Ok(0) => return Ok(()),
+                Ok(_) => ensure!(command[0] == b'h', "invalid test watch hold request"),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
+                Err(error) => return Err(error.into()),
+            }
+            reply.settle()?;
+            // Retain the genuine empty pulse while the test drives the read.
+            // This clock applies only to the board's silence check during the hold.
+            reply.standing.test_time(Some(emptied));
+            let result = self.hold();
+            reply.standing.test_time(None);
+            result
+        }
+
+        fn hold(&mut self) -> Result<()> {
+            self.socket.set_nonblocking(false)?;
+            self.armed.store(true, Ordering::Release);
+            let result = (|| -> Result<()> {
+                self.socket.write_all(b"h")?;
+                self.noticed
+                    .recv_timeout(LIMIT)
+                    .context("native edit did not reach the watcher")?;
+                self.socket.write_all(b"n")?;
+                let mut release = [0];
+                self.socket.read_exact(&mut release)?;
+                ensure!(release[0] == b'r', "invalid test watch release");
+                Ok(())
+            })();
+            self.armed.store(false, Ordering::Release);
+            self.socket.set_nonblocking(true)?;
+            result
+        }
+    }
+}
+
 /// The one source watcher. It holds the source-watch lease until its adapter has
 /// ended and this function returns.
 pub(crate) fn serve(
@@ -321,6 +418,8 @@ pub(crate) fn serve(
     );
     // No source traversal or native directory registration precedes activation.
     let mut watcher = SourceWatcher::new();
+    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+    let mut test_hold = test_notice_hold::Hold::connect(&mut watcher)?;
     // Declared after the watcher, so that every return ends the watcher's
     // standing on the board and closes its replies before its adapter ends,
     // which can take seconds.
@@ -675,6 +774,10 @@ pub(crate) fn serve(
             pending_events: watcher.pending_count(),
             emptied_ms: watcher.emptied().and_then(clock_ms),
         })?;
+        #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+        if let Some(hold) = &mut test_hold {
+            hold.after_pulse(&reply, watcher.emptied())?;
+        }
         std::thread::sleep(Duration::from_millis(250));
     }
     Ok(())
