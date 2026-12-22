@@ -1,6 +1,6 @@
 # Managing project indexes
 
-In 1.9 open **AIRK: Open Management** and choose **Indexes and Sources** to inspect an index and its source folders. [Released Management view](../../releases/release-1.9.0.md#screenshots) · [Index setup](../setup/service-project-setup.md)
+In AIRK 1.10 open **AIRK: Open Admin** and select **Folders** to inspect a folder's index and settings. **Folders → Removed folders** shows its retained index after removal. [Index setup](../setup/service-project-setup.md) · [Removal and purge](../setup/service-project-retirement.md)
 
 ## Historical eight-tab layout, October 2026
 

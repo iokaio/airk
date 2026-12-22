@@ -1,4 +1,8 @@
-# Dated saved-source verification
+# Saved-source verification
+
+In AIRK 1.10, run `airk verify <reference>` with a citation reference from an earlier result. Use `--strict` on a supported read to require adequate coverage, freshness and verification. Check `airk <command> --help` for the command's options. [CLI verify](../../cli-reference.md#airk-verify)
+
+## Earlier verification modes
 
 AIRK 1.8.8 development evidence reads default to **Report**. A bounded native
 check compares the complete saved bytes of each admitted, distinct referenced

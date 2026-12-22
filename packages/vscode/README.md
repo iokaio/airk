@@ -23,9 +23,9 @@ Removing the extension leaves the service, your folders, your indexes and your a
 
 ## Install the VS Code extension from a VSIX
 
-AIRK 1.9.201 is the first private Trim test build. Use the supplied VSIX for your platform. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the file.
+AIRK 1.9.201 is a private test build for AIRK 1.10.0. Use the VSIX that matches your VS Code platform. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the file.
 
-If AIRK 1.9 is installed, the setup review explains the change. This version rebuilds the indexes and starts with a new list of folders. Your source files stay as they are.
+If a managed AIRK 1.9 installation is present, the setup review explains the replacement. Add your source folders again to build fresh indexes. If Setup refuses an old portable registration, it identifies the metadata that needs review and leaves the extracted copy in place.
 
 ## Search with the Workbench
 
@@ -47,13 +47,13 @@ The AIRK view in the Activity Bar lists your folders and groups. **AIRK: Open Ad
 - Combine folders into a group.
 - Choose which folders AI agents may search.
 - Check the service, index status, storage and diagnostics.
-- Review agent tool calls by folder in **Usage** and copy the selected period as CSV.
+- Review calls and failures by agent program, tool and indexed folder in **Usage**. Choose 7 or 30 UTC days and copy the selected view as CSV.
 
 **AIRK: Open Admin in Browser** opens the same Admin in your default browser.
 
 ## Connect a coding agent
 
-**AIRK: Open Agent Setup** helps you connect Claude Code, Codex, GitHub Copilot, Grok and Google Antigravity. An agent can search only the folders that you share with AI agents. AIRK starts no agent.
+Open **Agent setup** in Management with **AIRK: Open Agent Setup**. Review and test AIRK's MCP entry for Claude Code, Codex, GitHub Copilot, Grok or Google Antigravity. The page also manages optional skills. An agent can search only the folders that you share with AI agents. AIRK starts no agent programs.
 
 GitHub Copilot in VS Code can use AIRK without a configuration file. **AIRK: VS Code and Copilot MCP Server** turns this on or off for a workspace. The setting `airk.mcp.registrationEnabled` removes the entry everywhere.
 

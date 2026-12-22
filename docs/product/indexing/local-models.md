@@ -1,5 +1,7 @@
 # Local vector models and retrieval
 
+AIRK 1.10 uses deterministic local search and requires no model assets. The instructions below document the earlier vector-search stack. [Current search](../interfaces/search-execution.md)
+
 AIRK 1.10 uses lexical search. See the [CLI guide](../../cli.md) for current search commands. The model and retrieval details below describe the pre-1.10 implementation.
 
 The service embeds MiniLM and uses it to publish vectors for hybrid and vector search. Workbench uses the embedded gte model to rerank results. See [model inputs and verification](embedded-models.md).

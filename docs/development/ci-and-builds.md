@@ -48,7 +48,7 @@ and are not run in CI (owner decision, 13 December 2026).
 ## Release products: admin bundle, service pair and packages
 
 The checked Admin inventory precedes native compilation.
-Each architecture builds `airksvc` with local inference and the lightweight
+Each architecture builds the model-free `airksvc` and the lightweight
 `airk` from `airkctl`. The builder checks the two images, import inventory,
 compiled Admin assets. Its install manifest
 binds the complete distributable payload. The runtime checks use the packaged

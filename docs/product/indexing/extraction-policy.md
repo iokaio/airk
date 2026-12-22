@@ -1,5 +1,7 @@
 # Collection extraction policy
 
+AIRK 1.10 uses the built-in extraction profiles for supported formats. Use the folder review for source exclusions and **Diagnostics → Index health** or `airk index status --in <folder-or-group>` for coverage. The policy configuration procedures below describe earlier AIRK versions. [Formats](formats.md)
+
 [Permanent source exclusions](source-policy.md) are a separate index-owned
 policy. Changing extraction detail or overrides, reindexing or rebuilding cannot
 unblock a source. Configuration inputs inside an excluded source scope also

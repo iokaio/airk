@@ -1,5 +1,9 @@
 # Resumable discovery
 
+For AIRK 1.10, use the `continuation` returned with a supported agent read. Send it with the same arguments. The command-line evidence reads take `--continue` where their help offers it. [MCP catalog](mcp.md) · [CLI reference](../../cli-reference.md)
+
+## Earlier discovery cursors
+
 File lists, symbols, imports, code facts, document facts and outlines support an optional `cursor`. Save a response's exact publication token and pass its cursor to the same tool with the same filters. Continue until `truncated` is false. Cursors use deterministic keyset ordering and bind the collection, exact revision, filters and representation; changing any of these returns an explicit error. A cursor is a consistency selector, not an authorization token.
 
 Existing representations and arguments remain supported. Symbols/imports/outlines

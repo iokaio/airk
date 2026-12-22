@@ -56,7 +56,7 @@ Use the same **Test connection** sequence in Admin and `airk mcp test <client>`.
 
 Use `read_source` as the proposed shared name for code and document reads. Move supported document callers to the reviewed contract. Keep six tools in the target catalog. Exclude installation, group edits, refresh, background jobs and agent control.
 
-The [current public catalog](../../crates/airk-core/src/tool_names.rs) includes `find_code`, `related_code`, `read_document`, `airk_help`, `read_work` and `trail_query`. Trace active callers and prove equivalent Find behavior. Retire old record and trail routes. Review tool names, schemas, scope, budgets and compatibility before changing any wire contract.
+The 1.9 public catalog included `find_code`, `related_code`, `read_document`, `airk_help`, `read_work` and `trail_query`. Trace active callers and prove equivalent Find behavior. Retire old record and trail routes. Review tool names, schemas, scope, budgets and compatibility before changing any wire contract.
 
 ### Can the agent install a skill on request?
 

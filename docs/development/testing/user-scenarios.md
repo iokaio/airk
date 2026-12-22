@@ -1,5 +1,7 @@
 # User scenarios
 
+This is the historical test procedure for private AIRK 1.9.2. For AIRK 1.10, use the [current test and repair checkpoints](../../trim-plan.md#test-and-repair-checkpoints).
+
 These are the tasks a tester performs in AIRK, as a person would. The [testing procedure](user-scenario-testing.md) says who runs them, how to record them and how to protect the test project.
 
 **15 December 2026.** Revised after the checker’s [survey review](../../roadmap/1.9.1/user-test-survey.md). The private 1.9.2 trials have no verdicts. The run table controls turn allocation, including shared turns.

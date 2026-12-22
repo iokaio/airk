@@ -1,222 +1,31 @@
 # Coding-agent MCP setup
 
-Clients connect directly to the shared native service over plain HTTP on IPv4
-loopback, at `http://127.0.0.1:<port>/mcp`. MCP connections and reads do not start an
-AIRK command, launcher, proxy, credential helper or Node bridge, and no process
-runs for each agent. Stdio MCP is retired. The listener URL comes from verified
-native discovery: an occupied preferred port can select another saved port, so
-copy the actual endpoint (`airk mcp status`) rather than assuming a
-machine-wide fixed port. Since local trust plan C (23 November 2026) there is no
-AIRK CA, certificate or client trust step; see the
-[local HTTP API](../interfaces/local-http-api.md#what-still-guards-the-api) for the guards
-that remain.
-
-**No token (U110, 15 November 2026).** `/mcp` takes no credential. The gateway
-strips and ignores any `Authorization` header; its Host, `Origin` and
-admin-cookie refusals remain. Every MCP session is the service's built-in local
-agent session. Accepted consequence: any local process, of any OS user, that can
-reach 127.0.0.1 can read every index of this installation.
-
-VS Code is an optional setup interface, not an MCP proxy: closing it does not
-put its extension between a standalone client and AIRK. Headless reads still
-require the native service to be running; a saved configuration alone does not
-start it.
-
-## Workbench agent turns
-
-Check **Choose or refresh clients** in the composer or run
-`airk workbench clients` before sending. On the checked Windows versions,
-Workbench offers Claude Code 2.1.330, Codex 0.171.0 and GitHub Copilot CLI
-1.0.121 within their listed modes. Grok 1.0.100 and Antigravity 1.5.21 offer
-Windows Full access only after the risk acknowledgement. Read-only, Auto,
-Ask and Workbench child controls are unavailable for both. [Windows modes and limits](../../campaigns/workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status)
-
-## Retrieval, ranking and contextual questions
-
-MiniLM encodes indexed evidence for local retrieval. Use `find_code` to locate code or a passage, `related_code` to follow a symbol or investigate a proposed change, and `read_document` to inspect indexed documents at their original locations. Keep the returned scope, citation and revision with each finding. `airk_help` describes the tools published by the running service.
+In Admin or VS Code Management, open **Agent setup**. Select your client and the folder or group where it should start searching. The page reviews AIRK's entry in your personal client settings, tests it against AIRK and manages optional skills. Start or reload your agent in its own client after saving. Under **Service startup**, review **Start AIRK when I sign in** and **Keep running for agents**. An explicit Stop stays in effect until you start AIRK again with `airk service start`.
 
 ## Select scope and provision the actual client
 
-**Connect (U110).** In VS Code, run **AIRK: Connect Coding Agent…** and pick a
-folder and agent. Review the AIRK configuration entry, then
-choose **Connect**. AIRK reports the result and offers
-**Set folder default** when the folder has no saved default. From a terminal,
-choose the client you want to connect:
+1. In Admin under **Folders**, turn on **Available to AI agents** for the folders you want to share. Use **Manage exceptions** to keep particular subfolders closed. You can make the same edits with `airk folder edit`.
+2. Choose a client in **Agent setup**. From the CLI, use `airk mcp connect codex --in folder:Payments` to review and save an entry. The CLI client names are `codex`, `claude`, `vscode`, `copilot`, `grok` and `antigravity`. Add `--project-folder <path>` for Codex, Claude Code or VS Code project settings.
+3. Compare the proposed edit with the existing entry. For scripted review use `--preview`, then apply that review with `--apply <request-id>`. If you prefer to edit by hand, `airk mcp config codex --in folder:Payments` prints the entry and its destination. To remove AIRK's entry, use `airk mcp disconnect codex`, with the same project selector if you used one.
+4. Run `airk mcp test codex` to test the entry. It checks service, address, access, index and reading in order, then reports the first step that could not pass. Use the same project selector if applicable. Reload the client and check that it sees the [six AIRK tools](../interfaces/mcp.md).
 
-```console
-airk mcp connect codex|claude|vscode|copilot|grok|antigravity --in <folder or group>
-```
+AIRK preserves unrelated settings. It applies the reviewed file edit as one replacement, refuses if the file changed, and provides manual configuration when it cannot safely write. AIRK no longer stores private backups of displaced entries. Vendor commands shown in setup are text for you to run in the client. [Decision 190](../../campaigns/workbench-v2/decisions.md#decision-190--airk-only-helps-to-install-its-mcp-entry-and-its-skills)
 
-AIRK shows the settings file, its own entry before and after, and where the
-client starts to search. It asks before it changes the file. In a script, run
-the command with `--preview`, read the change, and run it again with
-`--apply <request ID>` instead.
+The MCP entry sends the selected starting scope in `X-AIRK-Scope`. When the entry does not name a scope, AIRK can use the saved default for the client's workspace. Set it with `airk group default --workspace <path> --in folder:Payments`. AIRK returns `scope_required` when it cannot resolve either source. The starting scope does not change which folders and paths are shared.
 
-- **What changes.** Only AIRK's own entry: the endpoint URL and the
-  `X-AIRK-Scope` header for `--in`. Other servers, comments, disabled states
-  and line endings stay as they are. An entry of an older AIRK is updated; no
-  second one is added.
-- **What does not change.** `--in` is where the client starts to search. It
-  gives no access. Which folders agents may read is set for each folder. AIRK
-  refuses a default that agents may not read, and warns when they may read only
-  a part of it.
-- **Which file.** The client's own user file, also when `CODEX_HOME`,
-  `CLAUDE_CONFIG_DIR` or `COPILOT_HOME` moves it. Add
-  `--project-folder <folder>` for the project file of Codex, Claude Code or VS
-  Code.
-- **When AIRK refuses.** A linked or read-only file, a file it cannot read as
-  JSON or TOML, or several AIRK entries. `airk mcp config <client>` then prints
-  the exact text and the place for it.
-- **If another program saves at the same moment.** Its version stays, and AIRK
-  says that nothing was changed. Review the change again. If AIRK cannot tell
-  what the file holds, the message names a second file beside the settings.
-  Compare the two and delete the one you do not need.
+Run `airk mcp status` to see the current `http://127.0.0.1:<port>/mcp` URL and saved defaults. Regenerate an entry if the port changes. The endpoint takes no token and ignores the Authorization header. The gateway checks that the caller is on loopback and runs under the same OS account. Admitted clients can request evidence from folders shared with agents. The client connects directly to AIRK. Run `airk service start` if the service is stopped.
 
-`airk mcp disconnect <client>` removes AIRK's entries after the same review.
-`airk mcp status` shows the entries of each client.
+## Optional skills
 
-`airk mcp test <client>` tests the connection in five stages and stops at the
-first one that does not pass:
+Use **Agent setup** to view and manage AIRK skills. On the command line, `airk skills list` lists them, `airk skills show <name> --guide` prints a guide and `airk skills install codex --recommended` reviews an installation. A client can also read the guides through `airk_help` without installing them. Skills use the client's existing AIRK access.
 
-| Stage | It passes when |
-|---|---|
-| Service | AIRK runs. The test never starts it, and it respects a Stop |
-| Address | AIRK's entry in the client's settings leads to this AIRK |
-| Access | Agents may read the default search location of the entry, or a part of it |
-| Index | The location has an index. A partial, outdated or unverified one passes with its own code |
-| Reading | AIRK reopens a cited place in the same index. For code it checks the file hash and reports the returned lines. For a document it confirms the place by its path. |
+## Standalone onboarding without VS Code
 
-The test sends what the client would send: the address and the scope of the
-entry, and nothing more. Before it sends anything it compares the address with
-the one of the running service. It never uses your own access to get a better
-answer, tries no other scope and changes nothing. The exit code is 0 when all
-stages passed, 3 when AIRK does not run, 4 when the running AIRK has another
-version, and 1 otherwise. `--json` gives the complete report.
+Install AIRK with the standalone installer or extract the portable ZIP. Open Admin with `airk open admin` for a managed installation, or the portable launcher with `open admin`. Add a folder, share it with agents and follow [the setup steps above](#select-scope-and-provision-the-actual-client).
 
-AIRK does not start your client and does not talk to it. After a change, start
-a new session in the client.
+## Earlier installations
 
-AIRK 1.9 kept copies of earlier settings in `.airk/agent-edits`, beside the
-settings file. AIRK does not use them any more and does not delete them. You can
-delete that folder.
-
-**Scope is configured, not chosen (27 November 2026).** An agent never lists
-or selects indexes: that would spend a model round trip on something the user
-already knows. `airk mcp connect <client> --in <folder or group>` writes the group or
-folder where the agent starts, by its ID, into its configuration entry as the
-`X-AIRK-Scope` header. Connecting again with
-another `--in` replaces it. The tools an agent sees take no scope argument.
-Each read resolves, in order:
-
-1. the connection's configured scope (`X-AIRK-Scope`): an index set by that
-   id or name, else an index;
-2. otherwise the workspace default of the most specific stored folder
-   containing the client's open folder (from MCP roots; on Windows,
-   case-insensitive with `/` and `\` equal);
-3. otherwise the call is refused `scope_required`, and the message tells the
-   user how to configure a scope. The agent is not asked to choose.
-
-Results carry `structuredContent.read_scope` = `{source: "configured" |
-"workspace_default", name?, workspace_folder?, index_ids}`. Names resolve by id
-(`idx_…`, `prj_…`), then exact name, then a unique case-insensitive name;
-ambiguous or unknown names refuse `scope_name_ambiguous` or
-`scope_name_unknown`.
-
-The CLI names its scope with `--in <folder or group>` in each command, and `list_scopes` (formerly
-`list_indexes`) lists every index and index set with its id, name,
-description and indexed folders, with `workspace_defaults` on its first page.
-**Workspace defaults.** Use `airk group default` to set the
-default for each named workspace folder. AIRK Service persists them
-(`agent-workspace-defaults.json` in its private HTTP directory, at most 256
-entries); they survive restarts and closed windows. A changed default applies to
-the agent's next call without a reconnect or configuration rewrite. From a
-terminal:
-
-```console
-airk group default --workspace <abs-folder>… --in <folder or group>
-airk mcp status
-```
-
-`group default --clear` without `--in` removes the default of the folders. With
-`--json`, both give the defaults as `{"schema":1,"entries":[{folder,index_ids,index_set_ids,applied_unix_ms}]}`.
-`airk search` in a workspace folder follows the same resolution as MCP.
-
-**MCP roots.** When the connection has no configured scope and the client
-declared the MCP `roots` capability, the service asks the client (`roots/list`,
-once per session after initialization, refreshed on
-`notifications/roots/list_changed`, waiting at most 2 s) and uses the first
-`file:` root as `workspace`. Without roots the call is unchanged. Roots are
-deprecated by SEP-2577 in newer MCP protocol versions, so a configured scope is
-the primary path.
-
-Results of a read over several indexes stay grouped by index (`members[]`), and
-each member reports `index_name` and `elapsed_ms`. `limit_per_index` (1–100)
-gives every index exactly that many results; `limit` is then the overall cap
-(default indexes × `limit_per_index`), and a product above the cap or above 100
-is refused `combined_limit_per_index_too_large`. Member reads run concurrently
-up to the machine's query concurrency. Scopes are a convenience, not a
-boundary: the CLI can name any index.
-
-A named index is read whole (every enabled source root); an index set is read as
-its member indexes, each whole. Without a
-stored description, `list_scopes` generates one from the name and source paths.
-Removing an agent in Management → Agents deletes AIRK's entry from its
-configuration file.
-
-U110 is built for local manual testing only; installed-editor journeys and
-real-client qualification are not run.
-
-Historical helper-cache cleanup retains the native scope in its complete
-receipt. A native default installation reports `native-defaults`, covering its
-bounded native-discovered editor storage roots, the current editor context and
-exact proved configuration origins. A custom/private installation reports
-`context-only`: its supplied editor context and proved origins do not authorize
-ambient user cache discovery. Native OS installation identity determines this
-distinction; an editor path or test flag cannot promote it. Unknown cache
-ownership or incomplete retirement remains an explicit blocker.
-
-| Implemented adapter | Configuration |
-| --- | --- |
-| Codex | `mcp_servers.airk` with `url` and `http_headers`. |
-| Claude Code | `mcpServers.airk` with `type: "http"`, `url` and `headers`. |
-| VS Code / Copilot Chat | `servers.airk` with `type: "http"`, `url` and `headers`. |
-| Copilot CLI | `mcpServers.airk` with `type: "http"`, `url`, `tools: ["*"]` and `headers`. |
-| Grok CLI | `mcp_servers.airk` with `url` and `headers`. |
-| Antigravity | `mcpServers.airk` with `serverUrl` and `headers`. |
-
-No client needs a CA bundle, `NODE_EXTRA_CA_CERTS` or `CODEX_CA_CERTIFICATE`
-for AIRK.
-
-### Legacy credential entries
-
-Before U110, Claude Code's `headersHelper` and Codex's
-`mcp_servers.<id>.http_headers_helper` ran `airk agents credential
---connection-id <id> --format header-json`, and VS Code entries used the
-`airk.httpCredential` command input. Those fields are no longer needed: the
-endpoint ignores `Authorization`. `airk mcp status` and Management report such
-entries as needing repair, and `airk mcp connect` (or Management's Connect)
-rewrites them to the URL-only form, removing the VS Code credential input that
-nothing references any more. The per-window session (`airk session`) never
-returns bearer tokens.
-
-An entry that still names `https://127.0.0.1:<port>/mcp` from an HTTPS build is
-reported as `https_endpoint_mismatch`; `airk mcp connect` (or Reconnect)
-rewrites it to the current `http://` URL and strips old `headersHelper` and
-bearer fields. Reconnect the external client afterwards; see
-[upgrading from an HTTPS build](../interfaces/local-http-api.md#upgrading-from-an-https-build).
-
-### Reconnecting after a replacement
-
-Complete the [clean reinstall](service-installation.md#workbench-clean-reinstall).
-In **Indexes → Index library**, add the sources you want to use. Wait for the
-index to be ready and choose it in **Search scope**. Review any stale AIRK
-entries under **Management → Agents**, remove the owned entries you no longer
-use and connect the agent to the current endpoint. Reload the agent's MCP
-connection if the client requires it.
-
-Ordinary editor reopening reconnects to the same verified installation.
-The [1.8.22 record](../../releases/release-1.8.22.md) documents earlier reconnect
-behavior and its validation.
+The following configurations and verification records describe the versions named in their headings.
 
 ### Client classification for 1.8.14 (8 November 2026)
 

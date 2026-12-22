@@ -1,5 +1,9 @@
 # Permanent source exclusions
 
+In AIRK 1.10, open **Folders**, select the folder and choose **Review exclusions**. To review an exclusion in a terminal, use `airk folder edit <folder> --exclude <path>`. Pass the exact path to a file or directory in that folder. End a directory path with `/` to exclude that directory and everything below it. Apply only the reviewed change. [Folder edit](../../cli-reference.md#airk-folder-edit)
+
+## Earlier source policy
+
 In 1.9 permanent exclusions belong to a single index. Review an exact file or a directory subtree under its source root before applying the change. Other indexes keep their own source policies.
 
 **November 2026 implementation record.** P9 introduced permanent exclusions in the 1.8.8 working build. Local Windows and focused Mac ARM checks passed for that build. [Implementation evidence and limits](../../research/implementation-v190.md)

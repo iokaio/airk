@@ -1,8 +1,9 @@
 # AIRK MCP developer guide
 
 AIRK serves six read-only tools over the local MCP endpoint. Clients set their
-folder or group with the `X-AIRK-Scope` header. Use the same scope with
-`airk mcp call --in` and on the JSON API. When scope is unavailable, ask the
+folder or group with the `X-AIRK-Scope` header or use a saved workspace
+default. Use `airk mcp call --in <folder-or-group>` for a terminal tool call. The JSON
+API also accepts `X-AIRK-Scope`. When scope is unavailable, ask the
 user to review the default search location and Available to AI agents in Admin.
 Tool arguments can narrow the configured scope. [Transport and scope](mcp.md)
 
@@ -12,15 +13,14 @@ Tool arguments can narrow the configured scope. [Transport and scope](mcp.md)
 | `search` | Find indexed text, files, definitions or references. |
 | `read_source` | Read an indexed path or a value returned as `ref`. Choose the relevant lines, section, slide, table, sheet or cell. |
 | `map_change` | Find where to make a proposed change and what may also need attention. |
-| `related_code` | Follow callers, definitions, tests and related code across the selected indexes. |
+| `related_code` | Choose `callers`, `callees`, `tests`, `contracts`, `consumers` or `trace` to follow one kind of link from a known target. |
 | `airk_help` | Ask about AIRK or request the schema for an advertised tool. |
 
 Read the schema from `tools/list` on the connection or inspect it with
 `airk mcp describe <tool>` before constructing arguments. The CLI, MCP and JSON
 API use the same agent input contract. The CLI prints the result as `data` in
 its command document. The MCP text and structured content represent the same
-object. [Agent tool contract](../../../crates/airk-core/src/agent_assist/CONTRACT.md)
-[Native owner](../../../crates/airk-service/src/service_runtime/agent_plane.rs)
+object. [Agent tool schemas](../../../crates/airk-core/src/agent_tools.rs) · [Agent read adapter](../../../crates/airk-service/src/service_runtime/evidence_read/agent.rs)
 
 ## Read and reuse evidence
 

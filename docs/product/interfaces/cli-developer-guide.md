@@ -1,5 +1,15 @@
 # CLI developer guide
 
+## AIRK 1.10 command contracts
+
+The [generated CLI reference](../../cli-reference.md) and `airk <command> --help` give the public syntax. Use `--json` where the command supports it and consume the `airk.cli/1` envelope. To recover the outcome of a reviewed write after losing its reply, use `airk doctor --request <request-id>`. `airk help moving-to-1-10` maps earlier command names to their replacements.
+
+For agent tool calls, inspect the schemas through `airk mcp describe <tool>` and test an agent-scoped read with `airk mcp call`. [MCP developer guide](mcp-developer-guide.md)
+
+## Earlier command contracts
+
+The command inventory below documents earlier source versions. Use the parser reference for current syntax and supported operations.
+
 > **AIRK 1.10 replaced most of these commands.** This guide describes the commands
 > of AIRK 1.9. The [CLI reference](../../cli-reference.md) lists the current ones,
 > and a removed command names its replacement when you run it.

@@ -1,20 +1,14 @@
 # Running AIRK headless
 
-P7 adds explicit reviewed combined sessions, unique-index execution, shared
-budgets and complete member-qualified results. [Combined-read contracts](product/interfaces/combined-reads.md)
-record selectors, discovery, publication vectors, plan verification and the
-current qualification boundary. Legacy source bindings retain their one-index
-meaning. Use the actual connection catalog for supported inputs.
+Install AIRK with the [standalone installer](product/setup/service-installation.md) or use the portable ZIP from a writable folder. Run `airk doctor` and `airk service status` to check a managed installation. For portable AIRK, substitute `./rk` or `.\rk.cmd` for `airk`.
 
-Since split Phase 4, `airksvc` is the service only and `airk` is the command-line client. Run `airksvc` with no arguments to start the installed service in the background, or to see that it is already running. Install the native service separately from the optional VS Code extension.
+Add folders with `airk folder add <path> --name <name>` and approve the review. Check each index with `airk index status --in <name>`. Use `airk overview`, `airk search`, `airk read`, `airk map` and `airk verify` for evidence. Add `--json` for the CLI JSON envelope. The [CLI reference](cli-reference.md) describes each command and selector.
 
-Examples use the `rk` shortcut for `airk`. See [platform and portable invocation](cli.md#run-commands-with-rk) for Windows, macOS and Linux PATH prerequisites.
+Connect a coding agent with `airk mcp connect <client> --in <folder-or-group>` once you have shared the folder with agents. Use `airk mcp test <client>` to test the reviewed entry against AIRK. [Agent setup](product/setup/agent-integration.md)
 
-Everything AIRK indexes and answers is available without VS Code. This page maps each extension feature to its CLI equivalent and lists the places where the CLI still needs raw JSON. See the [CLI guide](cli.md) and the generated [CLI reference](cli-reference.md), which documents every command. Run `rk --help` for the command list and `airk <command> --help` for each command. The same help text is available to agents through `rk tools call airk_help`.
+## Earlier headless feature map
 
-To experiment without any installation, build with `build.ps1` or `build.sh` at the repository root. Each build writes `builds/<UTC timestamp>-<platform>/` with the runtime and a README that walks through starting the service and registering a project.
-
-For command purpose, implementation ownership, effects and catalog differences, use the [CLI developer guide](product/interfaces/cli-developer-guide.md). The companion [MCP developer guide](product/interfaces/mcp-developer-guide.md) explains the agent tool interface and links back to CLI commands.
+The following tables document earlier AIRK command-line and editor features. For current work, use the commands above and the parser reference.
 
 ## Feature map
 

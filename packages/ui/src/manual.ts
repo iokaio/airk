@@ -14,14 +14,14 @@ export type ManualSource = {
 export type SectionId = 'getting-started' | 'indexing' | 'searching' | 'architecture' | 'requirements' | 'scripting' | 'mcp' | 'agents' | 'skills' | 'troubleshooting';
 /** The first topic of a section is its guide and has the ID of the section. */
 export const SECTIONS: readonly { id: SectionId; title: string; topics: readonly string[] }[] = [
-  { id: 'getting-started', title: 'Getting started', topics: ['getting-started', 'installation', 'existing-vsix', 'portable', 'upgrades', 'upgrade-installer', 'upgrade-portable', 'upgrade-vsix', 'repair', 'uninstall-airk', 'privacy', 'about-ioka', 'about-inspiration'] },
+  { id: 'getting-started', title: 'Getting started', topics: ['getting-started', 'installation', 'existing-vsix', 'portable', 'upgrades', 'portable-registration', 'upgrade-installer', 'upgrade-portable', 'upgrade-vsix', 'repair', 'uninstall-airk', 'privacy', 'about-ioka', 'about-inspiration'] },
   { id: 'indexing', title: 'Indexing', topics: ['indexing', 'index-exclude', 'ignore-files', 'index-watching', 'index-move', 'index-remove', 'groups'] },
   { id: 'searching', title: 'Searching', topics: ['searching', 'search-hide-files', 'search-file-types', 'search-citations', 'verify-outcomes'] },
   { id: 'architecture', title: 'Architecture', topics: ['architecture', 'map-change', 'map-rules'] },
   { id: 'requirements', title: 'Requirements', topics: ['requirements', 'read-document'] },
   { id: 'scripting', title: 'CLI and scripting', topics: ['scripting', 'moving-to-1-10'] },
   { id: 'mcp', title: 'MCP tools', topics: ['mcp', 'sharing'] },
-  { id: 'agents', title: 'Agent setup', topics: ['agents'] },
+  { id: 'agents', title: 'Agent setup', topics: ['agents', 'usage'] },
   { id: 'skills', title: 'Skills', topics: ['skills'] },
   { id: 'troubleshooting', title: 'Troubleshooting', topics: ['troubleshooting', 'ts-stale', 'ts-service-down', 'ts-not-indexed', 'ts-agent-no-tools', 'service'] },
 ];

@@ -1,100 +1,22 @@
 # Index setup and search selection
 
-The **1.8.14 working implementation** retains **Search scope**, **Index library**
-and **Index sets**. The local developer owns these indexes; selecting them does
-not require creating or inspecting access grants. The extension handles native
-scope and access records internally when **Apply selection** is chosen. Native
-CLI/API `Project` terminology remains for compatibility and corresponds to the
-UI's index sets. See [current agent integration](agent-integration.md); the [1.8.11 record](../../releases/release-1.8.11.md) documents the earlier UI cutover.
-
 ## Create an index
 
-In **Indexing → Index library**, expand **Set up a new index**. Review the primary
-source, additional source locations, storage parent and new index leaf,
-collection and watching choice. Creation uses the existing native
-prepare/reserve/storage/register owner. It does not silently adopt occupied or
-unowned storage. Missing parents, aliases and source/private-state overlap remain
-explicit failures. Refresh and review again if the catalog revision changed.
-If the selected storage is already registered, refresh the library and open the
-existing index.
+In browser Admin or VS Code Management, open **Folders** and choose **Add folder**. Review the source, name, storage, exclusions and watching before applying. Opening a workspace alone does not add it. The source and AIRK's private storage must be separate.
 
-`airk library setup --apply --output json` returns one document with the
-complete review under `draft` and the apply reply under `outcome`. If the
-CLI loses the apply reply, `outcome` is null and the original draft is still
-available.
-
-If Apply reports an unknown outcome, choose **Check original request** on the Add a folder page.
-For a CLI request, send `catalog_index_setup_receipt` through
-`airk service rpc --stdin` with the original caller and key from the review's
-`draft.request`. Use `airk library list --all` to check whether the index is present.
-
-Opening a trusted folder does not create or start an index. Compatible native
-runtime upgrades and capability discovery happen independently and show actual
-stages or failures. **Management → Service → Start service** prepares the approved
-runtime; **Connect / reconnect** observes an existing installation. Neither action
-chooses source folders or applies a search selection. Existing Stop, pause and
-watching preferences remain native.
+In a terminal, use `airk folder add <path> --name <name>`. A script can print a review with `--preview --json` and apply it by passing the same arguments with `--apply <request-id>`. If the reply is lost, use `airk doctor --request <request-id>` to check the original request. Check readiness with `airk index status --in <name>`.
 
 ## Choose what to search
 
-Open **Search scope**. Check individual **Indexes**, reusable **Index sets**, or
-both, then choose **Apply selection**. Use **Refresh choices** after catalog
-changes or a failed read. Checkbox edits stay a draft until applied. The native
-host validates the selected current indexes and set memberships and installs the
-resulting window search scope. Access records are an internal implementation
-detail; users do not copy IDs or manage grants in this flow. The selection does
-not silently rewrite an external coding agent's configured scope.
-
-**Index sets** creates and manages named reusable selections of existing indexes
-or source scopes. A set does not duplicate stored evidence. **Index library** is
-the single place for index creation, source/settings changes, splitting and
-**Delete index**. Library and set pages load bounded metadata automatically;
-continuations and complete responses remain available. Reading metadata never
-creates an index or starts indexing.
+Use **Where to search** in Workbench to select a folder or group. You can narrow to a path or detected repository with the scope controls. A group defines a saved selection over existing folders, directories or repositories. Use Admin **Groups** or `airk group` to manage it. From a terminal pass `--in <folder-or-group>` to a read command.
 
 ## Delete or replace an index
 
-Choose **Delete index** in the library, inspect **Delete this index?**, then confirm
-**Delete index and stop maintenance**. Native retirement stops maintenance and
-removes default references. Each index set that included the index keeps its rule,
-marked as removed, until you review the set. Derived-data cleanup can finish
-later. The result distinguishes logical removal from cleanup completion, which
-is not observed in that view. Original
-source files, shared models and independent indexes remain intact. See
-[deletion and cleanup](service-project-retirement.md).
-
-To build a differently shaped independent index over some of the same source
-files, use **Set up a new index** with a new storage leaf, collection and backing
-identity. A split is optional. The exact retired backing cannot be reactivated or
-used to erase its permanent exclusion policy. Source/private-storage isolation
-and all new-index setup checks still apply.
-
-Restricted Mode blocks native work. Stale or revoked native scope requires a
-fresh explicit selection; imports of legacy snapshots retain their original
-connection boundary. Complete read results and exports preserve scope, revision,
-coverage and failures. See the [CLI catalog](../../cli-reference.md),
-[storage boundary](../indexing/storage-formats.md#service-registry-schema) and the
-[historical P6f ledger](../../research/implementation-v190.md#p6f--catalog-management-and-scoped-native-activation).
+Remove the folder in Admin or with `airk folder remove <folder>`. Review the stored index separately under **Folders → Removed folders** or use `airk index purge --in <removed-folder>` if you need to reclaim its stored data. Both operations keep your source files. [Removal and purge](service-project-retirement.md)
 
 ## Connect MCP over the shared service
 
-After applying the native search selection, **Connect Coding Agent** prepares an
-HTTP connection with the exact grant/namespace and protected credential
-references. Use the actual native `http://127.0.0.1:<bound-port>/mcp` URL; an
-occupied preferred port can cause a different persisted endpoint. VS Code uses
-`McpHttpServerDefinition`. Connections do not launch an MCP command or helper.
-
-Imported scopes retain their genuine prior configuration/provider receipt and
-native grant. Multi-root predecessors retain all original members, without an
-implicit default project. Missing lineage, revoked authority or unsupported
-client auth formats remain review-required. Saving one client's setup
-does not rewrite another running agent's authority.
-
-The endpoint is plain loopback HTTP since local trust plan C (23 November
-2026), so no issuer or CA bundle is provisioned. Saving a configuration does not
-update running apps or remote/container hosts. Verify the
-actual client's initialization, tool list, status and cited read. See
-[agent integration](agent-integration.md) and [templates](../../../examples/mcp/README.md).
+Turn on **Available to AI agents** for the folders agents can read. In **Agent setup**, choose which folder or group each client starts with and review the entry. Use the endpoint from `airk mcp status` for manual configuration. [Agent setup and scope](agent-integration.md)
 
 ## Historical registration checkpoints
 

@@ -1,22 +1,20 @@
 # AIRK admin pages
 
-The AIRK service serves a small management web interface at
-`http://127.0.0.1:<port>/admin/` on its loopback HTTP listener (split plan §7,
-contract I3). The listener runs when the service's catalog has been
-initialized; a control root that never completed catalog setup has no
-listener.
+Run `airk open admin` to open browser Admin on loopback. In VS Code, use **AIRK: Open Admin** to open the same management pages in an editor tab or **AIRK: Open Admin in Browser** to use your default browser.
 
 ## Opening the pages
 
-```console
-airk open    # opens the pages in your default browser
-airk admin url     # prints a one-time sign-in URL (a secret; valid for 60 seconds, once)
-```
+- **Folders** adds and removes indexed folders and sets which paths are available to agents. **Groups** saves named selections over folders and subtrees.
+- **Agent setup** reviews the AIRK MCP entry, tests it against AIRK and manages optional skills. It works in browser Admin and VS Code Management. [Agent setup](agent-integration.md)
+- **Usage** shows agent calls and failures by program, tool and indexed folder. Select a date window and copy the selected view as CSV. [Usage](../usage/usage-reporting.md)
+- **Folders → Removed folders** lets you review and purge a removed folder's stored index. [Folder removal and purge](service-project-retirement.md)
+- **Diagnostics** shows service status, index health, jobs and logs. Within it, **Storage** shows service locations and provides cache and closed-log cleanup. Open Diagnostics with `airk open diagnostics`. [Operations](../../operations.md)
 
-`admin open` writes an owner-only redirect file and opens it, so the sign-in
-code never appears in a command line. It refuses on a remote or headless
-session. Bookmarks do not work: the port can change after a restart, and a
-restart ends every session.
+Admin browser access uses the same-account peer check and AIRK's browser credential. MCP clients use separate admission. [Current Admin access contract](../../../crates/airk-https/src/admin_plane/CONTRACT.md#local-access)
+
+## Earlier Admin pages
+
+The sections below record previous browser trust and management flows.
 
 ## How sign-in works
 

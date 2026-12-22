@@ -89,7 +89,7 @@ Use `rk skills list`, `rk skills show NAME` and `rk skills guide CLIENT` to read
 action: Upgrade to a new version
 words: upgrade, update, new version, newer, version, roll back, rollback, downgrade, cancelled upgrade, failed upgrade, interrupted, move from 1.9, 1.9
 
-These steps apply to updates from AIRK 1.10.0 or later, and from the private test builds 1.9.201 and later. To move from the released 1.9, see the last section.
+These steps cover upgrades from AIRK 1.10 and private test builds from 1.9.201. See **Moving from AIRK 1.9** below for released 1.9 versions.
 
 1. **Check first.** Open **Diagnostics** in Admin or run `airk doctor`. For a portable copy use its own launcher. Note the version, the program folder and the data folder. Let indexing finish. Keep the old package.
 2. **Upgrade with the steps for your package.** Updating the extension never replaces the AIRK service by itself.
@@ -109,7 +109,15 @@ Run the same installer again. It continues the saved operation or prints the com
 
 ### Moving from AIRK 1.9
 
-This section is for the released 1.9 versions. Versions 1.9.201 and later are private test builds of this release and use the steps above. Setup replaces the 1.9 program and creates new storage. Earlier data stays in its original folders. Approve your source folders again, review agent access, and let AIRK build new indexes. Search has no results until they are built. A new portable ZIP always starts with its own storage. For scripts see `airk help moving-to-1-10`.
+Setup replaces the managed 1.9 program and uses fresh storage. Earlier data stays in its original folders. Approve your source folders again, review what agents can read and wait for the indexes. A new portable ZIP starts with its own storage. If Setup refuses a portable registration, see `airk help portable-registration`. For scripts, see `airk help moving-to-1-10`.
+
+## portable-registration
+action: Setup refuses an old portable registration
+words: portable registration, refused, older zip, retired portable setup, backing up, install
+
+If Setup reports an old portable registration, close any old AIRK installer or uninstaller. Move only the active registration file named in the message into a private backup outside the installation metadata directory, then try again.
+
+If Setup names a second file, back it up the same way. Keep the extracted folder and its own install record in place. Choose different managed installation folders if the old locations are occupied.
 
 ## upgrade-installer
 action: Upgrade with the standalone installer
@@ -736,7 +744,7 @@ airk folder edit Personal --mcp off
 - Turning a folder off stops every later read. AIRK cannot take back what an agent already received.
 - Turning a folder off keeps its exceptions for the next time.
 
-On a shared computer, keep sensitive folders off. Another account may be able to reach the agent address.
+AIRK checks that MCP clients run under your OS account. Keep folders off if you do not want local agents to read them.
 
 An agent that can run commands or open files may also read your files directly. This setting controls AIRK only.
 
@@ -747,7 +755,7 @@ action: Connect a coding agent
 words: agent, connect, codex, claude code, copilot, vs code, grok, antigravity, configuration, set up agent, disconnect, default search location, project instructions
 
 1. Make at least one folder available to agents: `airk help sharing`.
-2. In **Admin** open **Agent setup** and choose your client. Choose where it starts to search.
+2. In browser **Admin** or VS Code Management, open **Agent setup** and choose your client and where it starts to search.
 3. Review the exact change to the client's configuration, then save it.
 4. Reload the client and accept its question about the new tools.
 
@@ -765,7 +773,7 @@ The client reads the folder or group where it starts, and nothing else. A reques
 
 If the service is stopped, an agent cannot start it. Start it with `airk service start`. See `airk help service` for the sign-in and idle settings.
 
-Use `--project-folder PATH` for a Codex, Claude Code or VS Code project. The review shows the real folder. If its link changes before you apply, review again. AIRK keeps other entries, comments and concurrent saves. You can delete earlier AIRK 1.9 copies in `.airk/agent-edits` beside the settings file.
+Use `--project-folder PATH` for a Codex, Claude Code or VS Code project. Review the resolved folder. If the file or its link changes before you apply, review again.
 
 ### Test the connection
 
@@ -784,13 +792,21 @@ A skill is a written procedure that a coding agent can follow, for example how t
 - **Use one without installing.** Ask your agent: "Ask AIRK for its Review guide and follow it for this change without installing anything."
 - **See what is included.** `airk skills list`. To print one complete guide: `airk skills show <name> --guide`.
 - **Install them for your agent.** `airk skills install <client> --recommended` shows the changes and asks first. `airk skills update` and `airk skills remove` change only copies that AIRK installed and nobody edited.
-- **Install them in the browser.** Open **Admin**, then **Agent setup**. It shows the same changes and asks first.
+- **Install them in Admin or VS Code Management.** Open **Agent setup**. It shows the same changes and asks first.
 - **See what differs in a copy.** `airk skills compare <client> <name>` lists its files. With `--json` it prints both texts.
 - **Do it by hand.** `airk skills guide <client>` prints the steps.
 
 Skills are separate from the connection. Installing AIRK, updating it or connecting an agent never adds, changes or removes a skill.
 
 A skill reads through the same tools as the agent. It cannot reach a folder that you closed to agents.
+
+## usage
+action: Review agent tool calls
+words: usage, agent calls, tool calls, failures, indexed folder, counts, csv, 7 days, 30 days
+
+Open **Usage** in browser Admin or VS Code Management. Choose 7 or 30 days. AIRK groups unrecognized clients under **Other**. Expand an agent to see which indexed folders its calls used. Select a folder to see calls and failures for that folder. Use **Copy as CSV** when you need the selected view outside AIRK.
+
+A call that reads several folders counts once for the agent and can appear under several folders. The page names any limits that make the folder counts incomplete. AIRK keeps counts on this computer for up to 30 days and does not record the question, paths or results. Purging an index deletes that folder's counts.
 
 ## troubleshooting
 action: Solve a problem

@@ -1,5 +1,9 @@
 # AIRK processes and ownership
 
+## Process model in AIRK 1.10
+
+`airksvc` is the resident service. `airk` is the command-line client. The browser connects to the loopback service, and the VS Code extension uses native CLI and Admin interfaces for owner operations. MCP clients connect directly to the loopback endpoint. AIRK starts, contacts and searches for no agent program. [Architecture](airk-architecture.md) · [Agent setup](../product/setup/agent-integration.md)
+
 ## Process model in 1.9.0
 
 `airksvc` is the single resident service per user and installation. `airk` is the command-line client. Each VS Code window uses a native `airk session`. Standalone MCP clients connect to the resident service over loopback HTTP. A user-started Workbench session can run a temporary host and launch one selected agent CLI on Send. Closing the session ends its temporary processes. [Architecture](airk-architecture.md) · [Workbench release notes](../releases/release-1.9.0.md#per-turn-airk-tools-for-workbench-agents)

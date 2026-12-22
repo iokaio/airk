@@ -1,5 +1,7 @@
 # Ingestion limits
 
+In AIRK 1.10, check indexing progress, coverage and refusals with `airk index status --in <folder-or-group>` or **Diagnostics → Index health**. The extraction-level and scan-limit commands below describe earlier versions.
+
 Collections without a saved policy use machine-aware sizing. AIRK detects physical RAM on Windows and macOS, and physical RAM constrained by readable standard cgroup memory limits on Linux. The eligible-source budget is **one eighth of that capacity, capped at 4 GiB**. With unavailable or invalid memory information it uses **512 MiB**. It uses total capacity, not fluctuating free RAM; it does not reserve memory or promise that indexing fits in that much RAM. Unusual cgroup mounts and other process-specific memory restrictions may not be detected.
 
 | Limit | Automatic policy on a machine with at least 32 GiB RAM |

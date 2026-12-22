@@ -56,10 +56,10 @@ Managed current-version writers participate in this protocol; raw filesystem cha
 
 See [collection retention](collections.md#retention-and-removal) and [moving an index](collections.md#moving-an-index-to-other-storage).
 
-Read the configured collection and shared limits with `airk settings project quota_policy`. Use `airk settings project quota_status` to inspect capacity. Lowering a quota may first clean the selected collection. Saving refuses limits below live allocations. No disk space is preallocated.
+In AIRK 1.10, use **Folders → Removed folders** for retained indexes. Use **Diagnostics → Storage** or `airk doctor` for installation and storage locations. See [space management](../../operations.md#space-management).
 For new plain indexes in 1.9, these configured limits do not cap growth. Monitor the volume as well as the reported quota status.
 
-Failed capacity admission retains the published index. After resolving the capacity issue, open **AIRK: Manage Indexes and Sources** and select the affected registration. Use **Resume indexing** if it is paused, or **Queue reindex** to request an index pass. Physical disk-space checks still apply.
+After resolving a space or access problem, open **Folders** in Admin to review the affected folder, or use `airk index status --in <folder>`. Use `airk index refresh --in <folder>` to request a fresh pass.
 
 Native line-index preparation shares the existing optional native projection batch, SQL-slack admission and mandatory-grant protection. A 256-MiB source needs at most 4,096 block descriptors, within a 1-MiB index limit even for newline-dense input. Streaming derivation retains a bounded decoded block and descriptors, rather than a full source copy. The bounded index resource is included in scalar/source certification bytes before the read; source verification and index verification share that pass. The internal selected adapter keeps only boundary/prefix blocks; public reads continue complete authentication until the private policy cutover.
 

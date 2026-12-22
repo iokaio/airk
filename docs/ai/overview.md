@@ -5,12 +5,12 @@ Part of the [agent entry set](README.md). Labels: **[current]**, **[plan]**, **[
 ## What it is
 
 - **[current]** A local, per-user service (`airksvc`) that indexes code and documents and serves scoped, cited reads. One service stays resident per user and installation; indexing, cleanup and source watching run inside it. Source: [process model](../architecture/process-model.md), [Workbench decision 19](../campaigns/workbench-v2/decisions.md).
-- **[current]** A command-line client (`airk`, shortcut `rk`) that carries the full command interface, including the interactive `airk workbench` console. Source: decisions 19, 31 and 32; [CLI reference](../cli-reference.md).
-- **[current]** Coding agents can call four MCP tools, `project_overview`, `search`, `read_source` and `airk_help`. [Agent tool catalog](../../crates/airk-core/src/tool_names.rs)
-- **[current]** Browser Admin and Workbench run on loopback. Install the extension from the VS Code Marketplace or download the universal VSIX. The **Dark** switch selects Dark (default) or Light in Workbench, Management and Help. [Extension guide](../../packages/vscode/README.md)
-- **[current]** Workbench can start Claude Code, Codex, GitHub Copilot, Grok or Antigravity for a user-approved turn. [Agent CLI details](../releases/release-1.9.0.md#agent-clis-and-permission-levels)
-- **[current]** The service uses SQLite WAL for the local registry. A supported 1.8.x registry converts once when it first opens after upgrade. Older versions cannot open the converted registry. [Upgrade compatibility](../releases/release-1.9.0.md#upgrade-and-compatibility)
-- **[current]** The service runs MiniLM on the CPU to encode indexed text and support semantic retrieval. It widens the bundled FP16 weights to FP32 when loading the encoder. [Embedded CPU models](../product/indexing/embedded-models.md)
+- **[current]** A command-line client (`airk`, shortcut `rk`) that carries the full command interface, including `airk open workbench` to open the browser Workbench. [CLI reference](../cli-reference.md)
+- **[current]** Coding agents can call six MCP tools: `project_overview`, `search`, `read_source`, `map_change`, `related_code` and `airk_help`. [Agent tool catalog](../../crates/airk-core/src/agent_tools.rs)
+- **[current]** Browser Admin and Workbench run on loopback. Install the extension from the Marketplace or use the VSIX for your platform. The extension includes the matching installer. [Extension guide](../../packages/vscode/README.md)
+- **[current]** In **Agent setup** in Admin and VS Code Management, review the MCP entry and optional skills. The CLI equivalents are `airk mcp` and `airk skills`. AIRK starts, contacts and searches for no agent program. Admin **Usage** shows local call counts by client label, tool and indexed folder. [Agent setup](../product/setup/agent-integration.md) · [Usage](../product/usage/usage-reporting.md)
+- **[current]** The service uses SQLite WAL for the local registry. When replacing a managed 1.9 installation, approve source folders again to build fresh indexes. [Installation](../product/setup/service-installation.md)
+- **[current]** The service ranks indexed text and extracted facts deterministically. [Search execution](../product/interfaces/search-execution.md)
 
 ## Why it was created
 
@@ -18,11 +18,11 @@ AIRK began in October 2026 as a "local MCP power tool for coding agents": an age
 
 The design holds to a few commitments. Source for each: [architecture guide, principles](../architecture/airk-architecture.md#principles-and-vocabulary) and the standing rules in [AGENTS.md](../../AGENTS.md).
 
-- **Local.** No cloud provider and no external database. Models run on the user's machine.
+- **Local.** No cloud provider and no external database. Indexing and retrieval run on the user's machine.
 - **Read-only sources.** The user's files are the authority. Indexes are derived state that can be rebuilt.
 - **Cited results.** A result carries its original location, its indexed revision, and its errors and gaps. Truncation is disclosed.
 - **Bounded work.** Each read has a budget that nested calls cannot reset.
-- **No orchestration.** AIRK does not plan, does not start agents on its own and does not route models. The Workbench host that could launch an agent CLI for a turn was removed in 1.10.
+- **No orchestration.** AIRK runs no planning loop and routes no models. The Workbench host that could launch an agent CLI for a turn was removed in 1.10.
 
 ## What two campaigns taught
 
@@ -34,8 +34,8 @@ Read these before proposing that AIRK push information into an agent's context o
 
 ## Workbench in 1.9.0
 
-- **[current] Workbench.** One Workbench, in the browser, the editor and the terminal, where a person starts from a dispute, selected code, a previous test or a draft sentence, gathers indexed evidence, asks a chosen agent CLI for help, and saves a decision another person can verify. Source: [implementation plan](../campaigns/workbench-v2/implementation-plan.md).
-- **[current]** Both macOS installers, for Apple silicon and Intel, shipped signed and notarized. [1.9.0 publication](../releases/release-1.9.0.md#publication-2026-12-13)
+- **[historical] Workbench.** One Workbench, in the browser, the editor and the terminal, where a person starts from a dispute, selected code, a previous test or a draft sentence, gathers indexed evidence, asks a chosen agent CLI for help, and saves a decision another person can verify. Source: [implementation plan](../campaigns/workbench-v2/implementation-plan.md).
+- **[historical]** Both macOS installers, for Apple silicon and Intel, shipped signed and notarized. [1.9.0 publication](../releases/release-1.9.0.md#publication-2026-12-13)
 
 ## What to check before you rely on a claim
 

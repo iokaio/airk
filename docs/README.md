@@ -25,10 +25,10 @@ Search is lexical and needs no AI model. The service registry uses SQLite WAL. C
 | Folder | Holds | Status |
 | --- | --- | --- |
 | [ai/](ai/README.md) | A short set of documents written for AI agents: what AIRK is, how it works, its trust model, and which records are current | Current |
-| [product/](product/) | Product and user documentation. `setup/` covers installation, agent connection, the extension and Admin. `interfaces/` covers MCP tools, the local HTTP API and read behavior. `indexing/` covers formats, profiles, storage and models. `usage/` covers usage reporting | Current, with dated sections marked in each page |
+| [product/](product/) | Product and user documentation. `setup/` covers installation, agent connection, the extension and Admin. `interfaces/` covers MCP tools, the local HTTP API and read behavior. `indexing/` covers formats, profiles, storage and indexing policy. `usage/` covers usage reporting | Current, with dated sections marked in each page |
 | [architecture/](architecture/airk-architecture.md) | The architecture guide and its diagrams, the process model, `service/` component documents, `extraction/` profile contracts and `decisions/` (architecture decision records) | Current, with dated sections marked in each page |
 | [development/](development/) | Builds, CI, signing, versioning, the release workflow, parser training and `testing/` | Current |
-| [releases/](releases/README.md) | Versioned records for releases and candidates | Each record is dated |
+| [releases/](releases/README.md) | Versioned records for releases and candidates | Includes [AIRK 1.10.0 Trim](releases/release-1.10.0.md) |
 | [campaigns/](campaigns/) | The [Workbench v2 delivery record](campaigns/workbench-v2/implementation-plan.md) and [current agent assignment](campaigns/agent-current-work.md) | See each campaign |
 | [history/](history/README.md) | Closed campaigns, dated reviews and superseded plans | Historical; not current guidance |
 

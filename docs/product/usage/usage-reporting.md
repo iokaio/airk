@@ -1,8 +1,14 @@
-# Local usage, performance and estimated context reduction
+# Agent tool usage
 
-For current Trim builds, open **Admin → Usage** in the browser or VS Code Management to see agent tool calls by program, tool and indexed folder over 7 or 30 UTC days. Use **Copy as CSV** to copy the chosen view. AIRK keeps these counts on this computer for up to 30 days. Purging an index deletes that folder's counts.
+Open **Usage** in browser Admin or VS Code Management. Choose **7 days** or **30 days**. Expand an agent row to see its indexed folders, or filter to one folder. The table shows calls and failures by tool. **Copy as CSV** copies the selected view.
 
-The rest of this guide describes the retired usage recorder in earlier AIRK versions. Current Trim builds leave its files in place during ordinary use. Confirmed collection purge still removes the recorder files it owns.
+AIRK counts MCP calls locally by UTC day using a fixed set of client labels. Calls with an unrecognized client are grouped under **Other**. Folder rows attribute calls to the folders they reached, so one call can appear under more than one folder. Use the agent total when you want the number of calls. Purging an index deletes that folder's breakdown and keeps the agent totals.
+
+Counts expire after 30 UTC days. The recorder keeps counts and classifications, without storing questions, results or visited paths from these calls. [Decision 191](../../campaigns/workbench-v2/decisions.md#decision-191--usage-by-agent-tool-and-indexed-folder)
+
+## Earlier usage recorder
+
+The rest of this page documents the predecessor recorder, which was retired in 1.10. AIRK leaves those files in place during ordinary use. A confirmed collection purge deletes the retired recorder files it owns. The commands, estimates, imports and calibration below apply to earlier AIRK versions.
 
 AIRK records content-free local daily aggregates by default. CLI and MCP adapters measure one outer request, including serialized response bytes, and write a separate bounded ledger under the selected collection. Native scheduler jobs record their actual indexing work once under the job collection. Recording failure never changes a retrieval result. There is no network telemetry, provider credential, remote analytics service or external database.
 

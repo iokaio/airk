@@ -153,15 +153,14 @@ captured session.
 
 ## Workbench Find and Related
 
-`find_code` reads every selected index at once and returns one ranked list.
+In AIRK 1.10, `search` reads the selected scope and returns ranked results.
 Each result names its index, registered root, path and indexed revision, and
 the reply states its coverage and the freshness of each index. When more
 results follow, its `continuation` gets the next page of the same request.
 A change to the selection or to an index ends the sequence with
 `stale_continuation`, so pages never mix two states.
 
-`related_code` maps every selected index together, so a producer in one folder
-and a consumer in another are one map. Each relationship names its rule, what
+`map_change` considers the selected scope, including producers and consumers in different folders. Each relationship names its rule, what
 proves it and its original places. Something a selected folder could not answer
 is named in the coverage and is never counted as absent.
 
@@ -176,6 +175,6 @@ publication before delivery. [Evidence read contract](../../../crates/airk-servi
 | Caller or operation | Native owner |
 | --- | --- |
 | CLI `search`, `read`, `overview` and map reads | The protected pipe admits a typed EvidenceRead request. [Service executor](../../../crates/airk-service/src/service_runtime/evidence_read.rs) |
-| MCP, JSON API and CLI `mcp call` | The agent plane resolves the configured folder or group and executes the canonical evidence request with agent visibility. [Agent plane](../../../crates/airk-service/src/service_runtime/agent_plane.rs) |
+| MCP, JSON API and CLI `mcp call` | The agent plane resolves the configured folder or group and executes the canonical evidence request with agent visibility. [Agent read adapter](../../../crates/airk-service/src/service_runtime/evidence_read/agent.rs) |
 | Member reads and continuations | Each worker checks its own captured member authority. The service checks the original scope and published member revisions for a continuation and for final delivery. [Worker evidence reads](../../../crates/airk-kernel/src/agent_assist/evidence.rs) |
 | Admin `indexes.status` and CLI `index status` | The same private worker reader returns the index status document. Each caller holds its own request authority. [Status owner](../../../crates/airk-service/src/service_runtime/tools_call.rs) |

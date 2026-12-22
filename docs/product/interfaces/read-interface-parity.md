@@ -2,7 +2,7 @@
 
 ## Current per-surface selections
 
-Combined-read and Workbench Search selectors reviewed 8 December 2026.
+The selectors reviewed on 8 December 2026 remain below as evidence of that source. For AIRK 1.10, compare the current `search`, `read_source`, `map_change` and `related_code` responses with equivalent native reads. Use the actual public schemas from `airk mcp describe` and the [CLI reference](../../cli-reference.md) to select inputs.
 
 There is no universal four-surface parity runner. Select the affected rows below
 and retain their separate results; this roster describes executable checks, not
@@ -191,7 +191,7 @@ Since split Phase 4 the CLI is `airk`; the aliases below keep their names and ar
 | capabilities | `/capabilities` | `airk tools call airk_capabilities` |
 | help | `/help` | `airk tools call airk_help` |
 
-`find_code`, `related_code` and `read_document` run on the service's one evidence executor for every caller. `airk search`, `airk map`, `airk read` and `airk verify` use the same executor.
+In AIRK 1.10, MCP `search`, `map_change`, `related_code` and `read_source` use the same service read execution as their corresponding CLI evidence commands. Compare publication identity, citations, coverage, continuations and errors through the actual transports.
 
 `airk parse --execute '/status'` and Workbench execute the same native `airk_parse` handler. `airk tools call airk_parse --args-file request.json` accepts an explicit bounded plan. This is a read-only composition layer, not an agent or management runner.
 

@@ -526,7 +526,7 @@ store. `agent_usage.rs` has the rest.
 - **What counts.** A call whose arguments were accepted, once, also when it was
   refused after that. A refusal is a failed call. Unknown tools and invalid
   arguments are not counted. A caller who left before the reply gets none, and
-  its call is not counted. `EvidenceRead`, `ToolsCall`, the session relay and the
+  its call is not counted. `EvidenceRead`, the session relay and the
   browser are the owner's reads and are not counted. `airk mcp call` is an agent
   call, with the client `cli`.
 - **Folders.** The call counts once for the agent and once in each folder that it

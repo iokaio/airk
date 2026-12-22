@@ -4,7 +4,7 @@ Choose one of three packages for your platform from [AIRK downloads](https://air
 
 The [installation guide](../../../installers/guide/installation.md) and the [upgrade guide](../../../installers/guide/upgrades.md) are also inside every package. When the same release is already installed and healthy, setup offers **Reuse** and changes nothing. If it finds damage, it offers **Repair** and keeps your indexes, settings and shortcut. To check an installation yourself, run `airk service repair`.
 
-Windows Setup upgrades a current-format (`airk-install-record/2`) installation in place, including a same-build reinstall. It verifies the retained installation and preserves its identity and indexes. For a schema-1 installation (1.8.213 or earlier), uninstall the old version first and confirm the reset of verified leftovers. Setup creates an empty catalog and leaves the original sources in place. [Upgrade and compatibility](../../releases/release-1.9.0.md#upgrade-and-compatibility)
+Setup upgrades a compatible managed installation at its recorded location. When replacing a managed 1.9 installation, Setup uses fresh storage. Approve your original source folders again to build fresh indexes. If Setup refuses an older portable registration, see [retired portable registrations](#retired-portable-registrations).
 
 ## Historical installer implementation
 
@@ -814,8 +814,7 @@ folder. On Windows, this is
 `%LOCALAPPDATA%\AIRK\install-pointer\setup-history`.
 ### Retired portable registrations
 
-Current Setup leaves the extracted folder of an old registered portable copy
-in place. If you see the portable_registration_retired message, close any old
+Setup refuses retired portable registrations and leaves the extracted folder in place. If you see the portable_registration_retired message, close any old
 AIRK installer or uninstaller. Move only the named active-setup.json or
 current.json file into a private backup outside the installation metadata
 directory and retry. If Setup names the other file next, back it up the same

@@ -1,12 +1,23 @@
 # MCP tools
 
-The resident loopback HTTP service advertises six tools. Use `project_overview` for scope coverage, `search` to find evidence, `read_source` to read indexed code or documents, `map_change` to plan a change, `related_code` to follow code relationships, and `airk_help` for guidance. The service resolves each request against the connection's configured folder or group. [Agent setup and scope](../setup/agent-integration.md#select-scope-and-provision-the-actual-client)
+The AIRK service advertises six read-only tools to coding agents.
 
-The current agent tool schemas are available through `tools/list` and `airk mcp describe`. The owner uses `airk index status` or Admin to inspect the same index status document, including its publication, readiness and retry details.
+| Tool | Use it to |
+| --- | --- |
+| `project_overview` | Get a folder or group's structure, components, guidance and gaps. Use `brief: true` at the start of a task. |
+| `search` | Find names, phrases, IDs or values in indexed code and documents. |
+| `read_source` | Read an indexed path and location or reopen a citation with its `ref`. |
+| `map_change` | Find edit sites, requirements, tests and consumers for a proposed change. |
+| `related_code` | Follow a single kind of relationship, such as callers, from a known target. |
+| `airk_help` | Read bundled Help, tool guidance and skills. |
 
-## Historical native and MCP contracts
+Project calls read the client's configured scope or workspace default, subject to the folders and paths shared with agents. A missing scope returns `scope_required`. The [agent setup guide](../setup/agent-integration.md#select-scope-and-provision-the-actual-client) explains how to set one.
 
-The following sections record earlier native readers, MCP catalogs and transports.
+Keep citations, revisions and coverage with any finding. If a tool returns a continuation, use the same selection and the returned continuation. Partial coverage cannot establish that a match is absent. The service's `tools/list` is the authority for request schemas. The [MCP developer guide](mcp-developer-guide.md) shows how to inspect them. For index status, use `airk index status --in <folder>` or Admin. Both use the same owner status reader and report publication, readiness and retry details.
+
+## Earlier transports and evidence contracts
+
+The following sections describe native reads and their earlier transports. The current agent tool schemas are available through `tools/list`.
 
 P7 adds explicit reviewed combined sessions, unique-index execution, shared
 budgets and complete member-qualified results. [Combined-read contracts](combined-reads.md)
@@ -33,9 +44,9 @@ complete/selected exports retain applicable reasons without additional reads.
 
 **AIRK 1.8.7** carries forward optional extraction filters, explicit name matching, qualified counts, bounded reference paging and source-bound navigation hints across MCP, CLI and Workbench. Omitted new options retain earlier native contracts. The [unified admission/routing contract](unified-mcp.md#identifier-routing-and-bounded-admission) distinguishes finite frontend waiting, native channel pools and worker admission and lightweight status ownership; neither configured concurrency nor a successful status means every evidence call is immediately admitted. Read the [1.8.7 record](../../releases/release-1.8.7.md) for implementation and qualification scope.
 
-The agent MCP catalog offers six tools. Use `read_document` for the indexed text of one exact Word, Excel, PowerPoint or other supported document in the admitted scope. It preserves original locators and the revision, and returns a continuation when its byte or time budget cuts the reply. [Document contract](../../../crates/airk-core/src/agent_assist/CONTRACT.md#workbench-decision-64--the-read_document-reply-airkagentdocument2)
+In the 1.9 catalog, `read_document` gave the indexed text of one document with original locators, revision and a continuation. The current `read_source` also accepts a citation `ref` and code locations.
 
-The [MCP developer guide](mcp-developer-guide.md) describes the six agent tools and links to their schemas and implementation. The [CLI developer guide](cli-developer-guide.md) maps the owner commands.
+For the purpose, inputs, examples and implementation/tests of every tool, read the [MCP developer guide](mcp-developer-guide.md). Its companion [CLI developer guide](cli-developer-guide.md) maps owner commands and the scoped `airk mcp call` entry point.
 
 AIRK 1.8.7 includes the response preparation work that reduces repeated response preparation without changing tool schemas, returned evidence or byte-budget semantics: status shares scalar metadata within one authorized read, inventory counts exact encoded path sizes, help avoids temporary content copies during complete-reply sizing, and immutable built-in catalogs are reused. Dynamic project authority remains per request. See the [implementation and validation ledger](../../history/optimizations.md).
 
@@ -63,7 +74,7 @@ Each launch fixes an explicit allowlist of configured source scopes (or legacy p
 
 Multiple agents can launch independent stdio connections against the same root/data-directory/collection and query one shared disk index concurrently. No agent owns the collection. Reads continue during indexing and later requests reopen the published generation; compare exact publication tokens when combining results from multiple calls. A numerical generation alone does not establish identity. See [shared-collection behavior](../indexing/collections.md#multiple-agents-sharing-one-collection).
 
-In 1.9 the resident connection advertises `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document`. See the [tool catalog](unified-mcp.md) for scope and the wider native interface.
+In 1.9 the resident connection advertised `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document`. See the [tool catalog](unified-mcp.md) for scope and the wider native interface.
 
 `index_status {}` is intended for routine agent preflight. Its response modes all stay lightweight, with no imported fact payload loads, process hashing, detailed service work probes or editor process. Shared cold runtime setup allows up to ten seconds. The frontend's established status observer has a two-second budget, and the scoped status call allows three seconds for observation. Setup uses the retained attempt's original start time; another caller cannot restart its allowance. `status_timeout` reports `index_error.stage` as `setup` or `observation`, with unknown readiness and null publication/counts. Public `index_status` and hidden `airk_status` share this contract. A scoped status whose observation deadline expires after it was dispatched on a connection, while that connection's service instance reports an uptime under five minutes, returns a successful status instead of a refusal. A setup timeout, which reaches no connection, keeps its refusal. The status has `index_error.code: service_starting`, `stage: observation`, `retryable: true` and `warm_up: {uptime_ms, startup_window_ms}`, with unknown readiness and null publication and counts. Check status again shortly. A single-index scoped status read also returns immediately when the supervisor reports a worker waiting for memory. The response has unknown readiness, null publication and counts, and `index_error.code: memory_budget` with `stage: setup`. The selected index becomes observable after worker admission. See the [project connection contract](../../../crates/airk-frontend/src/project_client/CONTRACT.md#scoped-status-while-a-worker-waits-for-memory-decision-99). Genuine preparation/verification failures retain their original error chain internally and for direct native callers. The MCP bridge returns its existing generic `isError` response; it does not misreport those failures as deadline expiry or expose the underlying error chain.
 

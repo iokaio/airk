@@ -1,6 +1,6 @@
 # Build and review the Windows app and VS Code extension
 
-For 1.9, build a matched `airksvc` service and `airk` CLI, then package the universal UI-only VSIX separately. Install the service before trying the editor client. [Contributor build instructions](../../CONTRIBUTING.md) · [Windows installer](../../installers/windows/README.md) · [1.9.0 release packages](../releases/release-1.9.0.md#platforms-and-packages)
+For AIRK 1.10.0, build the matching `airksvc` service and `airk` CLI, then package the Windows x64 installer, VSIX and portable ZIP. The target-specific VSIX contains the installer and can set up AIRK offline. [Build and package commands](../../CONTRIBUTING.md#local-product-builds)
 
 The [1.8.14 manual-test record](../releases/release-1.8.14.md) describes the earlier bundled-extension build and its installed-editor evidence.
 
@@ -25,8 +25,7 @@ With `--workspace-default` the client's own working folder chooses the saved
 default later, so the script checks only that an unconfigured agent reads nothing.
 Without `--apply-config` it prints the exact manual entry and changes nothing.
 With it, the script needs exactly one `--index` or `--index-set`, and asks `airk mcp connect codex
---in <folder or group> --project-folder <checkout>` to write the project entry (the endpoint URL and the response-mode
-header only), keeps the complete native outcome, and never retries an uncertain
+--in <folder or group> --project-folder <checkout>` to write the endpoint URL and starting scope in the reviewed project entry, keeps the complete native outcome, and never retries an uncertain
 one. It creates no index, selection, registration, credential or enrollment,
 does not edit configuration itself and never touches user-level configuration or other clients' files.
 The earlier single-helper, connection-enrollment and launcher-cleanup forms
@@ -66,11 +65,10 @@ pwsh -NoProfile -File scripts/tests/test-windows-version-resource.ps1 -RuntimeDi
 - Git, rustup and the repository-pinned Rust toolchain.
 - Visual Studio C++ tools with MSVC and the Windows SDK for the native Rust target.
 - Node.js 24.15.0 (the CI version) and npm; VSCE requires Node 22 or newer.
-- CPython 3.13.7 and NumPy 2.3.2 to convert the pinned publisher weights.
 - Initial network access for locked Cargo/npm dependencies and missing Rust components.
 - VS Code 1.140+ with its `code` launcher on PATH, only for editor testing/review.
 
-The universal 1.9 VSIX uses VS Code’s JavaScript runtime and connects to the separately installed AIRK service. End users do not need the developer toolchain. The packaged Windows service installer is signed. [Publication checks](../releases/release-1.9.0.md#publication-2026-12-13)
+The Windows x64 VSIX contains the standalone AIRK installer for its platform. End users can set up AIRK from the VSIX without the developer toolchain. [Extension packaging](extension-deployment.md)
 
 ## Results and repeat builds
 
@@ -79,12 +77,11 @@ Every run creates a fresh ignored `artifacts/local/<timestamp>-<id>/` directory:
 | Path within the run | Contents |
 |---|---|
 | native/publish/ | Native ZIP, native manifest and SHA256SUMS |
-| vscode/publish/ | Matching VSIX, extension manifest and SHA256SUMS |
+| vscode/publish/ | Base VSIX used for local review, extension manifest and SHA256SUMS |
 | build.log | Original local build/check output |
 | result.json | Native/VSIX paths and whether checks/editor tests ran |
-| vector-check.json | Real-model/DiskANN verification and process measurements |
 
-The verified schema-2 main-only runtime is in the run's `runtime/` directory. The script prints its main executable path, the VSIX path and the build directory. It leaves prior run directories intact and never deletes index state or source files. Intermediate staging and compiler outputs are not distributed.
+The matching service and CLI are in the run's `runtime/` directory. The script prints the CLI path, the base VSIX path and the build directory. For the platform installer, packaged VSIX and portable ZIP, use the [local product builders](../../CONTRIBUTING.md#local-product-builds).
 
 If you deliberately want to omit routine checks during an iterative build:
 
@@ -92,13 +89,13 @@ If you deliberately want to omit routine checks during an iterative build:
 pwsh -NoProfile -File scripts/build-windows.ps1 -SkipChecks
 ```
 
-Compilation, real-model/DiskANN verification, embedded-model and static-import validation and native/VSIX archive verification still run. `result.json` explicitly records that routine checks were skipped and points to the vector verification report.
+The wrapper still builds the matched pair, runs its service-client check, compiles the extension and produces the local archives. `result.json` records that routine checks were skipped.
 
-For constrained-CPU checks against a newly built runtime, `scripts/ci-local.ps1` uses the same verified model cache and accepts `-ModelSourceDirectory`. Reuse an already sealed runtime explicitly with `-SkipBuild -RuntimeDir <runtime-directory>`; this does not qualify it as a fresh build. Fresh builds use a new run directory and preserve previous outputs.
+Use `scripts/ci-local.ps1 -Cores <count>` for constrained-CPU checks. To use a sealed runtime, pass `-SkipBuild -RuntimeDir <runtime-directory>`.
 
 ## Connect this checkout for local agent testing
 
-Use **Connect Coding Agent** after explicitly reviewing index setup and search scope. The current setup writes the `http://127.0.0.1:<port>/mcp` URL and the response-mode header and preserves other server settings; no certificate trust step is needed. Do not create a new stdio launch entry for 1.8.14. The native CLI, Workbench and MCP share the same reviewed authority and complete read contracts. See [service project setup](../product/setup/service-project-setup.md) and the [local HTTP API](../product/interfaces/local-http-api.md).
+After adding a folder and sharing it with agents, open **Agent setup** in browser Admin or VS Code Management. Review the client entry, then test it against AIRK. [Agent setup](../product/setup/agent-integration.md)
 
 ## Review in an isolated editor
 

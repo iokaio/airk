@@ -10,7 +10,7 @@ Install the extension from the Marketplace, or install the [VSIX for your platfo
 | --- | --- | --- |
 | Folders | Activity Bar | Lists the folders and groups, their state and the state of the service. Select one to search it in the Workbench. |
 | Workbench | Secondary Side Bar | **Overview**, **Find** and **Map change**, with the preview, the citations and the copied brief. You can move the view, and AIRK opens it where you put it. |
-| Admin | Editor tab | Folders, groups, Add folder, agent access, index health, storage, the service and Help. These are the pages of Admin in the browser. |
+| Admin | Editor tab | Folders, groups, Add folder, Agent setup, Usage, index health, storage, the service and Help. These are the pages of Admin in the browser. |
 
 **Map Change** starts at a selected symbol: use the context menu, `Ctrl+K Alt+M` (`Cmd+K Alt+M` on macOS) or the Command Palette. AIRK reads saved files, and the Workbench says so when the file has unsaved changes. Opening a folder in VS Code creates no index. When two approved folders hold the file by the same source folder, AIRK chooses none of them, and you select where to search.
 
@@ -33,7 +33,7 @@ When the service stops, the results on the page stay and the view says that AIRK
 | A setup whose result is not known | **Check again**, which finds out what is installed. |
 | A remote window, or a package without an installer | No setup. The view gives the reason, and Help still works. |
 
-A portable copy of AIRK stays separate. The extension does not connect to it.
+A portable copy runs separately. The extension uses the managed installation. If Setup refuses an older portable registration, follow [the recovery steps](service-installation.md#retired-portable-registrations).
 
 AIRK sends no source text to a remote service. When a coding agent reads evidence from AIRK, the privacy rules of that agent and its provider apply.
 
@@ -43,13 +43,13 @@ AIRK sends no source text to a remote service. When a coding agent reads evidenc
 
 ### Sensitive files and saved evidence
 
-Indexing saves text from your files. Choose what to leave out before you create an index, and look at hidden files. An exclusion protects later indexing. It does not remove text that an index already holds or that you copied. To remove it, delete the index in Admin.
+Indexing saves text from your files. Choose what to leave out before you create an index, and look at hidden files. An exclusion protects later indexing. It does not remove text that an index already holds or that you copied. To remove stored text, remove the folder in Admin and then purge its stored index under **Folders → Removed folders**, or use `airk folder remove <folder>` followed by `airk index purge --in <removed-folder>`. Review each operation.
 
 AIRK checks saved files, not editor buffers. The extension never edits an indexed file. A copied citation or brief is a part of a result and names its folder, revision and lines.
 
 ## Coding agents
 
-**AIRK: Open Agent Setup** opens the page for coding agents. An agent can search only the folders that you share with AI agents. AIRK starts no agent.
+In Management, open **Agent setup**, or run **AIRK: Open Agent Setup**. Select a client and its default search location. Review AIRK's entry in your personal client settings, then use **Test connection** to check it against AIRK. The same page manages optional skills. An agent can search only the folders that you share with AI agents. AIRK starts no agent programs.
 
 GitHub Copilot in VS Code can use AIRK without a configuration file. **AIRK: VS Code and Copilot MCP Server** turns the entry on or off for a workspace. See [agent setup](agent-integration.md).
 
@@ -60,7 +60,6 @@ GitHub Copilot in VS Code can use AIRK without a configuration file. **AIRK: VS 
 | `airk.runtime.nativeExecution` | Allows the extension to run AIRK on this computer. |
 | `airk.appearance` | `editor` follows the color theme. `light` and `dark` keep one appearance. A high contrast theme takes priority. AIRK in a browser keeps its own choice. |
 | `airk.mcp.registrationEnabled` | Offers the MCP entry of AIRK to VS Code. |
-| `airk.mcp.responseMode` | How much AIRK writes in its answers to an agent in VS Code. |
 
 The settings of earlier versions for the command line, the index folder and the installation folder have no effect.
 

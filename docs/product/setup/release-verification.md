@@ -4,7 +4,7 @@ Use this procedure to tie the exact package you install to its source revision a
 
 ## What the chain shows, and what it does not
 
-For 1.9.0 the producer was signed rehearsal `49071014250` on protected main. The GitHub publication used that exact assembly. Check its platform packages and its one universal VSIX against the published [release.json](https://github.com/iokaio/airk/releases/download/v1.9.0/release.json) and [SHA256SUMS](https://github.com/iokaio/airk/releases/download/v1.9.0/SHA256SUMS). [Publication record](../../releases/release-1.9.0.md#publication-2026-12-13)
+For 1.9.0 the producer was signed rehearsal `49071014250` on protected main. The GitHub publication used that exact assembly. Its platform packages and then-universal VSIX can be checked against the published [release.json](https://github.com/iokaio/airk/releases/download/v1.9.0/release.json) and [SHA256SUMS](https://github.com/iokaio/airk/releases/download/v1.9.0/SHA256SUMS). [Publication record](../../releases/release-1.9.0.md#publication-2026-12-13)
 
 The check confirms that:
 

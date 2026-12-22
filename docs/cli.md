@@ -1,18 +1,13 @@
 # AIRK command-line guide
 
-P7 adds explicit reviewed combined sessions, unique-index execution, shared
-budgets and complete member-qualified results. [Combined-read contracts](product/interfaces/combined-reads.md)
-record selectors, discovery, publication vectors, plan verification and the
-current qualification boundary. Legacy source bindings retain their one-index
-meaning. Use the actual connection catalog for supported inputs.
+`airk` is the command-line client for AIRK Service. Use it to add folders, build indexes, read evidence and configure MCP clients. The [CLI reference](cli-reference.md) is generated from the same parser as `airk <command> --help`.
 
-The 1.8.8 working build supplies optional [evidence guidance](product/interfaces/evidence-guidance.md)
-from returned metadata. Advice is bounded and inert; CLI/MCP/Workbench and
-complete/selected exports retain applicable reasons without additional reads.
+1. Install AIRK for your platform, or open the extracted portable ZIP with its launcher. [Installation](product/setup/service-installation.md)
+2. Verify the installation with `airk doctor`. Add one source folder with `airk folder add <path> --name <name>` and approve the review.
+3. Check readiness with `airk index status --in <name>`. Use `airk search <query> --in <name>` to find a known term in that folder.
+4. Use `airk read <path> --lines 10:24 --in <name>` to read a source range. A prior result's citation reference can be reopened with `airk read --ref <reference>` or checked with `airk verify <reference>`.
 
-Since split Phase 4, `airksvc` is the service only and `airk` is the command-line client. `airksvc` with no arguments starts the installed service in the background (through the `airk` installed beside it) or says it is already running; with any other arguments it says that `airksvc` takes no commands and reports whether the service is running. This guide explains how the `airk` commands fit together. The [CLI reference](cli-reference.md) documents every public command and option exactly as `airk <command> --help` prints them; it is generated from the parser, and a test keeps it current. [Running AIRK headless](headless-cli.md) maps each VS Code feature to its command.
-
-`airk mcp tools` lists the six agent tools over loopback HTTP. `airk mcp call` uses the same catalog under the named scope. Owner commands such as `airk search` and `airk index status` use native reads. [CLI developer guide](product/interfaces/cli-developer-guide.md) · [MCP developer guide](product/interfaces/mcp-developer-guide.md)
+Use `airk group` to name scopes over folders and paths. Open the browser Workbench with `airk open workbench`. For agent setup, `airk mcp status` shows the endpoint and `airk mcp tools` lists the six agent tools over loopback HTTP. `airk mcp call` uses the same catalog under the named scope. `airk search` and `airk index status` use the service's typed owner reads. [Agent setup](product/setup/agent-integration.md) · [Running AIRK headless](headless-cli.md)
 
 ## Run commands with rk
 
@@ -80,6 +75,10 @@ or `./runtime/AIRK.app/Contents/MacOS/airk --help` on macOS. CLI help works
 without starting the service; service commands still need their normal setup
 and runtime prerequisites. See [native installation](product/setup/service-installation.md)
 for managed setup, ZIP launch and installation recovery.
+
+## Earlier CLI contracts
+
+The following sections describe the command line of earlier builds. For scripts moving to 1.10, use `airk help moving-to-1-10` and the [current reference](cli-reference.md).
 
 ## Complete read results in 1.8.7
 
