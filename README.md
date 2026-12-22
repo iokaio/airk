@@ -6,7 +6,7 @@
 
 AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your code and documents on your own machine. You, your coding agents and the AIRK Workbench use it to find definitions, uses, passages and document facts. Each result keeps its source location and indexed revision. Indexing and search run locally, so AIRK needs no cloud service or API key.
 
-**AIRK 1.10.0** is described in the [1.10.0 release notes](docs/releases/release-1.10.0.md). This branch builds 1.9.202, the final-round private Trim build. [Release history](docs/releases/README.md)
+**AIRK 1.10.0** is described in the [1.10.0 release notes](docs/releases/release-1.10.0.md). This branch builds 1.9.203, the final-round private Trim build. [Release history](docs/releases/README.md)
 
 ## What AIRK includes
 

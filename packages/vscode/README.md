@@ -23,7 +23,7 @@ Removing the extension leaves the service, your folders, your indexes and your a
 
 ## Install the VS Code extension from a VSIX
 
-AIRK 1.9.202 is the final-round private Trim build for AIRK 1.10.0. Use the VSIX that matches your VS Code platform. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the file.
+AIRK 1.9.203 is the final-round private Trim build for AIRK 1.10.0. Use the VSIX that matches your VS Code platform. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the file.
 
 If a managed AIRK 1.9 installation is present, the setup review explains the replacement. Add your source folders again to build fresh indexes. If Setup refuses an old portable registration, it identifies the metadata that needs review and leaves the extracted copy in place.
 
