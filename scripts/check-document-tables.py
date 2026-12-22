@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import time
 import zipfile
 
 
@@ -74,9 +75,11 @@ def main():
             assert value["path"] == path and value["outcome"] == "found", value
             return value["locations"]
 
-        assert fixture.project_setting("tables", "extraction_policy")["configured_detail"] == "agent_lean"
         indexed = index()
+        # The completed publication settles setup before settings pagination.
+        assert fixture.project_setting("tables", "extraction_policy")["configured_detail"] == "agent_lean"
         assert indexed["files"] == 3, indexed
+        fixture.make_available_to_agents("tables")
         for filename, marker, location in [
             (xlsx.name, "REQ-9", {"WorksheetRow": {"sheet": "Requirements", "row": 14}}),
             (docx.name, "REQ-8", {"TableRow": {"table": 1, "row": 2}}),
@@ -104,7 +107,15 @@ def main():
         requirement, = passage(docx.name, table=1, row=2)
         assert header["location"] == {"TableRow": {"table": 1, "row": 1}} and "Requirement" in header["text"]
         assert requirement["location"] == {"TableRow": {"table": 1, "row": 2}} and "8 MiB" in requirement["text"]
-        search_reply, hits = search("200", path=[xlsx.name], max_bytes=4096)
+        if fixture.named_index_scope:
+            below_budget = fixture.agent_call(
+                "tables", "search", {"query": "200", "path": [xlsx.name], "max_bytes": 4096},
+                time.monotonic() + 90,
+            )
+            assert below_budget["error"]["code"] == "invalid_arguments", below_budget
+        search_reply, hits = search(
+            "200", path=[xlsx.name], max_bytes=16 * 1024 if fixture.named_index_scope else 4096,
+        )
         assert hits[0]["citation"]["location"]["WorksheetRow"]["row"] == 14, hits
         assert len(json.dumps(search_reply, separators=(",", ":"), ensure_ascii=False).encode()) <= 4096
         revision = hits[0]["revision"]

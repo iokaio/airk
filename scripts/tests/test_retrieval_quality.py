@@ -175,6 +175,7 @@ class RetrievalQualityTests(unittest.TestCase):
             register = Mock()
             job = Mock()
             configure = Mock()
+            make_available_to_agents = Mock()
             published_status = Mock(return_value={"files": 1, "discovery_readiness": {"state": "ready"}})
 
         session = SimpleNamespace(publication="fixed", close=Mock(), last_attempt=None)
@@ -203,6 +204,34 @@ class RetrievalQualityTests(unittest.TestCase):
         self.assertEqual(result["discovery_status"], Service.published_status.return_value)
         self.assertFalse(result["complete"])
         session.close.assert_called_once()
+        Service.make_available_to_agents.assert_called_once_with("relevance")
+
+    def test_source_draft_repeats_only_the_exact_typed_registry_observation(self):
+        reviewer = QUALITY.reviewed_source.SourceReview.__new__(QUALITY.reviewed_source.SourceReview)
+        selection = {"index_id": "exact-index", "key": {"nonce": "original"}}
+        method = {"catalog_source_mutation_draft": {"selection": selection}}
+        retry = {"status": "retry", "code": "registry_busy", "retry_after_ms": 100}
+        draft = {"request": selection}
+        reviewer.rpc = Mock(side_effect=[retry, {"status": "catalog_source_mutation_draft", "draft": draft}])
+        reviewer.pause = Mock()
+        self.assertEqual(reviewer.source_draft(selection), draft)
+        self.assertEqual([call.args for call in reviewer.rpc.call_args_list], [(method,), (method,)])
+        reviewer.pause.assert_called_once_with()
+
+        reviewer.rpc = Mock(return_value=retry)
+        reviewer.pause = Mock(side_effect=AssertionError("Native source review deadline exhausted"))
+        with self.assertRaisesRegex(AssertionError, "deadline exhausted"):
+            reviewer.source_draft(selection)
+        reviewer.rpc.assert_called_once_with(method)
+        for refused in ({**retry, "retry_after_ms": 200}, {"status": "failure", "code": "registry_busy"}):
+            with self.subTest(refused=refused):
+                reviewer.rpc = Mock(return_value=refused)
+                reviewer.pause = Mock()
+                with self.assertRaises(AssertionError):
+                    reviewer.source_draft(selection)
+                reviewer.rpc.assert_called_once_with(method)
+                reviewer.pause.assert_not_called()
+
     def test_setup_failure_retains_all_original_scheduled_task_mode_trial_rows(self):
         corpus = {"sources": {"source.txt": "original"}, "queries": [
             {"id": "first", "query": "one", "family": "code", "split": "development", "modes": ["lexical"], "grades": {}},
@@ -297,6 +326,33 @@ class RetrievalQualityTests(unittest.TestCase):
         self.assertEqual(network.send.call_args_list[-1].args[0]["params"],
                          {"name": "search", "arguments": {"query": self.case()["query"],
                                                           "limit": 5, "max_bytes": 65536}})
+
+    def test_named_long_line_checks_the_original_cited_passage_in_the_same_scope(self):
+        session = QUALITY.HttpSession.__new__(QUALITY.HttpSession)
+        session.index_id, session.publication = "owned", "airk-r1:fixed"
+        session.read_deadline = QUALITY.time.monotonic() + 60
+        session.last_attempt = {}
+        origin = {"index_id": "owned", "source_root_id": "exact", "path": "long.txt"}
+        citation = {"at": origin, "content_hash": "a" * 64, "location": {"Lines": {"start": 1, "end": 1}},
+                    "revision": session.publication}
+        hit = {"at": origin, "citation": citation, "path": "long.txt", "ref": "opaque", "text": "bounded excerpt"}
+        output = {k: hit[k] for k in ("at", "citation", "path")}
+        output.update(text="the original long line ends in tailmarker", truncated=False)
+        body = {"result": {"op": "read", "output": output},
+                "status": {"members": [{"index_id": session.index_id, "revision": session.publication}]}}
+        def response():
+            return {"isError": False, "structuredContent": body, "content": [{"type": "text", "text": json.dumps(body)}]}
+        session.request = Mock(side_effect=lambda *_: response())
+        self.assertTrue(session.has_expected_text(hit, {"expected_text": "tailmarker"}))
+        session.request.assert_called_once_with(
+            "tools/call", {"name": "read_source", "arguments": {"ref": "opaque", "max_bytes": 65536}},
+            session.read_deadline,
+        )
+        self.assertEqual(session.last_attempt["cited_reads"][0]["native_result"], body)
+        self.assertFalse(session.has_expected_text(hit, {"expected_text": "different text"}))
+        output["at"] = {**origin, "source_root_id": "wrong"}
+        with self.assertRaises(AssertionError):
+            session.has_expected_text(hit, {"expected_text": "tailmarker"})
 
     def test_http_endpoint_cannot_cross_the_owned_service(self):
         service = SimpleNamespace(scopes={"fixture": {"index_id": "one"}},

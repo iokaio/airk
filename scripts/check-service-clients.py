@@ -219,11 +219,16 @@ RETIRED_AGENT_TOOLS = ("find_code", "read_document", "read_work", "trail_query",
                        "list_scopes")
 
 
+_HTTP_TRANSPORT_SPEC = importlib.util.spec_from_file_location(
+    "native_https_fixture", Path(__file__).with_name("http_fixture.py"))
+_HTTP_TRANSPORT = importlib.util.module_from_spec(_HTTP_TRANSPORT_SPEC)
+_HTTP_TRANSPORT_SPEC.loader.exec_module(_HTTP_TRANSPORT)
+
+
 def http_transport():
-    spec = importlib.util.spec_from_file_location("native_https_fixture", Path(__file__).with_name("http_fixture.py"))
-    transport = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(transport)
-    return transport
+    # The client and the refusal handler must use the same exception class,
+    # including when the first cold clients open in parallel.
+    return _HTTP_TRANSPORT
 
 
 def assert_agent_pair(owner, tool, arguments, mcp, api):
@@ -1227,6 +1232,26 @@ class Fixture:
         assert observed["project"]["registration"] == prepared
         self.projects[name] = prepared
 
+    def make_available_to_agents(self, project):
+        """Review and apply sharing for one source created by this fixture."""
+        if not self.named_index_scope:
+            return
+
+        registration = self.projects[project]
+        root = Path(registration["root"]).resolve(strict=True)
+        # The native Windows reply may use an extended-length path.
+        assert any(parent.samefile(self.owner) for parent in root.parents), registration
+        index = self.scopes[project]["index_id"]
+        command = ("folder", "edit", index, "--mcp", "on")
+        review = self.public(*command, "--preview")
+        operation = review["preview"]["operation"]
+        assert operation["operation"] == "set_agent_availability" and operation["id"] == index, operation
+        assert operation["enabled"] is True, operation
+        request_id = review["request_id"]
+        assert isinstance(request_id, str) and request_id, review
+        applied = self.public(*command, "--apply", request_id)
+        assert applied["request_id"] == request_id and applied["receipt"], applied
+
     def arguments(self, name):
         assert not self.named_index_scope, "Current tool calls must name their index per call"
         if self.catalog_authority:
@@ -1261,6 +1286,7 @@ class Fixture:
                         "view": view, "cursor": cursor, "max_bytes": 20 << 10}}}})
                 assert response["status"] == "native_read", response
                 page = response["result"]
+                assert "error" not in page and page.get("isError") is not True, page
                 identity = (page["digest"], page["total_items"])
                 assert (expected is None or expected == identity) and 0 < identity[1] <= 4096, page
                 expected = identity
@@ -1546,13 +1572,16 @@ class Fixture:
             mcp_catalog = network.receive(100)["result"]["tools"]
             api_catalog = network.api_catalog()
             transport = http_transport()
-            assert api_catalog == {"schema": "airk.local-api/1", "contract_version": 2, "tools": mcp_catalog}, api_catalog
+            assert api_catalog == {
+                "schema": "airk.local-api/1", "contract_version": 2, "tools": mcp_catalog,
+                "transport": {"call_result": "complete_mcp_tool_result", "mcp_session": False},
+            }, api_catalog
             for retired in RETIRED_AGENT_TOOLS:
                 assert_unknown_tool(network, retired)
             # A client without a configured folder reads nothing, and an
             # argument cannot name one.
             endpoint = self.http_endpoint()
-            bare = transport.McpClient(endpoint, self.control, configured="")
+            bare = transport.McpClient(endpoint, self.control)
             try:
                 refused = transport.agent_reply(bare.api_read("search", {"query": "polar_fixture_0"}))
                 assert refused == transport.AGENT_UNAVAILABLE, refused
@@ -1595,9 +1624,12 @@ class Fixture:
         expected = AGENT_TOOLS
         assert len(catalog) == len(expected) and {item["name"] for item in catalog} == expected, [item["name"] for item in catalog]
         combinators = ("oneOf", "anyOf", "allOf", "not", "if", "then", "else")
-        rooted = {item["name"]: sorted(key for key in combinators if key in item["inputSchema"])
-                  for item in catalog if any(key in item["inputSchema"] for key in combinators)}
-        assert not rooted, f"Assistant-facing tool schemas must use plain object roots: {rooted}"
+        groups = {item["name"]: {key: item["inputSchema"][key] for key in combinators if key in item["inputSchema"]}
+                  for item in catalog}
+        assert {name: group for name, group in groups.items() if group} == {
+            "read_source": {"oneOf": [{"required": ["path"]}, {"required": ["ref"]}]},
+            "map_change": {"oneOf": [{"required": ["target"]}, {"required": ["change"]}]},
+        }, groups
         assert all(item["inputSchema"].get("type") == "object" for item in catalog), "Assistant-facing tool schema root is not an object"
         assert all(item["annotations"]["readOnlyHint"] is True for item in catalog)
         def mcp_call(tool, arguments, identifier, until=None):
@@ -1613,14 +1645,14 @@ class Fixture:
                     ("project_overview", {}),
                     ("search", {"query": "polar_fixture_0"}),
                     ("read_source", {"path": "fixture_0.py"}),
-                    ("airk_help", {"question": "Does AIRK install hooks in Claude Code?"})), 20):
+                    ("airk_help", {"question": "Connect a coding agent"})), 20):
                 mcp_reply, _ = read_envelope(
                     lambda until: mcp_call(tool, arguments, identifier, until), time.monotonic() + 60)
                 json_reply, _ = read_envelope(lambda until: api_read(tool, arguments), time.monotonic() + 60)
                 body = assert_agent_pair(self.owner, tool, arguments, mcp_reply, json_reply)
                 if tool == "airk_help":
                     assert body["question"] == arguments["question"] and any(
-                        doc["id"] == "hooks-what" for doc in body["documents"]), body
+                        doc["id"] == "agents" for doc in body["documents"]), body
                     continue
                 assert_agent_evidence(body, index_id, "fixture_0.py")
                 if tool == "read_source":
@@ -2065,6 +2097,7 @@ def qualify(runtime, files, *, preserve_pair_metadata=False):
             for name, root in zip(("project-a", "project-b"), roots):
                 fixture.register(name, root, data)
                 fixture.job(name, "index")
+                fixture.make_available_to_agents(name)
             def project_search(project, query, **details):
                 read = fixture.agent_read(project, "search", {"query": query, **details})
                 return read["result"]["output"]["results"]
@@ -2085,10 +2118,21 @@ def qualify(runtime, files, *, preserve_pair_metadata=False):
                 mcp_lifecycles = mixed_mcp_clients(fixture, "project-a")
             session = airkctl_session_smoke(fixture)
             offline = owner / "temporarily-offline"
+            request = {"path": "fixture_0.py", "lines": "1:2"}
             roots[0].rename(offline)
             try:
-                retained = fixture.agent_read("project-a", "read_source", {"path": "fixture_0.py", "lines": "1:2"})
-                assert "polar_fixture_0" in retained["result"]["output"]["text"], retained
+                # A missing source cannot confirm an agent's scope. The
+                # owner can still read the saved bytes with a missing check.
+                refused = fixture.agent_call("project-a", "read_source", request, time.monotonic() + 90)
+                assert not refused["ok"] and "data" not in refused, refused
+                assert refused["error"]["code"] == "scoped_read_unavailable", refused
+                assert refused["error"]["retryable"] is False, refused
+                retained = fixture.public_read(
+                    "read", request["path"], "--lines", request["lines"],
+                    "--in", fixture.scopes["project-a"]["index_id"],
+                )
+                assert "polar_fixture_0" in retained["text"] and retained["verification"] == "missing", retained
+                assert retained["citation"]["content_hash"] == original[roots[0] / request["path"]], retained
                 interrupted = fixture.enqueue("project-a", "index")
                 deadline = time.monotonic() + 30
                 while True:
@@ -2107,6 +2151,9 @@ def qualify(runtime, files, *, preserve_pair_metadata=False):
                 offline.rename(roots[0])
             recovered = fixture.wait(interrupted)
             assert recovered["id"] == interrupted["job"]["id"] and recovered["attempts"] == 2, recovered
+            restored = fixture.agent_read("project-a", "read_source", request)["result"]["output"]
+            assert "polar_fixture_0" in restored["text"], restored
+            assert restored["citation"]["content_hash"] == original[roots[0] / request["path"]], restored
             failure_diagnostics = retained_job_failure(fixture, "project-a")
             automatic_healed = automatic_orphan_recovery(fixture, roots[0])
             before_rebuild = fixture.published_status("project-a")["publication"]

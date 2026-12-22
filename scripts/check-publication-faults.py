@@ -159,6 +159,7 @@ def run_campaign(binary, base, attempts, full_disk, cli=None, *, preserve_pair_m
         fixture.register("faults", source, data)
         fixture.rpc({"configure_watch": {"project": fixture.projects["faults"]["binding"], "enabled": False}})
         fixture.job("faults", "index")
+        fixture.make_available_to_agents("faults")
 
         def read_source():
             body = fixture.agent_read("faults", "read_source", {"path": "requirement.md", "lines": "1:1"})

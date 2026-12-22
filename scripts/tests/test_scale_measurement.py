@@ -23,6 +23,7 @@ class ScaleMeasurementTests(unittest.TestCase):
         fixture.open_service.return_value = ("--service-runtime-dir", "owned-control")
         fixture.projects = {"probe": {"binding": "owned"}}
         fixture.scopes = {"probe": {"index_id": "idx_exact"}}
+        fixture.named_index_scope = True
         return fixture
 
     def test_status_uses_the_owner_route_and_starts_no_process(self):
@@ -36,6 +37,18 @@ class ScaleMeasurementTests(unittest.TestCase):
                         runner("other", *command)
                 mutation.assert_not_called(); read.assert_not_called()
             fixture.published_status.assert_called_once_with("probe")
+
+    def test_vector_configuration_is_only_sent_to_the_historical_fixture(self):
+        for named_index_scope in (True, False):
+            with self.subTest(named_index_scope=named_index_scope), tempfile.TemporaryDirectory() as directory:
+                owner = Path(directory)
+                fixture = self.fixture(owner)
+                fixture.named_index_scope = named_index_scope
+                BENCHMARK.native_runner(fixture, owner, owner / "state", owner, "probe", [], 1)
+                if named_index_scope:
+                    fixture.configure.assert_not_called()
+                else:
+                    fixture.configure.assert_called_once_with("probe", {"operation": "vectors", "enabled": False})
 
     def test_public_reads_return_their_data_and_a_refresh_waits_for_its_own_job(self):
         with tempfile.TemporaryDirectory() as directory:

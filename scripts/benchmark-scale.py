@@ -45,7 +45,8 @@ def native_runner(fixture, root, state, directory, prefix, measurements, timeout
     fixture.register(prefix, root, state)
     binding, folder = fixture.projects[prefix]["binding"], fixture.scopes[prefix]["index_id"]
     fixture.rpc({"configure_watch": {"project": binding, "enabled": False}})
-    fixture.configure(prefix, {"operation": "vectors", "enabled": False})
+    if not fixture.named_index_scope:
+        fixture.configure(prefix, {"operation": "vectors", "enabled": False})
 
     def run(label, *args):
         started = time.monotonic()

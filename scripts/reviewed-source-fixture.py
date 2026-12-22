@@ -6,6 +6,7 @@ binds their full response to the exact submitted review; disk evidence grants
 no authority, and no mutation is replayed on unknown outcomes.
 """
 import json
+import os
 from pathlib import Path
 import re
 import time
@@ -58,7 +59,9 @@ class SourceReview:
         self.deadline = time.monotonic() + min(fixture.job_timeout, 180)
         self.calls, self.bytes, self.records = 0, 0, 0
         self.evidence = fixture.owner / ('source-review-' + uuid.uuid4().hex)
-        self.evidence.mkdir(mode=0o700)
+        # Python 3.13's Windows 0700 DACL lacks inheritable grants.
+        # Keep the checked private Windows parent's ACL on evidence files.
+        self.evidence.mkdir(mode=0o777 if os.name == 'nt' else 0o700)
 
     def retain(self, value):
         raw = json.dumps(value, ensure_ascii=False).encode('utf-8')
@@ -103,6 +106,12 @@ class SourceReview:
         method = {'catalog_source_mutation_draft': {'selection': selection}}
         while True:
             response = self.rpc(method)
+            # The registry's typed retry is an observation refusal. Repeat
+            # only this draft, with its original selection, within rpc's
+            # existing call budget and deadline.
+            if response == {'status': 'retry', 'code': 'registry_busy', 'retry_after_ms': 100}:
+                self.pause()
+                continue
             if response['status'] != 'source_change_busy':
                 assert response['status'] == 'catalog_source_mutation_draft', response
                 return response['draft']

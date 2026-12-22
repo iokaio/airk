@@ -382,7 +382,7 @@ class Session:
         if "result" in value:
             hits = value["result"]["output"]["results"]
             ranked = next(((offset, hit) for offset, hit in enumerate(hits, 1)
-                           if hit["path"] == case["expected"] and case.get("expected_text", "") in hit.get("text", "")), None)
+                           if hit["path"] == case["expected"] and self.has_expected_text(hit, case)), None)
             assert ranked is not None, f"fixed retrieval judgment failed: {case['name']}; returned {[hit['path'] for hit in hits]}"
             rank, hit = ranked
             assert hit["content_hash"] == case["source_sha256"], f"fixture citation hash differs: {case['name']}"
@@ -549,7 +549,8 @@ class HttpSession(Session):
             self.last_attempt["responses"].append(deepcopy(response))
             return response
         started = time.perf_counter_ns()
-        reply, attempts = clients.read_envelope(observe, time.monotonic() + read_seconds(), 601)
+        self.read_deadline = time.monotonic() + read_seconds()
+        reply, attempts = clients.read_envelope(observe, self.read_deadline, 601)
         elapsed = (time.perf_counter_ns() - started) / 1_000_000
         value = http_fixture.agent_reply(reply)
         clients.assert_agent_evidence(value, self.index_id)
@@ -567,6 +568,34 @@ class HttpSession(Session):
                 assert row["content_hash"] == self.source_oracle["sources"][source]["sha256"]
                 assert row["revision"] == publication, row
         return value, elapsed, attempts
+
+    def has_expected_text(self, hit, case):
+        expected = case.get("expected_text", "")
+        if expected in hit.get("text", ""):
+            return True
+        # A search excerpt is bounded independently of the original line.
+        # Keep the same path, rank, content hash and text witness by opening
+        # the exact citation through the same configured agent session.
+        params = {"name": "read_source", "arguments": {"ref": hit["ref"], "max_bytes": 65536}}
+        witness = {"request": deepcopy(params), "responses": []}
+        self.last_attempt.setdefault("cited_reads", []).append(witness)
+
+        def observe(until):
+            response = self.request("tools/call", params, until)
+            witness["responses"].append(deepcopy(response))
+            return response
+
+        reply, _ = clients.read_envelope(observe, self.read_deadline, 601)
+        value = http_fixture.agent_reply(reply)
+        witness["native_result"] = deepcopy(value)
+        clients.assert_agent_evidence(value, self.index_id)
+        member, = value["status"]["members"]
+        assert member["revision"] == self.publication, value
+        assert value["result"]["op"] == "read", value
+        read = value["result"]["output"]
+        assert (read["path"], read["at"], read["citation"]) == (hit["path"], hit["at"], hit["citation"]), read
+        assert read["truncated"] is False, read
+        return expected in read["text"]
 
     def compact_plan_probe(self, probe):
         """The current service has a bounded evidence call in place of plan execution."""
@@ -703,9 +732,14 @@ def fixture(binary, base, count, trials, metrics_module, detail="balanced", cli=
     assert service.binary == binary
     with service:
         service.register("qualification", root, state)
+        if service.named_index_scope:
+            # Folder setup starts its initial publication. Settle that work
+            # before reviewing the source roster that the next index will use.
+            service.job("qualification", "index")
         add_fixture_root(service, "qualification", "specs", alias)
         service.configure("qualification", {"operation": "detail", "level": detail})
         service.job("qualification", "index")
+        service.make_available_to_agents("qualification")
         status = service.published_status("qualification")
         assert status["files"] == count + len(sources) + 1, status
         cases = [dict(case, source_sha256=digest(
@@ -806,6 +840,7 @@ def representative_fixture(binary, base, corpus, corpus_hash, trials, detail, me
         service.register("relevance", root, state)
         service.configure("relevance", {"operation": "detail", "level": detail})
         service.job("relevance", "index")
+        service.make_available_to_agents("relevance")
         status = service.published_status("relevance")
         assert status["files"] == len(source_hashes), status
         oracle = freeze_source_oracle(service, "relevance", [(root, "")])
@@ -890,7 +925,15 @@ def main():
                 report["workloads"] = [static_measurement(count, args.trials) for count in (32, 256)]
                 for measurement in report["workloads"]:
                     count = measurement["distractors"]
-                    fixture(binary, base / str(count), count, args.trials, metrics, args.detail, cli, measurement=measurement)
+                    workload = base / str(count)
+                    # The outer audited fixture prepared only its own Git
+                    # config. Each nested workload needs the same explicit
+                    # Windows inheritance before the shared Git helper runs.
+                    if expected_sid := os.environ.get("AIRK_PRIVATE_CENSUS_EXPECTED_SID"):
+                        clients.check_windows_client_fixture(base, workload, expected_sid, created=False)
+                        workload.mkdir()
+                        clients.check_windows_client_fixture(base, workload, expected_sid, created=True, prepare_git=True)
+                    fixture(binary, workload, count, args.trials, metrics, args.detail, cli, measurement=measurement)
     except (AssertionError, RuntimeError, TimeoutError, OSError, ValueError, KeyError, TypeError) as error:
         report["failure_class"] = type(error).__name__
         if retained_fixture is not None:

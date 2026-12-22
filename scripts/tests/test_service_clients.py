@@ -1590,12 +1590,14 @@ class TokenlessHttpsTests(unittest.TestCase):
             network = Mock()
             network.api_read.side_effect = transport.HttpRefused(status, self.agent_reply(body))
             return network
-        with patch.object(CLIENTS, "http_transport", return_value=transport):
-            CLIENTS.assert_unknown_tool(refused(404, transport.UNKNOWN_AGENT_TOOL), "find_code")
-            answered = Mock(); answered.api_read.return_value = self.agent_reply(self.found())
-            for network in (answered, refused(400, transport.UNKNOWN_AGENT_TOOL), refused(404, transport.AGENT_UNAVAILABLE)):
-                with self.assertRaises(AssertionError):
-                    CLIENTS.assert_unknown_tool(network, "find_code")
+        missing = refused(404, transport.UNKNOWN_AGENT_TOOL)
+        CLIENTS.assert_unknown_tool(missing, "find_code")
+        missing.api_read.assert_called_once_with("find_code", {})
+        answered = Mock()
+        answered.api_read.return_value = self.agent_reply(self.found())
+        for network in (answered, refused(400, transport.UNKNOWN_AGENT_TOOL), refused(404, transport.AGENT_UNAVAILABLE)):
+            with self.assertRaises(AssertionError):
+                CLIENTS.assert_unknown_tool(network, "find_code")
 
     def test_only_a_timed_retryable_agent_refusal_is_repeated(self):
         def delay(**error):

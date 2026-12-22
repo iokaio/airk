@@ -105,7 +105,8 @@ def main():
         name = "storage-fixture"
         fixture.register(name, root, data)
         binding = fixture.projects[name]["binding"]
-        fixture.configure(name, {"operation": "vectors", "enabled": False})
+        if not fixture.named_index_scope:
+            fixture.configure(name, {"operation": "vectors", "enabled": False})
 
         def settings(view):
             return fixture.project_setting(name, view)
@@ -142,6 +143,7 @@ def main():
         initial_roots = settings("roots")["configured"]
         configure({"operation": "add_root", "alias": "requirements", "path": str(specs)})
         index()
+        fixture.make_available_to_agents(name)
         indexed_path = "@requirements/requirements.md"
         hit = search("REQ-81", path=["@requirements"])[0]
         assert hit["path"] == indexed_path
@@ -155,6 +157,7 @@ def main():
         configure({"operation": "remove_root", "alias": "requirements"})
         configure({"operation": "add_root", "alias": "requirements", "path": str(replacement)})
         index()
+        fixture.make_available_to_agents(name)
         assert not search("REQ-81")
         assert search("Replacement")
         # The previously captured evidence keeps its original citation/hash.
@@ -262,11 +265,13 @@ def main():
             assert fixture.rpc(receipt_query)["evidence"]["retirement"] == retirement["evidence"]["retirement"], "Original canonical retirement receipt changed during replacement"
         else:
             fixture.rpc({"register": {"project": fixture.projects[name]}})
-        fixture.configure(name, {"operation": "vectors", "enabled": False})
+        if not fixture.named_index_scope:
+            fixture.configure(name, {"operation": "vectors", "enabled": False})
         index()
+        fixture.make_available_to_agents(name)
         assert settings("roots")["configured"] == initial_roots
-        assert not search("Replacement")["hits"]
-        assert search("Additional")["hits"]
+        assert not search("Replacement")
+        assert search("Additional")
         assert (root / "main.md").read_text(encoding="utf-8") == changed_text
         assert (specs / "requirements.md").read_text(encoding="utf-8") == original_text
         assert (replacement / "requirements.md").read_text(encoding="utf-8") == replacement_text
