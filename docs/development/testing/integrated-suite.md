@@ -2,7 +2,7 @@
 
 Run the gate against the coordinator's candidate and predecessor in a disposable, isolated Windows installation. Record the installer, portable ZIP, CLI, sign-in helper and VSIX identities. Section 10 replaces a 1.9 predecessor. Its folders stay on disk and are not read. Create fixture indexes, sets and payout workspaces for mutations.
 
-**AIRK 1.10, 20 December 2026.** The command suite and the keep-data suite use the public `airk.cli/1` commands and the 1.10 storage folders. They have not run against an installed 1.10 candidate. [What changed and what is open](#changes-for-airk-110). The browser and extension drivers still use the 1.9 commands until their own parts of 1.10 land.
+**AIRK 1.10.** The command suite and the keep-data suite use the current public CLI and managed storage. The private uninstall command in 9.1 keeps its separate output contract. Full installed qualification is pending. [What changed and what is open](#changes-for-airk-110).
 
 **Execution status on 10 December 2026.** The test branch is based on merged revision `c799f42fc`. The candidate 1.8.230 installed run, four release PNGs and visual acceptance decision remain pending.
 
@@ -14,8 +14,8 @@ Run the gate against the coordinator's candidate and predecessor in a disposable
 
 | Requirement | Cases and surfaces | Evidence required for a verdict |
 | --- | --- | --- |
-| 1. Install | 1.1–1.7, 9.1–9.4, 15.1–15.10 | Signed installer and correct portable ZIP digest, native setup receipt, installed pair and version, verified service, and a successful indexed read on both installation paths. |
-| <a id="10-in-place-upgrade"></a>2. Upgrade | 10.1–10.3, 10.4 WAL and 10.5 program census | A running 1.9 predecessor before replacement. Afterwards the program folder and install ID are the same, storage is new and empty, and every earlier data and state file is still in place. The new registry and both live sidecars have the human SID, and reopening preserves WAL. Verify packaged files against the independent inventory and the uninstaller EXE and DAT against the handoff. A same-base Inno messages file must be a regular file owned by the human SID, with one link and no alternate streams. Reject unlisted files and empty directories. |
+| 1. Install | 1.1–1.7, 9.1–9.4, 15.1–15.3 and the portable package-driver cases | Verify the signed installer, native setup receipt, installed pair and version, and an installed indexed read. Verify the reviewed portable ZIP and its independent launch, storage and cited reads through the portable driver. |
+| <a id="10-in-place-upgrade"></a>2. Upgrade | 10.1–10.3, 10.4 WAL and 10.5 program census | A running 1.9 predecessor before replacement. Afterwards the program folder and install ID are the same, storage is new and empty, and the earlier data, state, cache and log roots and their files remain in place. The new registry and both live sidecars have the human SID, and reopening preserves WAL. Verify packaged files against the independent inventory and the uninstaller EXE and DAT against the handoff. A same-base Inno messages file must be a regular file owned by the human SID, with one link and no alternate streams. Reject unlisted files and empty directories. |
 | 3. Model-free startup and reads | 1.8-modules, 1.9-runtime-self-test, 4.1, 4.3 | Bind the verified service process and matched CLI to the installed payload. Check loaded modules, published lexical evidence and original source locations. |
 | 4. Browser | 5 | `browser-journey.mjs` on a private service: Admin, Workbench, Help, sharing with AI agents, removal of a folder and a stopped service. [The browser journey](../../../scripts/ui-review/README.md#the-browser-journey) |
 | 7. VS Code | `setup`, `update`, `views`, `investigation`, `service`, `review`, `removal`, `map-change`, `upgrade` | The installed VSIX matches its reviewed list. In a real window the extension offers setup once and does nothing after **Not now**, shows the folder list, the Workbench in the Secondary Side Bar and the Admin tab, answers what the CLI answers, opens a cited original at its lines, opens Map change from a selection, follows a service that stops and restarts, and takes over open views after an update. A declined setup review changes nothing, and AIRK works on when the extension is removed. |
@@ -47,7 +47,7 @@ UI capture produces a **REVIEW REQUIRED** verdict until the coordinator and owne
 | 5 | REWRITE | Run the browser journey. It adds the folders of a fictional payout investigation in Admin and compares Find, Map change and Overview with the same reads of the CLI. |
 | 7.1–7.5 | REWRITE | Install the VSIX, open a folder, ask a question, open a cited line, reopen and update. The nine [VS Code cases](../../../scripts/integrated-suite/vscode-extension.md) supply the real editor actions and receipts for these runbook steps. |
 | 8.1–8.4 | KEEP | Stop/status/start/health, restart in flight, registered login action and recent logs. Bind lifecycle transitions to the disposable process identity. |
-| 9.1–9.4 | REWRITE | Exercise default keep, reinstall and adoption, two-flag purge and explicit reindex using fixture data. Prove source bytes unchanged. Use an isolated installation slot throughout. [Adoption is an open question for 1.10](#open-before-the-final-round). |
+| 9.1–9.4 | REWRITE | Check that the private uninstall command refuses missing consent, default keep leaves data intact, and a reinstall into separate roots starts empty and explicitly rebuilds. Check the two-flag purge and rebuild separately. Compare fixture source bytes throughout. |
 | 10.1–10.3 | REWRITE | Capture the version, health and five locations of a 1.9 predecessor, stop it and record its store files. Replace it with the candidate. Require the same install ID and program folder, new storage below that ID, and empty folder and group lists. Index a small folder in the new store and check its citation. Then compare the earlier files. |
 | 11, 16 | REWRITE | Aggregate exact selected case IDs, terminal verdicts, release blockers, durations, candidate and receipt identities. Keep the visual decision with its reviewers. |
 | `setup`, `update` | NEW | These VS Code cases need no AIRK. `setup` runs on a computer without AIRK: one offer, **Not now**, no second offer after a restart and an empty installation folder. `update` puts the next version beside the running one: the open Workbench and Admin go on with it, and Admin keeps one tab. |
@@ -55,8 +55,8 @@ UI capture produces a **REVIEW REQUIRED** verdict until the coordinator and owne
 | `map-change` | NEW | Select a symbol and press the keys, then change the buffer without saving and use the Command Palette. Map change names the symbol, the line and the unsaved changes, and shows the map of the CLI. |
 | `upgrade` | NEW | Replace the extension of an earlier release by the candidate and reload the window. |
 | <a id="15-keep-data-uninstall-and-copy-only-setup-decision-77"></a>15.1–15.3 | REWRITE | GUI keep and silent default keep, then purge-only and acknowledgement-only refusals followed by the jointly confirmed purge. Run all three on disposable data. |
-| 15.4 GUI and silent, 15.5–15.8 | REWRITE | Adopt kept data with installer GUI and silent; fresh portable, installer-to-portable, portable-to-portable and portable-to-installer. Compare the folder list, index status and complete search replies. [Adoption is an open question for 1.10](#open-before-the-final-round). |
-| 15.9, 15.10 installer and portable | REWRITE | Test the occupied fixture install slot and unreadable-format refusals. Check preserved data after each. |
+| 15.4-gui, 15.4-silent, 15.10-inno | NOT RUN | The installer owner is deciding whether 1.10 reuses kept Inno data. Select an exact case ID to investigate GUI or silent reuse or the unreadable-format refusal. These runs record observations without awarding a qualification pass. |
+| 15.5–15.9, 15.10-portable | REMOVE | Registered portable setup, uninstall and kept-store adoption retired. The package driver verifies extracted copies through `rk open`, private storage, browser approval and cited reads, coexistence and `rk service stop`. |
 | 1.8–1.10, 10.4–10.5 | NEW | Run installed inference and enumerate loaded modules. Verify registry headers and owned sidecars before and after restart and compare the program files with the Inno inventory. |
 | Installed fidelity and release captures | NEW / KEEP | Pair candidate captures with checked-in designs and record dimensions, changed bounds, hashes and review status. Generate four privacy-checked release images. |
 
@@ -88,7 +88,7 @@ The table includes the normal entry points, supporting probes and fixtures. The 
 | REWRITE | `Invoke-ExtensionSuite.ps1`, `extension-suite.mjs` | The VSIX digest, the binding to the disposable installation, private profiles and extension folders, the nine cases and one receipt for each. An empty selection fails. |
 | REWRITE | `extension-inventory.py`, `editor-window.mjs`, `editor-holder.cjs` | Compare archive and installed bytes and notices. Start a private VS Code window, find the pages of AIRK in it, press keys, run commands, answer notifications, take pictures and close it. |
 | NEW | `ui-review/editor-steps.mjs`, `ui-review/editor-journey.mjs` | What a person does in the pages, compared with the CLI. The journey runs the steps on the compiled pages in Chromium against a private service. The extension suite runs the same steps in a VS Code window. |
-| REWRITE | `Invoke-KeepDataSuite.ps1`, `KeepDataSuite.Support.ps1`, `KeepDataSuite.Cases.ps1`, `keep-data-evidence.py` | Run 9 and 15 with an owned source, install/data/cache/state/log roots, future-format database and fresh controls. Preserve signature, two-flag matrix, adoption and independent file census. Remove displacement of the working installation. |
+| REWRITE | `Invoke-KeepDataSuite.ps1`, `KeepDataSuite.Support.ps1`, `KeepDataSuite.Cases.ps1`, `keep-data-evidence.py` | Run 9 and 15 with an owned source, install/data/cache/state/log roots, future-format database and fresh controls. Preserve signature, the two-flag matrix and independent file census. Kept Inno adoption remains an explicit investigation. Remove displacement of the working installation. |
 | KEEP | `package.json`, `package-lock.json` | The pinned Playwright of `scripts/user-scenarios/browser_session.mjs`. |
 | REWRITE | `README.md`, `vscode-extension.md` | Replace candidate-specific instructions with disposable fixture invocation, the binding of each host and current automated selectors. |
 | REWRITE | Driver runbook | Verify the isolated slot, source revision, space reservation, pinned tools, candidate digests and subscription status. See the driver runbook for selectors and inputs. |
@@ -134,9 +134,8 @@ AIRK 1.10 replaced the public commands and their replies, and starts new storage
 
 ### Open before the final round
 
-- A new 1.10 installation always creates its own storage. Setup has no transition that opens the kept store of a removed installation. Cases 9.2, 15.4, 15.6–15.8 and 15.10 still expect adoption or a refusal of that store. The owner of the installer must decide whether 1.10 adopts kept data. Do not record a verdict for these cases before that.
-- The portable package starts directly with `rk open` and writes no setup record. The portable rows still call `airk service setup --portable`.
-- No case replaces one 1.10 build with a newer one and checks that its folders and publications survive. This needs a second 1.10 build.
+- The installer owner is deciding whether 1.10 adopts data kept by Inno uninstall. By default the runner prints 15.4-gui, 15.4-silent and 15.10-inno as NOT RUN. An exact selector runs an investigation without a qualification pass. Case 9.2 always selects separate fresh storage and verifies the old data independently.
+- The package driver's same-format upgrade case uses separately authenticated predecessor and candidate artifacts and requires sign-in startup on before upgrade. A usable 1.9.202 Windows seed and live retention verdict remain pending.
 
 ### Commands and storage by build
 
@@ -150,11 +149,11 @@ A driver never guesses the commands or folders of an installation. It reads the 
 
 ### Store census
 
-[`store_census.py`](../../../scripts/integrated-suite/store_census.py) records the files of the stopped predecessor and compares them after the replacement. The registry databases, settings and other files of the state folder carry a SHA-256. Index files can be many gigabytes, so they carry their size, modification time and file identity. A removed file or a changed one fails the case. Only the receipts and the login registration that setup itself writes may change.
+[`store_census.py`](../../../scripts/integrated-suite/store_census.py) records the four storage roots of the stopped predecessor and compares their files after replacement. State, cache and log files carry a SHA-256. Cache and log folders may be empty. Index files can be many gigabytes, so they carry their size, modification time and file identity. A removed file or a changed one fails the case. Only the receipts and the login registration that setup itself writes may change.
 
 ## Running the installed gate
 
-Use the [driver runbook](../../../scripts/integrated-suite/README.md) for artifact inputs, isolated slot binding and selectors. Ordinary editor launches use private user and extension directories, the workspace-trust disable flag and a seeded private profile. Every VS Code case keeps its own profile, and a notification that the case does not expect fails it. Allow the graphical installer windows for 15.1 and 15.4-gui.
+Use the [driver runbook](../../../scripts/integrated-suite/README.md) for artifact inputs, isolated slot binding and selectors. Ordinary editor launches use private user and extension directories, the workspace-trust disable flag and a seeded private profile. Every VS Code case keeps its own profile, and a notification that the case does not expect fails it. Allow the graphical installer window for 15.1 and for an explicitly selected 15.4-gui investigation.
 
 Pass the disposable seed CLI and setup receipt ID to every runner. Windows exposes a single install pointer, HKCU registration, user PATH and service task for the executing user. Stage this gate in an isolated Windows environment with the reviewed non-default seed already registered. Keep-data removes that seed with default keep, verifies the empty slot and exercises its fixture successors. The runner refuses the owner’s default location and a mismatched seed. Section 10, case 1.3 and keep-data also require the [receipt that was written when the seed was created](../../../scripts/integrated-suite/README.md#before-running). If the working install occupies the slot, leave it in place and provision the isolated environment.
 

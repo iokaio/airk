@@ -47,8 +47,9 @@ export function passageDifferences(shown, { folder, path, revision, start, lines
 export function workbenchSteps(user, browser) {
   const press = label => user.press(button(label)), see = part => user.see(says(part));
   const read = () => browser.evaluate(TEXT);
+  const shownPassage = () => user.see(`document.querySelector('.ev-code .ev-cited') && ${PASSAGE}`);
   const steps = {
-    press, see, read, settled: () => user.see(SETTLED),
+    press, see, read, shownPassage, settled: () => user.see(SETTLED),
     /** First visit: takes one of the folders or groups that the page offers. */
     async choose(scope) { await press(scope); await user.see(`${text(scope)} === document.querySelector('.ev-where-name strong')?.innerText`); },
     async tab(label) {
@@ -65,7 +66,7 @@ export function workbenchSteps(user, browser) {
     more: () => press('More results'),
     /** Compares the open code passage with `expected`, and proves with one wrong line that the comparison can fail. */
     async passage(expected) {
-      const shown = await user.see(`document.querySelector('.ev-code .ev-cited') && ${PASSAGE}`);
+      const shown = await shownPassage();
       assert.deepEqual(passageDifferences(shown, expected), []);
       assert.notDeepEqual(passageDifferences(shown, { ...expected, start: expected.start + 1 }), [], 'A passage that is one line off must not pass');
       assert.notDeepEqual(passageDifferences(shown, { ...expected, lines: expected.lines.with(-1, `${expected.lines.at(-1)} `) }), [], 'Another text must not pass');

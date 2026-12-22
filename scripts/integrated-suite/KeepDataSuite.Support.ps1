@@ -209,8 +209,8 @@ function New-Layout([string]$Root, [string]$Program) {
 }
 
 function Get-CliPath($Layout, [string]$Kind) {
-    $subpath = if ($Kind -eq 'inno') { 'bin/airk.exe' } else { 'runtime/airk.exe' }
-    Join-Path $Layout.program $subpath
+    Require ($Kind -eq 'inno') 'The keep-data runner supports managed Inno installations only.'
+    Join-Path $Layout.program 'bin/airk.exe'
 }
 
 function Get-Integration($Layout) {
@@ -253,7 +253,7 @@ function Test-EmptySlot {
     !$owner -or ($owner.stage -eq 'settled' -and $owner.operation.kind -in 'uninstall','purge')
 }
 
-function Read-Installation([string]$Name, $Layout, [string]$Kind, [string]$Version) {
+function Read-Installation([string]$Name, $Layout, [string]$Kind, [string]$Version, [switch]$RetainedStorage) {
     $cli = Get-LocalPath (Get-CliPath $Layout $Kind)
     Require ([IO.File]::Exists($cli) -and (Test-Path -LiteralPath $pointer) -and
         ((Test-Path -LiteralPath $app) -eq ($Kind -eq 'inno'))) "Expected a registered $Kind installation at $cli."
@@ -265,7 +265,7 @@ function Read-Installation([string]$Name, $Layout, [string]$Kind, [string]$Versi
     $installed = if ($public) { Invoke-Public "$Name-version" $cli @('version') } else { Invoke-Json "$Name-version" $cli @('version') }
     Require ($installed.installation.state -eq 'complete' -and $installed.installation.pair -eq 'exact' -and
         $installed.installation.install_id -and (!$Version -or $installed.version -eq $Version)) "Expected an exact $Kind installation of $Version at $cli."
-    if ($Kind -eq 'inno') { Set-ManagedStorage $Layout $form $installed.installation.install_id }
+    if (!$RetainedStorage) { Set-ManagedStorage $Layout $form $installed.installation.install_id }
     if ($public) {
         $storage = (Invoke-Public "$Name-inventory" $cli @('doctor')).storage
         Require ($storage.state -eq 'available') "The storage inventory of $Name is unavailable."
@@ -339,6 +339,16 @@ function Wait-Until([string]$Message, [scriptblock]$Probe, [int]$Seconds = 60) {
 function Check-Refusal([string]$Name, $Result, [string]$Pattern, [string]$Log = $Result.stderr) {
     $message = Get-Content -LiteralPath $Log -Raw
     Require ($Result.exitCode -ne 0 -and $message -match $Pattern) "$Name lacks the expected nonzero refusal and diagnostic. See $Log."
+}
+
+function Assert-UninstallConsentRefusal([int]$ExitCode, [string]$Stderr) {
+    $reply = $null
+    try { $reply = ConvertFrom-Json -InputObject $Stderr -AsHashtable -ErrorAction Stop } catch { }
+    $marker = $reply.airkctl_error
+    $refused = ($marker -is [long] -or $marker -is [int]) -and $marker -eq 1 -and
+        $reply.class -ceq 'usage' -and $reply.code -ceq 'usage' -and $reply.retryable -is [bool] -and !$reply.retryable -and
+        $reply.message -cmatch 'requires --yes.*confirm removal'
+    Require ($ExitCode -eq 2 -and $refused) 'Private CLI removal must exit 2 with an airkctl_error:1 on stderr requiring --yes to confirm removal.'
 }
 
 function Remove-Inno([string]$Name, $Layout, [string[]]$Flags, [switch]$Gui,

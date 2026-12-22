@@ -414,12 +414,13 @@ function Assert-SuiteSeed {
 }
 
 # Setup changes nothing over a healthy copy of the same version unless the caller approves `repair`.
-function Install-Candidate([string]$Id, [switch]$Repair) {
+function Install-Candidate([string]$Id, [switch]$Repair, [switch]$Replace) {
     $arguments = @("/DIR=$installRoot\program", "/DATA=$installRoot", "/CACHE=$installRoot")
     if (!$Interactive) { $arguments = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') + $arguments }
     if ($Repair) {
         if ($Interactive) { Write-Host 'In Setup, choose Repair. Reuse would change nothing.' } else { $arguments += '/AIRKAPPROVE=repair' }
     }
+    if ($Replace) { $arguments += '/AIRKAPPROVE=replace' }
     if ($AcknowledgeInstallReset) { $arguments += '/ACKNOWLEDGE-RESET=1' }
     $innoLog = Join-Path $receipt "$Id-setup.log"
     $arguments += "/LOG=$innoLog"
@@ -1461,13 +1462,13 @@ function Replace-Predecessor {
     })
     $earlier = Get-StorageFolders $version $DisposableInstallId
     $earlierRoots = @('data','state','cache','logs' | ForEach-Object { Join-Path $installRoot $earlier[$_] })
-    $kept = @($earlierRoots[0],$earlierRoots[1])
+    $kept = $earlierRoots
     # The census is taken at rest. Setup starts the new service, whose own store has no saved Stop.
     Need-Pass (Air-Bare '10-before-stop' @('service','stop') $empty)
     $census = @('-B',(Join-Path $PSScriptRoot 'store_census.py'))
     Need-Pass (Run-Native '10-before-store' 'python' ($census + @('record') + $kept) $empty { param($s) Assert-Exit $s } 600)
     Need-Pass (Check-Installer '10-candidate')
-    Install-Candidate '10-upgrade'
+    Install-Candidate '10-upgrade' -Replace
 
     Need-Pass (Air '10-after-version' @('version') $empty {
         param($d)

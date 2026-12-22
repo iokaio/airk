@@ -31,8 +31,8 @@ if (!$PSCmdlet.ShouldProcess($Case -join ', ', 'Install the VSIX in private edit
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 . (Join-Path $root 'scripts/dev/assert-human-execution.ps1')
 $identity = Assert-AirkHumanExecution $ExpectedSid
+. (Join-Path $PSScriptRoot 'SuiteBinding.ps1')
 if ($withAirk) {
-    . (Join-Path $PSScriptRoot 'SuiteBinding.ps1')
     $Airk = Resolve-DisposableInstallation $Airk $DisposableInstallId $identity
     if ($Journey) { $Journey = (Resolve-Path -LiteralPath $Journey).Path }
 }
@@ -53,9 +53,7 @@ $env:TEMP = $env:TMP = Join-Path $run 'tmp'
 $env:PYTHONDONTWRITEBYTECODE = $env:NODE_DISABLE_COMPILE_CACHE = '1'
 & node (Join-Path $PSScriptRoot 'extension-suite.mjs') $inputs
 $result = $LASTEXITCODE
-foreach ($entry in Get-ChildItem -LiteralPath $run -Recurse -Force) {
-    try { Assert-AirkOutputPathObservation $entry.FullName $root $identity | Out-Null }
-    catch { throw "Output audit failed at $($entry.FullName). $($_.Exception.Message)" }
-}
+$audit = Assert-EditorOutputTree $run $root $identity $Case
+Write-Host "Audited $($audit.Count) editor outputs, including $($audit.NetworkCapabilityCount) with the network capability."
 Write-Host "Extension suite receipts: $run"
 exit $result

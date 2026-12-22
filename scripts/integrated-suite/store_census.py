@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Record the files of an earlier AIRK store and check that a replacement left them unchanged.
 
-    store_census.py record DATA STATE
-    store_census.py compare RECORDED DATA STATE
+    store_census.py record DATA STATE CACHE LOGS
+    store_census.py compare RECORDED DATA STATE CACHE LOGS
 
 RECORDED is the saved output of `record`. Stop the service of the store first.
 """
@@ -17,10 +17,10 @@ import sys
 SETUP_OWNED = ("state/setup/", "state/login/")
 
 
-def census(data, state):
+def census(data, state, cache, logs):
     """Each file by role and relative path.
 
-    The state folder holds the registry databases and settings, so its files carry
+    State, cache and log files carry
     a digest. Index files are large and carry their size, time and file identity.
     """
     rows = {}
@@ -28,18 +28,19 @@ def census(data, state):
     def unreadable(error):
         raise error
 
-    for role, root in (("data", Path(data)), ("state", Path(state))):
+    for role, path in (("data", data), ("state", state), ("cache", cache), ("logs", logs)):
+        root = Path(path)
         if not root.is_dir():
             raise ValueError(f"The earlier {role} folder is missing: {root}")
         for folder, _, names in os.walk(root, onerror=unreadable):
             for name in names:
                 # SQLite removes and recreates these beside a database that is at rest.
-                if name.endswith(("-wal", "-shm", "-journal")):
+                if role in ("data", "state") and name.endswith(("-wal", "-shm", "-journal")):
                     continue
                 path = Path(folder) / name
                 info = path.lstat()
                 row = {"bytes": info.st_size}
-                if role == "state":
+                if role != "data":
                     with path.open("rb") as stream:
                         digest = hashlib.sha256()
                         for chunk in iter(lambda: stream.read(1 << 20), b""):
@@ -70,9 +71,9 @@ def compare(before, after):
 
 
 def main(argv):
-    if argv[:1] == ["record"] and len(argv) == 3:
+    if argv[:1] == ["record"] and len(argv) == 5:
         print(json.dumps(census(*argv[1:]), indent=1))
-    elif argv[:1] == ["compare"] and len(argv) == 4:
+    elif argv[:1] == ["compare"] and len(argv) == 6:
         before = json.loads(Path(argv[1]).read_text(encoding="utf-8-sig"))
         print(json.dumps(compare(before, census(*argv[2:])), indent=1))
     else:

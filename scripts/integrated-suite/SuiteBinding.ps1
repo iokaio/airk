@@ -211,3 +211,116 @@ if ($MyInvocation.InvocationName -ne '.') {
     $boundIdentity = Assert-AirkHumanExecution 'S-1-5-21-3678370870-3858642417-826968105-1002'
     Resolve-DisposableInstallation $BindingCli $BindingId $boundIdentity | Out-Null
 }
+
+# Row 61. An AppContainer capability alone grants no ordinary user/group
+# access. Windows intersects that grant with the ordinary token's permissions:
+# https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer#appcontainer-overview
+# Windows DeriveCapabilitySidsFromName("lpacContentNetworkService") matches the
+# SID observed in the VS Code network caches. Chromium adds it to those roots.
+$script:editorNetworkCapability = 'S-1-15-3-1024-395641907-2340533657-1796656376-1949871151-3167452726-3934347287-2361051074-3061173417'
+
+function Test-EditorNetworkOutput([string]$Path, [string]$Run, [string[]]$Cases) {
+    $parts = [IO.Path]::GetRelativePath($Run, $Path).Split([IO.Path]::DirectorySeparatorChar)
+    $parts.Count -ge 3 -and $parts[0] -in $Cases -and $parts[1] -eq 'profile' -and
+        $parts[2] -in 'Cache', 'Network', 'Shared Dictionary'
+}
+
+function Test-EditorAgentHostDirectory([string]$Path, [string]$Run, [string[]]$Cases) {
+    $parts = [IO.Path]::GetRelativePath($Run, $Path).Split([IO.Path]::DirectorySeparatorChar)
+    $parts.Count -in 4, 5 -and $parts[0] -in $Cases -and $parts[1] -eq 'profile' -and
+        $parts[2] -eq 'agent-host' -and $parts[3] -eq 'local-endpoint' -and
+        ($parts.Count -eq 4 -or $parts[4] -eq 'entries')
+}
+function Get-EditorTokenSids($Identity) {
+    Assert-AirkCurrentToken $Identity
+    # WindowsIdentity.Groups omits the logon SID on this host. Include the live
+    # token observation only for this post-run audit. No pre-write guard changes.
+    $logonSid = (& (Join-Path ([Environment]::SystemDirectory) 'whoami.exe') /logonid | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $logonSid -notmatch '^S-1-5-5-[0-9]+-[0-9]+$') {
+        throw 'Could not verify the current human logon SID for the editor output audit'
+    }
+    @($Identity.TokenSids) + @($logonSid)
+}
+
+function Assert-EditorOutputAcl($Acl, [string]$HumanSid, [string[]]$TokenSids,
+    [bool]$NetworkOutput, [bool]$WorkspaceAdminGrant, [bool]$AgentHostDirectory = $false) {
+    $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($Acl.GetSecurityDescriptorBinaryForm(), 0)
+    if ($descriptor.Owner.Value -ne $HumanSid) { throw 'Editor output is foreign-owned' }
+    if ($null -eq $descriptor.DiscretionaryAcl) { throw 'Editor output has no discretionary ACL' }
+
+    $readOnly = [int]([Security.AccessControl.FileSystemRights]::ReadAndExecute -bor
+        [Security.AccessControl.FileSystemRights]::Synchronize)
+    $fullControl = [int][Security.AccessControl.FileSystemRights]::FullControl
+    $capability = $false
+    foreach ($ace in $descriptor.DiscretionaryAcl) {
+        if ($ace -isnot [Security.AccessControl.CommonAce] -or $ace.IsCallback) {
+            throw 'Editor output has an unsupported ACL entry'
+        }
+        $sid = $ace.SecurityIdentifier.Value
+        if ($ace.AceQualifier -eq [Security.AccessControl.AceQualifier]::AccessDenied) {
+            if ($sid -in $TokenSids -or $sid -eq 'S-1-3-4') { throw "Editor output denies access to the human token: $sid" }
+            continue
+        }
+        if ($ace.AceQualifier -ne [Security.AccessControl.AceQualifier]::AccessAllowed) {
+            throw 'Editor output has an unsupported ACL entry'
+        }
+        if ($sid -in $HumanSid, 'S-1-5-18') { continue }
+        # Preserve the workspace's pre-existing inherited host administration
+        # grant. An explicit grant on any editor output is not that policy.
+        # VS Code 1.151 also sets its own agent-host endpoint directories.
+        # This exact addition grants no ordinary account access.
+        if ($sid -eq 'S-1-5-32-544' -and $ace.AccessMask -eq $fullControl -and
+            (($WorkspaceAdminGrant -and $ace.IsInherited) -or ($AgentHostDirectory -and !$ace.IsInherited))) { continue }
+        if ($sid -in $TokenSids -and $sid -match '^S-1-5-5-[0-9]+-[0-9]+$' -and !($ace.AccessMask -band (-bnot $readOnly))) { continue }
+        if ($sid -eq $script:editorNetworkCapability -and $NetworkOutput) {
+            # Chromium applies 0x1301bf and inherits the equivalent generic
+            # read, write, execute and delete mask (0xe0010000).
+            $inheritOnly = $ace.AceFlags -band [Security.AccessControl.AceFlags]::InheritOnly
+            if (($ace.AccessMask -band (-bnot 0x1301bf)) -and
+                (!$inheritOnly -or ($ace.AccessMask -band (-bnot 0xe0010000)))) {
+                throw 'Editor output grants excess network capability rights'
+            }
+            $capability = $true
+            continue
+        }
+        throw "Editor output has an unapproved access grant to $sid"
+    }
+    $capability
+}
+
+function Assert-EditorOutputTree([string]$Path, [string]$Root, $Identity, [string[]]$Cases) {
+    $tokenSids = @(Get-EditorTokenSids $Identity)
+    $rootPath = Get-AirkCheckedPath $Path $Root
+    if ($rootPath -eq [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')) { throw 'Editor output must be inside the checked root' }
+    $full = [Security.AccessControl.FileSystemRights]::FullControl
+    $both = [Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit
+    $admins = @((Get-Acl -LiteralPath $Root).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) |
+        Where-Object { $_.IdentityReference.Value -eq 'S-1-5-32-544' -and $_.AccessControlType -eq 'Allow' -and
+            $_.FileSystemRights -eq $full -and ($_.InheritanceFlags -band $both) -eq $both -and
+            $_.PropagationFlags -eq 'None' }).Count -gt 0
+    $pending = [Collections.Generic.Stack[string]]::new()
+    $pending.Push($rootPath)
+    $total = $capabilities = 0
+    while ($pending.Count) {
+        $entry = $pending.Pop()
+        try {
+            Assert-AirkCurrentToken $Identity
+            $entry = Get-AirkCheckedPath $entry $rootPath
+            $item = Get-Item -LiteralPath $entry -Force -ErrorAction Stop
+            $network = Test-EditorNetworkOutput $entry $rootPath $Cases
+            $agentHost = $item.PSIsContainer -and (Test-EditorAgentHostDirectory $entry $rootPath $Cases)
+            if (Assert-EditorOutputAcl (Get-Acl -LiteralPath $entry -ErrorAction Stop) $Identity.UserSid $tokenSids $network $admins $agentHost) {
+                $capabilities++
+            }
+            $total++
+            if ($item.PSIsContainer) {
+                foreach ($child in Get-ChildItem -LiteralPath $entry -Force -ErrorAction Stop) {
+                    $pending.Push($child.FullName)
+                }
+            }
+        } catch {
+            throw "Output audit failed at ${entry}. $($_.Exception.Message)"
+        }
+    }
+    [pscustomobject]@{ Count = $total; NetworkCapabilityCount = $capabilities }
+}

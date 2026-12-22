@@ -1182,7 +1182,7 @@
    "error_format": false,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Print the entry to add to a client's settings by hand. Changes nothing\n\nUsage: airk mcp config [OPTIONS] <CLIENT>\n\nArguments:\n  <CLIENT>  [possible values: codex, claude, vscode, copilot, grok, antigravity]\n\nOptions:\n      --in <FOLDER-OR-GROUP>   Where the client starts to search: NAME, folder:NAME, group:NAME or a stable ID. This gives no access\n      --project-folder <PATH>  Use this project's settings file instead of your user settings\n      --json                   Write one airk.cli/1 JSON document to stdout\n  -h, --help                   Print help\n",
+   "stdout": "Print the entry to add to a client's settings by hand. Changes nothing\n\nUsage: airk mcp config [OPTIONS] <CLIENT>\n\nArguments:\n  <CLIENT>  [possible values: codex, claude, vscode, copilot, grok, antigravity]\n\nOptions:\n      --in <FOLDER-OR-GROUP>   Where the client starts to search: NAME, folder:NAME, group:NAME or a stable ID. This gives no access\n      --project-folder <PATH>  Use this project's settings file instead of your user settings\n      --setup                  Use the Agent setup JSON view of personal settings\n      --json                   Write one airk.cli/1 JSON document to stdout\n  -h, --help                   Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -1197,7 +1197,7 @@
    "error_format": true,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Print the entry to add to a client's settings by hand. Changes nothing\n\nUsage: airk mcp config [OPTIONS] <CLIENT>\n\nArguments:\n  <CLIENT>  [possible values: codex, claude, vscode, copilot, grok, antigravity]\n\nOptions:\n      --in <FOLDER-OR-GROUP>   Where the client starts to search: NAME, folder:NAME, group:NAME or a stable ID. This gives no access\n      --project-folder <PATH>  Use this project's settings file instead of your user settings\n      --json                   Write one airk.cli/1 JSON document to stdout\n  -h, --help                   Print help\n",
+   "stdout": "Print the entry to add to a client's settings by hand. Changes nothing\n\nUsage: airk mcp config [OPTIONS] <CLIENT>\n\nArguments:\n  <CLIENT>  [possible values: codex, claude, vscode, copilot, grok, antigravity]\n\nOptions:\n      --in <FOLDER-OR-GROUP>   Where the client starts to search: NAME, folder:NAME, group:NAME or a stable ID. This gives no access\n      --project-folder <PATH>  Use this project's settings file instead of your user settings\n      --setup                  Use the Agent setup JSON view of personal settings\n      --json                   Write one airk.cli/1 JSON document to stdout\n  -h, --help                   Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -1212,7 +1212,7 @@
    "error_format": false,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Add or update AIRK's entry in a client's settings, after a review\n\nUsage: airk mcp connect [OPTIONS] --in <FOLDER-OR-GROUP> <CLIENT>\n\nArguments:\n  <CLIENT>  [possible values: codex, claude, vscode, copilot, grok, antigravity]\n\nOptions:\n      --in <FOLDER-OR-GROUP>   Where the client starts to search: NAME, folder:NAME, group:NAME or a stable ID. This gives no access\n      --project-folder <PATH>  Use this project's settings file instead of your user settings\n      --preview                Print the change and its request ID. Changes nothing\n      --apply <REQUEST-ID>     Make the change with this request ID, if it is still the same\n      --json                   Write one airk.cli/1 JSON document to stdout\n  -h, --help                   Print help\n",
+   "stdout": "Add or update AIRK's entry in a client's settings, after a review\n\nUsage: airk mcp connect [OPTIONS] --in <FOLDER-OR-GROUP> <CLIENT>\n\nArguments:\n  <CLIENT>  [possible values: codex, claude, vscode, copilot, grok, antigravity]\n\nOptions:\n      --in <FOLDER-OR-GROUP>   Where the client starts to search: NAME, folder:NAME, group:NAME or a stable ID. This gives no access\n      --project-folder <PATH>  Use this project's settings file instead of your user settings\n      --setup                  Use the Agent setup JSON view of personal settings\n      --preview                Print the change and its request ID. Changes nothing\n      --apply <REQUEST-ID>     Make the change with this request ID, if it is still the same\n      --json                   Write one airk.cli/1 JSON document to stdout\n  -h, --help                   Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -1227,7 +1227,7 @@
    "error_format": true,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Add or update AIRK's entry in a client's settings, after a review\n\nUsage: airk mcp connect [OPTIONS] --in <FOLDER-OR-GROUP> <CLIENT>\n\nArguments:\n  <CLIENT>  [possible values: codex, claude, vscode, copilot, grok, antigravity]\n\nOptions:\n      --in <FOLDER-OR-GROUP>   Where the client starts to search: NAME, folder:NAME, group:NAME or a stable ID. This gives no access\n      --project-folder <PATH>  Use this project's settings file instead of your user settings\n      --preview                Print the change and its request ID. Changes nothing\n      --apply <REQUEST-ID>     Make the change with this request ID, if it is still the same\n      --json                   Write one airk.cli/1 JSON document to stdout\n  -h, --help                   Print help\n",
+   "stdout": "Add or update AIRK's entry in a client's settings, after a review\n\nUsage: airk mcp connect [OPTIONS] --in <FOLDER-OR-GROUP> <CLIENT>\n\nArguments:\n  <CLIENT>  [possible values: codex, claude, vscode, copilot, grok, antigravity]\n\nOptions:\n      --in <FOLDER-OR-GROUP>   Where the client starts to search: NAME, folder:NAME, group:NAME or a stable ID. This gives no access\n      --project-folder <PATH>  Use this project's settings file instead of your user settings\n      --setup                  Use the Agent setup JSON view of personal settings\n      --preview                Print the change and its request ID. Changes nothing\n      --apply <REQUEST-ID>     Make the change with this request ID, if it is still the same\n      --json                   Write one airk.cli/1 JSON document to stdout\n  -h, --help                   Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -1242,7 +1242,7 @@
    "error_format": false,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Remove AIRK's entries from a client's settings, after a review\n\nUsage: airk mcp disconnect [OPTIONS] <CLIENT>\n\nArguments:\n  <CLIENT>  [possible values: codex, claude, vscode, copilot, grok, antigravity]\n\nOptions:\n      --project-folder <PATH>  Use this project's settings file instead of your user settings\n      --preview                Print the change and its request ID. Changes nothing\n      --apply <REQUEST-ID>     Make the change with this request ID, if it is still the same\n      --json                   Write one airk.cli/1 JSON document to stdout\n  -h, --help                   Print help\n",
+   "stdout": "Remove AIRK's entries from a client's settings, after a review\n\nUsage: airk mcp disconnect [OPTIONS] <CLIENT>\n\nArguments:\n  <CLIENT>  [possible values: codex, claude, vscode, copilot, grok, antigravity]\n\nOptions:\n      --project-folder <PATH>  Use this project's settings file instead of your user settings\n      --setup                  Use the Agent setup JSON view of personal settings\n      --preview                Print the change and its request ID. Changes nothing\n      --apply <REQUEST-ID>     Make the change with this request ID, if it is still the same\n      --json                   Write one airk.cli/1 JSON document to stdout\n  -h, --help                   Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -1257,7 +1257,7 @@
    "error_format": true,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Remove AIRK's entries from a client's settings, after a review\n\nUsage: airk mcp disconnect [OPTIONS] <CLIENT>\n\nArguments:\n  <CLIENT>  [possible values: codex, claude, vscode, copilot, grok, antigravity]\n\nOptions:\n      --project-folder <PATH>  Use this project's settings file instead of your user settings\n      --preview                Print the change and its request ID. Changes nothing\n      --apply <REQUEST-ID>     Make the change with this request ID, if it is still the same\n      --json                   Write one airk.cli/1 JSON document to stdout\n  -h, --help                   Print help\n",
+   "stdout": "Remove AIRK's entries from a client's settings, after a review\n\nUsage: airk mcp disconnect [OPTIONS] <CLIENT>\n\nArguments:\n  <CLIENT>  [possible values: codex, claude, vscode, copilot, grok, antigravity]\n\nOptions:\n      --project-folder <PATH>  Use this project's settings file instead of your user settings\n      --setup                  Use the Agent setup JSON view of personal settings\n      --preview                Print the change and its request ID. Changes nothing\n      --apply <REQUEST-ID>     Make the change with this request ID, if it is still the same\n      --json                   Write one airk.cli/1 JSON document to stdout\n  -h, --help                   Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -1272,7 +1272,7 @@
    "error_format": false,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Show the endpoint, the connected clients and the saved default scopes\n\nUsage: airk mcp status [OPTIONS]\n\nOptions:\n      --project-folder <PATH>  Also check the client files of this project folder (repeatable; default: the current folder)\n      --json                   Write one airk.cli/1 JSON document to stdout\n  -h, --help                   Print help\n",
+   "stdout": "Show the endpoint, the connected clients and the saved default scopes\n\nUsage: airk mcp status [OPTIONS]\n\nOptions:\n      --project-folder <PATH>  Also check the client files of this project folder (repeatable; default: the current folder)\n      --setup                  Use the Agent setup JSON view of personal settings and default locations\n      --json                   Write one airk.cli/1 JSON document to stdout\n  -h, --help                   Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -1287,7 +1287,7 @@
    "error_format": true,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Show the endpoint, the connected clients and the saved default scopes\n\nUsage: airk mcp status [OPTIONS]\n\nOptions:\n      --project-folder <PATH>  Also check the client files of this project folder (repeatable; default: the current folder)\n      --json                   Write one airk.cli/1 JSON document to stdout\n  -h, --help                   Print help\n",
+   "stdout": "Show the endpoint, the connected clients and the saved default scopes\n\nUsage: airk mcp status [OPTIONS]\n\nOptions:\n      --project-folder <PATH>  Also check the client files of this project folder (repeatable; default: the current folder)\n      --setup                  Use the Agent setup JSON view of personal settings and default locations\n      --json                   Write one airk.cli/1 JSON document to stdout\n  -h, --help                   Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -1562,7 +1562,7 @@
    "error_format": false,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Show or change when the service starts and how long it runs\n\nUsage: airk service settings [OPTIONS]\n\nOptions:\n      --login <LOGIN>                Start the service when you sign in. An installed AIRK on Windows or macOS can change this. On Linux, only a new installation sets it, with --login-startup [possible values: on, off]\n      --keep-running <KEEP_RUNNING>  Keep the service running while nothing uses it. With off it ends after 3 minutes without use. A watched folder keeps it running, and AIRK watches every folder you add [possible values: on, off]\n      --json                         Write one airk.cli/1 JSON document to stdout\n  -h, --help                         Print help\n",
+   "stdout": "Show or change when the service starts and how long it runs\n\nUsage: airk service settings [OPTIONS]\n\nOptions:\n      --login <LOGIN>                Start the service when you sign in. An installed AIRK on Windows or macOS can change this. On Linux, only a new installation sets it, with --login-startup [possible values: on, off]\n      --keep-running <KEEP_RUNNING>  Keep the service running while nothing uses it. With off it ends after 3 minutes without use. A watched folder keeps it running, and AIRK watches every folder you add [possible values: on, off]\n      --setup                        Use the Agent setup JSON view\n      --preview                      Review one Agent setup startup setting without saving it\n      --apply <REQUEST-ID>           Save the single setting named by this Agent setup review\n      --json                         Write one airk.cli/1 JSON document to stdout\n  -h, --help                         Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -1577,7 +1577,7 @@
    "error_format": true,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Show or change when the service starts and how long it runs\n\nUsage: airk service settings [OPTIONS]\n\nOptions:\n      --login <LOGIN>                Start the service when you sign in. An installed AIRK on Windows or macOS can change this. On Linux, only a new installation sets it, with --login-startup [possible values: on, off]\n      --keep-running <KEEP_RUNNING>  Keep the service running while nothing uses it. With off it ends after 3 minutes without use. A watched folder keeps it running, and AIRK watches every folder you add [possible values: on, off]\n      --json                         Write one airk.cli/1 JSON document to stdout\n  -h, --help                         Print help\n",
+   "stdout": "Show or change when the service starts and how long it runs\n\nUsage: airk service settings [OPTIONS]\n\nOptions:\n      --login <LOGIN>                Start the service when you sign in. An installed AIRK on Windows or macOS can change this. On Linux, only a new installation sets it, with --login-startup [possible values: on, off]\n      --keep-running <KEEP_RUNNING>  Keep the service running while nothing uses it. With off it ends after 3 minutes without use. A watched folder keeps it running, and AIRK watches every folder you add [possible values: on, off]\n      --setup                        Use the Agent setup JSON view\n      --preview                      Review one Agent setup startup setting without saving it\n      --apply <REQUEST-ID>           Save the single setting named by this Agent setup review\n      --json                         Write one airk.cli/1 JSON document to stdout\n  -h, --help                         Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },

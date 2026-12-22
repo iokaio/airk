@@ -569,7 +569,7 @@ class Journey:
         # The census needs files at rest. The replacement does not take over this Stop.
         self.native("1.9.0", cli, "service", "stop")
         mac.data_sentinel(roots["data"] / f"airk-rehearsal-{self.args.name}.txt")
-        store = census.census(roots["data"], roots["state"])
+        store = census.census(roots["data"], roots["state"], roots["cache"], roots["logs"])
         (self.out / "predecessor-census.json").write_text(json.dumps(store, indent=1) + "\n", encoding="utf-8")
         self.commands.retain()
         sentinel = program / FOREIGN
@@ -593,7 +593,7 @@ class Journey:
             if self.report["cases"]["upgrade_exit"]:
                 require(self.record("1.9.0", program) == original, "Foreign-file refusal changed the predecessor.")
                 self.report["cases"]["predecessor_store"] = census.compare(
-                    store, census.census(roots["data"], roots["state"]))
+                    store, census.census(roots["data"], roots["state"], roots["cache"], roots["logs"]))
                 self.commands.retain()
                 return
         candidate = self.record(CANDIDATE_VERSION, program)
@@ -608,7 +608,7 @@ class Journey:
         self.report["replaced"]["service"] = self.running(CANDIDATE_VERSION, cli)
         require(self.native(CANDIDATE_VERSION, cli, "folder", "list")["folders"] == [],
                 "The replacement read a folder from the predecessor's store.")
-        self.report["cases"]["predecessor_store"] = census.compare(store, census.census(roots["data"], roots["state"]))
+        self.report["cases"]["predecessor_store"] = census.compare(store, census.census(roots["data"], roots["state"], roots["cache"], roots["logs"]))
         self.report["cases"]["program_replaced_with_fresh_storage"] = True
         self.commands.retain()
 

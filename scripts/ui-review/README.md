@@ -50,3 +50,7 @@ A whole run takes some minutes. To shorten it, run several processes with differ
 `node scripts/ui-review/editor-captures.mjs <empty directory> [scene…]` draws each designed view of the extension from fixture replies, in the size of its side bar or tab, in dark, light and high contrast. The images show the pages without the frame of VS Code and prove nothing about a real service.
 
 These scripts need `npm run compile` in `packages/vscode` first, and `AIRK_BROWSER` set to a Chromium.
+
+## Signed portable browser evidence
+
+`portable-evidence.mjs` is used by `check-package-installs.py` for the private-storage and two-copy cases. Supply `--portable-browser-profile` naming a dedicated Chromium profile started with `--remote-debugging-port=0`, `--enable-automation` and its explicit `--user-data-dir`. The test desktop must route the normal `rk open admin` browser entry to that profile. The driver checks the browser command line and the exact copy's local address before using the page. It approves only the private fixture, checks an actual Workbench citation, and compares it after restarting or stopping another copy. The helper never reads or emits the browser entry credential.

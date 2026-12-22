@@ -28,6 +28,25 @@ healthy = installed and (program / "NOTICE").exists()
 action = "reuse" if healthy else "repair" if installed else "install"
 locations = {name: str(program if name == "program" else program.parent / "airk" / name)
              for name in ("program", "data", "state", "cache", "logs")}
+if mode.startswith("fresh") and not installed:
+    install_id = "a" * 32 if "--approve" in options else "b" * 32
+    for role in ("data", "state", "cache", "logs"):
+        root = program.parent / "airk"
+        leaf = "indexes" if role == "data" else "service"
+        if "--approve" in options and role == "data":
+            if mode == "fresh other base":
+                root = program.parent / "other"
+            if mode == "fresh other leaf":
+                leaf = "foreign-indexes"
+        locations[role] = str(root / "trim" / install_id / "state-3" / role / leaf)
+    if "--approve" in options:
+        if mode == "fresh swapped roles":
+            locations["state"], locations["logs"] = locations["logs"], locations["state"]
+        elif mode in ("fresh other id", "fresh preview id"):
+            wrong_id = ("b" if mode == "fresh preview id" else "c") * 32
+            locations = {role: path.replace("a" * 32, wrong_id) for role, path in locations.items()}
+elif mode.startswith("fresh") and installed:
+    locations = json.loads((program / "installation.json").read_bytes())["locations"]
 pair = {"version": "9.9.9", "program": str(program), "service": str(program / "airksvc"), "cli": str(program / "airk"),
         "shortcut": {"name": "rk", "path": "x"}}
 result = {"schema": "airk-installer-result/1", "state": "reviewed", "action": action, "locations": locations,
@@ -44,8 +63,10 @@ if "--approve" in options:
         for key, name in (("airk", "airksvc"), ("airkctl", "airk")):
             (program / name).write_text(name)
             images[key] = {"path": name, "sha256": hashlib.sha256(name.encode()).hexdigest()}
-        record = json.dumps({"install_id": "a" * 32, "version": "9.9.9", "target": target, "executables": images,
-                             "locations": locations}).encode()
+        facts = {"install_id": "a" * 32, "version": "9.9.9", "target": target, "executables": images, "locations": locations}
+        if mode.startswith("fresh"):
+            facts["contracts"] = {"state": "airk-state/3"}
+        record = json.dumps(facts).encode()
         (program / "installation.json").write_bytes(record)
         (base / "current.json").write_text(json.dumps({
             "install_id": "a" * 32, "version": "9.9.9", "program": str(program), "record": "installation.json",
@@ -54,6 +75,8 @@ if "--approve" in options:
             foreign = str(program.parent / "foreign")
             result["locations"] = dict(locations, **({"data": foreign} if mode == "foreign data" else {}))
             pair = dict(pair, **({"program": foreign} if mode == "foreign program" else {}))
+        if mode == "fresh reported other id":
+            result["locations"] = {role: path.replace("a" * 32, "c" * 32) for role, path in locations.items()}
         result.update(state="complete", action=approved, installed=pair)
     elif action != "reuse":
         code = 1
@@ -126,6 +149,53 @@ class PackageInstalls(unittest.TestCase):
         for name in ("decline", "vsix-first", "repair-damage"):
             with self.subTest(case=name):
                 driver.CASES[name](machine)
+
+    def test_fresh_setup_accepts_its_own_install_id_after_separate_review(self):
+        machine = self.machine("fresh")
+        preview = machine.editor.review()["locations"]
+        result = machine.approve(machine.editor, "install")
+        verified = self.custody.check()
+        self.assertEqual(verified["install_id"], "a" * 32)
+        self.assertEqual(preview["program"], verified["locations"]["program"])
+        for role in ("data", "state", "cache", "logs"):
+            self.assertIn("b" * 32, Path(preview[role]).parts)
+            self.assertIn("a" * 32, Path(verified["locations"][role]).parts)
+        self.assertEqual(result["locations"], verified["locations"])
+        self.assertEqual(machine.healthy(), result["installed"])
+
+    def test_fresh_setup_rejects_other_reviewed_location_changes(self):
+        for mode in ("fresh other base", "fresh other leaf", "fresh swapped roles", "fresh other id", "fresh preview id"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                machine = self.machine(mode)
+                with mock.patch.object(driver.subprocess, "run", wraps=driver.subprocess.run) as commands:
+                    rows = self.run_quietly(machine, ["vsix-first", "decline"])
+                self.assertEqual([(row["case"], row["result"]) for row in rows], [("vsix-first", "stopped")])
+                self.assertIn("not in the folders", rows[0]["detail"])
+                self.assertIsNone(self.custody.owned)
+                self.assertFalse(any("uninstall" in call.args[0] for call in commands.call_args_list))
+
+    def test_fresh_setup_rejects_a_completed_result_with_another_id(self):
+        machine = self.machine("fresh reported other id")
+        with self.assertRaisesRegex(driver.CustodyLost, "Setup reported another installation"):
+            machine.approve(machine.editor, "install")
+        self.assertIsNone(self.custody.owned)
+
+    def test_repair_and_replace_keep_the_exact_reviewed_install_id(self):
+        machine = self.machine("fresh")
+        preview = machine.editor.review()["locations"]
+        self.custody.begin()
+        process, path = machine.editor.start("install")
+        self.assertEqual(driver.finished(process), 0)
+        result = driver.read_result(path)
+        other_program = {**preview, "program": str(self.account / "another-program")}
+        with self.assertRaisesRegex(driver.CustodyLost, "not in the folders"):
+            self.custody.adopt(other_program, result, action="install")
+        for action in ("repair", "replace"):
+            with self.subTest(action=action):
+                with self.assertRaisesRegex(driver.CustodyLost, "not in the folders"):
+                    self.custody.adopt(preview, result, action=action)
+                self.assertIsNone(self.custody.owned)
 
     def test_a_setup_that_acts_on_a_stale_approval_fails(self):
         with self.assertRaisesRegex(driver.Failed, "stale approval"):
@@ -238,6 +308,121 @@ class PackageInstalls(unittest.TestCase):
                 self.assertEqual(driver.one_winner(ended), expected, ended)
         self.assertFalse(driver.one_winner([(0, reuse), (0, reuse)]))
 
+    def install_locations(self, install_id):
+        base = self.account / "storage" / "trim" / install_id / "state-3"
+        return {"program": str(self.program), "data": str(base / "data" / "indexes"),
+                "state": str(base / "state" / "service"), "cache": str(base / "cache" / "service"),
+                "logs": str(base / "logs" / "service")}
+
+    def pending_install(self):
+        # The native retained I4 vector for sixteen 0x0e bytes in setup_role/tests.rs.
+        return {"kind": "install", "operation_id": "0e" * 16, "created_unix_ms": 1_000,
+                "locations": self.install_locations("50f73cff9b207cfe2e80e6c17013d9ad")}
+
+    def interrupt_with_request(self, action, pending, preview):
+        custody = self.custody
+        machine, route = mock.Mock(custody=custody), mock.Mock()
+        route.review.return_value = {"locations": preview}
+        process = mock.Mock()
+        machine.begin.return_value = process, None
+        with mock.patch.object(custody, "unfinished", return_value=pending), \
+                mock.patch.object(driver.time, "time_ns", return_value=1_000_000_000), \
+                mock.patch.object(driver, "stop_tree") as stop:
+            driver.interrupt(machine, route, action)
+        machine.begin.assert_called_once_with(route, action)
+        stop.assert_called_once_with(process)
+
+    def test_interrupted_fresh_install_binds_to_its_operation_id(self):
+        pending = self.pending_install()
+        self.interrupt_with_request("install", pending, self.install_locations("b" * 32))
+        self.assertEqual(self.custody.operation, pending["operation_id"])
+        self.assertIsNone(self.custody.owned)
+
+    def test_interrupted_fresh_install_refuses_changed_paths_or_id(self):
+        pending = self.pending_install()
+        original = pending["locations"]
+        changed = (
+            {"locations": {**original, "data": original["data"].replace("storage", "another-base")}},
+            {"locations": {**original, "data": str(Path(original["data"]).with_name("another-leaf"))}},
+            {"locations": self.install_locations("b" * 32)},
+            {"locations": {**original, "program": str(self.account / "another-program")}},
+            {"operation_id": "01" * 16},
+            {"operation_id": "not-an-incarnation"},
+            {"created_unix_ms": -1},
+            {"kind": "repair", "locations": self.install_locations("b" * 32)},
+        )
+        for mutation in changed:
+            with self.subTest(mutation=mutation), self.assertRaisesRegex(driver.CustodyLost, "Another setup"):
+                self.interrupt_with_request("install", {**pending, **mutation}, self.install_locations("b" * 32))
+            self.assertIsNone(self.custody.operation)
+
+    def test_interrupted_repair_and_replacement_require_exact_locations(self):
+        for action, kind in (("repair", "repair"), ("replace", "upgrade")):
+            with self.subTest(action=action):
+                pending = {**self.pending_install(), "kind": kind}
+                with self.assertRaisesRegex(driver.CustodyLost, "Another setup"):
+                    self.interrupt_with_request(action, pending, self.install_locations("b" * 32))
+                self.assertIsNone(self.custody.operation)
+                self.interrupt_with_request(action, pending, pending["locations"])
+                self.assertEqual(self.custody.operation, pending["operation_id"])
+                self.custody.operation = None
+
+    def test_interrupted_install_checks_the_published_pointer_and_completed_id(self):
+        pending = self.pending_install()
+        install_id = "50f73cff9b207cfe2e80e6c17013d9ad"
+        self.custody.operation = pending["operation_id"]
+        def pointer(incarnation):
+            return {"program": str(self.program), "install_id": incarnation}
+
+        with mock.patch.object(self.custody, "unfinished", return_value=pending), \
+                mock.patch.object(driver, "read_document", return_value=pointer("b" * 32)) as read:
+            with self.assertRaisesRegex(driver.CustodyLost, "another AIRK installation"):
+                self.custody.check()
+            read.return_value = pointer(install_id)
+            self.assertIsNone(self.custody.check())
+
+        seen = {"install_id": "b" * 32, "locations": pending["locations"], "written_unix_ms": 1_000}
+        with mock.patch.object(self.custody, "installation", return_value=seen):
+            with self.assertRaisesRegex(driver.CustodyLost, "not from this run's original operation"):
+                self.custody.adopt(pending["locations"])
+            self.assertIsNone(self.custody.owned)
+            seen["install_id"] = install_id
+            self.assertEqual(self.custody.adopt(pending["locations"]), seen)
+            self.assertIsNone(self.custody.operation)
+
+    def test_unix_recovery_checks_reuse_against_the_admitted_locations(self):
+        pending = self.pending_install()
+        custody = mock.Mock(operation=pending["operation_id"])
+        custody.unfinished.return_value = pending
+        machine, route = mock.Mock(custody=custody), mock.Mock()
+        with mock.patch.object(driver, "WINDOWS", False):
+            route.run.return_value = (0, {"action": "reuse", "locations": self.install_locations("b" * 32)})
+            with self.assertRaisesRegex(driver.Failed, "did not finish the original setup"):
+                driver.recover(machine, route)
+            custody.adopt.assert_not_called()
+            route.run.return_value = (0, {"action": "reuse", "locations": pending["locations"]})
+            driver.recover(machine, route)
+        custody.adopt.assert_called_once_with(pending["locations"], replacing=False)
+
+    def test_unix_recovery_runs_the_original_request_instead_of_approving_a_new_preview(self):
+        pending = self.pending_install()
+        request = self.account / "operation-owned" / "operation-request.json"
+        command = ["/bin/sh", "install.sh", "--silent", "--resume", str(request)]
+        custody = mock.Mock(operation=pending["operation_id"])
+        custody.unfinished.return_value = pending
+        machine, route = mock.Mock(custody=custody), mock.Mock()
+        route.run.side_effect = [(0, {"action": "install", "locations": self.install_locations("b" * 32)}),
+                                 (0, {"action": "reuse", "locations": pending["locations"]})]
+        route.output.return_value = f"Resume {request}"
+        with mock.patch.object(driver, "WINDOWS", False), \
+                mock.patch.object(driver, "recovery_command", return_value=command), \
+                mock.patch.object(driver.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            driver.recover(machine, route)
+        machine.attempt.assert_not_called()
+        custody.check.assert_called_once()
+        custody.adopt.assert_called_once_with(pending["locations"], replacing=False)
+        self.assertEqual(run.call_args.args[0], command)
+
     def test_recovery_is_built_from_the_private_request_of_this_run(self):
         machine = self.machine()
         operation = {"operation_id": "c" * 32, "locations": {"program": str(self.program)}, "created_unix_ms": 1}
@@ -335,6 +520,187 @@ class PackageInstalls(unittest.TestCase):
                 driver.main([*arguments, *added])
             self.assertIn("need both --earlier and --earlier-sha256", errors.getvalue())
         self.assertFalse((self.root / "new").exists())
+
+
+    def test_replacement_custody_requires_the_same_install_id_and_program(self):
+        old = {"install_id": "a" * 32, "locations": {"program": str(self.program), "data": str(self.account / "old")}}
+        new = {**old, "locations": {"program": str(self.program), "data": str(self.account / "fresh")},
+               "storage_contract": "airk-state/3"}
+        self.custody.owned = self.custody.identity(old)
+        with mock.patch.object(self.custody, "installation", return_value=new):
+            with self.assertRaises(driver.CustodyLost):
+                self.custody.adopt(new["locations"])
+            self.assertEqual(self.custody.adopt(new["locations"], replacing=True), new)
+        self.custody.owned = self.custody.identity(old)
+        with mock.patch.object(self.custody, "installation", return_value={**new, "install_id": "b" * 32}):
+            with self.assertRaisesRegex(driver.CustodyLost, "identity"):
+                self.custody.adopt(new["locations"], replacing=True)
+
+    def test_replacement_requires_empty_approvals_and_unchanged_index_bytes(self):
+        machine = mock.Mock()
+        old = {role: str(self.account / role) for role in driver.STORAGE_ROLES}
+        old["program"] = str(self.program)
+        for role in driver.STORAGE_ROLES:
+            Path(old[role]).mkdir()
+        file = Path(old["data"]) / "index"
+        file.write_bytes(b"held publication")
+        census = driver.tree_state(file.parent)
+        new = {role: str(self.account / ("next-" + role)) for role in driver.STORAGE_ROLES}
+        new["program"] = old["program"]
+        before = {"install_id": "id", "locations": old}
+        machine.custody.check.return_value = {"install_id": "id", "locations": new, "storage_contract": "airk-state/3"}
+        machine.cli.return_value.side_effect = [{"folders": []}, {"groups": []}]
+        driver.require_replaced(machine, before, {"locations": new}, census)
+        machine.cli.return_value.side_effect = [{"folders": [{"index": "old"}]}, {"groups": []}]
+        with self.assertRaisesRegex(driver.Failed, "automatically"):
+            driver.require_replaced(machine, before, {"locations": new}, census)
+        file.write_bytes(b"changed publication")
+        with self.assertRaisesRegex(driver.Failed, "changed the predecessor"):
+            driver.require_replaced(machine, before, {"locations": new}, census)
+
+    def test_the_retention_case_needs_the_second_installer_and_digest(self):
+        arguments = ["--packages", str(self.root), "--work", str(self.root / "new"),
+                     "--report", str(self.root / "report.json"), "--delete-airk-from-this-account"]
+        for flags in (["--case", "upgrade-keeps-everything"], ["--same-format-earlier", "x"],
+                      ["--same-format-earlier-sha256", "0" * 64]):
+            with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()) as errors:
+                with self.assertRaises(SystemExit) as caught:
+                    driver.main(arguments + flags)
+                self.assertEqual(caught.exception.code, 2)
+                self.assertIn("needs --same-format-earlier", errors.getvalue())
+        self.assertFalse((self.root / "new").exists())
+
+    def test_inno_recovery_ignores_stale_requests_and_reparse_points(self):
+        pending = {"operation_id": "c" * 32}
+
+        def make_request(name, contents):
+            file = self.account / f"airk-setup-recovery-{name}" / "airk-setup-session" / "operation-request.json"
+            file.parent.mkdir(parents=True)
+            file.write_text(contents, encoding="utf-8")
+            return file
+
+        expected = make_request("owned", json.dumps(pending))
+        make_request("stale", "{")
+        make_request("other", json.dumps({"operation_id": "d" * 32}))
+        linked_file = make_request("linked-file", json.dumps(pending))
+        linked_parent = make_request("linked-parent", json.dumps(pending)).parent
+        linked_root = make_request("linked-root", json.dumps(pending)).parent.parent
+        original = Path.lstat
+
+        def lstat(path, *args, **kwargs):
+            value = original(path, *args, **kwargs)
+            if path in (linked_file, linked_parent, linked_root):
+                attrs = value.st_file_attributes if hasattr(value, "st_file_attributes") else 0
+                return mock.Mock(st_mode=value.st_mode, st_file_attributes=attrs | driver.stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            return value
+
+        with mock.patch.object(driver, "WINDOWS", True), mock.patch.object(Path, "lstat", lstat):
+            custody = mock.Mock(folders={"LOCALAPPDATA": self.account})
+            self.assertEqual(driver.inno_recovery_request(custody, pending), expected)
+            make_request("duplicate", json.dumps(pending))
+            with self.assertRaisesRegex(driver.Failed, "not kept uniquely"):
+                driver.inno_recovery_request(custody, pending)
+
+    def test_inno_resume_uses_silent_original_request_and_retains_logs(self):
+        request = self.account / "operation-request.json"
+        custody = mock.Mock(operation="op", **{"unfinished.return_value": {
+            "operation_id": "op", "locations": {"program": str(self.program)},
+        }})
+        machine = mock.Mock(custody=custody)
+        route = mock.Mock(name="route", work=self.root, runs=3)
+        route.name = "standalone"
+        route.output.return_value = "Inno failure details"
+        log = self.root / "standalone-4.inno.log"
+        with mock.patch.object(driver, "WINDOWS", True), mock.patch.object(driver, "inno_recovery_request", return_value=request), \
+                mock.patch.object(driver, "finished", return_value=11):
+            with self.assertRaisesRegex(driver.Failed, r"11.*standalone-4.inno.log.*Inno failure details"):
+                driver.recover(machine, route)
+        route.spawn.assert_called_once_with(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
+                                             f"/AIRKOPERATION={request}", f"/LOG={log}"])
+        custody.check.assert_called_once()
+        custody.adopt.assert_not_called()
+
+    def test_same_format_retention_enables_and_observes_sign_in_startup(self):
+        machine = self.machine()
+        cli = mock.Mock()
+        cli.add.return_value = "idx-owned"
+        cli.login.return_value = {"supported": True, "registered": False}
+        cli.cite.return_value = ("notes/ledger.md", "cited")
+        publication = {"generation": 1, "watch": False, "login": False,
+                       "citation": ("notes/ledger.md", hashlib.sha256(driver.SOURCE_FILES["notes/ledger.md"].encode()).hexdigest())}
+        cli.observe.return_value = publication
+
+        def turn_on(*words):
+            self.assertEqual(words, ("service", "settings", "--login", "on"))
+            publication["login"] = True
+
+        cli.side_effect = turn_on
+        with mock.patch.object(machine, "cli", return_value=cli):
+            self.assertTrue(machine.indexed("first", login_on=True)["login"])
+            cli.assert_called_once()
+            publication["login"] = False
+            cli.side_effect = None
+            with self.assertRaisesRegex(driver.Failed, "not indexed as expected"):
+                machine.indexed("second", login_on=True)
+
+    def test_two_portable_copies_reopen_the_first_folder_page_before_reading_again(self):
+        events = []
+        source = self.root / "source"
+        first, second = mock.Mock(), mock.Mock()
+        witness = {"known": "passage"}
+        first.start.side_effect = lambda: events.append("first folders")
+        second.start.side_effect = lambda: events.append("second folders")
+        second.stop.side_effect = lambda: events.append("second stopped")
+        first.side_effect = lambda *words: {"url": "first"} if words[0] == "open" else {"service": {"state": "running"}}
+        second.side_effect = lambda *words: {"url": "second"} if words[0] == "open" else {"service": {"state": "running"}}
+
+        def browse(mode, path, profile):
+            if mode == "read":
+                self.assertEqual(events[-2:], ["second stopped", "first folders"])
+            events.append(mode)
+            return witness
+
+        first.browser.side_effect = browse
+        second.browser.return_value = {"empty": True}
+        machine = mock.Mock(browser_profile=self.root / "profile")
+        machine.portable.side_effect = [(self.root / "first", first), (self.root / "second", second)]
+        machine.source.return_value = source
+        with mock.patch.object(driver, "require_private") as verify:
+            driver.portable_two_copies(machine)
+        self.assertEqual(events, ["first folders", "seed", "second folders", "second stopped", "first folders", "read"])
+        self.assertEqual(verify.call_count, 2)
+        first.stop.assert_called_once()
+
+    def test_portable_start_and_stop_use_only_the_supported_launcher(self):
+        launcher = driver.Portable(self.root)
+        with mock.patch.object(driver, "client", side_effect=[
+            {"opened": True}, {}, {"service": {"state": "not_running"}},
+        ]) as run:
+            launcher.start()
+            launcher.stop()
+        self.assertEqual([call.args for call in run.call_args_list], [
+            ([launcher.shortcut], "open", "admin"), ([launcher.shortcut], "service", "stop"),
+            ([launcher.shortcut], "doctor"),
+        ])
+
+    def test_portable_storage_does_not_accept_another_copys_paths(self):
+        root = self.root / "portable"
+        private = root / ".airk-portable"
+        private.mkdir(parents=True, mode=0o700)
+        locations = [{"kind": role, "path": str(private / role)} for role in driver.STORAGE_ROLES]
+        report = {"location": {"program": str(root), "cache": None, "logs": None},
+                  "storage": {"state": "available", "inventory": {"locations": locations}}}
+        launcher = mock.Mock(return_value=report)
+        driver.require_private(root, launcher)
+        if driver.WINDOWS:
+            # The signed portable Doctor reports verbatim Windows paths.
+            report["location"]["program"] = "\\\\?\\" + str(root)
+            for row in locations:
+                row["path"] = "\\\\?\\" + row["path"]
+            driver.require_private(root, launcher)
+        locations[-1]["path"] = str(self.root / "other" / ".airk-portable" / "logs")
+        with self.assertRaisesRegex(driver.Failed, "outside its folder"):
+            driver.require_private(root, launcher)
 
     def test_a_hung_session_keeps_the_program_in_use_until_the_case_ends(self):
         script = self.root / "session"

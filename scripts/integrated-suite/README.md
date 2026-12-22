@@ -40,9 +40,9 @@ Run clean and forced exits separately. For a clean observation run 8.5 with 8.6 
 
 For the 1.8.232 rerun, the coordinator's private desktop lane allows visible windows, including private VS Code windows and the graphical installer journeys 15.1 and 15.4-gui.
 
-## Keep-data removal, reinstall and copy-only setup
+## Keep-data removal and reinstall
 
-`Invoke-KeepDataSuite.ps1` runs sections 9 and 15 against its own predecessor in the isolated per-user slot. It requires the matching `-DisposableInstallId`, installer and portable digests, the registered non-default Inno seed’s -SeedUninstallerDatSha256 and a measured space reservation. Preserve the baseline and post-adoption read controls through verified teardown. Read [what is still open for 1.10](../../docs/development/testing/integrated-suite.md#open-before-the-final-round) before running its adoption cases.
+`Invoke-KeepDataSuite.ps1` runs the managed Inno keep/reinstall and removal cases with a suite-owned seed. Supply `-DisposableInstallId`, the signed installer and digest, the registered non-default seed’s `-SeedUninstallerDatSha256` and a measured space reservation. Case 9.2 chooses fresh storage and verifies unmodified retained data. The runner reports 15.4-gui, 15.4-silent and 15.10-inno as NOT RUN pending the installer owner’s decision on kept Inno data. Select an exact case ID to investigate adoption or unreadable-format refusal without awarding a qualification pass. Use `../check-package-installs.py` for the extracted portable copies, which have no registered setup or adoption step.
 
 `Test-SuiteBinding.ps1` and `Test-KeepDataSuite.ps1` check both runners without an installation. Each check that decides a verdict also has wrong replies that it must refuse. `python -B -m unittest scripts.tests.test_store_census scripts.tests.test_compare_reads scripts.tests.test_keep_data_evidence` does the same for the Python helpers.
 

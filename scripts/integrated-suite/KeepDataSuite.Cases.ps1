@@ -147,66 +147,6 @@ function Check-Removed($Layout, [string]$Kind, [switch]$Keep) {
     }
 }
 
-function Install-Portable([string]$Name, $Layout, [string]$Refusal) {
-    if (!$Refusal) { Require (Test-EmptySlot) 'Portable setup requires an empty per-user slot.' }
-    Approve-Layout $Layout
-    Require (!(Test-Path -LiteralPath $Layout.program)) 'The portable extraction destination must be fresh.'
-    $archivePath = Resolve-Artifact $PortableZip $PortableSha256
-    $archive = [IO.Compression.ZipFile]::OpenRead($archivePath)
-    try {
-        Check-FreeSpace (($archive.Entries | Measure-Object -Property Length -Sum).Sum)
-        New-OwnedDirectory $Layout.program $local
-        foreach ($entry in $archive.Entries) {
-            $file = Get-AirkCheckedPath (Join-Path $Layout.program $entry.FullName) $Layout.program
-            if (!$entry.Name) { New-OwnedDirectory $file $local; continue }
-            New-OwnedDirectory ([IO.Path]::GetDirectoryName($file)) $local
-            Assert-AirkOutputPathObservation $file $local $identity | Out-Null
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $file)
-            Assert-AirkCreatedOutput $file $local $ExpectedSid | Out-Null
-        }
-    } finally { $archive.Dispose() }
-    $cli = Get-CliPath $Layout 'portable'
-    Assert-InnoSignature $cli
-    $words = @('service', 'setup', '--portable', '--program', $Layout.program, '--data', $Layout.data,
-        '--state', $Layout.state, '--cache', $Layout.cache, '--logs', $Layout.logs, '--output', 'json')
-    $script:actionUnsettled = $true
-    $result = Invoke-Logged $Name $cli $words -Setup -Seconds 1800
-    if ($Refusal) { Check-Refusal $Name $result $Refusal }
-    else {
-        Read-JsonResult $result | Out-Null
-        Invoke-Public "$Name-start" $cli @('service', 'start') | Out-Null
-    }
-    Get-OwnedEntries $Layout.root | Out-Null
-    $script:actionUnsettled = $false
-}
-
-function Remove-Portable([string]$Name, $Layout) {
-    Get-AirkCheckedPath $Layout.root $scratch | Out-Null
-    Approve-Layout $Layout
-    $script:actionUnsettled = $true
-    $cli = Get-CliPath $Layout 'portable'
-    $result = Read-JsonResult (Invoke-Logged $Name $cli @('service', 'uninstall', '--yes', '--output', 'json') -Setup)
-    Require ($result.started -eq $true -and $result.delete_indexes -eq 'keep' -and $result.operation_id -match '^[a-f0-9]{32}$') 'Portable uninstall did not start a keep-data operation.'
-    $nativeReceipt = Get-AirkCheckedPath $result.receipt $Layout.state
-    Require ($nativeReceipt -ieq (Join-Path $Layout.state "setup/$($result.operation_id).json")) 'Portable uninstall reported an unexpected receipt.'
-    Wait-Until 'Native portable keep uninstall did not settle.' {
-        if (![IO.File]::Exists($nativeReceipt)) { return $false }
-        Assert-AirkCreatedOutput $nativeReceipt $local $ExpectedSid | Out-Null
-        $native = Get-Content -LiteralPath $nativeReceipt -Raw | ConvertFrom-Json -AsHashtable
-        Require (!$native.failure) "Native portable removal failed. See $nativeReceipt."
-        if ($native.closed -and $native.operation_id -eq $result.operation_id -and (Test-EmptySlot) -and ![IO.File]::Exists($cli)) {
-            Write-Json "$Name-native" $native
-            return $true
-        }
-        $false
-    } 180
-    if ($result.operation) {
-        $recovery = [IO.Path]::GetDirectoryName((Get-AirkCheckedPath $result.operation $processTemp))
-        Get-OwnedEntries $recovery | Out-Null
-    }
-    $script:actionUnsettled = $false
-}
-
 function Add-Fixture([string]$Source) {
     New-OwnedDirectory $Source $checkout
     foreach ($item in @(
@@ -245,54 +185,34 @@ function Invoke-Case($Row) {
     $id = $Row.id
     $root = Join-Path $scratch $id
     Require ((Test-EmptySlot) -and !(Test-Path -LiteralPath $root)) "$id requires a vacant slot and a fresh disposable root."
-    $layout = New-Layout $root (Join-Path $root $(if ($Row.seed -eq 'inno') { 'program' } else { 'portable-seed' }))
+    $layout = New-Layout $root (Join-Path $root 'program')
     $source = Join-Path $receipt "sources/$id"
     Add-Fixture $source
     $hashes = Get-SourceHashes $source
     Write-Json "$id-source-before" $hashes
     $index = 'keep-data-fixture'
     $query = 'heliotropestone'
-    $currentKind = $Row.seed
-    if ($Row.removal -eq 'fresh') {
-        Write-Json "$id-no-installation" @{ state = 'absent'; catalog_revision = $null; files = 0; generation = $null; indexed_vectors = 0; search = $null }
-    }
-    if ($currentKind -eq 'inno') { Install-Inno "$id-seed" $layout }
-    else { Install-Portable "$id-seed" $layout }
+    $currentKind = 'inno'
+    Install-Inno "$id-seed" $layout
     $seed = Read-Installation "$id-seed" $layout $currentKind $CandidateVersion
     $script:activeFixture = @{ layout = $layout.Clone(); kind = $currentKind }
     Reclaim-ArchivedFixture
     $cli = Get-CliPath $layout $currentKind
     $seedIntegration = Get-Integration $layout
     Write-Json "$id-seed-integration" $seedIntegration
-    if ($currentKind -eq 'inno') {
-        Require ($seedIntegration.path -and $seedIntegration.login.Count -eq 1) 'The fixture seed lacks its owned PATH entry or login registration.'
-    } else {
-        Require (!$seedIntegration.path -and $seedIntegration.login.Count -eq 0) 'Copy-only setup changed user PATH or login registration.'
-    }
+    Require ($seedIntegration.path -and $seedIntegration.login.Count -eq 0) 'A fresh install must add its PATH entry and keep sign-in startup off.'
     Capture-Empty "$id-empty" $cli $source $query | Out-Null
     $seedNamespace = Start-FixtureIndex "$id-index" $cli $source $index $layout
-    $baselineLabel = if ($Row.removal -eq 'fresh') { "$id-after" } else { "$id-before" }
-    $baseline = Capture-Index $baselineLabel $cli $source $index @($query)
+    $baseline = Capture-Index "$id-before" $cli $source $index @($query)
     Require ($baseline.files -eq 2) 'The fixture publication must include its two known files.'
 
     if ($Row.cliRefusal) {
         $refused = Invoke-Logged "$id-cli-refusal" $cli @('service', 'uninstall', '--output', 'json')
-        Check-Refusal "$id-cli-refusal" $refused 'requires --yes.*confirm removal'
+        Assert-UninstallConsentRefusal $refused.exitCode (Read-Captured $refused.stderr)
         Compare-Index "$id-cli-same" $baseline (Capture-Index "$id-after-cli-refusal" $cli $source $index @($query))
     }
 
     switch ($Row.removal) {
-        'fresh' { }
-        'live' {
-            $other = New-Layout (Join-Path $root 'blocked-roots') (Join-Path $root 'blocked-portable')
-            Install-Portable "$id-live-refused" $other -Refusal '(?is)uninstall.{0,120}(first|before|then)|(?:first|before).{0,120}uninstall'
-            Require (!(Test-Path -LiteralPath $other.data) -and !(Test-Path -LiteralPath $other.state)) 'Refused copy-only setup created successor data or state.'
-            $same = Read-Installation "$id-after-refusal" $layout 'inno' $CandidateVersion
-            $liveIntegration = Get-Integration $layout
-            Require ($same.installation.install_id -eq $seed.installation.install_id -and $liveIntegration.path -and
-                $null -eq (Compare-Object $seedIntegration.login $liveIntegration.login)) 'The live installation or its integration changed.'
-            Compare-Index "$id-same" $baseline (Capture-Index "$id-after" $cli $source $index @($query))
-        }
         { $_ -in 'matrix','purge' } {
             $rows = if ($_ -eq 'matrix') { $matrix } else { @($matrix[-1]) }
             foreach ($item in $rows) {
@@ -309,7 +229,7 @@ function Invoke-Case($Row) {
                     $observedPaths = @(Get-OwnedEntries $layout.data | ForEach-Object FullName | Sort-Object)
                     $integration = Get-Integration $layout
                     Require ($same.installation.install_id -eq $seed.installation.install_id -and
-                        $null -eq (Compare-Object $dataPaths $observedPaths) -and $integration.path -and $integration.login.Count -eq 1) 'An incomplete purge flag pair changed the installation, integration or data roster.'
+                        $null -eq (Compare-Object $dataPaths $observedPaths) -and $integration.path -and $integration.login.Count -eq 0) 'An incomplete purge flag pair changed the installation, integration or data roster.'
                     Compare-Index "$label-same" $baseline (Capture-Index "$label-index" $cli $source $index @($query))
                     Require ($null -eq (Compare-Object $hashes (Get-SourceHashes $source) -Property Path, Hash)) 'A purge refusal changed fixture sources.'
                 }
@@ -321,8 +241,7 @@ function Invoke-Case($Row) {
             Invoke-Public "$id-stop" $cli @('service', 'stop') | Out-Null
             $dataBefore = @(Get-Census @($layout.data))
             Write-Json "$id-data-before" $dataBefore
-            if ($currentKind -eq 'inno') { Remove-Inno "$id-keep" $layout @() -Gui:($Row.removal -eq 'gui') }
-            else { Remove-Portable "$id-keep" $layout }
+            Remove-Inno "$id-keep" $layout @() -Gui:($Row.removal -eq 'gui')
             Capture-Removed "$id-kept" $layout $currentKind "$id-before.json" -Keep
             Assert-KeptData $layout $dataBefore
             $script:activeFixture = $null
@@ -343,11 +262,7 @@ function Invoke-Case($Row) {
         $beforeRefusal = @(Get-Census @($layout.data, $layout.state))
         # The registry's own typed refusal, with the schema number that the fixture wrote.
         $unsupported = '\bservice_registry_schema_unsupported\b[^\r\n]*\b777077\b'
-        if ($Row.next -eq 'inno') { Install-Inno "$id-refused" $layout -Refusal $unsupported }
-        else {
-            $layout.program = Join-Path $root 'portable-next'
-            Install-Portable "$id-refused" $layout -Refusal $unsupported
-        }
+        Install-Inno "$id-refused" $layout -Refusal $unsupported
         Require (Test-EmptySlot) 'Unreadable data acquired the installation slot.'
         $censusAfter = @(Get-Census @($layout.data, $layout.state))
         Write-Json "$id-format-before" $beforeRefusal
@@ -359,24 +274,28 @@ function Invoke-Case($Row) {
         foreach ($entry in $beforeRefusal) {
             Require ($afterByPath[$entry.path] -eq $entry.sha256) "Unreadable data changed: $($entry.path)"
         }
-    } elseif ($Row.next -and $Row.removal -ne 'live') {
+    } elseif ($Row.next) {
         $fresh = $Row.next -eq 'fresh-inno'
-        $next = if ($Row.next -eq 'portable') { 'portable' } else { 'inno' }
-        $layout.program = Join-Path $root $(if ($next -eq 'inno') { 'program' } else { 'portable-next' })
-        $label = switch ($id) { '9.1' { '9.2' } '9.3' { '9.4' } default { "$id-adopt" } }
-        if ($next -eq 'inno') { Install-Inno $label $layout -Gui:($Row.next -eq 'gui') }
-        else { Install-Portable $label $layout }
-        $currentKind = $next
-        Read-Installation "$label-installation" $layout $next $CandidateVersion | Out-Null
+        $kept = $layout.Clone()
+        if ($fresh -and $Row.removal -eq 'keep') {
+            $layout = New-Layout (Join-Path $root 'fresh') $kept.program
+        }
+        $label = switch ($id) { '9.1' { '9.2' } '9.3' { '9.4' } default { "$id-adopt-current" } }
+        Install-Inno $label $layout -Gui:($Row.next -eq 'gui')
+        $currentKind = 'inno'
+        $successor = Read-Installation "$label-installation" $layout 'inno' $CandidateVersion -RetainedStorage:(!$fresh)
+        Require ($successor.installation.install_id -ne $seed.installation.install_id) 'Reinstall did not issue a fresh install ID.'
         $script:activeFixture = @{ layout = $layout.Clone(); kind = $currentKind }
-        $cli = Get-CliPath $layout $next
+        $cli = Get-CliPath $layout $currentKind
         if ($fresh) {
             Capture-Empty "$label-empty" $cli $source $query | Out-Null
             $namespace = Start-FixtureIndex "$label-index" $cli $source $index $layout
             Require ($namespace -and $seedNamespace -and $namespace -cne $seedNamespace) 'Fresh reinstall reused the purged catalog namespace.'
             $ready = Capture-Index "$label-after" $cli $source $index @($query)
             Require ($ready.files -eq 2) 'Fresh reinstall did not index both fixture source files.'
+            if ($Row.removal -eq 'keep') { Assert-KeptData $kept $dataBefore }
         } else {
+            # Only this run's same-contract Inno seed is eligible for adoption.
             # The first read after verified health must be ready. No setup,
             # index request or readiness polling occurs on this path.
             Compare-Index "$label-same" $baseline (Capture-Index "$label-after" $cli $source $index @($query))
@@ -390,9 +309,6 @@ function Invoke-Case($Row) {
     if ($currentKind -eq 'inno') {
         Remove-Inno "$id-cleanup" $layout $matrix[-1].flags
         Check-Removed $layout 'inno'
-    } elseif ($currentKind -eq 'portable') {
-        Remove-Portable "$id-cleanup" $layout
-        Check-Removed $layout 'portable' -Keep
     }
     Require (Test-EmptySlot) 'The per-user slot must settle before disposing of fixture roots.'
     $script:activeFixture = $null

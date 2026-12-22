@@ -23,6 +23,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import signal
 import stat
@@ -39,6 +40,8 @@ SETUP_SECONDS, POLL_SECONDS = 900, 0.25
 MAX_ENTRIES, MAX_BYTES, MAX_RECORD = 20_000, 4 << 30, 4 << 20
 # The last release before review, approval and result options existed.
 EARLIER_VERSION = "1.9.201"
+SAME_FORMAT_VERSION = "1.9.202"
+STORAGE_ROLES = ("data", "state", "cache", "logs")
 
 
 def load(name, filename):
@@ -108,6 +111,41 @@ def path_key(path):
     return os.path.normcase(os.path.normpath(str(path).removeprefix("\\\\?\\")))
 
 
+def fresh_operation_install_id(operation_id):
+    """The retained native fresh-install derivation in setup_role/plan.rs."""
+    held(isinstance(operation_id, str) and re.fullmatch(r"[0-9a-f]{32}", operation_id),
+         "Another setup owns this account now: invalid operation ID")
+    digest = hashlib.sha256(b"AIRK-DIGEST-1\0")
+    for field in (b"airk/install-id/1", bytes.fromhex(operation_id)):
+        digest.update(len(field).to_bytes(8, "big"))
+        digest.update(field)
+    return digest.hexdigest()[:32]
+
+
+def fresh_install_locations_match(reviewed, installed, install_id):
+    """A fresh setup has a different operation ID than the independent preview."""
+    roles = {"program", *STORAGE_ROLES}
+    if (reviewed.keys() != roles or installed.keys() != roles
+            or not isinstance(install_id, str) or not re.fullmatch(r"[0-9a-f]{32}", install_id)
+            or path_key(reviewed["program"]) != path_key(installed["program"])):
+        return False
+
+    preview_ids = set()
+    for role in STORAGE_ROLES:
+        before, after = (Path(os.path.normcase(roots[role].removeprefix("\\\\?\\"))) for roots in (reviewed, installed))
+        leaf = "indexes" if role == "data" else "service"
+        parts = before.parts
+        if not before.is_absolute() or ".." in parts or len(parts) < 6:
+            return False
+        prefix, preview_id, suffix = parts[:-4], parts[-4], parts[-3:]
+        if (prefix[-1] != "trim" or suffix != ("state-3", role, leaf)
+                or not re.fullmatch(r"[0-9a-f]{32}", preview_id)
+                or after.parts != (*prefix, install_id, *suffix)):
+            return False
+        preview_ids.add(preview_id)
+    return len(preview_ids) == 1
+
+
 def account_folders():
     """The native folders. A process whose environment names others would set up another account."""
     folders = native_folders()
@@ -175,7 +213,8 @@ class Custody:
         except (KeyError, TypeError, OSError) as error:
             raise CustodyLost(f"The installation could not be identified: {type(error).__name__}: {error}") from None
         return {"install_id": pointer["install_id"], "version": pointer["version"],
-                "written_unix_ms": pointer["written_unix_ms"], "locations": record["locations"], **images}
+                "written_unix_ms": pointer["written_unix_ms"], "locations": record["locations"],
+                "storage_contract": record.get("contracts", {}).get("state"), **images}
 
     def active(self):
         return read_document(self.base / "active-setup.json")
@@ -213,6 +252,9 @@ class Custody:
             held(pointer is None or path_key(pointer.get("program", "")) == path_key(pending["locations"]["program"])
                  and (self.owned is None or pointer.get("install_id") == self.owned[0]),
                  "This account now holds another AIRK installation")
+            if pointer is not None and self.owned is None and pending.get("kind") == "install":
+                held(pointer.get("install_id") == fresh_operation_install_id(self.operation),
+                     "This account now holds another AIRK installation")
             return None
         seen = self.installation()
         held((self.identity(seen) if seen else None) == self.owned,
@@ -226,15 +268,20 @@ class Custody:
         if self.owned is None and self.operation is None:
             self.since = time.time_ns() // 1_000_000
 
-    def adopt(self, locations, result=None):
+    def adopt(self, locations, result=None, *, action=None, replacing=False):
         """Bind the installation that this run's own setup just created or changed.
 
         `locations` are the folders that the setup reviewed.
         """
         seen = self.installation()
         held(seen is not None, "Setup finished, but there is no installation")
-        held(self.identity(seen)[1] == {name: path_key(path) for name, path in locations.items()},
-             f"The installation is not in the folders that this run reviewed: {seen['locations']}")
+        matches_review = same_locations(seen["locations"], locations)
+        if (action == "install" and result is not None
+                and result["state"] == "complete" and result["action"] == "install"
+                and self.owned is None and self.operation is None and not replacing
+                and seen["storage_contract"] == "airk-state/3"):
+            matches_review = fresh_install_locations_match(locations, seen["locations"], seen["install_id"])
+        held(matches_review, f"The installation is not in the folders that this run reviewed: {seen['locations']}")
         home = home_folder(self.folders).resolve()
         held(all(Path(path).resolve().is_relative_to(home) for path in seen["locations"].values()),
              "The installation has a folder outside this account")
@@ -247,9 +294,20 @@ class Custody:
                  and named["version"] == seen["version"],
                  f"Setup reported another installation than the one on this account: {named}")
         if self.owned is None:
+            held(not replacing, "Replacement has no verified predecessor custody")
             held(seen["written_unix_ms"] >= self.since, "The installation is older than this run's setup")
+            if self.operation is not None:
+                held(seen["install_id"] == fresh_operation_install_id(self.operation),
+                     "The installation is not from this run's original operation")
             self.owned = self.identity(seen)
-        held(self.identity(seen) == self.owned, "Setup changed another installation than the one of this run")
+        identity = self.identity(seen)
+        if replacing:
+            held(self.owned is not None and identity[0] == self.owned[0]
+                 and identity[1]["program"] == self.owned[1]["program"]
+                 and seen["storage_contract"] == "airk-state/3",
+                 "Replacement did not keep this run's program and installation identity")
+            self.owned = identity
+        held(identity == self.owned, "Setup changed another installation than the one of this run")
         self.operation = None
         return seen
 
@@ -536,7 +594,8 @@ class Cli:
         else:
             status = self("index", "status", "--in", index)
             watch = member(status, "watch")
-        return {"index": index, "generation": member(status, "generation"), "watch": member(watch, "enabled"),
+        return {"index": index, "generation": member(status, "generation"), "publication": member(status, "publication"),
+                "watch": member(watch, "enabled"),
                 "login": member(self.login(), "registered"), "citation": self.cite(index)}
 
     def cite(self, index):
@@ -557,9 +616,10 @@ class Cli:
 class Machine:
     """The packages under test and this account's one installation."""
 
-    def __init__(self, packages, version, work, setup, editor, standalone_route, custody, earlier=None):
+    def __init__(self, packages, version, work, setup, editor, standalone_route, custody, earlier=None, same_format=None, browser_profile=None):
         self.packages, self.version, self.work, self.setup = packages, version, work, setup
         self.editor, self.standalone, self.custody, self.earlier = editor, standalone_route, custody, earlier
+        self.same_format, self.browser_profile = same_format, browser_profile
         self.portables = 0
 
     def begin(self, route, action, environment=None):
@@ -567,18 +627,22 @@ class Machine:
         self.custody.begin()
         return route.start(action, environment)
 
-    def attempt(self, route, action, environment=None):
+    def attempt(self, route, action, environment=None, *, replacement=None):
         """Run an approved setup. A completed one becomes, or stays, the installation of this run."""
-        locations = route.review()["locations"]
+        review = route.review()
+        locations = review["locations"]
+        if replacement is not None:
+            require(review["action"] in ("replace", "resume") and same_locations(locations, replacement),
+                    "Setup no longer offers the reviewed replacement roots")
         process, path = self.begin(route, action, environment)
         code, result = finished(process), read_result(path)
         if code == 0 and result and result["state"] == "complete":
             require(result["package_version"] == self.version, f"Another release answered: {result}")
-            self.custody.adopt(locations, result)
+            self.custody.adopt(locations, result, action=action, replacing=replacement is not None)
         return code, result
 
-    def approve(self, route, action, environment=None):
-        code, result = self.attempt(route, action, environment)
+    def approve(self, route, action, environment=None, *, replacement=None):
+        code, result = self.attempt(route, action, environment, replacement=replacement)
         require(code == 0 and result and result["state"] == "complete",
                 f"{route.name}: approved {action} failed ({code}): {result or route.output()}")
         return result
@@ -598,6 +662,22 @@ class Machine:
         seen = self.custody.installation()
         held(seen is not None and seen["version"] == EARLIER_VERSION, f"{EARLIER_VERSION} is not what was installed: {seen}")
         return self.custody.adopt(seen["locations"])
+
+    def install_same_format(self):
+        """Install the explicitly authenticated state-3 predecessor using its reviewed route."""
+        require(self.same_format, "This case needs --same-format-earlier and --same-format-earlier-sha256")
+        self.custody.begin()
+        require(self.custody.owned is None, "A predecessor requires an empty account")
+        offer = self.same_format.review()
+        require(offer["action"] == "install" and offer["installed"] is None, "Same-format seed is not a fresh install")
+        process, path = self.begin(self.same_format, "install")
+        code, result = finished(process), read_result(path)
+        require(code == 0 and result and result["state"] == "complete",
+                f"The same-format seed did not finish ({code}): {result}")
+        require(result["package_version"] == SAME_FORMAT_VERSION, "Same-format seed returned another version")
+        installed = self.custody.adopt(offer["locations"], result, action="install")
+        require(installed["storage_contract"] == "airk-state/3", "The same-format seed is not state-3")
+        return installed
 
     def cli(self):
         """The installed command, verified and still this run's."""
@@ -631,15 +711,21 @@ class Machine:
             (folder / path).write_text(text, encoding="utf-8", newline="")
         return folder
 
-    def indexed(self, name):
-        """Add that folder to the installation, with sign-in startup and watching turned away from their defaults."""
+    def indexed(self, name, *, login_on=False):
+        """Publish an unwatched folder with the requested sign-in startup choice."""
         cli, folder = self.cli(), self.source(name)
         index = cli.add(folder, name)
-        if member(cli.login(), "supported"):
+        login = cli.login()
+        if login_on:
+            require(member(login, "supported") is True and member(login, "registered") is False,
+                    f"Expected sign-in startup available but off on the fresh seed: {login}")
+            cli("service", "settings", "--login", "on")
+        elif member(login, "supported") and member(login, "registered"):
             cli.login_off()
         wait_until(lambda: cli.cite(index), "The known passage was not indexed")
         kept = cli.observe(index)
-        require(kept["generation"] and kept["watch"] is False and not kept["login"]
+        login_matches = kept["login"] is True if login_on else not kept["login"]
+        require(kept["generation"] and kept["watch"] is False and login_matches
                 and kept["citation"] == ("notes/ledger.md", digest(folder / "notes/ledger.md")),
                 f"The approved source was not indexed as expected: {kept}")
         return kept
@@ -667,7 +753,7 @@ class Machine:
         extract_zip(self.packages["portable"], folder)
         inside = list(folder.iterdir())
         root = inside[0] if len(inside) == 1 and inside[0].is_dir() else folder
-        return root, Cli([str(root / ("rk.cmd" if WINDOWS else "rk"))])
+        return root, Portable(root)
 
 
 def wait_until(reached, message, seconds=None):
@@ -677,7 +763,7 @@ def wait_until(reached, message, seconds=None):
         time.sleep(POLL_SECONDS)
 
 
-CASES, NEEDS_EARLIER = {}, set()
+CASES, NEEDS_EARLIER, NEEDS_SAME_FORMAT, NEEDS_BROWSER = {}, set(), set(), set()
 
 
 def case(function):
@@ -728,7 +814,8 @@ def concurrent(machine):
     started = [route.start("install") for route in (machine.editor, machine.standalone)]
     ended = [(finished(process), read_result(result)) for process, result in started]
     require(one_winner(ended), f"Two setups interfered: {ended}")
-    machine.custody.adopt(locations, next(result for _, result in ended if result["state"] == "complete"))
+    completed = next(result for _, result in ended if result["state"] == "complete")
+    machine.custody.adopt(locations, completed, action="install")
     machine.healthy()
 
 
@@ -827,14 +914,23 @@ def stop_tree(process):
     process.wait(timeout=60)
 
 
-def bind_unfinished(machine, locations, begun):
-    """Bind the operation of the setup that this run just started, when it still owns the account."""
-    pending = machine.custody.unfinished()
-    if pending is not None:
-        held(pending["created_unix_ms"] >= begun - 1000 and
-             {name: path_key(path) for name, path in pending["locations"].items()}
-             == {name: path_key(path) for name, path in locations.items()}, "Another setup owns this account now")
-        machine.custody.operation = pending["operation_id"]
+def bind_unfinished(machine, locations, begun, action):
+    """Bind the original admitted operation to the review that allowed its launch."""
+    custody = machine.custody
+    pending = custody.unfinished()
+    if pending is None:
+        return
+    operation_id = pending["operation_id"]
+    held(pending["created_unix_ms"] >= begun - 1000 and custody.operation in (None, operation_id),
+         "Another setup owns this account now")
+    actual = pending["locations"]
+    if action == "install" and custody.owned is None and custody.operation is None:
+        held(pending.get("kind") == "install", "Another setup owns this account now")
+        matches_review = fresh_install_locations_match(locations, actual, fresh_operation_install_id(operation_id))
+    else:
+        matches_review = same_locations(locations, actual)
+    held(matches_review, "Another setup owns this account now")
+    custody.operation = operation_id
 
 
 def stop_when(machine, route, action, reached):
@@ -848,7 +944,7 @@ def stop_when(machine, route, action, reached):
         held(time.monotonic() < deadline, "Setup did not begin and may still be running")
         time.sleep(0.01)
     stop_tree(process)
-    bind_unfinished(machine, locations, begun)
+    bind_unfinished(machine, locations, begun, action)
 
 
 def interrupt(machine, route, action):
@@ -889,15 +985,60 @@ def recovery_command(machine, route):
     return [*route.command, *route.invocation["unattended"], "--resume", str(requests[0])]
 
 
-def recover(machine, route):
-    """Run the same package again, as the guide says, until the installation is healthy."""
+def inno_recovery_request(custody, pending):
+    """Find the exact admitted request in plain Windows recovery folders."""
+    def plain(path, kind):
+        try:
+            info = path.lstat()
+        except OSError:
+            return False
+        return kind(info.st_mode) and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+
+    requests = []
+    for folder in recovery_folders(custody):
+        if not plain(folder, stat.S_ISDIR):
+            continue
+        for operation in folder.glob("airk-setup-*"):
+            request = operation / "operation-request.json"
+            if not plain(operation, stat.S_ISDIR) or not plain(request, stat.S_ISREG):
+                continue
+            # A stale or unreadable unrelated request cannot prove custody.
+            with contextlib.suppress(OSError, CustodyLost):
+                if read_document(request) == pending:
+                    requests.append(request)
+    require(len(requests) == 1, "The exact original Inno recovery request was not kept uniquely")
+    return requests[0]
+
+
+def recover(machine, route, *, replacement=None):
+    """Resume the exact operation on Windows; preserve the Unix wrapper recovery path."""
+    locations = None
+    if machine.custody.operation:
+        pending = machine.custody.unfinished()
+        held(pending and pending["operation_id"] == machine.custody.operation, "The original setup no longer owns recovery")
+        locations = pending["locations"]
+        require(replacement is None or same_locations(replacement, locations), "Recovery names other roots")
+    if WINDOWS and locations is not None:
+        request = inno_recovery_request(machine.custody, pending)
+        log = route.work / f"{route.name}-{route.runs + 1}.inno.log"
+        machine.custody.check()
+        process = route.spawn(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
+                               f"/AIRKOPERATION={request}", f"/LOG={log}"])
+        code = finished(process)
+        require(code == 0, f"The original Inno setup could not be finished ({code}); see {log}: {route.output()}")
+        offer = route.review()
+        require(offer["action"] == "reuse" and same_locations(offer["locations"], locations),
+                "Recovery did not finish the original Inno setup")
+        machine.custody.adopt(locations, replacing=replacement is not None)
+        return
     for _ in range(4):
         code, offer = route.run()
         if code == 0 and offer["action"] == "reuse":
-            if machine.custody.operation:
-                machine.custody.adopt(offer["locations"])
+            if locations is not None:
+                require(same_locations(offer["locations"], locations), "Recovery did not finish the original setup")
+                machine.custody.adopt(locations, replacing=replacement is not None)
             return
-        if code == 0 and machine.attempt(route, offer["action"])[0] == 0:
+        if code == 0 and locations is None and machine.attempt(route, offer["action"], replacement=replacement)[0] == 0:
             continue
         require(not WINDOWS, f"Setup gave no way to continue: {offer or route.output()}")
         said, command = json.dumps(offer) + route.output(), recovery_command(machine, route)
@@ -925,38 +1066,77 @@ def interrupted_repair(machine):
     machine.healthy()
 
 
-def upgrade_offer(machine):
-    """What this release offers for the 1.9.201 of this run. It names the same installation."""
-    seen, offer = machine.custody.check(), machine.standalone.review()
-    require(offer["action"] == "upgrade" and offer["installed"]["version"] == EARLIER_VERSION
-            and path_key(offer["installed"]["cli"]) == path_key(seen["cli"]), f"Expected an upgrade: {offer}")
-    return offer
+def same_locations(a, b):
+    return {name: path_key(path) for name, path in a.items()} == {name: path_key(path) for name, path in b.items()}
 
 
-def require_kept(machine, before, offer):
-    """After an upgrade: one healthy pair with the same shortcut, settings, index and citation."""
-    require(machine.healthy()["shortcut"] == offer["installed"]["shortcut"], "The upgrade changed the shortcut")
-    after = machine.cli().observe(before["index"])
-    require(after == before, f"The upgrade changed what it must keep: {before} became {after}")
+def replacement_baseline(machine, name):
+    """A live 1.9.201 source and its published data before native replacement."""
+    machine.install_earlier()
+    approved = machine.indexed(name)
+    seen = machine.custody.check()
+    offer = machine.standalone.review()
+    require(offer["action"] == "replace" and offer["installed"]["version"] == EARLIER_VERSION
+            and path_key(offer["installed"]["cli"]) == path_key(seen["cli"]),
+            f"Expected replacement of the verified 1.9.201 installation: {offer}")
+    old, new = seen["locations"], offer["locations"]
+    require(path_key(new["program"]) == path_key(old["program"]), "Replacement changed the program location")
+    proposed = [Path(new[role]) for role in STORAGE_ROLES]
+    require(all(path.is_absolute() and not os.path.lexists(path) for path in proposed),
+            "Replacement did not review absent absolute roots")
+    paths = [path.resolve() for path in proposed]
+    protected = [Path(old[role]).resolve() for role in STORAGE_ROLES] + [machine.work.resolve()]
+    require(all(not os.path.lexists(path) and not any(path.is_relative_to(other) or other.is_relative_to(path)
+                 for other in protected + [p for p in paths if p != path]) for path in paths)
+            and len(set(paths)) == len(STORAGE_ROLES), "Replacement did not review fresh, isolated roots")
+    before_data = tree_state(Path(old["data"]))
+    require(before_data, "The predecessor has no on-disk index to protect")
+    return approved, seen, offer, before_data
+
+
+def require_replaced(machine, seen, offer, before_data):
+    """New state-3 storage with no approvals. The old published index remains untouched."""
+    machine.healthy()
+    installed = machine.custody.check()
+    require(installed["install_id"] == seen["install_id"] and installed["storage_contract"] == "airk-state/3"
+            and same_locations(installed["locations"], offer["locations"]), "Replacement identity or roots changed")
+    require(all(Path(seen["locations"][role]).is_dir() for role in STORAGE_ROLES)
+            and tree_state(Path(seen["locations"]["data"])) == before_data, "Replacement changed the predecessor's kept index")
+    require(machine.cli()("folder", "list")["folders"] == [] and machine.cli()("group", "list")["groups"] == [],
+            "Replacement automatically opened or approved predecessor sources")
 
 
 @with_earlier
+def replace_earlier(machine):
+    _, seen, offer, before_data = replacement_baseline(machine, "replacement source")
+    machine.approve(machine.standalone, "replace", replacement=offer["locations"])
+    require_replaced(machine, seen, offer, before_data)
+
+
+@case
 def upgrade_keeps_everything(machine):
-    """1.9.201 becomes this release in place. Its index, settings, shortcut and known citation stay."""
-    machine.install_earlier()
-    before, offer = machine.indexed("approved source"), upgrade_offer(machine)
+    """Same-format upgrade retains the source, publication, citation and choices."""
+    machine.install_same_format()
+    before = machine.indexed("approved source", login_on=True)
+    seen, offer = machine.custody.check(), machine.standalone.review()
+    require(offer["action"] == "upgrade" and offer["installed"]["version"] == SAME_FORMAT_VERSION
+            and same_locations(offer["locations"], seen["locations"]), "The state-3 upgrade does not keep its reviewed roots")
     machine.approve(machine.standalone, "upgrade")
-    require_kept(machine, before, offer)
+    require(machine.healthy()["shortcut"] == offer["installed"]["shortcut"], "The upgrade changed the shortcut")
+    after = machine.cli().observe(before["index"])
+    require(before["publication"] and after == before, f"The upgrade changed what it must keep: {before} became {after}")
+
+
+NEEDS_SAME_FORMAT.add("upgrade-keeps-everything")
 
 
 @with_earlier
 def interrupted_upgrade(machine):
-    """An upgrade that is killed after it took over setup finishes later and keeps the same things."""
-    machine.install_earlier()
-    before, offer = machine.indexed("interrupted source"), upgrade_offer(machine)
-    interrupt(machine, machine.standalone, "upgrade")
-    recover(machine, machine.standalone)
-    require_kept(machine, before, offer)
+    """Interrupt after custody transfers, then resume the same replacement."""
+    _, seen, offer, before_data = replacement_baseline(machine, "interrupted source")
+    interrupt(machine, machine.standalone, "replace")
+    recover(machine, machine.standalone, replacement=offer["locations"])
+    require_replaced(machine, seen, offer, before_data)
 
 
 @contextlib.contextmanager
@@ -986,28 +1166,28 @@ def rollback_after_takeover(machine):
 
     The fault is a hung editor session: setup stops the 1.9.201 service, waits for its programs to end and gives up.
     """
-    machine.install_earlier()
-    before, offer = machine.indexed("takeover source"), upgrade_offer(machine)
+    _, seen, offer, before_data = replacement_baseline(machine, "takeover source")
     program = Path(offer["installed"]["program"])
     files, begun = program_files(program), time.time_ns() // 1_000_000
     with hung_session(machine.custody.check()["cli"]) as session:
-        process, path = machine.begin(machine.standalone, "upgrade")
+        process, path = machine.begin(machine.standalone, "replace")
         code, result = finished(process), read_result(path)
-        bind_unfinished(machine, offer["locations"], begun)
+        bind_unfinished(machine, offer["locations"], begun, "replace")
         require(session.poll() is None, "The session ended, so nothing kept the installed programs in use")
     require(code != 0 and result and result["state"] == "failed" and result["code"] == "installation_files_in_use",
             f"Setup did not stop at the programs in use ({code}): {result or machine.standalone.output()}")
     require(machine.custody.operation, "Setup failed before its operation owned the installation")
     require(program_files(program) == files, f"The failed upgrade changed the files of {EARLIER_VERSION}")
-    recover(machine, machine.standalone)
-    require_kept(machine, before, offer)
+    require(tree_state(Path(seen["locations"]["data"])) == before_data,
+            "The failed replacement changed the old index")
+    recover(machine, machine.standalone, replacement=offer["locations"])
+    require_replaced(machine, seen, offer, before_data)
 
 
 @with_earlier
 def failed_replacement(machine):
     """A replacement that stops before it takes over leaves 1.9.201 working. The upgrade can be made later."""
-    machine.install_earlier()
-    before, offer = machine.indexed("rollback source"), upgrade_offer(machine)
+    before, seen, offer, before_data = replacement_baseline(machine, "rollback source")
     frozen, known = machine.frozen(), recovery_folders(machine.custody)
     program = Path(offer["installed"]["program"])
 
@@ -1016,7 +1196,7 @@ def failed_replacement(machine):
         if not WINDOWS:
             return any(program.glob(".airk-replacement-*"))
         return any(any(folder.glob("airk-setup-*/operation.json")) for folder in recovery_folders(machine.custody) - known)
-    stop_when(machine, machine.standalone, "upgrade", prepared)
+    stop_when(machine, machine.standalone, "replace", prepared)
     require(machine.custody.operation is None, "The replacement already owned the installation. Run this case again.")
     after = machine.frozen()
     after["program"] = program_files(program)
@@ -1024,9 +1204,9 @@ def failed_replacement(machine):
     cli = machine.cli()
     require(cli.earlier and cli.running() and cli.observe(before["index"]) == before,
             f"{EARLIER_VERSION} does not work after a failed replacement")
-    require(upgrade_offer(machine)["installed"] == offer["installed"], "The upgrade is no longer offered")
-    machine.approve(machine.standalone, "upgrade")
-    require_kept(machine, before, offer)
+    require(machine.standalone.review() == offer, "The original replacement is no longer offered")
+    machine.approve(machine.standalone, "replace", replacement=offer["locations"])
+    require_replaced(machine, seen, offer, before_data)
 
 
 @with_earlier
@@ -1044,81 +1224,140 @@ def earlier_over_newer(machine):
             and machine.cli().observe(kept["index"]) == kept, "The refused earlier release changed the installation")
 
 
+class Portable:
+    """The extracted package's public launcher, with no managed CLI fallback."""
+
+    def __init__(self, root):
+        self.root = root
+        self.shortcut = root / ("rk.cmd" if WINDOWS else "rk")
+
+    def __call__(self, *args, **options):
+        return client([self.shortcut], *args, **options)
+
+    def version(self):
+        return subprocess.run([str(self.shortcut), "--version"], check=True, capture_output=True,
+                              encoding="utf-8", timeout=60).stdout.strip()
+
+    def start(self):
+        result = self("open", "admin")
+        require(result.get("opened") is True, f"The portable Management page did not open: {result}")
+
+    def stop(self):
+        self("service", "stop")
+        require(self("doctor")["service"]["state"] == "not_running", "The portable service stayed running")
+
+    def browser(self, mode, fixture, profile):
+        url = self("open", "admin", "--url")["url"]
+        args = [str(ROOT / "scripts/ui-review/portable-evidence.mjs"), str(profile), url, mode, str(fixture)]
+        run = subprocess.run(["node", *args], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8",
+                             timeout=SETUP_SECONDS)
+        require(run.returncode == 0, f"Portable browser {mode} failed: {run.stderr[-4000:]}")
+        return json.loads(run.stdout)
+
+
+def portable_path(path):
+    """Compare resolved paths even when Windows Doctor reports a verbatim name."""
+    return Path(path_key(Path(path).resolve()))
+
+
 @case
 def portable_direct_start(machine):
     """The extracted ZIP starts its own pair and changes nothing outside its folder."""
     before = account_state(machine.custody.folders)
     root, rk = machine.portable()
-    version = rk("version")
-    require(machine.version in json.dumps(version), f"The launcher ran another version: {version}")
-    rk("service", "start")
+    require(rk.version() == f"airk {machine.version}", "The launcher ran another version")
     try:
+        rk.start()
         report = rk("doctor")
         require(report["service"]["state"] == "running", f"The portable service is not running: {report['service']}")
-        require(Path(report["location"]["program"]).resolve() == root.resolve(), "The launcher ran another copy")
+        require(portable_path(report["location"]["program"]) == portable_path(root), "The launcher ran another copy")
         require(account_state(machine.custody.folders) == before, "Portable AIRK changed this account")
     finally:
-        rk("service", "stop")
+        if rk("doctor")["service"]["state"] == "running":
+            rk.stop()
+    require(account_state(machine.custody.folders) == before, "Portable stop changed this account")
 
 
 def require_private(root, rk):
-    location, private = rk("doctor")["location"], (root / ".airk-portable").resolve()
-    for role in ("data", "state", "cache", "logs"):
-        require(Path(location[role]).resolve().is_relative_to(private), f"Portable {role} is outside its folder")
+    report, private = rk("doctor"), portable_path(root / ".airk-portable")
+    storage = report["storage"]
+    require(storage["state"] == "available" and portable_path(report["location"]["program"]) == portable_path(root),
+            "Portable diagnostics did not identify this copy and its storage")
+    for role in STORAGE_ROLES:
+        matches = [portable_path(row["path"]) for row in storage["inventory"]["locations"] if row["kind"] == role]
+        require(len(matches) == 1 and matches[0].is_relative_to(private), f"Portable {role} is outside its folder")
     require(WINDOWS or private.stat().st_mode & 0o077 == 0, "Portable storage is readable by others")
 
 
 @case
 def portable_private_storage(machine):
-    """All portable storage is in that extracted copy. It is empty at first and survives a restart."""
+    """A reviewed source remains private and the browser cites it after a restart."""
     root, rk = machine.portable()
-    rk("service", "start")
+    source = machine.source("portable source")
     try:
+        rk.start()
         require_private(root, rk)
-        require(rk("folder", "list")["folders"] == [], "A new portable copy already has folders")
-        index = rk.add(machine.source("portable source"), "portable source")
-        wait_until(lambda: rk.cite(index), "The portable copy did not index its source")
-        citation = rk.cite(index)
-        rk("service", "stop")
-        rk("service", "start")
-        require(rk.cite(index) == citation, "A restart lost the citation of the portable copy")
+        before = rk.browser("seed", source, machine.browser_profile)
+        rk.stop()
+        rk.start()
+        after = rk.browser("read", source, machine.browser_profile)
+        require(before == after, "A restart lost or changed the portable citation")
     finally:
-        rk("service", "stop")
+        if rk("doctor")["service"]["state"] == "running":
+            rk.stop()
 
 
 @case
 def portable_two_copies(machine):
-    """Two extracted copies have their own service and storage. Stopping one leaves the other running."""
+    """Two extracted copies have separate catalogs; stopping one leaves the first reading."""
     (first_root, first), (second_root, second) = machine.portable(), machine.portable()
-    first("service", "start")
+    source = machine.source("first copy source")
     try:
-        index = first.add(machine.source("first copy source"), "first copy source")
-        wait_until(lambda: first.cite(index), "The first copy did not index its source")
-        second("service", "start")
+        first.start()
+        before = first.browser("seed", source, machine.browser_profile)
         try:
+            second.start()
             require_private(first_root, first)
             require_private(second_root, second)
-            require(second("folder", "list")["folders"] == [], "The second copy sees the folders of the first")
+            require(first("open", "admin", "--url")["url"] != second("open", "admin", "--url")["url"],
+                    "Both portable copies selected the same endpoint")
+            require(second.browser("empty", source, machine.browser_profile) == {"empty": True},
+                    "The second copy did not show an empty catalog")
         finally:
-            second("service", "stop")
-        require(first.running() and first.cite(index), "Stopping the second copy changed the first")
+            if second("doctor")["service"]["state"] == "running":
+                second.stop()
+        first.start()
+        require(first.browser("read", source, machine.browser_profile) == before,
+                "Stopping the second copy changed the first")
     finally:
-        first("service", "stop")
+        if first("doctor")["service"]["state"] == "running":
+            first.stop()
+
+
+NEEDS_BROWSER.update(("portable-private-storage", "portable-two-copies"))
 
 
 @case
 def portable_beside_installation(machine):
-    """A running installation is named and left alone. The portable copy does not start beside it."""
+    """A running managed installation is named and left alone."""
     installed = machine.install()
+    account = account_state(machine.custody.folders)
     _, rk = machine.portable()
-    refused = rk("service", "start", accepted=range(1, 256))
-    require("portable_service_conflict" in json.dumps(refused), f"Expected a named conflict: {refused}")
-    require(machine.healthy() == installed, "The refused copy changed the installation")
+    refused = rk("open", "admin", accepted=range(1, 256))
+    require(refused["error"]["code"] == "portable_service_conflict", f"Expected a named conflict: {refused}")
+    require(rk("doctor")["service"]["state"] == "not_running", "The refused copy started a portable service")
+    require(machine.healthy() == installed and account_state(machine.custody.folders) == account,
+            "The refused copy changed the installation")
     machine.cli()("service", "stop")
-    rk("service", "start")
-    rk("service", "stop")
-    machine.cli()("service", "start")
-    require(machine.healthy() == installed, "The portable copy changed the installation")
+    try:
+        rk.start()
+        require(rk("doctor")["service"]["state"] == "running", "The portable copy did not start beside a stopped installation")
+    finally:
+        if rk("doctor")["service"]["state"] == "running":
+            rk.stop()
+        machine.cli()("service", "start")
+    require(machine.healthy() == installed and account_state(machine.custody.folders) == account,
+            "The portable copy changed the installation")
 
 
 @case
@@ -1126,8 +1365,11 @@ def portable_stop_and_remove(machine):
     """A stopped copy is removed by deleting its folder. Nothing of it stays behind."""
     before = account_state(machine.custody.folders)
     root, rk = machine.portable()
-    rk("service", "start")
-    rk("service", "stop")
+    try:
+        rk.start()
+    finally:
+        if rk("doctor")["service"]["state"] == "running":
+            rk.stop()
 
     def removed():
         # Windows keeps an image locked until its process has ended.
@@ -1182,31 +1424,58 @@ def run_cases(machine, names):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--packages", type=Path, required=True, help="folder that holds the three packages of this target")
-    parser.add_argument("--earlier", type=Path, help=f"the {EARLIER_VERSION} standalone installer, for the upgrade cases")
+    parser.add_argument("--earlier", type=Path, help=f"the {EARLIER_VERSION} standalone installer, for the replacement and rollback cases")
     parser.add_argument("--earlier-sha256", help="its SHA-256 from the record of that release, not from the file")
+    parser.add_argument("--same-format-earlier", type=Path, help=f"the signed {SAME_FORMAT_VERSION} installer for retention")
+    parser.add_argument("--same-format-earlier-sha256", help="its SHA-256 from the accepted installed receipt")
+    parser.add_argument("--portable-browser-profile", type=Path, help="private Chromium profile receiving rk open; needed for portable browser cases")
     parser.add_argument("--work", type=Path, required=True, help="new private folder for extracted copies and logs")
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--case", action="append", choices=tuple(CASES), help="run only this case (repeat for more)")
     parser.add_argument("--delete-airk-from-this-account", action="store_true", required=True,
                         help="the account has no AIRK, and nothing else installs, repairs or removes AIRK there during the run")
     args = parser.parse_args(argv)
-    names = args.case or [name for name in CASES if args.earlier or name not in NEEDS_EARLIER]
+    names = args.case or [name for name in CASES
+                          if (args.earlier or name not in NEEDS_EARLIER)
+                          and (args.same_format_earlier or name not in NEEDS_SAME_FORMAT)
+                          and (args.portable_browser_profile or name not in NEEDS_BROWSER)]
     if not (args.earlier and args.earlier_sha256) and (args.earlier or args.earlier_sha256 or NEEDS_EARLIER & set(names)):
         parser.error("the upgrade cases need both --earlier and --earlier-sha256")
+    if not (args.same_format_earlier and args.same_format_earlier_sha256) and (
+            args.same_format_earlier or args.same_format_earlier_sha256 or NEEDS_SAME_FORMAT & set(names)):
+        parser.error("the retain-everything case needs --same-format-earlier and --same-format-earlier-sha256")
+    if NEEDS_BROWSER & set(names) and not args.portable_browser_profile:
+        parser.error("the portable citation cases need --portable-browser-profile")
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
     target = this_target()
     custody = Custody(account_folders())
     custody.require_empty()
     packages = find_packages(args.packages, version, target)
     if args.earlier:
-        require(args.earlier.name == standalone.artifact(EARLIER_VERSION, target),
+        require(args.earlier.name in {standalone.artifact(EARLIER_VERSION, target),
+                 "airk-service-" + standalone.artifact(EARLIER_VERSION, target).removeprefix("airk-")},
                 f"--earlier is not {standalone.artifact(EARLIER_VERSION, target)}")
         packages["earlier"] = args.earlier.resolve(strict=True)
+    if args.same_format_earlier:
+        require(args.same_format_earlier.name in {standalone.artifact(SAME_FORMAT_VERSION, target),
+                 "airk-service-" + standalone.artifact(SAME_FORMAT_VERSION, target).removeprefix("airk-")},
+                f"--same-format-earlier is not the {SAME_FORMAT_VERSION} installer for this target")
+        packages["same_format"] = args.same_format_earlier.resolve(strict=True)
     args.work.mkdir(mode=0o700)
     work = args.work.resolve()
     packages, facts = private_copies(packages, work / "packages")
     require(not args.earlier or facts["earlier"]["sha256"] == args.earlier_sha256.lower(),
             "--earlier is not the file with that SHA-256")
+    require(not args.same_format_earlier or facts["same_format"]["sha256"] == args.same_format_earlier_sha256.lower(),
+            "--same-format-earlier is not the file with that SHA-256")
+    if args.same_format_earlier and WINDOWS:
+        signing = json.loads((ROOT / "scripts/signing-identity.json").read_text(encoding="utf-8"))["windows"]
+        verified = subprocess.run([
+            "powershell.exe", "-NoProfile", "-File", str(ROOT / "scripts/verify-authenticode.ps1"),
+            "-Binary", str(packages["same_format"]), "-Publisher", signing["publisher"],
+            "-IdentityEku", signing["identity_eku"],
+        ], capture_output=True, text=True, timeout=SETUP_SECONDS)
+        require(verified.returncode == 0, f"The same-format predecessor has no accepted signature: {verified.stderr.strip()}")
     setup, bundled = extract_vsix(packages["vsix"], work / "vsix", target, version)
     require(digest(bundled) == facts["installer"]["sha256"], "The VSIX holds another installer than the standalone package")
     # As the extension does, run a private copy of the bundled installer.
@@ -1219,7 +1488,9 @@ def main(argv=None):
             return Route(name, stack.enter_context(opened(installer, work / ("opened-" + name), invocation)), invocation, work)
         machine = Machine(packages, version, work, setup, route("vsix-setup", copied),
                           route("standalone", packages["installer"]), custody,
-                          route("earlier", packages["earlier"]) if args.earlier else None)
+                          route("earlier", packages["earlier"]) if args.earlier else None,
+                          route("same-format", packages["same_format"]) if args.same_format_earlier else None,
+                          args.portable_browser_profile)
         offer = machine.standalone.review()
         require(offer["action"] == "install" and offer["installed"] is None, f"This account is not empty: {offer}")
         rows = run_cases(machine, names)

@@ -31,11 +31,20 @@ Assert-Rejected { & $runner @binding -WhatIf -Section 15 -Case 9.2 } 'Unknown ca
 Assert-Rejected { & $priorRunner @binding -Section 9 -WhatIf } 'Invoke-KeepDataSuite.ps1'
 
 $actual = @(& $runner @binding -WhatIf)
-$expected = @('9.1','9.3','15.1','15.2','15.3','15.4-gui','15.4-silent','15.5','15.6','15.7','15.8','15.9','15.10-inno','15.10-portable')
+$expected = @('9.1','9.3','15.1','15.2','15.3','15.4-gui','15.4-silent','15.10-inno')
 Assert-Check (($actual.Case -join ',') -ceq ($expected -join ',')) 'The full dry run changed its documented case inventory.'
+$pending = @($actual | Where-Object Verdict -eq 'NOT RUN')
+Assert-Check (($pending.Case -join ',') -ceq '15.4-gui,15.4-silent,15.10-inno' -and
+    !($pending | Where-Object Reason -notlike '*owner has not decided*')) 'Only the disputed Inno cases must be deferred by default.'
+foreach ($id in $pending.Case) {
+    $explicit = @(& $runner @binding -WhatIf -Section 15 -Case $id)
+    Assert-Check ($explicit.Count -eq 1 -and $explicit[0].Case -ceq $id -and $explicit[0].Verdict -ceq 'EXPLORATORY') "Only exact selection should opt in to $id."
+}
+$alias = @(& $runner @binding -Section 15 -Case 15.4)
+Assert-Check ($alias.Count -eq 2 -and !($alias | Where-Object Verdict -ne 'NOT RUN')) 'A group selection must not release the slot for disputed cases.'
 Assert-Check ((@(& $runner @binding -WhatIf -Section 9 -Case 9.2).AlsoCovers -join ',') -ceq '9.1,9.2') '9.2 must run after 9.1 on the same fixture.'
 Assert-Check ((@(& $runner @binding -WhatIf -Section 9 -Case 9.4).AlsoCovers -join ',') -ceq '9.3,9.4') '9.4 must run after 9.3 on the same fixture.'
-Assert-Check ((@(& $runner @binding -WhatIf -Section 15 -Case 15.10).Case -join ',') -ceq '15.10-inno,15.10-portable') 'Both setup modes must refuse unreadable data.'
+Assert-Check ((@(& $runner @binding -WhatIf -Section 15 -Case 15.10).Case -join ',') -ceq '15.10-inno') 'Only current-format managed setup considers a kept store.'
 
 $keepSource = Get-Content -LiteralPath $runner -Raw
 Assert-Check ($keepSource.Contains("Require (Test-EmptySlot) 'disposable_slot_not_empty'")) 'Removing the seed must leave a verified empty slot.'
@@ -77,13 +86,9 @@ $default = ($actual | Where-Object Case -eq '15.2').UninstallFlags
 Assert-Check (($default -join ',') -ceq '/VERYSILENT,/SUPPRESSMSGBOXES,/NORESTART') 'Silent keep must use only transport flags.'
 Assert-Check (($actual | Where-Object Case -eq '15.4-gui').Successor -ceq 'gui') '15.4 must exercise GUI setup.'
 Assert-Check (($actual | Where-Object Case -eq '15.4-silent').Successor -ceq 'inno') '15.4 must exercise silent setup.'
-foreach ($row in @(
-    @{ id = '15.6'; seed = 'inno'; next = 'portable' }
-    @{ id = '15.7'; seed = 'portable'; next = 'portable' }
-    @{ id = '15.8'; seed = 'portable'; next = 'inno' }
-)) {
-    $actualRow = $actual | Where-Object Case -eq $row.id
-    Assert-Check ($actualRow.Seed -ceq $row.seed -and $actualRow.Successor -ceq $row.next) "Incorrect adoption direction for $($row.id)."
+Assert-Check (($actual | Where-Object Case -eq '9.1').Successor -ceq 'fresh-inno') 'The fresh reinstall must select new storage.'
+foreach ($retired in '15.5','15.6','15.7','15.8','15.9','15.10-portable') {
+    Assert-Rejected { & $runner @binding -WhatIf -Section 15 -Case $retired } 'Unknown case'
 }
 
 $tokens = $null
@@ -105,6 +110,13 @@ Assert-Check ($caseSource.Contains('setup-history/') -and
 . (Join-Path $PSScriptRoot 'SuiteBinding.ps1')
 . (Join-Path $PSScriptRoot 'KeepDataSuite.Support.ps1')
 . (Join-Path $PSScriptRoot 'KeepDataSuite.Cases.ps1')
+$consent = '{"airkctl_error":1,"class":"usage","code":"usage","retryable":false,"message":"service uninstall requires --yes to confirm removal"}'
+Assert-UninstallConsentRefusal 2 $consent
+Assert-Check $true 'The private consent refusal must pass.'
+Assert-Rejected { Assert-UninstallConsentRefusal 1 $consent } 'Private CLI removal must exit 2'
+Assert-Rejected { Assert-UninstallConsentRefusal 2 'service uninstall requires --yes to confirm removal' } 'airkctl_error:1'
+Assert-Rejected { Assert-UninstallConsentRefusal 2 ($consent.Replace(' to confirm removal', '')) } 'confirm removal'
+Assert-Rejected { Assert-UninstallConsentRefusal 2 ($consent.Replace('"airkctl_error":1', '"airkctl_error":2')) } 'airkctl_error:1'
 $fixtureId = 'idx_' + '1' * 32
 $source = 'C:\fixture\sources\row'
 $storage = @{ root = 'C:\fixture\row'; program = 'C:\fixture\row\program' }

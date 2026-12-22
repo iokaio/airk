@@ -705,3 +705,129 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
     }
     Write-Host 'Setup approval controls passed (2 cases).'
 }
+
+$editorChecks = 0
+function Check-EditorFixture([bool]$Condition, [string]$Message) {
+    if (!$Condition) { throw $Message }
+    $script:editorChecks++
+}
+function Refuse-EditorFixture([scriptblock]$Probe, [string]$Reason) {
+    Refuses $Probe $Reason
+    $script:editorChecks++
+}
+function New-EditorAcl([string]$Owner, [string]$Grants) {
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetSecurityDescriptorSddlForm("O:${Owner}G:${editorSid}D:(A;;FA;;;${editorSid})(A;;FA;;;SY)$Grants")
+    $acl
+}
+function Invoke-EditorFixtureAudit([bool]$AdminPolicy) {
+    # Only this test call substitutes ACL descriptors. The tree and path checks
+    # use the real fixture files, directories and junction.
+    function Get-Acl([string]$LiteralPath, $ErrorAction) {
+        if ($LiteralPath -eq $editorRoot) {
+            $grants = if ($AdminPolicy) { '(A;OICI;FA;;;BA)' } else { '' }
+            return New-EditorAcl $editorSid $grants
+        }
+        New-EditorAcl $editorSid ([string]$grantsByPath[$LiteralPath])
+    }
+    Assert-EditorOutputTree $editorRun $editorRoot $editorIdentity @('setup')
+}
+
+# The negative descriptions are in memory, so no untrusted principal is granted
+# anything on disk. Paths and custody checks use ordinary human-owned fixtures.
+. (Join-Path $PSScriptRoot '../dev/assert-human-execution.ps1')
+$editorSid = 'S-1-5-21-3678370870-3858642417-826968105-1002'
+$editorIdentity = Assert-AirkHumanExecution $editorSid
+$tokenSids = @(Get-EditorTokenSids $editorIdentity)
+$logon = @($tokenSids | Where-Object { $_ -match '^S-1-5-5-' } | Select-Object -Unique)
+Check-EditorFixture ($logon.Count -eq 1) 'Expected the verified current logon SID.'
+$logon = $logon[0]
+$foreign = 'S-1-5-5-0-19'
+if ($foreign -eq $logon) { $foreign = 'S-1-5-5-0-20' }
+$temp = [IO.Path]::GetFullPath($env:TEMP)
+$editorRoot = Join-Path $temp ('airk-audit-test-' + [Guid]::NewGuid().ToString('N'))
+$editorRun = Join-Path $editorRoot 'run'
+$junction = Join-Path $editorRun 'setup/profile/junction'
+$target = Join-Path $editorRoot 'link-target'
+if (Test-Path -LiteralPath $editorRoot) { throw 'The editor test fixture already exists' }
+try {
+    foreach ($relative in '', 'link-target', 'run', 'run/setup', 'run/setup/profile', 'run/setup/profile/Network',
+        'run/setup/profile/User', 'run/setup/profile/agent-host', 'run/setup/profile/agent-host/local-endpoint',
+        'run/setup/profile/agent-host/local-endpoint/entries') {
+        $path = if ($relative) { Join-Path $editorRoot $relative } else { $editorRoot }
+        Assert-AirkOutputPathObservation $path $temp $editorIdentity | Out-Null
+        [IO.Directory]::CreateDirectory($path) | Out-Null
+        Assert-AirkCreatedOutput $path $temp $editorSid | Out-Null
+    }
+    $networkPath = Join-Path $editorRun 'setup/profile/Network/fixture'
+    $otherPath = Join-Path $editorRun 'setup/profile/User/fixture'
+    foreach ($path in $networkPath, $otherPath) {
+        Assert-AirkOutputPathObservation $path $temp $editorIdentity | Out-Null
+        [IO.File]::WriteAllText($path, 'private fixture')
+        Assert-AirkCreatedOutput $path $temp $editorSid | Out-Null
+    }
+    $inside = Test-EditorNetworkOutput $networkPath $editorRun @('setup', 'update')
+    $outside = Test-EditorNetworkOutput $otherPath $editorRun @('setup', 'update')
+    $exact = "(A;;0x1301bf;;;$script:editorNetworkCapability)"
+    $inheritedAdmin = '(A;ID;FA;;;BA)'
+    $explicitAdmin = '(A;OICI;FA;;;BA)'
+    Check-EditorFixture (Assert-EditorOutputAcl (New-EditorAcl $editorSid $exact) $editorSid $tokenSids $inside $false) 'Approved editor capability was refused.'
+    Check-EditorFixture (Assert-EditorOutputAcl (New-EditorAcl $editorSid ($exact + $inheritedAdmin)) $editorSid $tokenSids $inside $true) 'Inherited host-administrator grant was refused.'
+    Check-EditorFixture (!(Assert-EditorOutputAcl (New-EditorAcl $editorSid "(A;;0x1200a9;;;$logon)") $editorSid $tokenSids $outside $false)) 'Current logon read/execute was refused.'
+    Check-EditorFixture (Assert-EditorOutputAcl (New-EditorAcl $editorSid "(A;OICIIO;SDGXGWGR;;;$script:editorNetworkCapability)") $editorSid $tokenSids $inside $false) 'Chromium inherit-only capability was refused.'
+    Refuse-EditorFixture { Assert-EditorOutputAcl (New-EditorAcl $editorSid $exact) $editorSid $tokenSids $outside $false } 'unapproved access grant'
+    Refuse-EditorFixture { Assert-EditorOutputAcl (New-EditorAcl $editorSid '(A;;0x1301bf;;;S-1-15-3-1024-1-2-3-4-5-6-7-8)') $editorSid $tokenSids $inside $false } 'unapproved access grant'
+    Refuse-EditorFixture { Assert-EditorOutputAcl (New-EditorAcl $editorSid ($exact + '(A;;FW;;;BU)')) $editorSid $tokenSids $inside $false } 'unapproved access grant'
+    Refuse-EditorFixture { Assert-EditorOutputAcl (New-EditorAcl 'S-1-5-32-545' $exact) $editorSid $tokenSids $inside $false } 'foreign-owned'
+    Refuse-EditorFixture { Assert-EditorOutputAcl (New-EditorAcl $editorSid ($exact + $explicitAdmin)) $editorSid $tokenSids $inside $true } 'unapproved access grant'
+    Refuse-EditorFixture { Assert-EditorOutputAcl (New-EditorAcl $editorSid ($exact + $inheritedAdmin)) $editorSid $tokenSids $inside $false } 'unapproved access grant'
+    Refuse-EditorFixture { Assert-EditorOutputAcl (New-EditorAcl $editorSid '(A;;FR;;;S-1-15-2-1)') $editorSid $tokenSids $inside $true } 'unapproved access grant'
+    Refuse-EditorFixture { Assert-EditorOutputAcl (New-EditorAcl $editorSid '(A;;FR;;;S-1-15-2-100-200-300-400-500-600-700)') $editorSid $tokenSids $inside $true } 'unapproved access grant'
+    Refuse-EditorFixture { Assert-EditorOutputAcl (New-EditorAcl $editorSid "(A;;0x1200a9;;;$foreign)") $editorSid $tokenSids $outside $false } 'unapproved access grant'
+    Refuse-EditorFixture { Assert-EditorOutputAcl (New-EditorAcl $editorSid "(A;;FW;;;$logon)") $editorSid $tokenSids $outside $false } 'unapproved access grant'
+    Refuse-EditorFixture { Assert-EditorOutputAcl (New-EditorAcl $editorSid "(D;;FR;;;$logon)") $editorSid $tokenSids $outside $false } 'denies access'
+    Refuse-EditorFixture { Assert-EditorOutputAcl (New-EditorAcl $editorSid '(D;;FR;;;OW)') $editorSid $tokenSids $outside $false } 'denies access'
+    Refuse-EditorFixture { Assert-EditorOutputAcl (New-EditorAcl $editorSid "(A;;FA;;;$script:editorNetworkCapability)") $editorSid $tokenSids $inside $false } 'excess network capability rights'
+    Refuse-EditorFixture { Assert-EditorOutputAcl (New-EditorAcl $editorSid "(A;OICIIO;WDGXGWGR;;;$script:editorNetworkCapability)") $editorSid $tokenSids $inside $false } 'excess network capability rights'
+
+    $agentHost = Join-Path $editorRun 'setup/profile/agent-host/local-endpoint/entries'
+    $agentAllowed = Test-EditorAgentHostDirectory $agentHost $editorRun @('setup')
+    Check-EditorFixture ($agentAllowed -and !(Test-EditorAgentHostDirectory $otherPath $editorRun @('setup'))) 'The administrator exception must be limited to its exact endpoint directories.'
+    Check-EditorFixture (!(Assert-EditorOutputAcl (New-EditorAcl $editorSid $explicitAdmin) $editorSid $tokenSids $false $true $agentAllowed)) 'The private endpoint grant was refused.'
+    Refuse-EditorFixture { Assert-EditorOutputAcl (New-EditorAcl $editorSid ($explicitAdmin + '(A;;FW;;;BU)')) $editorSid $tokenSids $false $true $agentAllowed } 'unapproved access grant'
+
+    $grantsByPath = @{}
+    $grantsByPath[$networkPath] = $exact + $inheritedAdmin
+    $grantsByPath[$agentHost] = $explicitAdmin
+    $audit = Invoke-EditorFixtureAudit $true
+    Check-EditorFixture ($audit.Count -eq 10 -and $audit.NetworkCapabilityCount -eq 1) 'The tree audit must count all entries and count the network output once.'
+    Refuse-EditorFixture { Invoke-EditorFixtureAudit $false } 'unapproved access grant to S-1-5-32-544'
+
+    Assert-AirkCreatedOutput $agentHost $temp $editorSid | Out-Null
+    [IO.Directory]::Delete($agentHost)
+    Assert-AirkOutputPathObservation $agentHost $temp $editorIdentity | Out-Null
+    [IO.File]::WriteAllText($agentHost, 'file at endpoint directory name')
+    Assert-AirkCreatedOutput $agentHost $temp $editorSid | Out-Null
+    Refuse-EditorFixture { Invoke-EditorFixtureAudit $true } 'unapproved access grant to S-1-5-32-544'
+    $grantsByPath.Remove($agentHost)
+
+    Assert-AirkOutputPathObservation $junction $temp $editorIdentity | Out-Null
+    New-Item -Path $junction -ItemType Junction -Target $target | Out-Null
+    Refuse-EditorFixture { Invoke-EditorFixtureAudit $true } 'Reparse point refused'
+} finally {
+    if (Test-Path -LiteralPath $junction) {
+        $item = Get-Item -LiteralPath $junction -Force
+        if ($item.LinkType -ne 'Junction' -or $item.Target -ne $target) { throw 'Unexpected editor fixture junction' }
+        [IO.Directory]::Delete($junction)
+    }
+    if (Test-Path -LiteralPath $editorRoot) {
+        $ownedRoot = Get-AirkCheckedPath $editorRoot $temp
+        foreach ($item in Get-ChildItem -LiteralPath $ownedRoot -Recurse -Force) {
+            Assert-AirkCreatedOutput $item.FullName $temp $editorSid | Out-Null
+        }
+        Assert-AirkCreatedOutput $ownedRoot $temp $editorSid | Out-Null
+        Remove-Item -LiteralPath $ownedRoot -Recurse
+    }
+}
+Check-EditorFixture (!(Test-Path -LiteralPath $editorRoot)) 'The private editor test fixture was not removed.'
+Write-Host "Editor output ACL and tree controls passed ($editorChecks checks)."

@@ -28,10 +28,14 @@ class StoreCensusTests(unittest.TestCase):
                               (self.state / "setup/first.json", b"{}")):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
-        self.before = CENSUS.census(self.data, self.state)
+        self.cache, self.logs = self.root / "cache", self.root / "logs"
+        self.cache.mkdir()
+        self.logs.mkdir()
+        self.roots = (self.data, self.state, self.cache, self.logs)
+        self.before = CENSUS.census(*self.roots)
 
     def compare(self):
-        return CENSUS.compare(self.before, CENSUS.census(self.data, self.state))
+        return CENSUS.compare(self.before, CENSUS.census(*self.roots))
 
     def test_an_unchanged_store_passes_and_names_what_setup_added(self):
         (self.state / "setup/first.json").write_bytes(b"{\"closed\":true}")
@@ -68,25 +72,49 @@ class StoreCensusTests(unittest.TestCase):
 
     def test_a_missing_or_empty_store_is_never_a_census(self):
         with self.assertRaisesRegex(ValueError, "folder is missing"):
-            CENSUS.census(self.root / "absent", self.state)
+            CENSUS.census(self.root / "absent", *self.roots[1:])
         (self.root / "empty").mkdir()
         with self.assertRaisesRegex(ValueError, "holds no file"):
-            CENSUS.census(self.root / "empty", self.state)
+            CENSUS.census(self.root / "empty", *self.roots[1:])
         (self.state / "service-1.4.sqlite3").unlink()
         with self.assertRaisesRegex(ValueError, "no registry database"):
-            CENSUS.census(self.data, self.state)
+            CENSUS.census(*self.roots)
         with self.assertRaisesRegex(ValueError, "census is empty"):
             CENSUS.compare({}, self.before)
+
+    def test_empty_cache_and_logs_are_valid_but_missing_roots_are_not(self):
+        self.assertEqual(self.compare(), {"files": 4, "added": []})
+        for folder in (self.cache, self.logs):
+            with self.subTest(role=folder.name):
+                folder.rmdir()
+                with self.assertRaisesRegex(ValueError, f"{folder.name} folder is missing"):
+                    self.compare()
+                folder.mkdir()
+
+    def test_cache_and_log_changes_and_removals_are_refused(self):
+        for folder in (self.cache, self.logs):
+            with self.subTest(role=folder.name):
+                file = folder / "tail-journal"
+                file.write_bytes(b"old")
+                self.before = CENSUS.census(*self.roots)
+                saved = file.stat()
+                file.write_bytes(b"new")
+                os.utime(file, ns=(saved.st_atime_ns, saved.st_mtime_ns))
+                with self.assertRaisesRegex(ValueError, f"changed.*{folder.name}/tail-journal"):
+                    self.compare()
+                file.unlink()
+                with self.assertRaisesRegex(ValueError, f"removed.*{folder.name}/tail-journal"):
+                    self.compare()
 
     def test_the_command_reads_its_own_recording(self):
         def run(*words):
             return subprocess.run([sys.executable, "-B", str(TOOL), *map(str, words)], capture_output=True, text=True)
 
         saved = self.root / "census.json"
-        saved.write_text(run("record", self.data, self.state).stdout, encoding="utf-8")
-        self.assertEqual(json.loads(run("compare", saved, self.data, self.state).stdout), {"files": 4, "added": []})
+        saved.write_text(run("record", *self.roots).stdout, encoding="utf-8")
+        self.assertEqual(json.loads(run("compare", saved, *self.roots).stdout), {"files": 4, "added": []})
         (self.state / "admin.json").write_bytes(b"[]")
-        refused = run("compare", saved, self.data, self.state)
+        refused = run("compare", saved, *self.roots)
         self.assertEqual((refused.returncode, refused.stdout), (1, ""))
         self.assertIn("admin.json", refused.stderr)
 
