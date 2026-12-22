@@ -431,11 +431,32 @@ impl ActiveSetup {
         )
     }
 
+    /// Identifies legacy portable Setup metadata without authorizing any effects.
+    pub fn is_portable_registration(&self) -> bool {
+        use crate::install_record::Installer;
+
+        match &self.target {
+            Target::Place { publication } => {
+                publication.candidate.record.installed_by.installer == Installer::Portable
+                    || publication.prior.as_ref().is_some_and(|prior| {
+                        prior.record.installed_by.installer == Installer::Portable
+                    })
+            }
+            Target::Remove { installation } => {
+                self.stage != Stage::Settled
+                    && installation.record.installed_by.installer == Installer::Portable
+            }
+        }
+    }
+
     /// What is unfinished, and the next step that is true for the installer or
     /// command that started it. The record cannot show whether that one still
     /// runs, so the step starts with waiting. Shared by the service and its client.
     pub fn unfinished_guidance(&self) -> String {
         use crate::install_record::IndexDeletion;
+        if self.is_portable_registration() || self.operation.requested_by == "airkctl-portable" {
+            return "This portable registration is retired. Open the current managed AIRK installer for instructions on preserving the old registration.".into();
+        }
         let (what, next) = match (self.operation.kind, self.operation.requested_by.as_str()) {
             (OperationKind::Uninstall | OperationKind::Purge, "airkctl") => (
                 "uninstall",
@@ -468,9 +489,6 @@ impl ActiveSetup {
                     }
                     (_, "inno") => {
                         "If the installer is still running, wait for it to finish. Otherwise run the Windows installer you started with and use the saved AIRK folders."
-                    }
-                    (_, "airkctl-portable") => {
-                        "If setup is still running, wait for it to finish. Otherwise run the same setup command again."
                     }
                     _ => {
                         "If the installer is still running, wait for it to finish. Otherwise run the same installer again."

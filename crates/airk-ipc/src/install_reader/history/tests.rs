@@ -80,14 +80,14 @@ fn archived_keep_survives_an_authority_device_number_change() {
     let Target::Remove { installation } = &mut active.target else {
         unreachable!()
     };
-    installation.record.installed_by.installer = Installer::Portable;
+    installation.record.installed_by.installer = Installer::Inno;
     installation.record.locations = active.operation.locations.clone();
     installation.record.signing = Signing::Linux {
         signed: false,
         integrity: "record-sha256".into(),
     };
-    installation.record.executables.airkctl.path = "runtime/airk".into();
-    installation.record.executables.airk.path = "runtime/airksvc".into();
+    installation.record.executables.airkctl.path = "bin/airk".into();
+    installation.record.executables.airk.path = "service/airksvc".into();
     installation.pointer.program = active.operation.locations.program.clone();
     installation.pointer.record_sha256 = digest(&canonical(&installation.record));
     active.validate().unwrap();

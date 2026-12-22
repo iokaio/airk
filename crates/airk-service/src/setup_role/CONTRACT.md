@@ -133,7 +133,7 @@ is deleted when the receipt closes. A failure closes the receipt with
 
 ### Private transaction custody and recovery
 
-A current same-package Windows wrapper or matching portable command can
+A current same-package Windows wrapper can
 reconstruct the canonical request from its private active owner. Recovery
 uses the original locations, options, inventory, admission time and phases.
 Interrupted Windows placement accepts files that match the old inventory
@@ -455,11 +455,11 @@ link, special entry, unreadable tree or directory at a new file destination
 blocks placement. Empty directories outside the new payload may stay.
 This exception does not admit a partial payload as a fresh installation.
 
-Installer::Portable uses native program cleanup on Windows too. It never
-delegates to Inno or consumes PATH, login or trust integration ownership merely
-from portable locations. Its retained external recovery runtime includes the
-full approved payload inventory/bundle, so removing tracked program files does
-not erase the setup executable's dependencies or original request. The CLI
+The private Windows I4 fixture uses native program cleanup for its portable
+test carrier. Its installer class grants no Inno, PATH, login or trust
+integration ownership. The retained external recovery runtime includes the
+full approved payload inventory and bundle, so removing tracked program files
+does not erase the setup executable's dependencies or original request. The CLI
 syncs the recovery directories deepest first, with the recovery root last. It
 opens and checks one private directory chain at a time so descriptor use scales
 with directory depth.
@@ -519,8 +519,9 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   reuse. The plan used by both installer modes leads with the location or
   custody problem. Program cleanup needs no reset acknowledgement.
   The private receipts in the state root stay available for custody and do
-  not block a fresh install. Decision 77 lets Windows Setup and portable setup
-  adopt roots from a settled current-format Inno or portable keep-data removal.
+  not block a fresh install. Windows Setup can adopt roots from a settled
+  Inno keep-data removal with the current managed state contract. Historical
+  portable settlements remain readable for retained-root protection.
   Setup compares the active settlement and private
   `setup-history/<operation_id>.json` records for the four selected paths,
   ignoring path case on Windows. Only the latest matching settlement can
@@ -531,8 +532,7 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   original I4 image, absence of its pointer and record, and the original
   private data, state, cache and logs identities. A settled native receipt cannot establish that the outer Inno
   cleanup finished. A keep-data uninstall with an owned program file left
-  behind fails the portable uninstall receipt or the outer Inno uninstall,
-  as applicable. Any remaining program file blocks adoption. An empty owned
+  behind fails the outer Inno uninstall. Any remaining program file blocks adoption. An empty owned
   program directory or root may remain after a settled keep-data uninstall.
   Cleanup reports the empty tree as a leftover. On the next verified Windows
   Setup that reuses the retired Inno program location, Prepare clears the
@@ -671,8 +671,7 @@ at the same path is never adopted as the original root.
   Windows reads at most 16,385 bytes and accepts at most 8,192 UTF-16 code
   units of display text. It shows a short fallback when the summary is
   unavailable and a report or publication failure is known. The macOS and
-  Linux wrappers and portable setup
-  display the native summary on the terminal. Structured setup output retains
+  Linux wrappers display the native summary on the terminal. Structured setup output retains
   all receipt rows, including the original reasons and restart flags.
 CLI removal retains the original request and inventory beside an out-of-program
 recovery payload. A native refusal releases only the verified copy. The CLI
@@ -851,11 +850,8 @@ reported and left in place while removal continues.
   `airkctl-link-owner.txt` only while it points at this `airk`, then the
   receipt. Unix preserves empty program directories as described above. A changed or
   foreign file is left and listed as a leftover (`plan::program_removal`,
-  `plan::owned_link`, `plan::link_action`). A portable payload deletion
-  error, including a sharing violation, fails the native uninstall receipt.
-  Portable keep-data removal also fails if it lacks the approved original
-  inventory or finds a changed tracked file. The user can release the lock
-  and resume the exact original operation. An interruption after the running
+  `plan::owned_link`, `plan::link_action`). The private Windows I4 fixture uses its own
+  native removal with exact inventory and custody checks. An interruption after the running
   image is deleted cannot resume; its receipt stays open. Windows leaves the
   Inno-tracked files to the Inno uninstaller. A purge removes owned index data,
   state, cache and logs. The result and receipt name the state setup folder
@@ -1453,29 +1449,26 @@ folder. Setup writes no record and changes nothing. It reports sign-in startup
 as not verified and names the system setting to check. Whether a registration
 survives the bundle swap is a platform qualification case.
 
-## Decision 75 · Predecessor portable archive root
+## Retired portable registration
 
-**5 December 2026.** Decision 75 gives portable setup one I4 program root
-for the extracted archive and its complete inventory. This places the
-Decision 74 model beside `runtime/` on Windows and Linux. macOS keeps the
-model within `runtime/AIRK.app/Contents/Resources/models/`. The portable
-record takes both executable paths relative to the archive root, starting
-with `runtime/`. A former flat portable record is refused with
-`install_file_malformed` before resolving its executable paths.
+The extracted ZIP starts with rk and does not register with Setup. Historical
+I4 portable records and journals keep their canonical formats and exact-path
+checks. Ordinary Setup refuses a portable placement request or any placement
+or removal against a recognized registered portable copy. It also refuses to
+resume an unfinished portable registration or removal. Managed startup
+and recovery refusals precede installation lock creation, including removal
+queries for the wrapper lease. A malformed journal refuses before Setup gives
+any guidance about a legacy pointer. Setup leaves
+the extracted folder, record and saved data in place.
 
-**10 December 2026 amendment.** Portable setup keeps the extracted archive as
-its program root. On Windows, Linux and macOS the service executable inside
-`runtime/` holds the archive’s only copies of the MiniLM and gte weights. The
-portable inventory covers the executable and the publisher notices. [Portable package contract](../../../../installers/CONTRACT.md#portable-packages)
-
-Portable and Windows installer-managed uninstall with `--yes` keep local
-data, settings, cache and logs. `--purge-indexes` explicitly requests removal
-of those locations. Both scopes use the same signed operation and ownership
-checks. Windows Setup and portable setup require the other installation to be
-uninstalled first. Portable setup requests a service start only when adopting
-kept data. The native owner checks its adoption proof before admitting that
-start. Source files remain read-only.
-[Workbench decisions](../../../../docs/campaigns/workbench-v2/decisions.md)
+The diagnostic names the exact private authority file. Close any old installer
+or uninstaller, then move the named active-setup.json or current.json to a
+private backup outside the installation metadata directory and retry. If both
+files remain, the journal is reported first and the pointer is reported on the
+next retry. The preserved install record stays in the extracted folder. Setup
+does not archive or delete the protected files on the user's behalf. A settled
+removal remains readable as history. The archive client can still continue an
+originally authorized managed removal.
 
 ## Disposable runtime replacement tests
 
@@ -1485,6 +1478,16 @@ admitted control path must be the fixture's exact `state/control` directory.
 Pointer lookup uses the fixture's `install-pointer/current.json`, and a fixture
 record can name only its own program directory. The test checks the foreground
 process's recorded pointer class and retains stderr from detached starts.
+
+### Foreground I4 fixture
+
+The Windows debug foreground I4 harness writes a disposable Portable record
+with an exact fixture layout and signing marker. After foreground admission
+verifies the service image and pins the fixture pointer and record, startup
+exempts that current record from portable retirement at the admitted control
+root. Startup still checks active journal custody and takes the installation
+lock. The runtime-only selector and signed portable Setup selector have
+separate admission paths.
 
 ### Signed portable journey
 

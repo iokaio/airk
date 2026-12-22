@@ -293,7 +293,7 @@ fn an_unfinished_setup_names_what_is_unfinished_and_a_next_step_that_is_true_for
             "prepared",
             OperationKind::Install,
             "airkctl-portable",
-            "An AIRK installation is not finished. If setup is still running, wait for it to finish. Otherwise run the same setup command again.",
+            "This portable registration is retired. Open the current managed AIRK installer for instructions on preserving the old registration.",
         ),
         (
             "remove_prepared",

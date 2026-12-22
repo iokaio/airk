@@ -59,20 +59,15 @@ installation:
   and program folder; locations are absolute; executable paths stay inside the
   program folder (`/`-separated, no `..`, no absolute path, no backslash).
 - `SetupOperation::decode` takes the caller's clock (`now_unix_ms`).
-- Portable setup uses the exact `requested_by: "airkctl-portable"`
-  discriminator and `installed_by.installer: "portable"`. This additive
-  installer value retains the existing I4 schemas, field order and all prior
-  fixture bytes; older closed readers refuse the new value. Portable requests
-  place an installation with login startup disabled (no trust option since
-  local trust plan C). Only a portable install may request start, which
-  decision 77 uses to adopt kept current-format data; the setup role refuses
-  start unless it adopts a settled keep-data uninstall. Generic `airk`
-  requests do not imply portable ownership.
-  Adapters additionally prove the full approved payload inventory and reject
-  every extra program file before adopting an already extracted portable
-  candidate. Portable ownership never grants Inno, PATH or login ownership.
-- A new placing operation from `airkctl-portable` or `inno` may record
-  `options.skip_path_alias_check: true`. Setup binds this option through the
+- The historical portable registration remains decodable. Its setup requester
+  is exactly "airkctl-portable" and its record installer is "portable". The
+  decoder keeps the historical checks and canonical bytes. Ordinary AIRK 1.10
+  Setup refuses to act on a retired portable request, pointer or unfinished
+  journal. Only the private Windows debug I4 fixture can use the retained
+  placement path, with custody enforced at its entry point.
+- Inno placing operations may record options.skip_path_alias_check: true.
+  The decoder also recognizes the option in historical portable placing
+  requests. Setup binds this option through the
   original operation digest. Omission means false and preserves the exact
   canonical bytes of older requests. Removal and other producers cannot use
   this option. The usual I4 admission checks apply.

@@ -50,7 +50,7 @@ fn resolve_airkctl(
         Discovery::NotFound if development && airk.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new("debug")) => {
             sibling_airkctl(airk).ok_or_else(|| "The development image has no program folder.".into())
         }
-        Discovery::NotFound => Err("AIRK Service is not installed for this image. Use the AIRK Service installer or the portable setup instructions.".into()),
+        Discovery::NotFound => Err("AIRK Service is not installed for this image. Use the AIRK Service installer or start an extracted portable ZIP with rk.".into()),
     }
 }
 

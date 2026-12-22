@@ -1372,7 +1372,13 @@ pub async fn serve(root: &Path) -> Result<()> {
 /// holds the single-instance lease, a predecessor's pending lifecycle record
 /// is completed and an explicit start clears the saved Stop.
 pub async fn serve_admitted(root: &Path, mode: airk_core::install_record::StartMode) -> Result<()> {
-    serve_with_admission(root, keep_running::IDLE_LIMIT, Some(mode), None).await
+    serve_with_admission(
+        root,
+        keep_running::IDLE_LIMIT,
+        Some(mode),
+        ServiceSource::Standard,
+    )
+    .await
 }
 
 /// The package verifies its own executable and private layout before
@@ -1386,7 +1392,7 @@ pub async fn serve_portable(
         &package.control(),
         keep_running::IDLE_LIMIT,
         Some(mode),
-        Some(package),
+        ServiceSource::Portable(package),
     )
     .await
 }
@@ -1466,7 +1472,7 @@ pub async fn serve_foreground(root: &Path, idle_limit: Option<Duration>) -> Resu
         root,
         idle_limit.unwrap_or(keep_running::IDLE_LIMIT),
         None,
-        None,
+        ServiceSource::Standard,
     )
     .await
 }
@@ -1480,18 +1486,32 @@ pub async fn serve_i4_fixture(
 ) -> Result<()> {
     let _metadata = i4_fixture::admit(root, control)?;
     evidence_read::delivery_gate::enable_for_admitted_i4();
-    serve_foreground(control, idle_limit).await
+    serve_with_admission(
+        control,
+        idle_limit.unwrap_or(keep_running::IDLE_LIMIT),
+        None,
+        ServiceSource::I4ForegroundFixture,
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+enum ServiceSource<'a> {
+    Standard,
+    Portable(&'a airk_ipc::portable::Package),
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    I4ForegroundFixture,
 }
 
 async fn serve_with_admission(
     root: &Path,
     idle_limit: Duration,
     admission: Option<airk_core::install_record::StartMode>,
-    portable: Option<&airk_ipc::portable::Package>,
+    source: ServiceSource<'_>,
 ) -> Result<()> {
     let mut admission = admission;
     loop {
-        match serve_once(root, idle_limit, admission, portable).await {
+        match serve_once(root, idle_limit, admission, source).await {
             Err(error) if error.is::<checkpoint::LeaseExpired>() => {
                 admission = admission.map(|_| airk_core::install_record::StartMode::Automatic);
             }
@@ -1504,17 +1524,22 @@ async fn serve_once(
     root: &Path,
     idle_limit: Duration,
     admission: Option<airk_core::install_record::StartMode>,
-    portable: Option<&airk_ipc::portable::Package>,
+    source: ServiceSource<'_>,
 ) -> Result<()> {
     let started = Instant::now();
-    let portable_locations = portable
-        .map(airk_ipc::portable::Package::locations)
-        .transpose()?;
-    let setup_start_guard = if let Some(locations) = &portable_locations {
-        airk_host::service_locations::adopt(airk_host::service_locations::installed(locations)?)?;
-        None
-    } else {
-        crate::setup_role::start_gate(root)?
+    let (portable_locations, setup_start_guard) = match source {
+        ServiceSource::Standard => (None, crate::setup_role::start_gate(root)?),
+        ServiceSource::Portable(package) => {
+            let locations = package.locations()?;
+            airk_host::service_locations::adopt(airk_host::service_locations::installed(
+                &locations,
+            )?)?;
+            (Some(locations), None)
+        }
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        ServiceSource::I4ForegroundFixture => {
+            (None, crate::setup_role::start_gate_for_i4_fixture(root)?)
+        }
     };
     airk_store::service::registry::catalog::genesis::refuse_retired_upgrade(root)?;
     airk_host::install_layout::validate_control_root(root)?;

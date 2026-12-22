@@ -207,7 +207,13 @@ printf '%s  %s\n' "$airk_sha256" "$image" | sha256sum --check --strict --status 
 # Native validates canonical original custody, admitted ownership and actual roots.
 # Its scalar output is data, never shell code; the wrapper does not decode I4.
 recovery_field() {
-    "$image" __airk_role setup --operation "$resume" --recovery-field "$1" 2>"$work/setup.err"
+    if "$image" __airk_role setup --operation "$resume" --recovery-field "$1" 2>"$work/setup.err"; then
+        return 0
+    else
+        status=$?
+        cat "$work/setup.err" >&2 || :
+        return "$status"
+    fi
 }
 # Command substitution removes trailing LF; a success-only suffix preserves
 # the native scalar exactly, including any suffix already present in a root.

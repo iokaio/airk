@@ -474,11 +474,15 @@ and archived settlements by admission time. It compares the data, state,
 cache and logs paths case-insensitively on Windows. It returns a Keep removal
 only when it is the latest matching settlement and refuses a tie that could
 affect adoption. The reader checks the archive filename and installation
-authority. The setup
-role uses the pinned history directory and rechecks the record bytes at
-admission. The portable CLI uses the result to set the request's startup
-option. The setup role verifies removal completion and live roots before
-adopting them.
+authority. The setup role uses the pinned history directory and rechecks the
+record bytes at admission. It verifies removal completion and live roots
+before adopting them.
+
+Setup and the CLI uninstaller use the same retired portable-registration
+refusal. An old registered portable record or unfinished portable removal
+does not authorize any effects. The refusal identifies the exact authority
+file to place in a private backup. The disposable Windows debug I4 fixture
+retains its independent ownership and image admission checks.
 
 ## Original ToolsCall allowance (A6 correction)
 

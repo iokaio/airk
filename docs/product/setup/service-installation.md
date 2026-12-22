@@ -802,19 +802,25 @@ Silent uninstall keeps data by default. To delete local data, pass both
 `/PURGE=1` and `/ACKNOWLEDGE-RESET=1`. Uninstall stops before removal if
 only one of those flags is present.
 
-Run Windows Setup or set up a portable archive under the same user account to
-reuse the kept indexes. Use the same data, state, cache and logs locations.
-For portable setup, extract the archive to a new program folder. Setup checks the kept formats and starts the service with the existing
-catalog and indexes. If a format is unreadable, Setup names it and preserves
-the files.
+Run Windows Setup under the same user account to reuse the kept indexes.
+Select the same data, state, cache and logs locations. Setup checks the kept
+formats before starting the service. If a format is unreadable, Setup names it
+and preserves the files. An extracted portable ZIP uses its own folders.
 
 Choose separate data, state, cache and logs folders to start fresh. Setup
 leaves the kept folders in place and records their original paths in the
 owner-private uninstall record under the install pointer's `setup-history`
 folder. On Windows, this is
 `%LOCALAPPDATA%\AIRK\install-pointer\setup-history`.
-Uninstall a current installer-managed or portable installation before
-switching to the other kind.
+### Retired portable registrations
+
+Current Setup leaves the extracted folder of an old registered portable copy
+in place. If you see the portable_registration_retired message, close any old
+AIRK installer or uninstaller. Move only the named active-setup.json or
+current.json file into a private backup outside the installation metadata
+directory and retry. If Setup names the other file next, back it up the same
+way. Keep the extracted folder and its own install record in place. Choose
+separate managed installation folders if the old locations are occupied.
 
 ## Replacing an installation through 1.9.0
 

@@ -180,6 +180,26 @@ class ShellOriginalRecovery(unittest.TestCase):
                     self.assertIn(b'overrides are forbidden', result.stderr)
                     self.assertEqual(request.read_bytes(), b'opaque original request')
 
+    def test_linux_recovery_field_reports_retirement_without_success_output(self):
+        wrapper = "installers/linux/install.sh.in"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = ("set -eu\n"
+                      "work=$CASE_ROOT\n"
+                      "resume=original-request.json\n"
+                      "native() { printf '%s\\n' portable_registration_retired >&2; return 7; }\n"
+                      "image=native\n"
+                      + function(wrapper_source(wrapper), "recovery_field")
+                      + '\nvalue=$(recovery_field kind) || exit "$?"\nprintf "%s" "$value"\n')
+            case = root / "case.sh"
+            case.write_text(script, encoding="utf-8", newline="")
+            result = subprocess.run([installer_shell(self, wrapper), case.as_posix()],
+                                    env={**os.environ, "CASE_ROOT": root.as_posix()},
+                                    capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 7)
+            self.assertEqual(result.stdout, b"")
+            self.assertEqual(result.stderr.splitlines(), [b"portable_registration_retired"])
+
     def test_native_removal_resume_reconciles_before_original_completion(self):
         for wrapper in ['installers/linux/install.sh.in', 'installers/macos/Install AIRK.command.in']:
             boundaries = ['before_image_removal', 'already_closed', 'image_removed_receipt_open']

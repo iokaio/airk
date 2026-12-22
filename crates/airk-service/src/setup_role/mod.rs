@@ -287,6 +287,60 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     run_with_placement(request, clock, None, false).await
 }
 
+fn fixture_placement(operation: &SetupOperation) -> bool {
+    operation.requested_by == "airkctl-portable" && portable_fixture_selected()
+}
+
+fn portable_fixture_selected() -> bool {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    {
+        airk_ipc::portable_fixture::selected().is_some()
+    }
+    #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
+    {
+        false
+    }
+}
+
+fn require_current_setup_request(operation: &SetupOperation) -> Result<()> {
+    ensure!(
+        operation.requested_by != "airkctl-portable" || fixture_placement(operation),
+        "portable_registration_retired: Extract the portable ZIP and start it with rk. Use a current managed AIRK installer if you want a registered installation."
+    );
+    Ok(())
+}
+
+fn refuse_retired_portable(pointer: &Path) -> Result<()> {
+    check_retired_portable(pointer, true)
+}
+
+fn check_retired_portable(pointer: &Path, check_current: bool) -> Result<()> {
+    use airk_ipc::install_reader::retired_portable_refusal;
+
+    if portable_fixture_selected() {
+        return Ok(());
+    }
+    let active =
+        airk_ipc::install_reader::active_owner_for_setup_review(pointer).with_context(|| {
+            format!(
+                "setup_owner_refused: could not verify {}",
+                pointer.with_file_name(transaction::ACTIVE_FILE).display()
+            )
+        })?;
+    if let Some(message) = retired_portable_refusal(pointer, active.as_ref(), None) {
+        bail!("{message}");
+    }
+    // A managed transaction can temporarily have an incomplete pair. The
+    // normal custody paths still classify and validate those bytes.
+    if check_current
+        && let Ok(Some(installed)) = files::read_installation_at_pointer(pointer, false)
+        && let Some(message) = retired_portable_refusal(pointer, None, Some(&installed.record))
+    {
+        bail!("{message}");
+    }
+    Ok(())
+}
+
 async fn run_with_placement(
     request: SetupRequest,
     clock: Clock,
@@ -350,12 +404,14 @@ async fn run_with_placement(
     if let Some(fixture) = airk_ipc::portable_fixture::selected() {
         fixture.require_operation(&request.operation, &preview)?;
     }
+    let pointer_path = files::pointer_path()?;
+    refuse_retired_portable(&pointer_path)?;
+    require_current_setup_request(&preview)?;
     let state = PathBuf::from(&preview.locations.state);
     ensure!(
         state.is_absolute(),
         "setup_operation_refused: install_location_relative"
     );
-    let pointer_path = files::pointer_path()?;
     if request.mode == SetupMode::RetirePredecessor {
         return retire_inno_predecessor(&request, &bytes, &pointer_path, clock);
     }
@@ -552,6 +608,9 @@ async fn run_with_placement(
     } else {
         Some(files::lock_until(deadline)?)
     };
+    if _lock.is_some() {
+        refuse_retired_portable(&pointer_path)?;
+    }
     let mut managed_plan = None;
     if let Some(placement) = placement {
         if matches!(&placement, ManagedPlacement::Initial(_)) {
@@ -617,7 +676,6 @@ async fn run_with_placement(
             operation_sha256,
             bytes,
             mode,
-            active_admission,
             unix_plan,
             receipt,
             inventory,
@@ -680,7 +738,6 @@ struct LockedSetup {
     operation_sha256: Sha256Digest,
     bytes: Vec<u8>,
     mode: Mode,
-    active_admission: Option<u64>,
     unix_plan: bool,
     receipt: Option<SetupReceipt>,
     inventory: PayloadInventory,
@@ -702,7 +759,6 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         operation_sha256,
         bytes,
         mode,
-        active_admission,
         unix_plan,
         receipt,
         inventory,
@@ -799,17 +855,6 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         .as_ref()
         .and_then(inno::RetiredProgram::uninstaller)
         .map(str::to_owned);
-    if !read_only
-        && active_admission.is_none()
-        && !plan::removes(operation.kind)
-        && let Ok(Some(installed)) = files::read_installation_for_placement()
-        && ((operation.requested_by == "inno"
-            && installed.record.installed_by.installer == Installer::Portable)
-            || (operation.requested_by == "airkctl-portable"
-                && installed.record.installed_by.installer == Installer::Inno))
-    {
-        bail!("{}", uninstall_first(&installed));
-    }
     let folder_notices = if !removing && predecessor.is_none() {
         transaction::expendable_folder_notices(&pointer_path, false)?
     } else {
@@ -1041,7 +1086,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
                 restarts_old_service: false,
             });
         }
-        if setup.operation.requested_by == "airkctl-portable" {
+        if fixture_placement(&setup.operation) {
             setup.verify_payload()?;
         }
         return setup.plan_report(
@@ -1054,12 +1099,6 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         );
     }
     if setup.owner.is_none() && !plan::removes(setup.operation.kind) {
-        if setup.operation.requested_by == "airkctl-portable" {
-            ensure!(
-                setup.operation.options.start == kept.is_some(),
-                "portable_start_refused: rerun portable setup after verifying the kept uninstall"
-            );
-        }
         if kept.is_some() {
             effects::lifecycle::require_no_service(&setup.state()).await?;
         }
@@ -1575,14 +1614,6 @@ fn verify_existing(pointer: &Path) -> Result<()> {
     }
 }
 
-fn uninstall_first(installed: &Installed) -> String {
-    format!(
-        "clean_break_uninstall_required: AIRK Service {} is installed in {}. Uninstall it first, then run Setup again.",
-        installed.record.version,
-        display_path(Path::new(&installed.record.locations.program))
-    )
-}
-
 /// Location problems, and unowned AIRK folders to set aside (role, path).
 type LocationReview = (Vec<String>, Vec<(&'static str, PathBuf)>);
 
@@ -1905,10 +1936,7 @@ impl Setup {
                 }
                 "program" if reusable_program => true,
                 // Placed files are this payload's; nothing else may be there.
-                "program"
-                    if self.mode == Mode::Complete
-                        || self.operation.requested_by == "airkctl-portable" =>
-                {
+                "program" if self.mode == Mode::Complete || fixture_placement(&self.operation) => {
                     let entries = files::list_files(&path)?;
                     let exact = entries
                         .iter()
@@ -2037,7 +2065,7 @@ impl Setup {
     ) -> String {
         let record = &installed.record;
         let installed_as = match record.installed_by.installer {
-            Installer::Portable => "as a portable copy",
+            Installer::Portable => "through the retired portable registration",
             Installer::AppFirstLaunch => "by opening the AIRK app",
             Installer::InstallSh => "with install.sh",
             Installer::Dmg => "from an AIRK disk image",
@@ -2211,13 +2239,7 @@ impl Setup {
             );
             return Ok(self.operation.kind);
         };
-        if (self.operation.requested_by == "inno"
-            && installed.record.installed_by.installer == Installer::Portable)
-            || (self.operation.requested_by == "airkctl-portable"
-                && installed.record.installed_by.installer == Installer::Inno)
-        {
-            bail!("{}", uninstall_first(installed));
-        }
+
         let unix_installer_request =
             in_place::is_unix_installer_request(self.host, &self.operation);
         if !in_place::same_package(self.host, &self.operation, &installed.record) {
@@ -2806,7 +2828,7 @@ impl Setup {
             "dmg" => Installer::Dmg,
             "app-first-launch" => Installer::AppFirstLaunch,
             "install-sh" => Installer::InstallSh,
-            "airkctl-portable" => Installer::Portable,
+            _ if fixture_placement(&self.operation) => Installer::Portable,
             other => bail!("setup_operation_refused: unknown installer {other:?}"),
         };
         let record = InstallRecord {
@@ -2981,10 +3003,8 @@ impl Setup {
             .context("setup owner missing")?
             .prior_inventory(&root, expected)?;
         let old_cli = plan::program_file(&program, &prior.record.executables.airkctl.path);
-        if prior.record.installed_by.installer != Installer::Portable {
-            let _ = self.remove_link(&program, &old_cli);
-            self.remove_rk(&root, &program, &old_cli, prior.record.install_id);
-        }
+        let _ = self.remove_link(&program, &old_cli);
+        self.remove_rk(&root, &program, &old_cli, prior.record.install_id);
         let listed = inventory.files.keys().cloned().collect();
         for relative in plan::program_removal(&listed, &inventory.executables.airk) {
             let file = inventory.files.get(&relative);
@@ -3052,10 +3072,7 @@ impl Setup {
         let (Some(owner), Some(prior)) = (&self.owner, self.storage_predecessor()) else {
             return Ok(());
         };
-        if self.host == Host::Macos
-            || owner.active.stage != Stage::Admitted
-            || prior.installed_by.installer == Installer::Portable
-        {
+        if self.host == Host::Macos || owner.active.stage != Stage::Admitted {
             return Ok(());
         }
         effects::observe_login(&owner.candidate()?.record, prior)
@@ -3872,10 +3889,10 @@ impl Setup {
             );
             return Ok(());
         }
-        if plan::removes(self.operation.kind) || self.operation.requested_by == "airkctl-portable" {
+        if plan::removes(self.operation.kind) || fixture_placement(&self.operation) {
             ensure!(
                 request.cli_alias.is_none() && request.cli_alias_search_path.is_none(),
-                "CLI alias selection is not supported for removal/portable setup"
+                "CLI alias selection is unavailable during removal or private fixture setup"
             );
             return Ok(());
         }
@@ -3914,10 +3931,7 @@ impl Setup {
             return Ok(());
         }
         #[cfg(windows)]
-        if matches!(
-            self.operation.requested_by.as_str(),
-            "inno" | "airkctl-portable"
-        ) {
+        if self.operation.requested_by == "inno" {
             #[cfg(test)]
             ensure!(
                 in_place_journey::pointer().is_some(),
@@ -4467,11 +4481,35 @@ pub fn installed_locations() -> Result<Option<airk_core::install_record::Locatio
 /// opening control state. The exact published setup candidate may start under
 /// its completing owner's lock; normal starts hold exclusion until ready.
 pub(crate) fn start_gate(control: &Path) -> Result<Option<airk_ipc::private_record::PrivateLock>> {
+    start_gate_at(&files::pointer_path()?, control, false)
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub(crate) fn start_gate_for_i4_fixture(
+    control: &Path,
+) -> Result<Option<airk_ipc::private_record::PrivateLock>> {
+    // Foreground admission still pins the exact pointer and record. The
+    // runtime-only fixture selector does not qualify for this entry point.
+    let root = airk_process::user_folders::i4_fixture_root().context("I4 fixture not admitted")?;
     let pointer = files::pointer_path()?;
-    match transaction::owns_control(&pointer, control)? {
+    ensure!(
+        pointer == root.join("install-pointer/current.json")
+            && canonical_or_same(control) == canonical_or_same(&root.join("state")),
+        "I4 fixture startup must use its admitted pointer and control"
+    );
+    start_gate_at(&pointer, control, true)
+}
+
+fn start_gate_at(
+    pointer: &Path,
+    control: &Path,
+    admitted_i4_fixture: bool,
+) -> Result<Option<airk_ipc::private_record::PrivateLock>> {
+    check_retired_portable(pointer, !admitted_i4_fixture)?;
+    match transaction::owns_control(pointer, control)? {
         Some(false) => return Ok(None),
         None => {
-            let installed = files::read_installation()?;
+            let installed = files::read_installation_at_pointer(pointer, false)?;
             if installed.as_ref().is_none_or(|installed| {
                 canonical_or_same(Path::new(&installed.record.locations.state))
                     != canonical_or_same(control)
@@ -4483,16 +4521,20 @@ pub(crate) fn start_gate(control: &Path) -> Result<Option<airk_ipc::private_reco
     }
     match files::lock() {
         Ok(lock) => {
-            let installed = files::read_installation()?;
+            let installed = files::read_installation_at_pointer(pointer, false)?;
             if let Some(installed) = &installed {
                 ensure!(
                     canonical_or_same(Path::new(&installed.record.locations.state))
                         == canonical_or_same(control),
                     "installation_unverified: the requested control is not the current installed state"
                 );
-                in_place::require_start_state(&installed.record)?;
+                if !admitted_i4_fixture
+                    || installed.record.installed_by.installer != Installer::Portable
+                {
+                    in_place::require_start_state(&installed.record)?;
+                }
             }
-            transaction::startup_allowed(&pointer, control)?;
+            transaction::startup_allowed(pointer, control)?;
             if let Some(installed) = installed {
                 inno::require_start_custody(
                     &airk_core::install_record::setup_recovery::InstallationImage {
@@ -4501,13 +4543,13 @@ pub(crate) fn start_gate(control: &Path) -> Result<Option<airk_ipc::private_reco
                     },
                 )?;
             }
-            for notice in transaction::expendable_folder_notices(&pointer, true)? {
+            for notice in transaction::expendable_folder_notices(pointer, true)? {
                 eprintln!("{}: {}", notice.reason, notice.item);
             }
             Ok(Some(lock))
         }
         Err(error) => {
-            if transaction::startup_allowed(&pointer, control)? {
+            if transaction::startup_allowed(pointer, control)? {
                 Ok(None)
             } else {
                 Err(error)

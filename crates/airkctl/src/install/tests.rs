@@ -165,6 +165,92 @@ fn fixture_with_client(signing: Value, version: &str, client: &[u8]) -> Fixture 
     }
 }
 
+pub(crate) fn portable_registration_fixture() -> Fixture {
+    #[cfg(windows)]
+    let fixture = fixture(windows_signing());
+    #[cfg(unix)]
+    let fixture = fixture(json!({"platform":"linux","signed":false,"integrity":"record-sha256"}));
+    let record_path = fixture.program.join("install-record.json");
+    let mut record: InstallRecord =
+        serde_json::from_slice(&std::fs::read(&record_path).unwrap()).unwrap();
+    record.installed_by.installer = airk_core::install_record::Installer::Portable;
+    let (service, client) = record.signing.portable_executables();
+    record.executables.airk.path = service.into();
+    record.executables.airkctl.path = client.into();
+    let record_bytes = canonical(&record);
+    private(&record_path, &record_bytes);
+
+    let mut pointer = InstallPointer::decode(&std::fs::read(&fixture.pointer).unwrap()).unwrap();
+    pointer.record_sha256 = hex(&record_bytes).parse().unwrap();
+    private(&fixture.pointer, &canonical(&pointer));
+    fixture
+}
+
+/// Save the historical removal operation with identities from the private fixture.
+pub(crate) fn write_portable_removal_journal(fixture: &Fixture, applied: bool) -> PathBuf {
+    use airk_core::install_record::setup_recovery::{
+        RootIdentity, RootObservation,
+        active::{ActiveSetup, Stage, Target},
+    };
+    use airk_process::directory::{ObjectIdentity, OpenedDirectory};
+
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/split/i4/setup_active_2.json"
+    ))
+    .unwrap();
+    let row = cases["decode_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "remove_prepared")
+        .unwrap();
+    let mut active: ActiveSetup = serde_json::from_str(row["text"].as_str().unwrap()).unwrap();
+    let installation = airk_ipc::install_reader::read_metadata(&fixture.pointer)
+        .unwrap()
+        .unwrap();
+    active.operation.requested_by = "airkctl".into();
+    active.operation.locations = installation.record.locations.clone();
+    active.operation_sha256 = hex(&canonical(&active.operation)).parse().unwrap();
+
+    let identity = |path: &Path| match OpenedDirectory::open(path).unwrap().identity().unwrap() {
+        ObjectIdentity::Unix { device, inode } => RootIdentity::Unix { device, inode },
+        ObjectIdentity::Windows {
+            volume_serial,
+            file_id,
+        } => RootIdentity::Windows {
+            volume_serial,
+            file_id: file_id.iter().map(|byte| format!("{byte:02x}")).collect(),
+        },
+    };
+    active.authority_root = identity(fixture.pointer.parent().unwrap());
+    let locations = &active.operation.locations;
+    for (binding, path) in [
+        (&mut active.selected_roots.program, &locations.program),
+        (&mut active.selected_roots.data, &locations.data),
+        (&mut active.selected_roots.state, &locations.state),
+        (&mut active.selected_roots.cache, &locations.cache),
+        (&mut active.selected_roots.logs, &locations.logs),
+    ] {
+        let path = Path::new(path);
+        airk_ipc::endpoint::prepare_root(path).unwrap();
+        binding.initial = RootObservation::Present {
+            identity: identity(path),
+        };
+    }
+    active.target = Target::Remove {
+        installation: Box::new(installation),
+    };
+    if applied {
+        active.stage = Stage::RemovalApplied;
+        active.sequence += 1;
+        std::fs::remove_file(&fixture.pointer).unwrap();
+    }
+    active.validate().unwrap();
+    let journal = fixture.pointer.with_file_name("active-setup.json");
+    private(&journal, &canonical(&active));
+    journal
+}
+
 fn windows_signing() -> Value {
     case("records", "valid record")["signing"].clone()
 }

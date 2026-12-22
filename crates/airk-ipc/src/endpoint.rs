@@ -474,11 +474,13 @@ pub fn create_private_file_at(
             unreachable!("Unix uses rooted openat")
         }
     })?;
+    #[cfg(windows)]
     if let Err(error) = require_private_metadata_handle(&file) {
-        #[cfg(windows)]
         airk_process::directory::discard_created_file(&file)?;
         return Err(error);
     }
+    #[cfg(not(windows))]
+    require_private_metadata_handle(&file)?;
     Ok(file)
 }
 
@@ -509,9 +511,11 @@ mod tests {
         );
         use airk_core::service::ControlMethod;
         let version = env!("CARGO_PKG_VERSION");
-        let missing = crate::control::request_once(&control, ControlMethod::Health, version, None)
-            .await
-            .unwrap_err();
+        let Err(missing) =
+            crate::control::request_once(&control, ControlMethod::Health, version, None).await
+        else {
+            panic!("the control request must refuse a missing endpoint");
+        };
         assert_eq!(
             missing.downcast_ref::<std::io::Error>().unwrap().kind(),
             ErrorKind::NotFound
@@ -524,7 +528,7 @@ mod tests {
             ErrorKind::NotFound
         );
         let until = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
-        let missing = crate::control::request_once_before(
+        let Err(missing) = crate::control::request_once_before(
             &control,
             ControlMethod::Health,
             version,
@@ -532,7 +536,9 @@ mod tests {
             until,
         )
         .await
-        .unwrap_err();
+        else {
+            panic!("the timed control request must refuse a missing endpoint");
+        };
         assert_eq!(
             missing.downcast_ref::<std::io::Error>().unwrap().kind(),
             ErrorKind::NotFound

@@ -696,10 +696,14 @@ goes to standard error, also with `--json`. `--sha256` and `--yes` need
 `--installer`. Without `--yes` the installer's own review asks. A portable copy
 refuses with `repair_not_started`. So does an explicit service directory: it
 names no installation, and the installed AIRK is then neither read nor
-repaired. A session does not relay this command.
+repaired. Repair checks active-setup.json before current.json. An unverifiable
+journal refuses with setup_owner_refused and names the journal. An unfinished
+historical portable journal or a historical portable current.json refuses with
+portable_registration_retired before inventory lookup and names the file to
+back up. A session does not relay this command.
 
 `service uninstall --yes --output json` keeps local data for Windows Inno
-and portable installations. Add `--purge-indexes` to confirm the owned
+installations. Add `--purge-indexes` to confirm the owned
 local-data purge. The command returns a pending launch observation with `started`, original `operation_id`/`kind`/`delete_indexes`,
 `process_id`, native `receipt`, plus `operation` (the exact retained private
 request) and `recovery_program` (the verified runtime retained outside tracked
@@ -709,8 +713,10 @@ Native admission first binds the exact original canonical I4 snapshots before
 the detached handoff. Windows Installer::Inno selects one signed uninstaller
 whose actual EXE and finalized DAT match Core's private original-operation
 handoff receipt. Missing legacy evidence or ambiguity refuses automation.
-Portable ownership always uses native removal and owns no Inno/PATH/login
-integration. After a native removal handoff, AIRK starts the retained CLI to
+An unfinished historical portable journal or a historical portable current.json
+refuses with portable_registration_retired (exit 7) before image verification
+and names the file to back up. After a native managed removal handoff, AIRK starts
+the retained CLI to
 remove agent hooks from outside the installation and does not wait for it.
 If that launch fails, the pending response includes `hooks.skipped`. For Inno,
 the uninstaller owns hook removal after native completion. Native receipt

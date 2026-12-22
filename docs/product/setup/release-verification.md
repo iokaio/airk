@@ -47,7 +47,7 @@ The check does **not** prove that rebuilding the source reproduces the same byte
 The target filename pattern also downloads its separate portable ZIP and external manifest.
 The read-only verifier checks every portable archive file, the included manuals and inventory,
 and exact equality of `runtime/` bytes to the published native candidate. This does not
-establish portable setup or process behavior on that host. Current `release.json` uses
+establish portable launch or process behavior on that host. Current `release.json` uses
 `airk-github-release/2`, with an exact official installer capability map; old `/1` records
 remain historical formats and do not imply an automatic headless installation capability.
 

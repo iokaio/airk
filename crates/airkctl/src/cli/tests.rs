@@ -224,6 +224,11 @@ fn run_line_with_discovery(
     arguments: &[&str],
     discover: impl FnMut() -> crate::install::Discovery + 'static,
 ) -> (u8, String, String) {
+    // Parser/output fixtures never discover the user's real installation.
+    crate::install::with_fixture_discovery(discover, || run_line_with_pointer(arguments))
+}
+
+fn run_line_with_pointer(arguments: &[&str]) -> (u8, String, String) {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut io = Io {
@@ -236,14 +241,123 @@ fn run_line_with_discovery(
     };
     let mut line = vec![OsString::from("airk")];
     line.extend(arguments.iter().map(OsString::from));
-    // Parser/output unit fixtures never discover or start the user's real
-    // installation. Install-reader and admission suites retain those proofs.
-    let code = crate::install::with_fixture_discovery(discover, || run(line, &mut io));
+    let code = run(line, &mut io);
     (
         code,
         String::from_utf8(stdout).unwrap(),
         String::from_utf8(stderr).unwrap(),
     )
+}
+
+fn assert_portable_registration_refusal(arguments: &[&str]) {
+    let fixture = crate::install::tests::portable_registration_fixture();
+    // The historical record and pointer are valid even without the recorded
+    // portable executables. Neither invocation should reach image discovery.
+    let before = std::fs::read(&fixture.pointer).unwrap();
+    let record = fixture.program.join("install-record.json");
+    let record_bytes = std::fs::read(&record).unwrap();
+    let (code, stdout, stderr) =
+        crate::install::with_fixture_pointer(&fixture.pointer, Ok(()), || {
+            run_line_with_pointer(arguments)
+        });
+    assert_eq!(
+        code,
+        ExitClass::InstallationUnverified.code(),
+        "{stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains("portable_registration_retired"),
+        "{stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains(&fixture.pointer.display().to_string()),
+        "{stdout}{stderr}"
+    );
+    assert_eq!(std::fs::read(&fixture.pointer).unwrap(), before);
+    assert_eq!(std::fs::read(record).unwrap(), record_bytes);
+}
+
+#[test]
+fn service_uninstall_refuses_retired_portable_registration_before_image_discovery() {
+    assert_portable_registration_refusal(&["service", "uninstall", "--yes"]);
+}
+
+#[test]
+fn service_repair_refuses_retired_portable_registration_before_inventory_review() {
+    assert_portable_registration_refusal(&["service", "repair"]);
+}
+
+fn assert_active_journal_refusal(
+    arguments: &[&str],
+    fixture: &crate::install::tests::Fixture,
+    error_code: &str,
+    file: &Path,
+) {
+    let journal_bytes = std::fs::read(file).unwrap();
+    let before = std::fs::read(&fixture.pointer).ok();
+    let record = fixture.program.join("install-record.json");
+    let record_bytes = std::fs::read(&record).unwrap();
+    let (code, stdout, stderr) =
+        crate::install::with_fixture_pointer(&fixture.pointer, Ok(()), || {
+            run_line_with_pointer(arguments)
+        });
+    assert_eq!(code, 7, "{stdout}{stderr}");
+    let error: Value = if arguments.contains(&"--json") {
+        assert!(stderr.is_empty(), "{stderr}");
+        let reply: Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(reply["schema"], "airk.cli/1");
+        assert_eq!(reply["command"], "service repair");
+        assert_eq!(reply["ok"], false);
+        reply["error"].clone()
+    } else {
+        assert!(stdout.is_empty(), "{stdout}");
+        let line: Value = serde_json::from_str(&stderr).unwrap();
+        assert_eq!(line["class"], "installation_unverified", "{stderr}");
+        line
+    };
+    assert_eq!(error["code"], error_code);
+    assert_eq!(error["retryable"], false);
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains(&file.display().to_string()), "{message}");
+    assert!(!message.contains("current.json"), "{message}");
+    assert_eq!(std::fs::read(file).unwrap(), journal_bytes);
+    assert_eq!(std::fs::read(&fixture.pointer).ok(), before);
+    assert_eq!(std::fs::read(record).unwrap(), record_bytes);
+    assert!(!fixture.pointer.with_file_name("install.lock").exists());
+}
+
+#[test]
+fn service_repair_checks_active_setup_before_portable_pointer_or_inventory() {
+    let repair = ["service", "repair", "--json"];
+    for applied in [false, true] {
+        let fixture = crate::install::tests::portable_registration_fixture();
+        let journal = crate::install::tests::write_portable_removal_journal(&fixture, applied);
+        assert_active_journal_refusal(&repair, &fixture, "portable_registration_retired", &journal);
+    }
+
+    let fixture = crate::install::tests::portable_registration_fixture();
+    let journal = fixture.pointer.with_file_name("active-setup.json");
+    airk_ipc::private_record::write_private(
+        journal.parent().unwrap(),
+        "active-setup.json",
+        b"{",
+        airk_core::install_record::setup_recovery::MAX_RECOVERY_BYTES,
+        false,
+    )
+    .unwrap();
+    assert_active_journal_refusal(&repair, &fixture, "setup_owner_refused", &journal);
+}
+
+#[test]
+fn service_uninstall_reports_retirement_for_an_active_portable_removal() {
+    let fixture = crate::install::tests::portable_registration_fixture();
+    let journal = crate::install::tests::write_portable_removal_journal(&fixture, true);
+    assert_active_journal_refusal(
+        &["service", "uninstall", "--yes", "--output", "json"],
+        &fixture,
+        "portable_registration_retired",
+        &journal,
+    );
 }
 
 #[cfg(windows)]

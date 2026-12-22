@@ -114,6 +114,10 @@ fn transition(installed: &InstallRecord, version: &str) -> Result<(OperationKind
 
 pub(super) fn require_start_state(record: &InstallRecord) -> Result<()> {
     ensure!(
+        record.installed_by.installer != Installer::Portable || portable_fixture_selected(),
+        "portable_registration_retired: open a current managed AIRK installer for instructions on preserving the old registration"
+    );
+    ensure!(
         !managed(record.installed_by.installer) || current_state(record),
         "in_place_state_incompatible: managed startup requires {STATE_CONTRACT}; replace the installed AIRK package to create fresh storage"
     );

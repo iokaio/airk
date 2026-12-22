@@ -3,7 +3,7 @@
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
     install_record::{
-        Installer, Locations, MAX_SETUP_RECEIPT_BYTES, SetupReceipt, canonical,
+        Installer, Locations, MAX_SETUP_RECEIPT_BYTES, Refusal, SetupReceipt, canonical,
         setup_recovery::{
             InstallationImage, MAX_RECOVERY_BYTES, RootIdentity,
             active::{ActiveSetup, Stage, Target},
@@ -34,11 +34,7 @@ fn authority_identity(authority: &OpenedDirectory) -> Result<RootIdentity> {
 pub fn keep_locations(active: &ActiveSetup) -> Option<Locations> {
     let kept = active.kept_installation()?;
     let record = kept.installation.record;
-    matches!(
-        record.installed_by.installer,
-        Installer::Inno | Installer::Portable
-    )
-    .then_some(record.locations)
+    (record.installed_by.installer == Installer::Inno).then_some(record.locations)
 }
 
 /// Match all four retained roles, folding Windows paths like the setup location checks.
@@ -177,6 +173,15 @@ pub fn matching_keep(
         !tied,
         "kept_data_ambiguous: multiple settlements match the locations at the newest admission time"
     );
+    if let Some((record, true)) = &newest
+        && record.kept_installation().is_some_and(|kept| {
+            kept.installation.record.installed_by.installer == Installer::Portable
+        })
+    {
+        anyhow::bail!(
+            "kept_data_format_unsupported: an archived portable Keep owns these locations. Choose separate locations to start fresh"
+        );
+    }
     let Some((active, archived)) = newest.filter(|(record, _)| keep_locations(record).is_some())
     else {
         return Ok(None);
@@ -191,6 +196,16 @@ pub fn matching_keep(
 
 /// Locate the canonical active operation under this installation authority.
 pub fn active_owner(pointer: &Path) -> Result<Option<ActiveSetup>> {
+    read_active_owner(pointer, false)
+}
+
+/// Observe current custody or a settled schema-1 Inno predecessor so Setup
+/// can classify retired registrations before dispatching its own admission.
+pub fn active_owner_for_setup_review(pointer: &Path) -> Result<Option<ActiveSetup>> {
+    read_active_owner(pointer, true)
+}
+
+fn read_active_owner(pointer: &Path, allow_inno_predecessor: bool) -> Result<Option<ActiveSetup>> {
     let folder = pointer
         .parent()
         .context("install authority parent missing")?;
@@ -209,8 +224,13 @@ pub fn active_owner(pointer: &Path) -> Result<Option<ActiveSetup>> {
         return Ok(None);
     };
     let preview: ActiveSetup = serde_json::from_slice(&raw)?;
-    let active = ActiveSetup::decode(&raw, &preview.operation)
-        .map_err(|error| anyhow::anyhow!("invalid active setup: {}", error.code()))?;
+    let active = match ActiveSetup::decode(&raw, &preview.operation) {
+        Err(Refusal::UnknownSchema) if allow_inno_predecessor && raw == canonical(&preview) => {
+            preview.validate_inno_predecessor().map(|()| preview)
+        }
+        outcome => outcome,
+    }
+    .map_err(|error| anyhow::anyhow!("invalid active setup: {}", error.code()))?;
     ensure!(
         active
             .authority_root

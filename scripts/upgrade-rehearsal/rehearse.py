@@ -633,8 +633,8 @@ def verify_replacement(original, candidate):
 def uninstall_command(system, installed, log):
     program = Path(installed["locations"]["program"])
     kind = installed["installed_by"]["installer"]
-    require(kind in {"Windows": {"inno", "portable"}, "Linux": {"install_sh", "portable"},
-                     "Darwin": {"dmg"}}[system], "Unsupported recorded uninstaller kind.")
+    require(kind in {"Windows": {"inno"}, "Linux": {"install_sh"}, "Darwin": {"dmg"}}[system],
+            "Unsupported recorded uninstaller kind. Portable registrations are retired.")
     if kind != "inno":
         relative = installed["executables"]["airkctl"]["path"]
         require(not Path(relative).is_absolute() and ".." not in Path(relative).parts,

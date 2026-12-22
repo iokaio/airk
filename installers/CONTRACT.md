@@ -236,7 +236,7 @@ continue.
 
 Setup publishes a fresh install ID. Remove everything reports any unproved
 index storage left within the old data folder. Setup can use the same verified
-folder with an empty catalog. After a keep-data uninstall, Windows Setup and portable setup can
+folder with an empty catalog. After a keep-data uninstall, Windows Setup can
 reuse the selected kept data, state, cache and logs roots. Native setup
 validates the removal receipt, existing native formats and root identities
 before using the stored catalog and index publications without reindexing.
@@ -246,8 +246,8 @@ If both the original data and state folders are gone after a settled Keep
 uninstall, Setup starts fresh at those locations. If only one is gone,
 Setup names the missing folder so you can restore it before retrying.
 Native setup archives the settled removal under the install pointer's
-`setup-history` directory, with the original paths. A live installation of
-the other kind must be uninstalled before setup can proceed.
+`setup-history` directory, with the original paths. Setup refuses legacy portable registrations
+and leaves the extracted program folder and saved data in place.
 [Native setup contract](../crates/airk-service/src/setup_role/CONTRACT.md) · [Workbench install inventory](../docs/campaigns/workbench-v2/install-clean-break.md)
 
 ## Original-operation wrapper recovery

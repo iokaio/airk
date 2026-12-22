@@ -146,6 +146,7 @@ pub(super) fn exec_script(
     #[cfg(unix)]
     {
         use std::os::{fd::AsRawFd, unix::process::CommandExt};
+        super::refuse_retired_portable(&files::pointer_path()?)?;
         let deadline = files::contention_deadline();
         let lock = acquire(deadline)?;
         // The lease serializes installers. The installation lock keeps one

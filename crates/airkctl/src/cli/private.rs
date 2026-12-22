@@ -359,6 +359,21 @@ fn uninstall(cx: &mut Context, yes: bool, purge_indexes: bool) -> Result<u8, u8>
     {
         return Ok(report_uninstall(cx, &value));
     }
+    if let Ok(pointer) = crate::install::pointer_path()
+        && let Ok(Some(image)) = airk_ipc::install_reader::read_metadata(&pointer)
+        && let Some(message) =
+            airk_ipc::install_reader::retired_portable_refusal(&pointer, None, Some(&image.record))
+    {
+        return Err(fail(
+            cx,
+            &ErrorLine::new(
+                ExitClass::InstallationUnverified,
+                "portable_registration_retired",
+                false,
+                &message,
+            ),
+        ));
+    }
     let verified = installed_exact().map_err(|line| fail(cx, &line))?;
     let deletion = if purge_indexes {
         IndexDeletion::Purge
@@ -385,7 +400,7 @@ pub(super) fn report_uninstall(cx: &mut Context<'_, '_>, value: &serde_json::Val
     if cfg!(windows) {
         let _ = writeln!(
             cx.io.stderr,
-            "AIRK removal continues in the background. Check the result in {receipt}. If the receipt does not appear after removal stops, run the AIRK uninstaller again. For a portable installation, retry the same airk service uninstall command."
+            "AIRK removal continues in the background. Check the result in {receipt}. If the receipt does not appear after removal stops, run the AIRK uninstaller again."
         );
     } else {
         let _ = writeln!(

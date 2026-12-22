@@ -229,6 +229,16 @@ pub(crate) fn resume_started(purge: bool) -> Result<Option<Value>, ErrorLine> {
     else {
         return Ok(None);
     };
+    if let Some(message) =
+        airk_ipc::install_reader::retired_portable_refusal(&pointer, Some(&active), None)
+    {
+        return Err(ErrorLine::new(
+            ExitClass::InstallationUnverified,
+            "portable_registration_retired",
+            false,
+            &message,
+        ));
+    }
     let Target::Remove { installation } = &active.target else {
         return Ok(None);
     };
@@ -359,6 +369,12 @@ pub(crate) fn resume_started(purge: bool) -> Result<Option<Value>, ErrorLine> {
 }
 
 pub fn launch(verified: &Verified, delete_indexes: IndexDeletion) -> Result<Value, ErrorLine> {
+    let pointer = crate::install::pointer_path().map_err(|error| failed(error.to_string()))?;
+    if let Some(message) =
+        airk_ipc::install_reader::retired_portable_refusal(&pointer, None, Some(&verified.record))
+    {
+        return Err(failed(message));
+    }
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     if let Some(fixture) = airk_ipc::portable_fixture::selected() {
         fixture
@@ -374,7 +390,7 @@ pub fn launch(verified: &Verified, delete_indexes: IndexDeletion) -> Result<Valu
         pointer: verified.pointer.clone(),
         record: verified.record.clone(),
     };
-    let expected=airk_ipc::install_reader::setup_inventory(&crate::install::pointer_path().map_err(|error|failed(error.to_string()))?,&image)
+    let expected=airk_ipc::install_reader::setup_inventory(&pointer,&image)
         .map_err(|error|failed(format!("original completed inventory proof refused: {error:#}")))?
         .ok_or_else(||failed("full recovery custody requires completed private original inventory proof; legacy artifacts were preserved; use the verified original installer or manual removal guidance"))?;
     let (inventory_bytes, inventory) = custody::inventory(&program, verified)?;

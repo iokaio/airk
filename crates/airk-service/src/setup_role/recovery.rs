@@ -137,6 +137,8 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
     let digest = files::digest_bytes(&raw);
     let preview: SetupOperation = serde_json::from_slice(&raw)?;
     let pointer = files::pointer_path()?;
+    super::refuse_retired_portable(&pointer)?;
+    super::require_current_setup_request(&preview)?;
     // An abandoned owner (failed, or expired) of another operation is taken
     // over by this operation's own `--prepare` under the lock (setup_role
     // CONTRACT "Abandoned setup takeover"); its projections proceed as if no
@@ -438,9 +440,10 @@ pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -
             return project(request, field, &lease(field)?);
         }
     }
+    let pointer = files::pointer_path()?;
+    super::refuse_retired_portable(&pointer)?;
     // Setup asks this during a review, which must leave a new account untouched.
-    if field == RecoveryField::MatchingInnoRequest
-        && transaction::read_active(&files::pointer_path()?)?.is_none()
+    if field == RecoveryField::MatchingInnoRequest && transaction::read_active(&pointer)?.is_none()
     {
         return files::write_owner_file(
             request

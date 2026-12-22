@@ -55,7 +55,7 @@ fn no_arguments_without_airkctl_reports_it_and_starts_nothing() {
         refusal
             == "This airk image is not the verified installed service. Run the airk executable named by the AIRK Service installation."
             || refusal
-                == "AIRK Service is not installed for this image. Use the AIRK Service installer or the portable setup instructions."
+                == "AIRK Service is not installed for this image. Use the AIRK Service installer or start an extracted portable ZIP with rk."
             || refusal.starts_with("AIRK Service installation could not be verified ("),
         "{stderr}"
     );

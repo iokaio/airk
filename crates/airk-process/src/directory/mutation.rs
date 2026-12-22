@@ -130,13 +130,15 @@ impl OpenedDirectory {
                 .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
                 .open(self.path.join(name))?
         };
+        #[cfg(windows)]
         if let Err(error) = require_file(&file) {
-            #[cfg(windows)]
             if create {
                 super::discard_created_file(&file)?;
             }
             return Err(error);
         }
+        #[cfg(not(windows))]
+        require_file(&file)?;
         Ok(file)
     }
 

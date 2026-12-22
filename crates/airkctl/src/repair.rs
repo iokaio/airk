@@ -120,6 +120,21 @@ fn not_started(error: &anyhow::Error) -> ErrorLine {
 pub fn review() -> Result<Review, ErrorLine> {
     let pointer = crate::install::pointer_path()
         .map_err(|error| unverified("installation_unverified", &format!("{error:#}")))?;
+    let active =
+        airk_ipc::install_reader::active_owner_for_setup_review(&pointer).map_err(|error| {
+            unverified(
+                "setup_owner_refused",
+                &format!(
+                    "could not verify {}: {error:#}",
+                    pointer.with_file_name("active-setup.json").display()
+                ),
+            )
+        })?;
+    if let Some(message) =
+        airk_ipc::install_reader::retired_portable_refusal(&pointer, active.as_ref(), None)
+    {
+        return Err(unverified("portable_registration_retired", &message));
+    }
     let image = airk_ipc::install_reader::read_metadata(&pointer)
         .map_err(|(code, message)| unverified(&code, &message))?
         .ok_or_else(|| {
@@ -131,6 +146,11 @@ pub fn review() -> Result<Review, ErrorLine> {
             )
         })?;
     let record = &image.record;
+    if let Some(message) =
+        airk_ipc::install_reader::retired_portable_refusal(&pointer, None, Some(record))
+    {
+        return Err(unverified("portable_registration_retired", &message));
+    }
     Ok(Review {
         damage: damage(&pointer, &image).unwrap_or_else(|error| vec![format!("{error:#}")]),
         installer: Package::current().name(&record.version, &record.target),

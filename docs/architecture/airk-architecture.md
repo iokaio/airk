@@ -334,9 +334,10 @@ A newer or same release over a verified current-format installation upgrades
 or repairs it in place. Setup first checks the recorded state, catalog and
 index formats, then keeps data, state, catalog, indexes, Workbench records and
 settings. Uninstall keeps data by default; removing it needs explicit purge
-acknowledgement. A later installer or portable setup in the same user account
-adopts kept current-format data after its native format checks pass, with no
-reindex; an unreadable format is refused and never reset without consent
+acknowledgement. A later Windows Setup in the same user account can adopt
+kept Inno data with the current managed state format after verifying its
+custody and contents, with no reindex. An unreadable format refuses adoption
+and requires separate reset consent
 (Workbench decision 77, [setup role
 contract](../../crates/airk-service/src/setup_role/CONTRACT.md)). Older-format
 predecessors keep the clean break: a full owned-predecessor uninstall followed
@@ -349,9 +350,9 @@ leftovers. An ordinary explicit uninstall follows its requested native
 retention/purge rules; retained bytes are not permission to adopt an
 older-format catalog.
 
-Portable setup uses the same native verification/receipt owners for an
-explicitly selected extracted payload. Its defaults disable login startup,
-skip trust changes and do not automatically start the service. Standard
+The portable ZIP runs from its extracted folder and uses its own storage.
+Its launcher verifies the packaged runtime and leaves login startup and
+system trust alone. Standard
 wrappers have platform-specific startup, PATH/link and trust behavior with
 separate ownership receipts. Consent, unsupported OS facilities and actual
 failures remain visible. No diagram claims all of those installed paths are

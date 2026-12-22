@@ -762,7 +762,11 @@ impl DetachedRemoval {
             airk_ipc::install_reader::same_retained_locations(original, &operation.locations)
         };
         let missing_kept_state = uses_removal && settled_keep_data_absent(&active)?;
-        if uses_removal && !missing_kept_state {
+        let portable_keep = active.kept_installation().is_some_and(|kept| {
+            kept.installation.record.installed_by.installer
+                == airk_core::install_record::Installer::Portable
+        });
+        if uses_removal && !missing_kept_state && !portable_keep {
             return Ok(None);
         }
         if missing_kept_state {
@@ -1023,11 +1027,11 @@ impl Owner {
     }
 
     pub fn kept_removal(pointer: &Path, operation: &SetupOperation) -> Result<Option<KeptRemoval>> {
-        use airk_core::install_record::{IndexDeletion, OperationKind, RECORD_SCHEMA};
+        use airk_core::install_record::{IndexDeletion, Installer, OperationKind, RECORD_SCHEMA};
         use airk_ipc::install_reader::matching_keep;
         if operation.kind != OperationKind::Install
             || operation.options.delete_indexes != IndexDeletion::Keep
-            || !matches!(operation.requested_by.as_str(), "airkctl-portable" | "inno")
+            || operation.requested_by != "inno"
             || optional(pointer, MAX_POINTER_BYTES)?.is_some()
         {
             return Ok(None);
@@ -1062,20 +1066,21 @@ impl Owner {
             .map_err(refusal)
             .context("kept_data_unverified: the kept uninstall receipt is inconsistent")?;
         let old = &kept.installation.record;
-        let expected = super::state_contract_for(old.installed_by.installer);
         ensure!(
-            old.schema == RECORD_SCHEMA && old.contracts.state == expected,
-            "kept_data_format_unsupported: record {} and state {}; this build requires {RECORD_SCHEMA} and {}",
+            old.installed_by.installer == Installer::Inno
+                && old.schema == RECORD_SCHEMA
+                && old.contracts.state == super::STATE_CONTRACT,
+            "kept_data_format_unsupported: {:?} record {} and state {}; Windows Setup requires an Inno record {RECORD_SCHEMA} and {}",
+            old.installed_by.installer,
             old.schema,
             old.contracts.state,
-            expected
+            super::STATE_CONTRACT
         );
         // On same-location Inno setup, the retired program is checked and
         // cleared by the native wrapper owner before this Keep is admitted.
         #[cfg(windows)]
         let cleanable = operation.requested_by == "inno"
             && operation.locations.program == owner.active.operation.locations.program
-            && old.installed_by.installer == airk_core::install_record::Installer::Inno
             && super::inno::reusable_program(pointer, &owner)?.is_some();
         #[cfg(not(windows))]
         let cleanable = false;
@@ -1196,6 +1201,7 @@ impl Owner {
         #[cfg(unix)]
         if self.active.operation.requested_by == "airkctl"
             && plan::removes(self.active.operation.kind)
+            && !self.active.is_portable_registration()
         {
             let saved = &self.active;
             let continuation = super::removal_copies::retained_unix_command(

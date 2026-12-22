@@ -9,6 +9,7 @@ use airk_core::{
     evidence_reference::{EvidenceReference, reference_to},
 };
 use airk_kernel::change_map::Mapping;
+#[cfg(windows)]
 use anyhow::ensure;
 use serde_json::json;
 use sha2::{Digest, Sha256};

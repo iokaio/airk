@@ -655,10 +655,10 @@ fn unix_removal_under_cli(
         let mut fixture = fixture(false)?;
         let mut record = fixture.original.record;
         record.version = VERSION.into();
-        record.installed_by.installer = if resume_mac_login {
+        record.installed_by.installer = if cfg!(target_os = "macos") {
             Installer::Dmg
         } else {
-            Installer::Portable
+            Installer::InstallSh
         };
         if cfg!(target_os = "macos") {
             record.signing = Signing::Macos {
@@ -681,12 +681,9 @@ fn unix_removal_under_cli(
             }
             .into();
         }
-        let (service, client) = if resume_mac_login {
-            airk_core::install_record::standalone_executables("macos")
-                .context("standalone Mac payload paths missing")?
-        } else {
-            record.signing.portable_executables()
-        };
+        let (service, client) =
+            airk_core::install_record::standalone_executables(std::env::consts::OS)
+                .context("standalone payload paths missing")?;
         let program = Path::new(&record.locations.program);
         let parent = program.parent().context("fixture program parent")?;
         let data_base = parent.join("xdg-data");
@@ -807,6 +804,9 @@ fn unix_removal_under_cli(
                 .insert("XDG_CACHE_HOME".into(), display_path(&cache_base));
         }
         let marker = fixture.pointer.with_file_name("fixture-login");
+        if cfg!(target_os = "macos") && !resume_mac_login {
+            write(&marker, b"absent")?;
+        }
         if resume_mac_login {
             write(&marker, b"interrupted")?;
             let first =

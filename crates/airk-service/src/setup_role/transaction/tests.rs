@@ -124,6 +124,289 @@ fn admit(f: &Fixture, fresh: bool) -> Result<Owner> {
     )
 }
 
+fn legacy_portable(f: &Fixture) -> Installed {
+    let mut record = f.original.record.clone();
+    record.installed_by.installer = Installer::Portable;
+    record.contracts.state = "airk-state/1".into();
+    let (service, client) = record.signing.portable_executables();
+    record.executables.airk.path = service.into();
+    record.executables.airkctl.path = client.into();
+    let mut pointer = f.original.pointer.clone();
+    pointer.record_sha256 = files::digest_bytes(&canonical(&record));
+    Installed { pointer, record }
+}
+
+fn write_portable_pair(f: &Fixture, installed: &Installed) -> Result<()> {
+    let program = Path::new(&installed.record.locations.program);
+    airk_ipc::endpoint::prepare_root(program)?;
+    write(&program.join(RECORD_FILE), &canonical(&installed.record))?;
+    write(&f.pointer, &canonical(&installed.pointer))
+}
+
+fn admit_portable_removal(f: &Fixture, installed: &Installed) -> Result<Owner> {
+    for (_, path) in plan::roles(&installed.record.locations) {
+        airk_ipc::endpoint::prepare_root(&path)?;
+    }
+    let mut removal = f.operation.clone();
+    removal.kind = OperationKind::Uninstall;
+    removal.requested_by = "airkctl".into();
+    removal.operation_id = Incarnation::from_bytes([0x63; 16]);
+    removal.options.login_startup = false;
+    removal.options.start = false;
+    removal.options.delete_indexes = IndexDeletion::Keep;
+    Owner::admit(
+        &f.pointer,
+        &removal,
+        removal.created_unix_ms,
+        Some(installed),
+        None,
+        None,
+        None,
+    )
+}
+
+fn with_setup_pointer<T>(f: &Fixture, check: impl FnOnce() -> T) -> T {
+    #[cfg(windows)]
+    {
+        let _scope = crate::setup_role::in_place_journey::scoped_platform(
+            f,
+            std::env::current_exe().unwrap(),
+        );
+        check()
+    }
+    #[cfg(unix)]
+    {
+        crate::setup_role::unix_removal_journey::with_pointer(&f.pointer, check)
+    }
+}
+
+fn legacy_setup_request(f: &Fixture) -> crate::setup_role::SetupRequest {
+    crate::setup_role::SetupRequest {
+        operation: f.pointer.with_file_name("operation.json"),
+        mode: crate::setup_role::SetupMode::Plan,
+        wrapper_script: None,
+        wrapper_silent: false,
+        cli_alias: None,
+        cli_alias_search_path: None,
+        managed_placement: None,
+        wait_until: None,
+    }
+}
+
+fn assert_retired(error: anyhow::Error, file: &Path) {
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("portable_registration_retired"),
+        "{message}"
+    );
+    assert!(message.contains(&file.display().to_string()), "{message}");
+}
+
+#[test]
+fn portable_start_gate_refuses_without_creating_cache_logs_or_a_lock() -> Result<()> {
+    let f = fixture(true)?;
+    let installed = legacy_portable(&f);
+    write_portable_pair(&f, &installed)?;
+    let locations = &installed.record.locations;
+    let control = Path::new(&locations.state);
+    airk_ipc::endpoint::prepare_root(control)?;
+    let error = with_setup_pointer(&f, || crate::setup_role::start_gate(control))
+        .err()
+        .context("portable startup should refuse")?;
+    assert_retired(error, &f.pointer);
+    for path in [&locations.cache, &locations.logs] {
+        assert!(!Path::new(path).try_exists()?);
+    }
+    assert!(!f.pointer.with_file_name("install.lock").try_exists()?);
+    assert_eq!(fs::read(&f.pointer)?, canonical(&installed.pointer));
+    Ok(())
+}
+
+#[test]
+fn malformed_active_owner_precedes_a_valid_portable_pointer() -> Result<()> {
+    let f = fixture(true)?;
+    let installed = legacy_portable(&f);
+    write_portable_pair(&f, &installed)?;
+    let journal = f.pointer.with_file_name(ACTIVE_FILE);
+    let malformed = b"{";
+    write(&journal, malformed)?;
+    let error = crate::setup_role::refuse_retired_portable(&f.pointer).unwrap_err();
+    let message = format!("{error:#}");
+    assert!(message.contains("setup_owner_refused"), "{message}");
+    assert!(
+        message.contains(&journal.display().to_string()),
+        "{message}"
+    );
+    assert!(!message.contains("Move only"), "{message}");
+    assert_eq!(fs::read(journal)?, malformed);
+    assert_eq!(fs::read(f.pointer)?, canonical(&installed.pointer));
+    Ok(())
+}
+
+#[test]
+fn recovery_field_refuses_portable_removal_applied_before_creating_a_lock() -> Result<()> {
+    let f = fixture(true)?;
+    let installed = legacy_portable(&f);
+    let mut owner = admit_portable_removal(&f, &installed)?;
+    owner.advance(Stage::Prepared)?;
+    owner.advance(Stage::RemovalApplied)?;
+    drop(owner);
+
+    let journal = f.pointer.with_file_name(ACTIVE_FILE);
+    let before = fs::read(&journal)?;
+    let request = legacy_setup_request(&f);
+    let error = with_setup_pointer(&f, || {
+        crate::setup_role::recovery::emit(
+            &request,
+            crate::setup_role::RecoveryField::MatchingInnoRemoval,
+            crate::setup_role::system_clock,
+        )
+    })
+    .unwrap_err();
+    assert_retired(error, &journal);
+    assert!(!f.pointer.with_file_name("install.lock").try_exists()?);
+    assert!(!f.pointer.try_exists()?);
+    assert_eq!(fs::read(journal)?, before);
+    Ok(())
+}
+
+#[test]
+fn removal_lease_query_refuses_portable_journal_before_creating_a_lock() -> Result<()> {
+    let f = fixture(true)?;
+    let owner = admit_portable_removal(&f, &legacy_portable(&f))?;
+    let request = legacy_setup_request(&f);
+    write(&request.operation, &canonical(&owner.active.operation))?;
+    drop(owner);
+
+    let journal = f.pointer.with_file_name(ACTIVE_FILE);
+    let before = fs::read(&journal)?;
+    for field in [
+        crate::setup_role::RecoveryField::WrapperLockHandle,
+        crate::setup_role::RecoveryField::WrapperLeaseHeld,
+    ] {
+        let error = with_setup_pointer(&f, || {
+            crate::setup_role::recovery::emit(&request, field, crate::setup_role::system_clock)
+        })
+        .unwrap_err();
+        assert_retired(error, &journal);
+        assert!(!f.pointer.with_file_name("install.lock").try_exists()?);
+        assert!(!f.pointer.with_file_name("wrapper.lock").try_exists()?);
+    }
+    assert_eq!(fs::read(journal)?, before);
+    Ok(())
+}
+
+#[test]
+fn start_state_itself_rejects_retired_portable_records() -> Result<()> {
+    let f = fixture(true)?;
+    let error = in_place::require_start_state(&legacy_portable(&f).record).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("portable_registration_retired:")
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn unfinished_portable_removal_guidance_omits_unix_resume_instructions() -> Result<()> {
+    let f = fixture(true)?;
+    let owner = admit_portable_removal(&f, &legacy_portable(&f))?;
+    let guidance = owner.unfinished_guidance();
+    assert!(guidance.starts_with("This portable registration is retired."));
+    assert!(!guidance.contains("airk-setup-"));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn wrapper_lease_refuses_portable_registration_before_creating_either_lock() -> Result<()> {
+    let f = fixture(true)?;
+    write_portable_pair(&f, &legacy_portable(&f))?;
+    let request = legacy_setup_request(&f);
+    let error = with_setup_pointer(&f, || {
+        crate::setup_role::wrapper_lease::exec_script(
+            &request,
+            crate::setup_role::system_clock,
+            None,
+        )
+    })
+    .unwrap_err();
+    assert_retired(error, &f.pointer);
+    for lock in ["wrapper.lock", "install.lock"] {
+        assert!(!f.pointer.with_file_name(lock).try_exists()?);
+    }
+    Ok(())
+}
+
+#[test]
+fn placement_journal_with_a_portable_prior_refuses_on_the_journal_first() -> Result<()> {
+    let f = fixture(false)?;
+    let prior = legacy_portable(&f);
+    write_portable_pair(&f, &prior)?;
+    let owner = Owner::admit(
+        &f.pointer,
+        &f.operation,
+        f.operation.created_unix_ms,
+        Some(&prior),
+        Some(f.candidate.clone()),
+        None,
+        None,
+    )?;
+    drop(owner);
+    let journal = f.pointer.with_file_name(ACTIVE_FILE);
+    let before = fs::read(&journal)?;
+    let error = crate::setup_role::refuse_retired_portable(&f.pointer).unwrap_err();
+    assert_retired(error, &journal);
+    assert_eq!(fs::read(journal)?, before);
+    assert_eq!(fs::read(f.pointer)?, canonical(&prior.pointer));
+    Ok(())
+}
+
+#[test]
+fn inno_cannot_adopt_a_settled_portable_keep_from_active_or_archived_history() -> Result<()> {
+    let f = fixture(true)?;
+    let installed = legacy_portable(&f);
+    let owner = admit_portable_removal(&f, &installed)?;
+    let mut settled = owner.active.clone();
+    drop(owner);
+    settled.stage = Stage::Settled;
+    settled.sequence = 4;
+    let journal = f.pointer.with_file_name(ACTIVE_FILE);
+    let bytes = canonical(&settled);
+    write(&journal, &bytes)?;
+    let sample = Path::new(&installed.record.locations.data).join("kept");
+    write(&sample, b"original indexes")?;
+
+    let mut install = f.operation.clone();
+    install.options.delete_indexes = IndexDeletion::Keep;
+    assert!(Owner::kept_removal(&f.pointer, &install)?.is_none());
+    let detached = DetachedRemoval::find(&f.pointer, &install)?.context("portable custody")?;
+    let error = detached.protect_kept_roots(&install.locations).unwrap_err();
+    assert!(
+        error.to_string().contains("overlaps the kept folder"),
+        "{error:#}"
+    );
+    assert_eq!(fs::read(&journal)?, bytes);
+    drop(detached);
+
+    let history = journal.with_file_name("setup-history");
+    airk_ipc::endpoint::prepare_root(&history)?;
+    let archive = history.join(format!("{}.json", settled.operation.operation_id));
+    fs::rename(&journal, &archive)?;
+    let error = Owner::kept_removal(&f.pointer, &install)
+        .err()
+        .context("an archived portable Keep must refuse adoption")?;
+    assert!(
+        error.to_string().contains("archived portable Keep"),
+        "{error:#}"
+    );
+    assert_eq!(fs::read(archive)?, bytes);
+    assert_eq!(fs::read(sample)?, b"original indexes");
+    Ok(())
+}
+
 #[test]
 fn keep_settlement_with_deleted_data_and_state_allows_fresh_setup() -> Result<()> {
     let f = fixture(false)?;
@@ -315,20 +598,7 @@ fn upgrade_admits_after_completed_https_predecessor() -> Result<()> {
 }
 
 #[test]
-fn fresh_headless_portable_setup_records_alias_opt_out() -> Result<()> {
-    fresh_setup_alias_opt_out(
-        Installer::Portable,
-        "airkctl-portable",
-        "--skip-path-alias-check",
-    )
-}
-
-#[test]
 fn fresh_silent_inno_setup_records_alias_opt_out() -> Result<()> {
-    fresh_setup_alias_opt_out(Installer::Inno, "inno", "/SKIPPATHALIASCHECK")
-}
-
-fn fresh_setup_alias_opt_out(installer: Installer, requested_by: &str, switch: &str) -> Result<()> {
     use crate::setup_role::{CliAliasSelection, Host, Setup, SetupMode, SetupRequest, VERSION};
     use airk_core::install_record::{Leftover, payload_inventory::PayloadInventory};
 
@@ -346,16 +616,10 @@ fn fresh_setup_alias_opt_out(installer: Installer, requested_by: &str, switch: &
         airk_ipc::endpoint::prepare_root(Path::new(path))?;
     }
     let state = PathBuf::from(&f.operation.locations.state);
-    f.operation.requested_by = requested_by.into();
-    f.operation.options.login_startup = installer == Installer::Inno;
-    f.operation.options.start = installer == Installer::Inno;
+    f.operation.options.login_startup = true;
+    f.operation.options.start = true;
     f.operation.options.skip_path_alias_check = true;
-    let mut record = f.candidate.record.clone();
-    if installer == Installer::Portable {
-        let (service, client) = record.signing.portable_executables();
-        record.executables.airk.path = service.into();
-        record.executables.airkctl.path = client.into();
-    }
+    let record = f.candidate.record.clone();
     let service = &record.executables.airk;
     let client = &record.executables.airkctl;
     let bytes = serde_json::to_vec(&json!({
@@ -431,7 +695,7 @@ fn fresh_setup_alias_opt_out(installer: Installer, requested_by: &str, switch: &
     let candidate = setup.candidate_image()?;
     assert_eq!(candidate.record.locations, f.original.record.locations);
     assert_ne!(candidate.record.install_id, f.original.record.install_id);
-    assert_eq!(candidate.record.installed_by.installer, installer);
+    assert_eq!(candidate.record.installed_by.installer, Installer::Inno);
     setup.operation_preflight()?;
     setup.owner = Some(Owner::admit(
         &f.pointer,
@@ -453,7 +717,7 @@ fn fresh_setup_alias_opt_out(installer: Installer, requested_by: &str, switch: &
         receipt.leftovers,
         [Leftover {
             item: "CLI alias PATH check".into(),
-            reason: format!("cli_alias_path_check_skipped: requested by {switch}"),
+            reason: "cli_alias_path_check_skipped: requested by /SKIPPATHALIASCHECK".into(),
             restarts_old_service: false,
         }]
     );
@@ -1929,6 +2193,7 @@ fn predecessor_reset_finishes_settled_keep_uninstall_and_archives_old_authority(
     let authority = f.pointer.parent().unwrap();
     write(&authority.join(ACTIVE_FILE), &active_bytes)?;
     std::fs::remove_file(&f.pointer)?;
+    crate::setup_role::refuse_retired_portable(&f.pointer)?;
     let program = Path::new(&f.original.record.locations.program);
     std::fs::remove_file(program.join(RECORD_FILE))?;
     let receipt = SetupReceipt {

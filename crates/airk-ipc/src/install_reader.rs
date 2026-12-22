@@ -2,7 +2,8 @@
 //! Shared bounded I4 filesystem reader. Platform folder discovery and signature
 //! policy stay with callers; only `recorded` asks the service, for `Health`.
 use airk_core::install_record::{
-    Executable, InstallPointer, InstallRecord, MAX_POINTER_BYTES, MAX_RECORD_BYTES, Signing,
+    Executable, InstallPointer, InstallRecord, Installer, MAX_POINTER_BYTES, MAX_RECORD_BYTES,
+    Signing, setup_recovery::active::ActiveSetup,
 };
 use airk_process::directory::OpenedDirectory;
 use sha2::{Digest, Sha256};
@@ -14,8 +15,8 @@ use std::{
 mod history;
 mod recorded;
 pub use history::{
-    KeepRecord, active_owner, completed_inventory, keep_locations, matching_keep,
-    same_retained_locations, setup_inventory, setup_placement, start_refusal,
+    KeepRecord, active_owner, active_owner_for_setup_review, completed_inventory, keep_locations,
+    matching_keep, same_retained_locations, setup_inventory, setup_placement, start_refusal,
 };
 
 pub use recorded::{BoundService, Recorded, RecordedDiscovery, read_recorded};
@@ -47,6 +48,31 @@ fn unverified(code: &str, message: impl Into<String>) -> Discovery {
         code: code.into(),
         message: message.into(),
     }
+}
+
+/// Give the owner a reversible way to clear only the retired registration
+/// metadata. Callers supply decoded metadata, and this grants no authority.
+pub fn retired_portable_refusal(
+    pointer: &Path,
+    active: Option<&ActiveSetup>,
+    record: Option<&InstallRecord>,
+) -> Option<String> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if crate::portable_fixture::selected().is_some() {
+        return None;
+    }
+
+    let path = if active.is_some_and(ActiveSetup::is_portable_registration) {
+        pointer.with_file_name("active-setup.json")
+    } else if record.is_some_and(|record| record.installed_by.installer == Installer::Portable) {
+        pointer.to_owned()
+    } else {
+        return None;
+    };
+    Some(format!(
+        "portable_registration_retired: Close any old AIRK installer or uninstaller. Move only {} to a private backup outside the AIRK installation metadata directory, then retry. The extracted portable folder and its files can stay where they are.",
+        path.display(),
+    ))
 }
 
 /// A regular, single-component file that is not a link.

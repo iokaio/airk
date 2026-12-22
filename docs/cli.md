@@ -79,7 +79,7 @@ bundle layout on macOS. You can also invoke the canonical client directly:
 or `./runtime/AIRK.app/Contents/MacOS/airk --help` on macOS. CLI help works
 without starting the service; service commands still need their normal setup
 and runtime prerequisites. See [native installation](product/setup/service-installation.md)
-for setup, portable registration and recovery.
+for managed setup, ZIP launch and installation recovery.
 
 ## Complete read results in 1.8.7
 
