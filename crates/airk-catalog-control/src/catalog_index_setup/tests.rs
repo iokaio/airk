@@ -8,6 +8,38 @@ use airk_core::{
     service::{ProjectRegistration, RequestKey},
 };
 
+#[cfg(windows)]
+#[test]
+fn plain_directory_accepts_a_directory_and_refuses_its_junction_as_redirected() -> Result<()> {
+    let temporary = airk_host::test_support::tempdir()?;
+    let plain = temporary.path().join("plain");
+    let junction = temporary.path().join("junction");
+    fs::create_dir(&plain)?;
+    plain_directory(&fs::symlink_metadata(&plain)?)?;
+
+    let created = std::process::Command::new("cmd.exe")
+        .args(["/D", "/C", "mklink", "/J"])
+        .arg(&junction)
+        .arg(&plain)
+        .output()?;
+    ensure!(
+        created.status.success(),
+        "test junction creation failed: {}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let check = (|| -> Result<_> {
+        assert_eq!(junction.canonicalize()?, plain.canonicalize()?);
+        Ok(plain_directory(&fs::symlink_metadata(&junction)?))
+    })();
+    fs::remove_dir(&junction)?;
+    let refusal = check?.expect_err("junction accepted as a plain directory");
+    assert_eq!(
+        refusal.to_string(),
+        "native setup refuses redirected directories"
+    );
+    Ok(())
+}
+
 fn fixture() -> Result<(tempfile::TempDir, PathBuf, IndexSetupRequest)> {
     let temp = airk_host::test_support::tempdir()?;
     let base = temp.path().canonicalize()?;

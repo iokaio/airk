@@ -310,20 +310,54 @@ async fn t07_workspace_read_from_a_mapped_drive() -> Result<()> {
             .starts_with(r"\\?\UNC\"),
         "the provided scratch spelling must resolve through a mapped network drive"
     );
-    t07_workspace_read(WorkspaceSpelling::Mapped(mapped)).await
+    let local = std::env::var_os("AIRK_TEST_T07_LOCAL_SCRATCH").map(PathBuf::from);
+    let workspace = match &local {
+        Some(path) => {
+            ensure!(path.is_absolute(), "the local share path must be absolute");
+            Some(tempfile::tempdir_in(path)?)
+        }
+        None => None,
+    };
+    let native = local
+        .or_else(|| std::env::var_os("AIRK_PRIVATE_CENSUS_BASE").map(PathBuf::from))
+        .unwrap_or_else(std::env::temp_dir)
+        .canonicalize()?;
+    ensure!(
+        !native.to_string_lossy().starts_with(r"\\?\UNC\"),
+        "the local path must be native"
+    );
+    t07_workspace_read(WorkspaceSpelling::Mapped {
+        mapped,
+        native,
+        workspace: workspace
+            .as_ref()
+            .map(|directory| directory.path().to_owned()),
+    })
+    .await
 }
 
 enum WorkspaceSpelling {
     Short,
     Link,
-    Mapped(PathBuf),
+    Mapped {
+        mapped: PathBuf,
+        native: PathBuf,
+        workspace: Option<PathBuf>,
+    },
 }
 
 async fn t07_workspace_read(spelling: WorkspaceSpelling) -> Result<()> {
     use super::evidence_scenarios::{t07_make_directory_link, t07_short_path};
     let fixture = Fixture::with_agent_code(true, true)?;
     let _service = fixture.start().await?;
-    let long = shell_path(&fixture, 0).join("Long Scoped Workspace");
+    let workspace = match &spelling {
+        WorkspaceSpelling::Mapped {
+            workspace: Some(path),
+            ..
+        } => path.clone(),
+        _ => shell_path(&fixture, 0),
+    };
+    let long = workspace.join("Long Scoped Workspace");
     fs::create_dir(&long)?;
     set_default(&fixture, &long, Some(1)).await?;
     let answer = async |workspace: &Path| {
@@ -369,10 +403,7 @@ async fn t07_workspace_read(spelling: WorkspaceSpelling) -> Result<()> {
             fs::remove_dir(linked)?;
             answer?;
         }
-        WorkspaceSpelling::Mapped(mapped) => {
-            let native = std::env::var_os("AIRK_PRIVATE_CENSUS_BASE")
-                .map_or_else(std::env::temp_dir, PathBuf::from)
-                .canonicalize()?;
+        WorkspaceSpelling::Mapped { mapped, native, .. } => {
             let physical = long.canonicalize()?;
             let aliased = mapped.join(physical.strip_prefix(&native)?);
             let witness = airk_kernel::service_broker::new_instance_id()?.to_string();

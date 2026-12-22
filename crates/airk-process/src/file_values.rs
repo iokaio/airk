@@ -288,7 +288,16 @@ mod platform {
             }
             Err(error) => return Err(error),
         };
-        let device = final_path(file, VOLUME_NAME_NT)?;
+        let device = match final_path(file, VOLUME_NAME_NT) {
+            Ok(path) => path,
+            // Replacing a directory entry can leave an open, readable file
+            // without a name. Its handle still identifies it, but the missing
+            // final path cannot prove a fixed local mount.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(Observation::Unreliable);
+            }
+            Err(error) => return Err(error),
+        };
         let Some(device) = nt_device(&device) else {
             return Ok(Observation::Unreliable);
         };
@@ -372,7 +381,7 @@ mod platform {
         }
     }
 
-    fn final_path(file: &File, kind: u32) -> io::Result<String> {
+    pub(super) fn final_path(file: &File, kind: u32) -> io::Result<String> {
         let units = final_path_units(file, kind)?;
         String::from_utf16(&units[..units.len() - 1]).map_err(io::Error::other)
     }

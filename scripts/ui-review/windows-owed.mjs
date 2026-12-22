@@ -2,8 +2,8 @@
 // Run one Windows final-round witness against a private native service.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, readdir, realpath, stat, symlink, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { mkdir, mkdtemp, readFile, readdir, realpath, stat, symlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { privateService } from './workbench-private-service.mjs';
@@ -13,6 +13,11 @@ const [scenario, pair, directory] = process.argv.slice(2);
 const cases = {
   tree, 'long-path': longPath, 'short-path': shortPath, 'data-burst': dataBurst,
   'freshness-whole': () => freshness(false), 'freshness-limited': () => freshness(true),
+  'watch-mapped': () => networkWatch('AIRK_TEST_T07_MAPPED_SCRATCH'),
+  'watch-unc': () => networkWatch('AIRK_TEST_T07_UNC_SCRATCH'),
+  'mount-containment': mountedContainment,
+  'net-agent': networkAvailability, 'net-toggle': networkAvailability,
+  'net-return': networkAvailability, 'net-eight': networkAvailability, 'group-share': networkAvailability,
 };
 assert.ok(Object.hasOwn(cases, scenario) && pair && directory && process.argv.length === 5,
   'Usage: node scripts/ui-review/windows-owed.mjs <case> <debug pair> <empty private directory>');
@@ -27,10 +32,19 @@ const serviceRoot = join(directory, 'service');
 await mkdir(source, { recursive: true });
 await mkdir(serviceRoot);
 const service = await privateService({ pair: resolve(pair), root: serviceRoot });
+let scenarioFailure;
 try {
   await cases[scenario]();
+} catch (error) {
+  scenarioFailure = error;
+  throw error;
 } finally {
-  await service.stop();
+  try {
+    await service.stop();
+  } catch (error) {
+    if (!scenarioFailure) throw error;
+    console.error('Private service cleanup failed:', error);
+  }
 }
 
 async function fixtureFile(relative, content) {
@@ -299,5 +313,273 @@ async function freshness(limited) {
     console.log(JSON.stringify({ scenario, transport: 'loopback-http-mcp', excluded: limited ? excluded.error.code : 'found', current, unknown }));
   } finally {
     await session.close();
+  }
+}
+
+function infrastructurePath(name) {
+  const value = process.env[name];
+  assert.ok(value && isAbsolute(value), 'Set ' + name + ' to an absolute private fixture path');
+  return value;
+}
+
+async function applyChange(...args) {
+  const preview = await service.cli(...args, '--preview');
+  assert.ok(preview.request_id, JSON.stringify(preview));
+  return service.cli(...args, '--apply', preview.request_id);
+}
+
+async function networkWatch(variable) {
+  const parent = infrastructurePath(variable);
+  const root = await mkdtemp(join(parent, 'airk-test-watch-'));
+  const path = join(root, 'visible.md');
+  await writeFile(path, 'Networkwatchwitness is a readable source.\n', { flag: 'wx' });
+  const row = await service.add('OwedNetworkWatch', root);
+  console.log(JSON.stringify({ scenario, root, row }));
+  await applyChange('folder', 'edit', row.name, '--mcp', 'on');
+  await service.index(row);
+  const { binding } = row.backing;
+  await configureWatch(binding, true);
+  const agent = await agentSession(row.name);
+  try {
+    // Wait for the configure request to be observed or explicitly refused.
+    let observation;
+    for (const until = Date.now() + 60_000; ;) {
+      observation = await watchState(binding);
+      if (observation.backend === 'native' || observation.backend === 'periodic_fallback') break;
+      assert.ok(Date.now() < until, JSON.stringify(observation));
+      await delay(100);
+    }
+    const answer = await agent.tool('search', { query: 'Networkwatchwitness' });
+    console.log(JSON.stringify({ scenario, observation, answer }));
+    assert.ok(answer.result?.output.results.some(item => item.path === 'visible.md'), JSON.stringify(answer));
+    assert.equal(answer.status.folders.length, 1, JSON.stringify(answer));
+    assert.equal(answer.status.folders[0].state, 'unknown', JSON.stringify(answer));
+  } finally {
+    await agent.close();
+  }
+}
+
+async function mountedContainment() {
+  const root = infrastructurePath('AIRK_TEST_CENSUS_MOUNT_ROOT');
+  const output = infrastructurePath('AIRK_TEST_MOUNT_OUTPUT');
+  const mounted = await mkdtemp(join(output, 'airk-test-containment-'));
+  await writeFile(join(mounted, 'visible.md'), 'Mountedpathwitness is inside the mounted volume.\n', { flag: 'wx' });
+  assert.ok((await stat(mounted)).isDirectory(), mounted);
+  const parent = await service.add('OwedMountParent', root);
+  await applyChange('folder', 'edit', parent.name, '--mcp', 'on');
+  const control = await mkdtemp(join(root, 'airk-test-mount-control-'));
+  const controlPath = relative(root, join(control, 'control.md')).replaceAll('\\', '/');
+  const mountedPath = relative(root, join(mounted, 'visible.md')).replaceAll('\\', '/');
+  await writeFile(join(control, 'control.md'), 'Mountparentcontrolwitness is outside the mounted volume.\n', { flag: 'wx' });
+  const revision = await service.index(parent);
+  const owner = await service.cli('search', 'Mountedpathwitness', '--in', parent.name);
+  assert.deepEqual(owner.results, [], JSON.stringify(owner));
+  const agent = await agentSession(parent.name);
+  try {
+    const positive = await agent.tool('search', { query: 'Mountparentcontrolwitness' });
+    assert.ok(positive.result?.output.results.some(hit => hit.path === controlPath), JSON.stringify(positive));
+    const search = await agent.tool('search', { query: 'Mountedpathwitness' });
+    if (search.error) assert.equal(search.error.code, 'scoped_read_unavailable', JSON.stringify(search));
+    else assert.deepEqual(search.result.output.results, [], JSON.stringify(search));
+    const read = await agent.tool('read_source', { path: mountedPath });
+    assert.equal(read.error?.code, 'scoped_read_unavailable', JSON.stringify(read));
+    console.log(JSON.stringify({ scenario, root, mounted, revision, parent_enabled: true, controlPath,
+      mountedPath, owner_hits: owner.results.length, agent_hits: search.result?.output.results.length,
+      search_refusal: search.error?.code, read_refusal: read.error.code }));
+  } finally {
+    await agent.close();
+  }
+  await assert.rejects(service.add('OwedMountChild', mounted), error => {
+    assert.match(error.message, /"code":"index_setup_path_redirected"/);
+    assert.match(error.message, /symbolic link, junction, or mounted folder/);
+    console.log(JSON.stringify({ scenario, mounted, refusal: error.message.trim() }));
+    return true;
+  });
+  assert.ok(!(await service.rows('indexes')).some(row => row.name === 'OwedMountChild'));
+}
+
+function outageController(mapped, unc, parent, witness) {
+  const control = process.env.AIRK_TEST_SMB_OUTAGE_DIR;
+  if (!control) return null;
+  assert.match(control, /^D:\\code\\Github\\airk\\temp\\airk-test-infra\\airk-test-outage-[0-9a-f]{16}$/i);
+  const events = join(control, 'events.log');
+  async function waitFor(event, milliseconds) {
+    for (const deadline = performance.now() + milliseconds; ;) {
+      const lines = (await readFile(events, 'utf8')).split(/\r?\n/);
+      if (lines.includes(event)) return;
+      assert.ok(performance.now() < deadline, 'Outage controller did not report ' + event);
+      await delay(100);
+    }
+  }
+  const request = (phase) => writeFile(join(control, scenario + '.' + phase), '', { flag: 'wx' });
+  let requested = false;
+  let restoration;
+  return {
+    async disconnect() {
+      await waitFor('batch ready', 90_000);
+      await request('offline');
+      requested = true;
+      await waitFor(scenario + ' offline', 60_000);
+    },
+    restore() {
+      if (!requested) return;
+      // The controller consumes one restore signal. Reuse the original result
+      // even if its acknowledgement or subsequent witness verification fails.
+      restoration ??= (async () => {
+        await request('online');
+        await waitFor(scenario + ' online', 60_000);
+        assert.equal(await readFile(join(unc, basename(parent), 'mapping-witness.txt'), 'utf8'), witness);
+        assert.equal(await readFile(join(mapped, basename(parent), 'mapping-witness.txt'), 'utf8'), witness);
+      })();
+      return restoration;
+    },
+  };
+}
+
+async function networkAvailability() {
+  const mapped = infrastructurePath('AIRK_TEST_T07_MAPPED_SCRATCH');
+  const unc = infrastructurePath('AIRK_TEST_T07_UNC_SCRATCH');
+  assert.equal(mapped.toUpperCase(), 'M:\\');
+  assert.equal(unc.toLowerCase(), '\\\\localhost\\airk-test-infra');
+  const groupCase = scenario === 'net-eight' || scenario === 'group-share';
+  const count = scenario === 'net-eight' ? 9 : 1;
+  const parent = await mkdtemp(join(mapped, 'airk-test-availability-'));
+  const relative = basename(parent);
+  const witness = 'Provisioned loopback share witness.\n';
+  await writeFile(join(parent, 'mapping-witness.txt'), witness, { flag: 'wx' });
+  assert.equal(await readFile(join(unc, relative, 'mapping-witness.txt'), 'utf8'), witness);
+  const local = await service.add('OwedNetLocal', source);
+  await fixtureFile('local.md', 'Networkavailabilitywitness is local.\n');
+  await applyChange('folder', 'edit', local.name, '--mcp', 'on');
+  await service.index(local);
+  const folders = [];
+  for (let i = 0; i < count; i += 1) {
+    const root = join(parent, 'folder-' + i);
+    await mkdir(root);
+    await writeFile(join(root, 'remote.md'), 'Networkavailabilitywitness is remote.\n', { flag: 'wx' });
+    const row = await service.add('OwedNetRemote' + i, root);
+    console.log(JSON.stringify({ scenario, phase: 'registered', root, row }));
+    await applyChange('folder', 'edit', row.name, '--mcp', 'on');
+    await service.index(row);
+    folders.push(row);
+  }
+  if (groupCase) {
+    await service.group('OwedNetRemoteGroup', folders);
+    await service.group('OwedNetLocalGroup', [local]);
+    if (scenario === 'group-share') await service.group('OwedNetRepair', [local, folders[0]]);
+  }
+  const localSession = await agentSession(groupCase ? 'OwedNetLocalGroup' : local.name);
+  const remoteSession = await agentSession(groupCase ? 'OwedNetRemoteGroup' : folders[0].name);
+  const query = { query: 'Networkavailabilitywitness' };
+  const ok = (answer, file) => assert.ok(answer.result?.output.results.some(row => row.path === file), JSON.stringify(answer));
+  const attempt = async session => {
+    const start = performance.now();
+    const answer = await session.tool('search', query);
+    return { elapsed_ms: Math.round(performance.now() - start), answer };
+  };
+  const net = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'net.exe');
+  const outage = outageController(mapped, unc, parent, witness);
+  let disconnected = false;
+  let failure;
+  const connect = async () => {
+    if (outage) {
+      await outage.restore();
+      disconnected = false;
+      return;
+    }
+    const ownMapping = await readFile(join(parent, 'mapping-witness.txt'), 'utf8').catch(() => null);
+    if (ownMapping !== witness) {
+      await exec(net, ['use', 'M:', unc, '/persistent:no'], { windowsHide: true });
+      assert.equal(await readFile(join(parent, 'mapping-witness.txt'), 'utf8'), witness);
+    }
+    disconnected = false;
+  };
+  try {
+    ok(await localSession.tool('search', query), 'local.md');
+    ok(await remoteSession.tool('search', query), 'remote.md');
+    disconnected = true;
+    if (outage) {
+      await outage.disconnect();
+    } else {
+      const mapping = await exec(net, ['use', 'M:'], { windowsHide: true });
+      assert.ok(mapping.stdout.toLowerCase().split(/\s+/).includes(unc.toLowerCase()), mapping.stdout);
+      await exec(net, ['use', 'M:', '/delete', '/y'], { windowsHide: true });
+      await assert.rejects(stat(parent), 'The disposable mapped drive did not disconnect');
+    }
+
+    // A mapped spelling can canonicalize to a still-reachable UNC source.
+    // Require actual loss at the registered spelling before attributing an outcome.
+    const registered = folders[0].backing.root;
+    assert.equal(typeof registered, 'string', 'Cannot find the stored source spelling in the catalog row');
+    let reachable = true;
+    try { await stat(registered); } catch { reachable = false; }
+    console.log(JSON.stringify({ scenario, phase: 'disconnected', registered, reachable }));
+    if (reachable) {
+      assert.ok(!outage, 'The outage controller left the registered UNC source reachable');
+      console.log(JSON.stringify({ scenario, outcome: 'unverified', reason: 'Disconnecting M: left the registered SMB source reachable' }));
+      process.exitCode = 77;
+      return;
+    }
+
+    if (scenario === 'net-toggle') {
+      for (const row of [folders[0], local]) {
+        const start = performance.now();
+        await applyChange('folder', 'edit', row.name, '--mcp', 'off');
+        console.log(JSON.stringify({ scenario, phase: 'off', folder: row.name, elapsed_ms: Math.round(performance.now() - start) }));
+      }
+      let refusal;
+      try { await applyChange('folder', 'edit', local.name, '--mcp', 'on'); }
+      catch (error) { refusal = error.stdout ?? error.message; }
+      assert.match(refusal ?? '', /registry_busy/);
+    } else if (scenario === 'net-eight') {
+      const [remote, other] = await Promise.all([attempt(remoteSession), attempt(localSession)]);
+      console.log(JSON.stringify({ scenario, remote, other }));
+      ok(other.answer, 'local.md');
+      assert.equal(remote.answer.error?.retryable, true, JSON.stringify(remote));
+      assert.ok(other.elapsed_ms < remote.elapsed_ms, 'Unrelated group waited for the disconnected server');
+    } else if (scenario === 'group-share') {
+      const start = performance.now();
+      let refused;
+      try { await service.cli('search', query.query, '--in', 'OwedNetRepair'); }
+      catch (error) { refused = error.stdout ?? error.message; }
+      console.log(JSON.stringify({ scenario, phase: 'group-look', elapsed_ms: Math.round(performance.now() - start), refused }));
+      assert.match(refused ?? '', /group_review_required/);
+      await applyChange('folder', 'remove', folders[0].name);
+      const group = await service.cli('group', 'show', 'OwedNetRepair');
+      const member = group.members?.find(entry => entry.index_id === folders[0].id);
+      assert.equal(member?.rules.length, 1, JSON.stringify(group));
+      const [remoteRule] = member.rules;
+      assert.ok(remoteRule?.id, JSON.stringify(group));
+      await applyChange('group', 'edit', 'OwedNetRepair', '--remove', remoteRule.id);
+      const repaired = await service.cli('search', query.query, '--in', 'OwedNetRepair');
+      assert.ok(repaired.results?.some(row => row.path === 'local.md'), JSON.stringify(repaired));
+    } else {
+      const unavailable = await attempt(localSession);
+      console.log(JSON.stringify({ scenario, unavailable }));
+      assert.equal(unavailable.answer.error?.retryable, true, JSON.stringify(unavailable));
+      const owner = await service.cli('search', query.query, '--in', local.name);
+      assert.ok(owner.results?.some(row => row.path === 'local.md'), JSON.stringify(owner));
+      if (scenario === 'net-return') {
+        await connect();
+        ok(await localSession.tool('search', query), 'local.md');
+      }
+    }
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    const cleanupErrors = [];
+    try {
+      if (disconnected) await connect();
+    } catch (error) {
+      cleanupErrors.push(error);
+    }
+    for (const result of await Promise.allSettled([localSession.close(), remoteSession.close()])) {
+      if (result.status === 'rejected') cleanupErrors.push(result.reason);
+    }
+    if (!failure && cleanupErrors.length) throw cleanupErrors[0];
+    for (const error of cleanupErrors) {
+      if (error !== failure) console.error('Availability cleanup failed:', error);
+    }
   }
 }

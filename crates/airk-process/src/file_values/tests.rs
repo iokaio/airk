@@ -164,13 +164,18 @@ fn fixture(name: &str) -> std::path::PathBuf {
 /// XFS, Btrfs, tmpfs, F2FS or ZFS on Linux, APFS or HFS+ on macOS.
 #[test]
 #[ignore = "native fixture: set AIRK_FILE_VALUES_RELIABLE_DIR"]
-fn a_reliable_volume_reports_every_change() -> io::Result<()> {
-    let owner = tempfile::tempdir_in(fixture("AIRK_FILE_VALUES_RELIABLE_DIR"))?;
+fn a_reliable_volume_reports_every_change() -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    let owner = tempfile::tempdir_in(fixture("AIRK_FILE_VALUES_RELIABLE_DIR"))
+        .context("create native scratch")?;
     let path = owner.path().join("a.txt");
-    std::fs::write(&path, b"one")?;
+    std::fs::write(&path, b"one").context("seed native file")?;
     let mut observer = Observer::default();
-    let held = File::open(&path)?;
-    let Observation::Reliable(first) = observer.file(&held)? else {
+    let held = File::open(&path).context("hold initial native file")?;
+    let old_identity = crate::directory::identity(&held)?;
+    let Observation::Reliable(first) = observer.file(&held).context("observe held native file")?
+    else {
         panic!("the fixture volume is not reliable");
     };
     assert_eq!(first.size, 3);
@@ -180,14 +185,32 @@ fn a_reliable_volume_reports_every_change() -> io::Result<()> {
         "reading values changes none"
     );
 
-    std::fs::write(&path, b"two")?;
-    File::options().write(true).open(&path)?.set_modified(
-        std::time::UNIX_EPOCH
-            + std::time::Duration::from_nanos(
-                u64::try_from(first.modified_ns).expect("a time after 1970"),
-            ),
-    )?;
-    let Observation::Reliable(edited) = observer.file(&File::open(&path)?)? else {
+    // A write inside one timestamp tick need not move the change time.
+    // Only stamps outside the file-check contract's three-second margin can
+    // justify a probe. Put the real edit on that side of the boundary.
+    let old_enough = UNIX_EPOCH
+        + Duration::from_nanos(u64::try_from(first.changed_ns)?)
+        + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while let Ok(remaining) = old_enough.duration_since(SystemTime::now()) {
+        anyhow::ensure!(Instant::now() < deadline, "fixture change time did not age");
+        std::thread::park_timeout(remaining.min(Duration::from_millis(100)));
+    }
+    std::fs::write(&path, b"two").context("overwrite native content")?;
+    File::options()
+        .write(true)
+        .open(&path)?
+        .set_modified(
+            std::time::UNIX_EPOCH
+                + std::time::Duration::from_nanos(
+                    u64::try_from(first.modified_ns).expect("a time after 1970"),
+                ),
+        )
+        .context("restore the original write time")?;
+    let Observation::Reliable(edited) = observer
+        .file(&File::open(&path).context("open current path")?)
+        .context("observe current path")?
+    else {
         panic!("unreliable after an edit");
     };
     assert_eq!(
@@ -199,21 +222,37 @@ fn a_reliable_volume_reports_every_change() -> io::Result<()> {
 
     let other = owner.path().join("b.txt");
     std::fs::write(&other, b"two")?;
-    std::fs::rename(&other, &path)?;
-    let Observation::Reliable(replaced) = observer.file(&File::open(&path)?)? else {
+    std::fs::rename(&other, &path).context("replace path with held original")?;
+    let Observation::Reliable(replaced) = observer
+        .file(&File::open(&path).context("open current path")?)
+        .context("observe current path")?
+    else {
         panic!("unreliable after a replacement");
     };
     assert_ne!(
         replaced.identity, first.identity,
         "the final path names another file"
     );
-    let Observation::Reliable(still) = observer.file(&held)? else {
-        panic!("the held handle became unreliable");
-    };
     assert_eq!(
-        still.identity, first.identity,
-        "the held handle keeps its file"
+        crate::directory::identity(&held)?,
+        old_identity,
+        "the held handle keeps its original object"
     );
+    #[cfg(windows)]
+    if let Err(error) = super::platform::final_path(
+        &held,
+        windows_sys::Win32::Storage::FileSystem::VOLUME_NAME_NT,
+    ) {
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        eprintln!("the original held handle lost its final path: {error}");
+        assert_eq!(observer.file(&held)?, Observation::Unreliable);
+        return Ok(());
+    }
+    let Observation::Reliable(still) = observer.file(&held).context("observe held native file")?
+    else {
+        panic!("the still-named held handle became unreliable");
+    };
+    assert_eq!(still.identity, first.identity);
     Ok(())
 }
 

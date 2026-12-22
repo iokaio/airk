@@ -33,3 +33,7 @@ Apply returns a definitive refusal only when the failure is classified before
 reservation and the original request key has no saved setup receipt. An
 unclassifiable failure stays outcome unknown. Exact retries keep their saved
 receipt and its request identity.
+
+On Windows the native setup pins directory ancestors without following
+reparse points. A symbolic link, junction or folder mount that redirects the
+path uses the existing `index_setup_path_redirected` refusal.

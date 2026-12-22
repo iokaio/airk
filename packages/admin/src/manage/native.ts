@@ -31,7 +31,7 @@ const REASONS: Record<string, string> = {
   index_setup_paths_overlap: 'The folder and its private storage overlap. Choose separate locations.',
   index_setup_storage_occupied: 'The storage folder already holds other files. Choose an empty or new folder.',
   index_setup_storage_retained: 'The storage folder still holds the index of a removed folder. Purge that index first, or choose another folder.',
-  index_setup_path_redirected: 'This path goes through a link or a junction. Choose the real folder.',
+  index_setup_path_redirected: 'This path crosses a symbolic link, junction, or mounted folder. Choose a path without redirection.',
   index_setup_path_not_a_folder: 'This path names a file. Choose a folder.',
   index_setup_exclusion_invalid: 'AIRK cannot exclude one of these paths. Name a file or a folder inside the approved folder.',
   index_setup_exclusion_kind: 'One of the excluded paths is a file, not a folder. Add it again.',

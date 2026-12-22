@@ -438,18 +438,19 @@ fn prepare_configuration(
 }
 
 fn plain_directory(metadata: &fs::Metadata) -> Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        ensure!(
+            metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+            "native setup refuses redirected directories"
+        );
+    }
     ensure!(
         metadata.is_dir() && !metadata.file_type().is_symlink(),
         "native setup requires a plain directory"
     );
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        ensure!(
-            metadata.file_attributes() & 0x400 == 0,
-            "native setup refuses redirected directories"
-        );
-    }
     Ok(())
 }
 #[cfg(test)]

@@ -269,6 +269,26 @@ fn native_automatic_file_read_measurement() -> Result<()> {
     let monotonic = |wall_ms| 120_000 + wall_ms - first;
     let both = (SOURCE_A.len() + SOURCE_B.len()) as u64;
 
+    #[cfg(windows)]
+    if let Some(output) = std::env::var_os("AIRK_TEST_MOUNT_OUTPUT") {
+        let output = std::path::PathBuf::from(output);
+        ensure!(
+            output.is_absolute() && root.starts_with(output.canonicalize()?),
+            "mounted refusal requires a fixture under AIRK_TEST_MOUNT_OUTPUT"
+        );
+        let error = measure(&mut owner, "initial", first, monotonic(first), (2, both), 0)
+            .err()
+            .context("traversal through the mounted folder unexpectedly succeeded")?;
+        assert!(
+            error
+                .chain()
+                .any(|cause| cause.to_string() == "source traversal encountered a reparse point"),
+            "{error:#}"
+        );
+        println!("mounted folder refused by the protected source traversal: {error:#}");
+        return Ok(());
+    }
+
     let first_result = measure(&mut owner, "initial", first, monotonic(first), (2, both), 0)?;
     let primed = measure(&mut owner, "prime", prime, monotonic(prime), (2, both), 0)?;
     assert_eq!(primed.proof.publication, first_result.proof.publication);

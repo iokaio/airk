@@ -1302,9 +1302,22 @@ fn a_watch_without_an_identity_still_reports_changes() -> Result<()> {
 #[test]
 fn trim_ntfs_posts_a_buffered_directory_completion_before_the_second_mark() -> Result<()> {
     let (_owner, root) = private_folder()?;
+    buffered_completion_before_second_mark(&root, "NTFS")
+}
+
+#[test]
+#[ignore = "set AIRK_TEST_WATCH_REFS_DIR to an existing human-owned fixed ReFS output parent"]
+fn trim_refs_posts_a_buffered_directory_completion_before_the_second_mark() -> Result<()> {
+    let parent =
+        std::env::var_os("AIRK_TEST_WATCH_REFS_DIR").context("missing fixed ReFS fixture")?;
+    let owner = tempfile::tempdir_in(parent)?;
+    buffered_completion_before_second_mark(&owner.path().canonicalize()?, "ReFS")
+}
+
+fn buffered_completion_before_second_mark(root: &Path, filesystem: &str) -> Result<()> {
     for buffered_before_mark in [false, true] {
         let path = folder(
-            &root,
+            root,
             if buffered_before_mark {
                 "before"
             } else {
@@ -1333,9 +1346,14 @@ fn trim_ntfs_posts_a_buffered_directory_completion_before_the_second_mark() -> R
             "file system query: {}",
             io::Error::last_os_error()
         );
+        let end = fs_name
+            .iter()
+            .position(|unit| *unit == 0)
+            .context("filesystem name terminator")?;
+        let observed = String::from_utf16(&fs_name[..end])?;
         ensure!(
-            watch.fixed && fs_name[..5] == [78, 84, 70, 83, 0],
-            "this test requires fixed NTFS"
+            watch.fixed && observed.eq_ignore_ascii_case(filesystem),
+            "this test requires fixed {filesystem}, got {observed}"
         );
 
         let read = |watch: &mut Watch, name: &str| -> Result<()> {
@@ -1378,7 +1396,7 @@ fn trim_ntfs_posts_a_buffered_directory_completion_before_the_second_mark() -> R
         read(&mut watch, "buffered")?;
         assert!(matches!(next_packet(&port, 5_000)?, Packet::Mark(2)));
         eprintln!(
-            "fixed NTFS queued the buffered read before mark 2 (change before mark 1: {buffered_before_mark})"
+            "fixed {filesystem} queued the buffered read before mark 2 (change before mark 1: {buffered_before_mark})"
         );
     }
     Ok(())

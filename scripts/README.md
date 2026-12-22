@@ -133,3 +133,90 @@ witness after its assertions and stops the fixture service on exit.
 - `freshness-whole` and `freshness-limited` use the scope-bound loopback HTTP
   MCP session before and after native watching is disabled. They assert the
   whole and limited freshness fields and the private document's visibility.
+
+## Disposable Windows test infrastructure
+
+[The Windows fixture script](dev/windows-test-infra.ps1) provisions the
+final-round ReFS, folder-mount, SMB and symbolic-link fixtures on the Trim
+workstation. It uses the interactive `TYAI\tdotn` account and owns
+`D:\code\Github\airk\temp\airk-test-infra`. Setup creates a dynamic VHDX
+with a 50 GiB Dev Drive on `R:`, a 512 MiB dynamic NTFS VHDX mounted under
+`airk-test-source\airk-test-mount`, and the private
+`\\localhost\airk-test-infra` share. It saves the previous Developer Mode
+setting before enabling unprivileged symlinks.
+
+Run `pwsh -NoProfile -File scripts/dev/windows-test-infra.ps1 -Prepare` in
+the normal test session to create the private directories and both VHDX files.
+Setup defers attachment to the elevated pass when Hyper-V reports that the
+normal session lacks the required privilege.
+
+With the owner's UAC approval, launch a dedicated elevated `pwsh` process
+as the same user to run the script with `-Setup`. This pass attaches any remaining VHDX files,
+partitions and formats them, assigns the mount paths, creates the share,
+and enables Developer Mode. It prints both volume root owners. Pass an absolute
+`-LogPath` to append setup diagnostics, failures and the final status to an
+existing human-owned log below an approved directory. Create that file in the
+normal session before launching elevated setup.
+Run `-Setup` again in the normal test session to create an `airk-test-output`
+directory on each mounted volume and map `M:` for that session. Use those
+human-owned output directories for test writes. Run one operation at a time.
+
+`-Status` prints read-only JSON with the fixture paths, root owner SIDs and
+output directory owner SIDs. `-TestTokenOwner` exercises the current-process
+owner setting from the normal session without provisioning any fixtures.
+
+After the owner authorizes removal, stop the fixture consumers and clear
+their outputs in the host share and source directories. Run `-Teardown`
+in the normal test session to remove the mapping. Then run `-Teardown`
+elevated to remove the share, dismount and delete both VHDX files, restore
+Developer Mode and remove the fixture root.
+
+[Dev Drive prerequisites and sizing](https://learn.microsoft.com/en-us/windows/dev-drive/)
+
+## Windows mounted-volume and SMB witnesses
+
+For the checked Windows infrastructure run, use the human-owned parents
+reported by `scripts/dev/windows-test-infra.ps1 -Status`.
+
+- Run the ignored `airk-process` `file_values` witnesses with
+  `AIRK_FILE_VALUES_RELIABLE_DIR` or `AIRK_FILE_VALUES_UNRELIABLE_DIR`.
+  `AIRK_H5_FIXTURE` selects the matching indexed measurement source.
+- Run the ignored `trim_refs_posts_a_buffered_directory_completion_before_the_second_mark`
+  test in `airk-kernel` with `AIRK_TEST_WATCH_REFS_DIR` on fixed ReFS.
+- Run `t07_workspace_read_from_a_mapped_drive` with
+  `AIRK_TEST_T07_LOCAL_SCRATCH` and `AIRK_TEST_T07_MAPPED_SCRATCH` naming
+  the same private share directory via its local and mapped spellings.
+  The service and its other workspace checks use the normal private scratch.
+- In `windows-owed.mjs`, `watch-mapped` and `watch-unc` use
+  `AIRK_TEST_T07_MAPPED_SCRATCH` and `AIRK_TEST_T07_UNC_SCRATCH` respectively.
+  `mount-containment` uses `AIRK_TEST_CENSUS_MOUNT_ROOT` for the source above
+  the volume and `AIRK_TEST_MOUNT_OUTPUT` for the owned directory on it.
+- Run `net-agent`, `net-toggle`, `net-return`, `net-eight` and `group-share`
+  serially. They use the `M:` mapping to the disposable loopback share,
+  require its stored source to become unreachable when the mapping is
+  disconnected, and restore the mapping before exiting.
+
+### Controlled loopback SMB outage
+
+Use a fresh control directory for each batch. In a normal same-human session,
+run `windows-test-infra.ps1 -Outage prepare -OutageDirectory <directory>`.
+The directory must be directly under the fixture root and named
+`airk-test-outage-` followed by 16 hexadecimal digits. Preparation creates
+its private directory and event log. Before the test batch, launch a single
+owner-approved elevated PowerShell process with `-Outage batch -OutageDirectory
+<directory>`.
+
+In the normal test session, set `AIRK_TEST_SMB_OUTAGE_DIR` to that directory
+and run `net-agent`, `net-toggle`, `net-return`, `net-eight` and `group-share`
+in order. The harness requests each transition with a local file and waits
+for the matching event. The controller removes only the verified disposable
+share and recreates it with the setup ACL and options. The harness independently
+checks the registered UNC path and verifies access on restore.
+
+On harness failure, the controller restores the share in `finally` when it
+receives the online request, a stop request, or its outage deadline expires.
+To stop a batch early, create `batch.stop` in the private control directory
+from the normal session. If the controller itself is forcibly terminated
+during removal, `-Outage restore -OutageDirectory <directory>` checks the
+last recovery event and restores the share from an elevated same-human session.
+Keep the controller and its event log until access to the share is verified.

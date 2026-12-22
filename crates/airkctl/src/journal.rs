@@ -34,6 +34,9 @@ pub fn refusal_guidance(code: &str) -> Option<&'static str> {
         "index_setup_too_many_exclusions" => {
             "A folder with more than 64 exclusions cannot be set up in one step. Add the others with 'airk folder edit --exclude'. To move an index, combine some of them first."
         }
+        "index_setup_path_redirected" => {
+            "This path crosses a symbolic link, junction, or mounted folder. Choose a path without redirection."
+        }
         "index_setup_storage_retained" => {
             "The storage folder still holds the index of a removed folder. Delete that index with 'airk index purge', or choose another folder."
         }

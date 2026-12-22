@@ -27,7 +27,9 @@ spelling for authorized no-follow capture. Repeat the fence after opening and
 pinning the existing source traversal, before reading source bytes. Windows
 existing ancestor handles exclude delete sharing; Unix traversal keeps openat
 directory handles and retains the existing post-read/reopen identity checks.
-All naming/probe failures refuse or return an unchecked verification state.
+Windows protected source traversal refuses any reparse-point component,
+including a folder-mounted volume. All naming/probe failures refuse or return
+an unchecked verification state.
 A confirmed private archive returns `OutOfScope`, no hash and zero bytes read.
 
 The original ten Windows diagnostic assertions remain in
