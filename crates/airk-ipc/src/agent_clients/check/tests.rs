@@ -531,6 +531,24 @@ fn a_silent_or_endless_listener_ends_by_the_limits() {
     ends(&report, &["service_running"], "failed endpoint_foreign");
 }
 
+/// A socket timer can end before the clock reaches the limit that it was set
+/// from. A cancelled session stands in for that: its wait ends with the same
+/// fault while the clock is still short of the limit, however busy the machine
+/// is. The limit that was in force decides what the fault says.
+#[test]
+fn a_wait_that_ends_early_is_named_by_the_limit_that_was_in_force() {
+    let cancelled = Cancellation::default();
+    cancelled.cancel();
+    // The first answer has its own, shorter limit, when the test has more time.
+    for (time, fault) in [
+        (Duration::from_secs(5), Fault::Deadline),
+        (TIME, Fault::Silent),
+    ] {
+        let opened = Session::open(1, None, Instant::now() + time, cancelled.clone());
+        assert_eq!(opened.err(), Some(fault), "{time:?}");
+    }
+}
+
 /// A complete answer over a limit is no answer, also when it arrives at once.
 #[test]
 fn an_answer_over_a_limit_is_never_accepted() {

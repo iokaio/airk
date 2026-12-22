@@ -120,7 +120,10 @@ impl Session {
         let answer = session
             .request("initialize", hello, first)
             .map_err(|fault| match fault {
-                Fault::Deadline if Instant::now() < deadline => Fault::Silent,
+                // The shorter limit of the first answer ran out, not the time
+                // of the test. The limits say which one, and not the clock: a
+                // socket timer can end before the clock reaches its limit.
+                Fault::Deadline if first < deadline => Fault::Silent,
                 fault => fault,
             })?;
         if answer.pointer("/result/serverInfo/name") != Some(&json!(SERVER)) {
@@ -187,8 +190,9 @@ impl Session {
         until: Instant,
     ) -> Result<Option<Value>, Fault> {
         self.cancellation.check()?;
-        let mut stream = TcpStream::connect_timeout(&self.address, left(until)?.min(CONNECT))
-            .map_err(|_| left(until).err().unwrap_or(Fault::Silent))?;
+        let rest = left(until)?;
+        let mut stream = TcpStream::connect_timeout(&self.address, rest.min(CONNECT))
+            .map_err(|error| unconnected(error, rest))?;
         let _watch = self.cancellation.watch(&stream)?;
         prove_listener(&stream, self.address, until, &self.cancellation)?;
         let body = body.map(Value::to_string).unwrap_or_default();
@@ -262,6 +266,17 @@ fn fault(error: std::io::Error) -> Fault {
     match error.kind() {
         ErrorKind::TimedOut | ErrorKind::WouldBlock => Fault::Deadline,
         _ => Fault::Silent,
+    }
+}
+
+/// Why no connection came about, when `rest` of the time was left for it. A
+/// timeout is that time running out only when it, and not [`CONNECT`], was the
+/// limit.
+fn unconnected(error: std::io::Error, rest: Duration) -> Fault {
+    if rest > CONNECT {
+        Fault::Silent
+    } else {
+        fault(error)
     }
 }
 
@@ -427,6 +442,24 @@ fn chunks(mut rest: &[u8]) -> Result<(Vec<u8>, bool), Fault> {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn a_connection_that_times_out_is_the_tests_only_when_its_time_was_the_limit() {
+        let short = Duration::from_millis(1500);
+        for (rest, kind, expected) in [
+            (short, ErrorKind::TimedOut, Fault::Deadline),
+            (CONNECT, ErrorKind::TimedOut, Fault::Deadline),
+            (Duration::from_secs(30), ErrorKind::TimedOut, Fault::Silent),
+            // A refusal keeps its own answer, however little time was left.
+            (short, ErrorKind::ConnectionRefused, Fault::Silent),
+        ] {
+            assert_eq!(
+                unconnected(kind.into(), rest),
+                expected,
+                "{rest:?} {kind:?}"
+            );
+        }
+    }
 
     #[test]
     fn browser_cancellation_closes_the_active_socket_and_prevents_another_request() {
