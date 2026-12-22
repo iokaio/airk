@@ -2177,3 +2177,13 @@ The packets and full rulings are in the private run folder, P202.
   - Accepted by Grok and an Antigravity re-review, with the coordinator's check of the captures against docs/drastically-simplify/agents*.png. The writer's landing run passed fmt, strict Clippy of the eight affected crates, both Chromium DOM tests, both live browser scenes and the live CLI test for both configured scopes.
   - Owed to the final round: macOS and Linux runs of the page; T16d (the same page inside VS Code) follows.
   - Gate on 2fa1108a1 (T16c with U1 on top, generation 19): fmt, strict Clippy, test build, airk/airksvc pair, i4_console, 1,085 of 1,085 live tests and all script checks passed; 4,799 of 4,801 library tests passed. a_silent_or_endless_listener_ends_by_the_limits failed under load only and passed alone; authored_help_topics_fit_source_byte_limit fails from U1's privacy text (2,004 of 2,000 bytes), not from this commit (T16c leaves the topic at 1,188 bytes). The earlier gate with t14b on top failed only from t14b.
+
+### Portable registration is retired (21 December, generation 19)
+
+- **t14b landed as 1b101b94a** (tree 4f6f4e00, 39 paths; four reviewed commits squashed).
+  - Ordinary Setup, repair, removal and uninstall refuse a retired portable registration with portable_registration_retired (exit 7) and name active-setup.json, or current.json on retry. Repair reads the private journal first; removal checks retirement before taking the installation lock. The extracted ZIP launcher and its managed-uninstall guidance stay.
+  - Mechanical Linux lint fixes: airk-process directory mutation, airk-ipc endpoint, a Windows-only import in the kernel map_member test.
+  - Accepted by the coordinator after two Antigravity rounds (SF1 to SF3 and N1 fixed; N2 needs no change, outside the ruling). Writer runs: Windows Setup 241 passed, Ubuntu Setup 136 and CLI 21 passed, strict Clippy on both. No test deleted.
+  - Owed to the final round: the signed Windows I4 fixture journey, native macOS removal and resume, and the installed package journey after backing up old portable metadata.
+  - Gate fix 0cdd991a9: the first gate (generation 19) failed 180 live tests because the new check refused the Windows debug I4 fixture's own admitted Portable record; that record is now exempt at its admitted control root, only under cfg(windows, debug_assertions, test-i4-fixture) (setup_role CONTRACT.md, Foreground I4 fixture). Real installations keep the refusal.
+  - Gate on 8b340236b: fmt, strict Clippy, test build, airk/airksvc pair, i4_console, 4,761 of 4,761 library tests, 1,088 of 1,088 live tests, all script and Python checks passed.
