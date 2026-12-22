@@ -2158,3 +2158,13 @@ The packets and full rulings are in the private run folder, P202.
 
 - **Landed as 0efad7217** (tree 239fbde9, 3 paths). Two catalog_upgrade tests failed on the head since T04c and T06c. The service now refuses, before touching state, an in-place catalog upgrade left pending by an older AIRK and asks for fresh setup and rebuilt indexes; it reads the old owner record only to refuse. The deletion test now expects the fenced receipt that authority contract 1 gives, with restore still refused.
   - Gate together with T15 stage 2 part A on ad2d58a77: fmt, Clippy, builds, all script and Python checks, 4,746 of 4,746 library tests; both catalog_upgrade tests pass. The 13 live failures of that run belong to part A, which waits.
+
+### Agents map a change and reopen a citation (21 December, generation 18)
+
+- **T15, stage 2, part A, landed as 816ca8cba** (tree b6281886, 77 paths).
+  - `map_change` (one of `target` or `change`, optional focus) and `related_code` (`target` and `focus`) read the native map; `read_source` accepts an issued `ref` and reopens only the confirmed passage. A withheld, removed or unknown reference gets the same refusal. Replies default to 16,384 bytes, at most 65,536. The agent catalog has six tools.
+  - Argument and token checks run before scope resolution, and an agent's map over a mixed publication is refused before the page token is compared.
+  - Grok's security review accepted it with three notes; the writer then moved a doc comment and added tests for the token order and for a cited file whose index hash changed (c77fd4277). The only production change in that commit is a test-only reader seam in map.rs.
+  - For the documentation slice: README.md and the MCP pages list four tools; with this part they are six.
+  - Gate fix a45682727 (T15 Sol): the live checks expect six tools; related_code on MCP refuses native `index_ids`, and a protected open map over an unpublished member refuses like an unknown target. Thirteen live tests that failed alone now pass. Small point for part B: the MCP instructions lost the sentence "Every tool only reads."
+  - Gate on f26bb5f24 (generation 19): fmt, strict Clippy, test build, airk/airksvc pair, i4_console, 4,746 of 4,746 library tests, 1,093 of 1,093 live tests, all script and Python checks passed.
