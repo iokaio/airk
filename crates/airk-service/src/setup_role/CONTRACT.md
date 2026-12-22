@@ -643,6 +643,11 @@ at the same path is never adopted as the original root.
   files, the record, the inventory, Inno's `unins###.{exe,dat,msg}` and the
   wrappers' `user-path-owner.txt` or `airkctl-link-owner.txt`.
   Removing kinds: the operation's locations equal the installation's.
+- A Linux system can put the home folders behind its own link, such as
+  `/home -> var/home`. Setup, start, repair and removal open folders behind such
+  a host link, and refuse every other link as before (`airk-process::directory`
+  states which links these are). A placement review records the resolved
+  spelling of the locations that it selects.
 - `retire_predecessors` (U13/U14): every existing pre-split install root is
   planned and retired through the existing receipts-only
   `runtime_install::replace_installation` (operation identity

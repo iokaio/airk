@@ -397,6 +397,14 @@ or a Windows reparse point at any of these, and a second name for the file. The
 size comes from that open file. `read` hashes the same file. The returned paths
 keep the recorded spelling.
 
+The readers of the setup records (`active_owner`,
+`active_owner_for_setup_review`, `matching_keep`, `start_refusal`,
+`setup_inventory` and `completed_inventory`) open the record folders with
+`OpenedDirectory::open`. It accepts a link above such a folder only when it is a
+Linux host link, which only the system administrator can make or change
+(`airk-process::directory`). A home folder behind `/home -> var/home` reads as
+its direct spelling does.
+
 `read` keeps both executables open until the signature callback has returned.
 The callback receives their paths and opens them again. On Windows the files are
 open with read sharing only. While they are open, another program can read them

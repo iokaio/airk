@@ -19,6 +19,17 @@ fn parse<T: serde::de::DeserializeOwned>(value: &Value) -> T {
     serde_json::from_value(value.clone()).expect("fixture value")
 }
 
+/// A system can put every home folder behind its own link, such as
+/// `/home -> var/home`. `/var/run -> /run` is such a link on every Linux host.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_home_behind_a_host_link_passes_the_first_installation_check() {
+    let pointer = std::path::Path::new(
+        "/var/run/lock/airk-test-absent-home/.config/airk/install-pointer/current.json",
+    );
+    super::refuse_retired_portable(pointer).unwrap();
+}
+
 #[test]
 fn resumes_run_the_reviewed_remaining_actions() {
     let fixture: Value = serde_json::from_str(INTERRUPTIONS).unwrap();

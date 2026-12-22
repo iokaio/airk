@@ -9,9 +9,23 @@ reviewed Rust receipt contracts. No runtime or recovery consumer lands here.
 ## API and guarantees
 
 - `OpenedDirectory::open(absolute_path)` opens every component without
-  following a symlink/reparse point. Parent traversal, unsupported roots and
-  regular-file final objects refuse. It neither creates a directory nor
-  changes permissions. Native errors stay observable.
+  following a symlink/reparse point, except a Linux host link (below). Parent
+  traversal, unsupported roots and regular-file final objects refuse. It neither
+  creates a directory nor changes permissions. Native errors stay observable.
+- **Host links (Linux).** Some systems put the home folders behind a symbolic
+  link, such as `/home -> var/home`. `open` follows a link above the folder it
+  opens when only the system administrator can make or change it: root owns the
+  link and every folder on the way to it, the root folder included, and no group
+  and no other account may write to these folders (an access list with a writer
+  shows as group write). A link in the target is followed under the same rule,
+  eight in one walk. Every other link refuses with the error of the ordinary
+  open: a link of an ordinary account, a link in a folder of such an account or
+  in a shared folder, sticky or not, and a link that is the opened folder
+  itself. AIRK makes its folders as the account, so no link at or below one of
+  them is followed. For the root account nothing is a host link, because root
+  also owns what AIRK makes. `open_child` follows no link. `ancestor_files()`
+  gives the folders that the walk opened, so behind a host link they are those
+  of the target. Windows and macOS follow no link.
 - `open_executable` provides the held local executable handle for an OS
   image-mapping comparison. It enforces the normal regular, single-linked
   leaf checks and denies write and delete sharing on Windows.
@@ -101,6 +115,11 @@ This foundation precedes handle-based private policy and recovery consumers.
 No config archive, installation receipt writer, permission mutation or
 filesystem publication is implemented or qualified by these tests.
 
+
+`test(directory::host_link::)` selects the four Linux host link tests. They use
+the system's own `/var/run -> /run`; no unprivileged test can make a link that
+root owns, so the refusal of root's link in another account's folder is tested
+on the ownership rule alone.
 
 ## Rooted mutation foundation
 

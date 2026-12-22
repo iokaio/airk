@@ -11,6 +11,8 @@ use std::{
 };
 
 mod entries;
+#[cfg(target_os = "linux")]
+mod host_link;
 mod mutation;
 mod pending;
 pub use entries::EntryKind;
@@ -55,7 +57,8 @@ struct Node {
     parent: Option<Arc<Node>>,
 }
 
-/// A directory opened without following any path component's redirection.
+/// A directory opened without following any path component's redirection,
+/// except that `open` on Linux follows a host link above it (`host_link`).
 /// Children open relative to its pinned object on Unix. Windows retains
 /// no-delete-share handles for every component to pin their names as well.
 #[derive(Clone, Debug)]
@@ -221,14 +224,34 @@ fn require_directory(file: &File) -> io::Result<()> {
     Ok(())
 }
 
+/// The directory `name` below `parent`, opened without following a link.
+fn open_node(parent: &Arc<Node>, name: &OsStr, path: &Path) -> io::Result<Arc<Node>> {
+    let file = platform::open_child(&parent.file, name, path)?;
+    require_directory(&file)?;
+    Ok(Arc::new(Node {
+        file,
+        parent: Some(Arc::clone(parent)),
+    }))
+}
+
 impl OpenedDirectory {
     pub fn open(path: &Path) -> io::Result<Self> {
         Self::open_with(path, Ok)
     }
 
-    fn open_with(
+    fn open_with(path: &Path, retain: impl FnMut(Self) -> io::Result<Self>) -> io::Result<Self> {
+        Self::walk(
+            path,
+            retain,
+            #[cfg(target_os = "linux")]
+            host_link::administrators,
+        )
+    }
+
+    fn walk(
         path: &Path,
         mut retain: impl FnMut(Self) -> io::Result<Self>,
+        #[cfg(target_os = "linux")] trust: host_link::Trust,
     ) -> io::Result<Self> {
         let (root, names) = split_absolute(path)?;
         let file = platform::open_root(&root)?;
@@ -237,22 +260,27 @@ impl OpenedDirectory {
             node: Arc::new(Node { file, parent: None }),
             path: root,
         })?;
-        for name in names {
-            directory = retain(directory.open_child(&name)?)?;
+        let Some((last, above)) = names.split_last() else {
+            return Ok(directory);
+        };
+        #[cfg(target_os = "linux")]
+        let mut links = host_link::LINKS;
+        for name in above {
+            let child = directory.open_child(name);
+            #[cfg(target_os = "linux")]
+            let child = child
+                .or_else(|refused| host_link::follow(&directory, name, refused, &mut links, trust));
+            directory = retain(child?)?;
         }
-        Ok(directory)
+        // The opened folder itself is never reached through a link.
+        retain(directory.open_child(last)?)
     }
 
     pub fn open_child(&self, name: &OsStr) -> io::Result<Self> {
         validate_child_name(name)?;
         let path = self.path.join(name);
-        let file = platform::open_child(&self.node.file, name, &path)?;
-        require_directory(&file)?;
         Ok(Self {
-            node: Arc::new(Node {
-                file,
-                parent: Some(Arc::clone(&self.node)),
-            }),
+            node: open_node(&self.node, name, &path)?,
             path,
         })
     }
@@ -261,7 +289,9 @@ impl OpenedDirectory {
         identity(&self.node.file)
     }
 
-    /// Pinned ancestors, starting with the immediate parent.
+    /// Pinned ancestors, starting with the immediate parent. These are the
+    /// folders that the walk opened: behind a host link they are those of the
+    /// link's target, not the components of the requested path.
     pub fn ancestor_files(&self) -> impl Iterator<Item = &File> {
         std::iter::successors(self.node.parent.as_deref(), |node| node.parent.as_deref())
             .map(|node| &node.file)
