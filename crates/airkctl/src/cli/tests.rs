@@ -317,8 +317,6 @@ fn version_answers_locally_in_both_formats() {
             "agents/1",
             "agents-launch/1",
             "agents-verify/1",
-            "agents-entry-remove/1",
-            "agents-manual/1",
             "admin-launch/1",
             "window-scope/1",
             "admin-management/1"
@@ -420,7 +418,6 @@ fn private_commands_parse_and_are_not_shown() {
         &["agents", "hooks", "remove-all"],
         &["service", "rpc", "--stdin"],
         &["service", "uninstall", "--yes"],
-        &["editor", "agents", "list"],
     ] {
         let line = std::iter::once("airk").chain(private.iter().copied());
         assert!(Cli::try_parse_from(line).is_ok(), "{private:?}");

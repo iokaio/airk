@@ -302,6 +302,16 @@ Reconnect) rewrites the entry to the URL-only form.
 |---|---|---|
 | Recognise an `https://127.0.0.1:<port>/mcp` entry as a legacy AIRK entry, classify it `https_endpoint_mismatch` and let `repair` rewrite it to the current `http://` endpoint | `recognize`, `classify`, `edit` | `agent_clients::tests` (config cases "an https entry from an HTTPS build …"), `airk-cli` `tools` `airkctl_agents_connect_list_repair_remove_on_a_live_service` |
 
+## Signed-in browser reviews
+
+Admin uses the same client-file editor and connection check as `airk mcp`.
+Its preview binds the entire current file, verified address, requested
+client, action and default, and exact resulting AIRK entry. An unrelated
+change between review and apply therefore requires another browser review.
+The browser response contains only AIRK`s entry. Session checks also run
+after staging and before each publication attempt. The connection check
+has one deadline and is cancellable by the owning browser session.
+
 ## Personal skills
 
 This module does not edit skills. The `airk skills` commands and the signed-in

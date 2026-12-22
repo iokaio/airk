@@ -177,8 +177,13 @@ pub(super) fn keep_running(root: &Path) -> bool {
         .unwrap_or(true)
 }
 
-pub(super) fn set_keep_running(root: &Path, change: KeepRunningChange) -> Result<()> {
+pub(super) fn set_keep_running(
+    root: &Path,
+    change: KeepRunningChange,
+    check: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     ServiceRegistry::with_existing_lifecycle(root, namespace(root)?, |ledger| {
+        check()?;
         ledger.set_keep_running(change)
     })
 }

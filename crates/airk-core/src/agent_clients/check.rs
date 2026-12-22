@@ -6,7 +6,7 @@
 //! text names a folder that agents may not read.
 use super::{
     Scope,
-    setup::{Client, LocationKind},
+    setup::{Client, DefaultLocation, FileChosenBy, LocationKind},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -94,6 +94,19 @@ pub struct OpenedCitation {
     pub path: String,
     /// Null for a place in a document.
     pub lines: Option<LineRange>,
+}
+
+/// A signed-in owner's observation of AIRK's entry in one known file.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClientStatus {
+    pub client: Client,
+    pub file: Option<String>,
+    pub chosen_by: Option<FileChosenBy>,
+    pub in_settings_file: bool,
+    pub configured_scope: Option<String>,
+    pub default: Option<DefaultLocation>,
+    pub issue: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]

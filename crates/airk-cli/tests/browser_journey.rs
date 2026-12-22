@@ -40,6 +40,7 @@ fn a_person_adds_searches_shares_and_removes_folders_in_the_browser() -> Result<
     )?);
     // The personal folder of this installation. Without it no skill is served.
     airk_ipc::endpoint::prepare_root(&install.root.join("profile"))?;
+    airk_ipc::endpoint::prepare_root(&install.root.join("profile/.codex"))?;
     let service = install.start()?;
     wait_for_pages(&service)?;
     let mut service = Some(service);
@@ -61,6 +62,10 @@ fn a_person_adds_searches_shares_and_removes_folders_in_the_browser() -> Result<
             }
         }
         service.shutdown()?;
+    }
+    if journey.is_ok() && std::env::var_os("AIRK_JOURNEY_AGENT_SETUP").is_some() {
+        eprintln!("Agent setup captures are in {}", sources.keep().display());
+        return Ok(());
     }
     if journey.is_err() {
         // The driver leaves a picture, the text and the last replies of the page that failed.
@@ -99,6 +104,7 @@ fn drive(service: &mut Option<I4Service>, sources: &Path) -> Result<()> {
                 .filter(|name| !name.is_empty())
                 .flat_map(|name| ["--skip", name]),
         )
+        .args(std::env::var_os("AIRK_JOURNEY_AGENT_SETUP").map(|_| "--agent-setup"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -171,6 +177,15 @@ fn answer(service: &mut Option<I4Service>, question: &Value) -> Result<Value> {
                 "answered": answer["result"]["isError"] == false,
                 "words": answer.to_string(),
             })
+        }
+        Some("client_file") => {
+            let file = install.root.join("profile/.codex/config.toml");
+            ensure!(
+                file.parent().context("settings parent")?.canonicalize()?
+                    == install.root.canonicalize()?.join("profile/.codex"),
+                "client settings parent is outside the private fixture"
+            );
+            json!({ "file": file })
         }
         Some("stop") => {
             service

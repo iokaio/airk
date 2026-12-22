@@ -43,8 +43,6 @@ const CAPABILITIES: &[&str] = &[
     "agents/1",
     "agents-launch/1",
     "agents-verify/1",
-    "agents-entry-remove/1",
-    "agents-manual/1",
     "admin-launch/1",
     "window-scope/1",
     "admin-management/1",
@@ -183,12 +181,6 @@ enum Command {
         /// Exit when the parent process (the editor's extension host) exits.
         #[arg(long)]
         owner_watch: bool,
-    },
-    /// The editor's use of shared access, until T16 replaces it.
-    #[command(hide = true)]
-    Editor {
-        #[command(subcommand)]
-        command: editor::EditorCommand,
     },
     /// Old client configuration may still run this. It does nothing.
     #[command(hide = true)]
@@ -865,7 +857,6 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
             options.full_responses = cx.io.full_responses;
             session::serve(options)
         }
-        Command::Editor { command } => editor::run(cx, &selection, command),
         Command::Hook { .. } => 0,
         Command::Agents {
             command:
@@ -1292,7 +1283,6 @@ fn run_portable(cx: &mut Context, cli: Cli, options: &GlobalOptions) -> u8 {
     }
 }
 
-mod editor;
 mod manage;
 mod online_admission;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]

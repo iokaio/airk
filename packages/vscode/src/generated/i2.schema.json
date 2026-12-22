@@ -50,8 +50,6 @@
     "AgentConfigRefusalReason": {
       "enum": [
         "automatic_policy",
-        "recovery_copy_unavailable",
-        "conflict_retained",
         "outcome_unknown"
       ],
       "type": "string"

@@ -274,7 +274,7 @@ export const commonDiagnostics: readonly (readonly [codes: string, message: stri
   ['multi_index_export_unavailable',
     'This export can include only one index at a time.',
     'Select an individual index, then export it.'],
-  ['automatic_policy conflict_retained agent_config_edit_conflict_retained',
+  ['automatic_policy',
     'The current connection is managed automatically or conflicts with another entry.',
     'Review the affected file and policy before making any repairs.'],
   ['outcome_unknown agent_config_edit_outcome_unknown',

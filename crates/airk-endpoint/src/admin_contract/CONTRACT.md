@@ -69,6 +69,24 @@ and no request key. `skills.apply` is a mutation whose identity is the
 `request_id` of the review. The rules for the session and the reply are in the
 [admin plane contract](../../../airk-https/src/admin_plane/CONTRACT.md#personal-skills).
 
+### Agent setup
+
+| Operation | Request | Result |
+|---|---|---|
+| `agents.status` | Empty object | `AgentSetupStatus` |
+| `agents.config` | `AgentSetupConfig` | `ClientConfig` |
+| `agents.test` | `AgentSetupTest` | `ConnectionReport` |
+| `agents.preview` | `AgentSetupPreview` | `ClientReview` |
+| `agents.apply` | `AgentSetupApply` | `ClientResult` |
+| `service.startup` | `StartupRead` | `StartupStatus`, with a review only when a change was requested |
+| `service.startup_set` | `StartupSave` | `StartupStatus` |
+
+The browser supplies a client and a stable default identity. The service
+chooses the file and the verified address. The reviewed request is repeated
+with `request_id` for a save. Startup saves change one setting at a time.
+The [Admin plane](../../../airk-https/src/admin_plane/CONTRACT.md#agent-setup)
+owns admission and failure handling.
+
 ## Index status
 
 `POST /admin/api/v1/call/indexes.status` accepts only the `IndexStatusRequest`

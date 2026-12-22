@@ -525,6 +525,13 @@ def operations():
                               ("skills.compare", "SkillsCompare")):
         yield row(operation, method, "management", ["admin"], "read", "read", read_m, local_read=True)
     yield row("skills.apply", "SkillsApply", "management", ["admin"], "mutation", "operation_digest", digest)
+    # Agent setup shares the same browser authority as personal skills.
+    for operation, method in (("agents.status", "AgentsStatus"), ("agents.config", "AgentsConfig"),
+                              ("agents.test", "AgentsTest"), ("agents.preview", "AgentsPreview"),
+                              ("service.startup", "Startup")):
+        yield row(operation, method, "management", ["admin"], "read", "read", read_m, local_read=True)
+    for operation, method in (("agents.apply", "AgentsApply"), ("service.startup_set", "StartupSet")):
+        yield row(operation, method, "management", ["admin"], "mutation", "operation_digest", digest)
     management_operations = [
         ("indexes.prepare_storage", "PrepareStorage", LOCAL, "mutation", "natural", natural),
         ("indexes.register", "Register", LOCAL, "mutation", "natural", natural),

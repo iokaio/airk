@@ -126,7 +126,7 @@ current classes, `session_commands.rs:102` [V]).
 | M18 [contract 3e.5: `Status` only; amended] | `HttpIssuerRotation { action: Status }` (`service issuer-rotation status`) | `HttpIssuerRotation { result: Value }` or `HttpIssuerRotationRefused { message }` | `http_endpoint::rotation::output` (moved from `http_rotation.rs` by `scripts/dev/split_u90b_cert_trust.py`), the `--action status` document. Not served: `Prepare` (install lock, managed policy, pending activation, settled lifecycle and selected-runtime checks need the install record, Phase 7) and `Commit` (the service would stop and restart itself; needs the U85 restart path); `TrustNew`, `Abort` and `Finalize` change OS trust and stay local to the CLI (U75) but need `TlsIdentity` and the rotation record, which `airk` cannot link yet | R | Read |
 | M19 [split-native, U85; lands 3b.1e] | `Lifecycle { action: Stop \| Restart, caller: Incarnation, key: RequestKey }`; the key comes from `RequestEpoch` as every keyed mutation's does | `LifecycleAccepted { record: LifecycleRecord, service_instance, process_id }` | The existing lifecycle ledger (`airk-store` `begin_lifecycle`/`advance_lifecycle`, unchanged format) with `LifecycleRequest { caller, key, action, expected_instance: this instance, runtime: this executable's digest, manager: false }`; the drain path advances Draining → Complete (Stop) or → Starting (Restart); the next admitted start completes a pending record, including one left by a crashed predecessor. `airk` waits for `process_id` to exit, then Restart runs `service start`. OS-manager ownership and forced stop: Phase 7 | M, X | Keyed by `(caller, key)`; a replay returns the same record |
 | M20 [served 3e-m20; amended, U80] | `AbandonLifecycle { id: Sha256Digest }` | `LifecycleAbandoned { record }` | `lifecycle::abandon` :86's rule on the control-root ledger (`airk-store` `lifecycle_by_id`, `advance_lifecycle`, unchanged format); a record this instance is draining is refused `lifecycle_request_in_progress`, an unknown id `lifecycle_request_unknown` | M | Already terminal → same record [V :91-96] |
-| M21 | (U101) `LoginStartup { action: Status \| Install \| Uninstall }` | `LoginStartup { login: LoginStartupStatus }` (Windows; elsewhere `supported: false`) | `commands.rs:288-328`, `install_login_startup` :872, `stop_login` `runtime_install.rs:2634`, `ServiceManager::plan/status/start` | R / M, X | Install/uninstall converge [I] |
+| M21 | (U101) `LoginStartup { action: Status \| Install \| Uninstall }` | `LoginStartup { login: LoginStartupStatus }` (Windows and macOS; elsewhere `supported: false`) | `commands.rs:288-328`, `install_login_startup` :872, `stop_login` `runtime_install.rs:2634`, `ServiceManager::plan/status/start` | R / M, X | Install/uninstall converge [I]; ownership refusal is typed |
 | M25 | (T16c) `KeepRunning { change?: {from, to} }` | `KeepRunning { keep_running, needed_by: [watched_folders \| work \| connection \| browser_session] }`, or `Failure { code: settings_changed }` when `from` is not the saved value | `service_runtime/keep_running.rs`; saved in `service_lifecycle_state` | R / M | Mutation: the same change again answers `settings_changed` |
 | M22 | (U100) `StorageInventory {}` | `StorageInventory { inventory }`: the install record's five locations in order, sizes, reviewed purge rule each (`airk_core::storage_admin`) | `inventory::inventory` :110 | R | Read |
 | M24 | `FolderBrowse { path?, show_hidden?, after? }` | `FolderListing { listing }` (`airk_core::folder_browse`): the folders in `path` (never files; links and junctions listed, never entered, and a path through one, or with `.`/`..`, is refused), or without a path the starting list (drives, home, the installation's data location); at most 200 entries and 48 KiB per page, continued after the last name; marks for installation locations and index roots; failure codes `folder_not_found`, `folder_not_a_folder`, `folder_link_not_followed`, `folder_not_readable`, `folder_path_not_absolute`, `folder_request_invalid`. Admin row `files.browse`, `airk folders` | `service_runtime/folders.rs` | R | Read |
@@ -141,6 +141,13 @@ Existing methods reused unchanged: `Health`, `Shutdown`, `Register`,
 `ConfigureProject`, `Job`, `Inspection`, `RequestEpoch`, `RequestReceipt`,
 `NativeRead`, `CatalogDetail` and the rest of the catalog family, `Events`,
 `HttpEndpoint`, `HttpEnroll`, `HttpRevoke`, `Logs` [V `service.rs:123-427`, 78 variants].
+
+For a sign-in startup change whose ownership cannot be proved, M21 replies
+with `login_startup_refused { code, message }`. The stable code is
+`login_startup_ownership_unproven`. The message carries only the fixed remedy
+and any entry or path known to the owner. It is bounded like other native
+messages, and renderers escape control characters. It settles as a refusal
+without successful mutation progress. The I1 protocol remains version 3.
 
 ### 2.3 How C2 lands variants before handlers
 
@@ -746,55 +753,22 @@ The crate that owns these OS adapters under U27's edge limit is Q3.
   widened only if no false types appear (u64, `Option` presence, pilot W2/W4).
   Semantic rules stay hand-written and fixture-tested.
 
-### 3.12 Exact agent-entry removal input (R01)
+### 3.12 Agent-entry shape (R01)
 
-The additive `airk agents remove --entry <JSON>` input landed before its
-handler and extension consumer. Each repeatable argument is one complete
-native `agents list` `entries` row (`Entry`, owned by
-`crates/airk-ipc/src/agent_clients/classify.rs`), not a finding or a reduced
-path/key object. The existing camel-case report representation is unchanged:
-`agent`, `scope`, `file`, `containerPath`, `serverKey`, `transport` and explicit
-`status` (including null), with the existing optional `command`, `url`,
-`connectionId`, `root` and `collection`. Strict input decoding rejects unknown
-fields, missing required fields, unknown enum values and noncanonical IDs.
-Custom server/container keys remain exact strings: a proven helper or launcher
-can establish ownership without an `airk` key prefix. The same Rust type emits
-the I2 schema and generated TypeScript; consumers add no handwritten mirror.
+The Core `Entry` type supplies the agent settings rows in `airk mcp status`,
+the I2 schema and the generated TypeScript. Its camel-case representation
+requires `agent`, `scope`, `file`, `containerPath`, `serverKey`, `transport` and
+`status`, including explicit null for an unknown status. Optional fields are
+`command`, `url`, `connectionId`, `root` and `collection`. Container and server
+keys preserve their exact strings. The decoder rejects unknown fields, missing
+required fields, duplicate keys, unknown enum values and noncanonical identities.
 
-The selected-removal handler and extension consumer enforce these rules:
-
-- `--entry` conflicts with `--connection-id`. Every supplied row must identify
-  exactly one current recognized row in the files enumerated by the command's
-  project/user scope. Duplicate, absent, changed and out-of-scope targets are
-  refused without widening selection; an empty or failed selector never falls
-  back to removal of all entries. Existing explicit removal forms remain.
-- Revalidate the complete observed row against live source inside the existing
-  config-edit boundary before deletion. Match all observed fields, including
-  transport, status and optional identities/locations. This is observed
-  identity/classification equality, not arbitrary declaration-byte equality.
-  Preserve unselected source bytes and retain the existing VS Code credential
-  input cleanup rule: remove an owned input only when no surviving entry uses it.
-- Existing session limits remain: 64 invocation arguments, 32 KiB per argument
-  and 192 KiB per request frame. Validate raw selector size before decoding in
-  one-shot and session commands. Refuse an oversized row, rather than omitting
-  fields or splitting into broader deletion requests. No source parser limit
-  or result representation changes in this step.
-- Preserve the existing `schema: 1`, `actions` and `blockers` removal result.
-  Every selected target's error remains visible; partial action errors are not
-  an overall success message or a reason to try unrestricted removal.
-- Advertise `agents-entry-remove/1` in version/session capabilities only once
-  the actual handler is served. Extension consumers require that capability
-  from the verified CLI and refuse selected removal on older clients, with
-  a clear reason and no unrestricted fallback. Product-version comparison is
-  not a capability check.
-
-The contract-only step added the native schema and independent decoding cases
-in `fixtures/split/agents/entry_remove_cases.json`; the following handler step
-serves `--entry` and advertises its capability. It preserves I1/MCP, persisted
-state and existing list/removal output shapes. Actual subprocess/session and
-configuration-edit regressions cover selected removal and source revalidation.
-Composed Reconnect preserves the pre-confirmation removal rows, rejects changed
-targets, and reports partial errors or unavailable evidence without success.
+`fixtures/split/agents/entry_remove_cases.json` retains the independent
+round-trip and rejection cases for that shape. Its historical schema and
+capability strings identify the R01 fixture. The selected-removal command and
+its version capability were retired in Trim. The fixture also pins the
+session limits of 64 invocation arguments, 32 KiB per argument and 192 KiB
+per request frame.
 
 ### 3.13 Approved D8 decision: retaining displaced agent configuration
 

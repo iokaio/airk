@@ -36,7 +36,7 @@ export type AgentConfigRefusal = {
     reason: AgentConfigRefusalReason;
 };
 
-export type AgentConfigRefusalReason = "automatic_policy" | "recovery_copy_unavailable" | "conflict_retained" | "outcome_unknown";
+export type AgentConfigRefusalReason = "automatic_policy" | "outcome_unknown";
 
 export type AgentId = "claude" | "copilot" | "grok" | "agy" | "codex" | "gemini" | "cursor" | "roo" | "junie";
 
@@ -51,7 +51,148 @@ export type AgentManualEntry = {
     text: string;
 };
 
+export type AgentSetupApply = {
+    action: ClientAction;
+    client: SkillClient;
+    default: string | null;
+    request_id: string;
+};
+
+export type AgentSetupConfig = {
+    client: SkillClient;
+    default: string | null;
+};
+
+export type AgentSetupPreview = {
+    action: ClientAction;
+    client: SkillClient;
+    default: string | null;
+};
+
+export type AgentSetupStatus = {
+    choices: Array<DefaultLocation>;
+    clients: Array<ClientStatus>;
+    endpoint: string;
+};
+
+export type AgentSetupTest = {
+    client: SkillClient;
+};
+
 export type Authorization = "owner_pipe" | "window_lease" | "admin_local" | "admin_local_read";
+
+export type ClientAction = "connect" | "disconnect";
+
+/**
+ * Exact text and its place, for a person who edits the file by hand.
+ */
+export type ClientConfig = {
+    chosen_by: FileChosenBy;
+    client: SkillClient;
+    /**
+     * The client's own command for the same entry, where it has one.
+     */
+    command?: string | null;
+    file: string;
+    /**
+     * `json` or `toml`.
+     */
+    format: string;
+    note: string;
+    scope: Scope;
+    text: string;
+};
+
+/**
+ * One change, before or after it was made.
+ */
+export type ClientResult = {
+    action: ClientAction;
+    after?: string | null;
+    /**
+     * AIRK's entries as they are, without the values of fields that AIRK
+     * does not write.
+     */
+    before?: string | null;
+    change: EntryChange;
+    /**
+     * Whether the file is different now.
+     */
+    changed: boolean;
+    chosen_by: FileChosenBy;
+    client: SkillClient;
+    default?: DefaultLocation | null;
+    file: string;
+    file_exists: boolean;
+    note: string;
+    other_entries: Array<OtherEntry>;
+    /**
+     * The resolved project folder, when the caller named one.
+     */
+    project_folder?: string | null;
+    scope: Scope;
+    /**
+     * Null when the change covers several entries or none.
+     */
+    server_key?: string | null;
+    /**
+     * Null for a disconnect.
+     */
+    url?: string | null;
+    warnings: Array<SetupWarning>;
+};
+
+/**
+ * One change, before or after it was made.
+ */
+export type ClientReview = {
+    action: ClientAction;
+    after?: string | null;
+    /**
+     * AIRK's entries as they are, without the values of fields that AIRK
+     * does not write.
+     */
+    before?: string | null;
+    change: EntryChange;
+    chosen_by: FileChosenBy;
+    client: SkillClient;
+    default?: DefaultLocation | null;
+    expires_at_unix_ms: number;
+    file: string;
+    file_exists: boolean;
+    other_entries: Array<OtherEntry>;
+    /**
+     * The resolved project folder, when the caller named one.
+     */
+    project_folder?: string | null;
+    /**
+     * Send it with the same request to make this change.
+     */
+    request_id: string;
+    scope: Scope;
+    /**
+     * Null when the change covers several entries or none.
+     */
+    server_key?: string | null;
+    /**
+     * Null for a disconnect.
+     */
+    url?: string | null;
+    warnings: Array<SetupWarning>;
+};
+
+/**
+ * A signed-in owner's observation of AIRK's entry in one known file.
+ */
+export type ClientStatus = {
+    chosen_by?: FileChosenBy | null;
+    client: SkillClient;
+    configured_scope?: string | null;
+    default?: DefaultLocation | null;
+    file?: string | null;
+    in_settings_file: boolean;
+    issue?: string | null;
+};
 
 /**
  * How a destructive row's typed text is checked (U98). The service reads
@@ -66,7 +207,56 @@ export type Conformance = "P1" | "P2" | "P3" | "P4" | "P5" | "P6" | "P7" | "P8" 
 
 export type ConnectClient = "claude" | "codex" | "vscode";
 
+export type ConnectionReport = {
+    citation?: OpenedCitation | null;
+    client: SkillClient;
+    configured_scope?: string | null;
+    file: string;
+    /**
+     * Only the agent route fills these two and `citation`.
+     */
+    location?: TestedLocation | null;
+    note: string;
+    scope: Scope;
+    /**
+     * From AIRK's entry; null until the endpoint stage found it.
+     */
+    server_key?: string | null;
+    /**
+     * Always the five stages, in their order.
+     */
+    stages: Array<StageReport>;
+    tools?: number | null;
+    url?: string | null;
+    /**
+     * All five stages passed.
+     */
+    verified: boolean;
+};
+
+/**
+ * Where the client starts to search. It gives no access.
+ */
+export type DefaultLocation = {
+    available: number;
+    /**
+     * The folders that it covers, and how many of them agents may read.
+     */
+    folders: number;
+    /**
+     * The stable ID, so that a later rename does not disconnect the client.
+     */
+    id: string;
+    kind: LocationKind;
+    name: string;
+};
+
 export type Effect = "read" | "mutation" | "destructive";
+
+/**
+ * What an apply writes.
+ */
+export type EntryChange = "add" | "update" | "remove" | "none";
 
 /**
  * Every admin API body, including the session exchange and logout.
@@ -101,6 +291,11 @@ export type FailureEnvelope = {
 };
 
 /**
+ * Why this file and no other.
+ */
+export type FileChosenBy = "codex_home" | "claude_config_dir" | "copilot_home" | "vscode_portable" | "default" | "project_folder";
+
+/**
  * `Copilot` is GitHub Copilot's CLI and its VS Code agent, which share one user
  * hook configuration.
  */
@@ -126,7 +321,29 @@ export type IndexWatchState = "watching" | "paused" | "not_watching" | "unavaila
 
 export type KeyMode = "generate" | "review";
 
+export type LineRange = {
+    end: number;
+    start: number;
+};
+
+export type LocationKind = "folder" | "group";
+
 export type LogKind = "service_started" | "shutdown_requested" | "idle_exit" | "signal_exit" | "service_stopped" | "service_failed" | "previous_instance_ended_without_record" | "control_failed" | "control_capacity" | "peer_rejected" | "connection_failed" | "worker_failed" | "job_failed" | "worker_stopped" | "model_failed" | "model_recovery" | "model_stopped" | "source_worker_failed" | "source_traversal_unavailable" | "source_traversal_recovered" | "source_project_removed" | "project_removal_completed" | "project_removal_failed" | "metadata_unavailable" | "records_dropped";
+
+export type LoginStartupStatus = {
+    /**
+     * What the registration starts, as the OS records it.
+     */
+    command?: string | null;
+    detail?: string | null;
+    registered: boolean;
+    schema: number;
+    /**
+     * False where the service cannot manage it. `registered` is then unknown
+     * and reported false.
+     */
+    supported: boolean;
+};
 
 export type ManualClient = "claude" | "codex" | "vscode";
 
@@ -141,6 +358,17 @@ export type ManualScope = "project" | "user";
  */
 export type MutationPreparation = {
     preparation: string;
+};
+
+/**
+ * The passage that the test opened again.
+ */
+export type OpenedCitation = {
+    /**
+     * Null for a place in a document.
+     */
+    lines?: LineRange | null;
+    path: string;
 };
 
 /**
@@ -171,6 +399,15 @@ export type OperationRow = {
      */
     request_key?: RequestKeyRule | null;
     surfaces: Array<Surface>;
+};
+
+/**
+ * An entry of AIRK that this change leaves as it is.
+ */
+export type OtherEntry = {
+    container_path: Array<string>;
+    file: string;
+    server_key: string;
 };
 
 /**
@@ -245,6 +482,13 @@ export type ReviewedCall = {
     method: unknown;
     review?: string | null;
 };
+
+export type Scope = "project" | "user";
+
+/**
+ * What keeps the service running now, also when it need not stay.
+ */
+export type ServiceNeed = "watched_folders" | "work" | "connection" | "browser_session";
 
 /**
  * One change: a key with its new value, or with none to restore its default.
@@ -359,6 +603,8 @@ export type SettingsSection = {
     name: string;
     values: Record<string, unknown>;
 };
+
+export type SetupWarning = "default_partial" | "entry_disabled";
 
 export type SkillAction = "install" | "update" | "remove";
 
@@ -649,6 +895,58 @@ export type SkillSelection = {
  */
 export type SkillState = "missing" | "current" | "older" | "modified" | "conflicting" | "unsupported";
 
+/**
+ * The stages in their order. The first one that does not pass ends the test.
+ */
+export type Stage = "service" | "endpoint" | "access" | "index" | "retrieval";
+
+/**
+ * The code is stable, the texts are not.
+ */
+export type StageReport = {
+    code: string;
+    message: string;
+    /**
+     * What the user can do now.
+     */
+    next?: string | null;
+    stage: Stage;
+    state: StageState;
+};
+
+export type StageState = "passed" | "failed" | "not_testable" | "skipped";
+
+export type StartupChange = {
+    setting: StartupSetting;
+    to: boolean;
+};
+
+export type StartupRead = {
+    change?: StartupChange | null;
+};
+
+export type StartupReview = {
+    change: StartupChange;
+    expires_at_unix_ms: number;
+    from: boolean;
+    request_id: string;
+};
+
+export type StartupSave = {
+    change: StartupChange;
+    request_id: string;
+};
+
+export type StartupSetting = "login" | "keep_running";
+
+export type StartupStatus = {
+    explicitly_stopped: boolean;
+    keep_running: boolean;
+    login: LoginStartupStatus;
+    needed_by: Array<ServiceNeed>;
+    review?: StartupReview | null;
+};
+
 export type SuccessEnvelope = {
     ok: true;
     operation: string;
@@ -667,6 +965,18 @@ export type SuccessEnvelope = {
 };
 
 export type Surface = "pipe" | "airkctl" | "session" | "admin";
+
+/**
+ * The default search location as the agent route answered for it.
+ */
+export type TestedLocation = {
+    /**
+     * Its folders that agents may read.
+     */
+    folders: number;
+    kind: LocationKind;
+    name: string;
+};
 
 /**
  * One folder's default scope.

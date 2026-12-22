@@ -14,6 +14,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub mod agent_setup;
 pub mod local;
 mod schema;
 pub use schema::document as schema_document;

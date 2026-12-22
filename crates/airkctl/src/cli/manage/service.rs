@@ -429,6 +429,9 @@ fn settings(native: &dyn Native, login: Option<bool>, keep: Option<bool>) -> Out
     };
     let response = native.change(ControlMethod::LoginStartup { action }, COMMAND)?;
     let response = match response {
+        ControlResponse::LoginStartupRefused { code, message } => {
+            return Err(refused(&code, &crate::contract::literal::visible(&message)));
+        }
         ControlResponse::Failure { ref code }
             if login.is_some() && code == "login_startup_unsupported" =>
         {

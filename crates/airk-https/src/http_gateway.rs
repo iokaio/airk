@@ -26,6 +26,8 @@ use std::{
     convert::Infallible,
     fmt,
     future::Future,
+    io::ErrorKind,
+    net::SocketAddr,
     pin::Pin,
     sync::{Arc, Mutex},
     task::{Context, Poll},
@@ -33,6 +35,7 @@ use std::{
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::{
+    net::TcpStream,
     sync::{OwnedSemaphorePermit, Semaphore},
     task::JoinSet,
 };
@@ -122,6 +125,30 @@ struct State {
     #[cfg(test)]
     sse_keep_alive_off: bool,
 }
+
+/// Resolve the proof before HTTP can read from the accepted stream. After the
+/// lookup, check the stream itself so a reset cannot leave a replacement tuple
+/// as its proof. Live peers of any account still receive the route's response.
+async fn prepare_http_socket(
+    socket: TcpStream,
+    peer: SocketAddr,
+) -> Option<(TcpStream, crate::admin_plane::ConnectionPeer)> {
+    // Keep the same nonblocking socket. A direct peek checks the OS now,
+    // independent of whether Tokio has delivered a readiness notification.
+    let socket = socket.into_std().ok()?;
+    let proof = crate::admin_plane::ConnectionPeer::new(peer, socket.local_addr().ok()?);
+    proof.proof().await;
+    if socket.peer_addr().ok() != Some(peer) || !matches!(socket.take_error(), Ok(None)) {
+        return None;
+    }
+    // Winsock can still name the peer and report no pending socket error
+    // after a reset. Peek for the read error without consuming request bytes.
+    if matches!(socket.peek(&mut [0]), Err(error) if error.kind() != ErrorKind::WouldBlock) {
+        return None;
+    }
+    Some((TcpStream::from_std(socket).ok()?, proof))
+}
+
 #[derive(Clone)]
 pub struct Gateway(Arc<State>);
 impl Gateway {
@@ -202,11 +229,11 @@ impl Gateway {
                     // A service that ends by itself admits no connection any more.
                     let Ok(admitted)=(self.0.connect)() else{continue;};
                     let gateway=self.clone();
-                    // The 4-tuple for the admin plane's same-user peer proof (H1).
-                    let admin_peer=socket.local_addr().ok().map(|server|crate::admin_plane::ConnectionPeer::new(peer,server));
                     tasks.spawn(async move {
                         let _connection=(connection,admitted);
-                        gateway.serve_accepted(socket,admin_peer).await;
+                        if let Some((socket,proof))=prepare_http_socket(socket,peer).await {
+                            gateway.serve_accepted(socket,Some(proof)).await;
+                        }
                     });
                 }
             }

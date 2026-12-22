@@ -78,6 +78,20 @@ pub fn document() -> serde_json::Value {
     root::<skills::SkillResult>(&mut generator, &mut roots);
     root::<skills::SkillComparison>(&mut generator, &mut roots);
     root::<skills::SkillRefusal>(&mut generator, &mut roots);
+    use super::agent_setup as agents;
+    use airk_core::agent_clients::{check::ConnectionReport, setup};
+    root::<agents::AgentSetupStatus>(&mut generator, &mut roots);
+    root::<agents::AgentSetupConfig>(&mut generator, &mut roots);
+    root::<agents::AgentSetupTest>(&mut generator, &mut roots);
+    root::<agents::AgentSetupPreview>(&mut generator, &mut roots);
+    root::<agents::AgentSetupApply>(&mut generator, &mut roots);
+    root::<agents::StartupRead>(&mut generator, &mut roots);
+    root::<agents::StartupSave>(&mut generator, &mut roots);
+    root::<agents::StartupStatus>(&mut generator, &mut roots);
+    root::<ConnectionReport>(&mut generator, &mut roots);
+    root::<setup::ClientConfig>(&mut generator, &mut roots);
+    root::<setup::ClientReview>(&mut generator, &mut roots);
+    root::<setup::ClientResult>(&mut generator, &mut roots);
     let definitions: std::collections::BTreeMap<String, serde_json::Value> = generator
         .definitions()
         .iter()

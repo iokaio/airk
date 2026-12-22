@@ -568,7 +568,12 @@ fn an_event_in_an_oversized_chunk_is_never_accepted() {
                 "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n{chunk_size:x}\r\ndata: {event}\n\n"
             );
         });
-        let result = Session::open(server.port, None, Instant::now() + Duration::from_secs(5));
+        let result = Session::open(
+            server.port,
+            None,
+            Instant::now() + Duration::from_secs(5),
+            Cancellation::default(),
+        );
         if accepted {
             assert!(result.is_ok());
         } else {
@@ -599,7 +604,12 @@ fn announcing_a_reply_over_the_budget_refuses_the_first_event() {
                 );
             }
         });
-        let result = Session::open(server.port, None, Instant::now() + Duration::from_secs(5));
+        let result = Session::open(
+            server.port,
+            None,
+            Instant::now() + Duration::from_secs(5),
+            Cancellation::default(),
+        );
         assert!(matches!(result, Err(Fault::NotAirk)), "chunked={chunked}");
     }
 }

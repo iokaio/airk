@@ -435,3 +435,32 @@ fn a_digest_and_an_approval_belong_to_an_installer() {
     assert!(!parse(&["--sha256", "0a"]));
     assert!(!parse(&["--yes"]));
 }
+
+#[test]
+fn settings_reports_the_typed_sign_in_ownership_remedy() {
+    const CODE: &str = "login_startup_ownership_unproven";
+    const MESSAGE: &str = "launchd absence unverified. Check the AIRK entry in the system sign-in settings before trying again.";
+    const SHOWN: &str = "launchd absence unverified. Check the AIRK entry in the system sign-in settings before trying again.\\u{a}";
+    for json in [false, true] {
+        let wire = serde_json::from_value(json!({
+            "status": "login_startup_refused", "code": CODE, "message": format!("{MESSAGE}\n")
+        }))
+        .unwrap();
+        let native = Library::new().script("login_startup", [Ok(wire)]);
+        let (code, stdout, stderr) = written(
+            "service settings",
+            json,
+            settings(&native, Some(false), None),
+        );
+        assert_eq!(code, ExitClass::Refused.code());
+        if json {
+            let envelope: Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(envelope["error"]["code"], CODE);
+            assert_eq!(envelope["error"]["message"], SHOWN);
+            assert!(stderr.is_empty());
+        } else {
+            assert_eq!(stderr, format!("airk: {SHOWN}\n"));
+            assert!(stdout.is_empty());
+        }
+    }
+}

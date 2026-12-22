@@ -173,11 +173,3 @@ pub fn workspace_defaults<'a>(
         version,
     )?)
 }
-
-/// The qualified clients (U91).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum Client {
-    Claude,
-    Codex,
-    Vscode,
-}

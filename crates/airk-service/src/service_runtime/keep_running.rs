@@ -74,13 +74,14 @@ pub(super) async fn answer(
     if let Some(change) = change {
         let state = state.clone();
         let saved = tokio::task::spawn_blocking(move || {
-            native_admin::check_effect(effect_check.as_ref())?;
             // Held across the write, so that two changes apply in their order.
             let mut keep = state
                 .keep_running
                 .lock()
                 .map_err(|_| anyhow::anyhow!("settings_unavailable"))?;
-            super::lifecycle::set_keep_running(&state.control_root, change)?;
+            super::lifecycle::set_keep_running(&state.control_root, change, || {
+                native_admin::check_effect(effect_check.as_ref())
+            })?;
             *keep = change.to;
             anyhow::Ok(())
         })

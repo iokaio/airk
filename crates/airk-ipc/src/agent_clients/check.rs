@@ -17,8 +17,8 @@ use airk_core::{
     agent_assist::document::DocumentOutcome,
     agent_clients::{
         check::{
-            ConnectionReport, LineRange, OpenedCitation, Stage, StageReport, StageState,
-            TestedLocation,
+            ClientStatus, ConnectionReport, LineRange, OpenedCitation, Stage, StageReport,
+            StageState, TestedLocation,
         },
         setup::{Client, LocationKind, NOT_OBSERVED, SetupRefusal},
     },
@@ -37,6 +37,7 @@ use std::{
 use transport::{Fault, Session};
 
 mod transport;
+pub use transport::Cancellation;
 
 /// The time of the whole test, from the start of the command. A worker that must
 /// start needs most of it.
@@ -103,15 +104,77 @@ impl ClientSettings {
     /// Only a client whose settings AIRK does not know is refused. Every other
     /// outcome is a report.
     pub fn check(&self, test: Test<'_>) -> Result<ConnectionReport, SetupRefusal> {
+        self.check_while(test, Cancellation::default())
+    }
+
+    pub fn check_while(
+        &self,
+        test: Test<'_>,
+        cancellation: Cancellation,
+    ) -> Result<ConnectionReport, SetupRefusal> {
         let file = self.file(test.client, test.project)?;
-        let mut check = Check {
-            deadline: test.deadline,
-            place: match test.project {
+        let mut check = Check::new(&file, test.project, test.deadline, cancellation);
+        let ended = check.run(&file, test.service, test.cause).err();
+        Ok(check.finish(ended))
+    }
+
+    /// One observation per known client. A foreign address is never returned.
+    pub fn status(&self, endpoint: &str) -> Vec<ClientStatus> {
+        Client::ALL
+            .into_iter()
+            .map(|client| {
+                let mut status = ClientStatus {
+                    client,
+                    file: None,
+                    chosen_by: None,
+                    in_settings_file: false,
+                    configured_scope: None,
+                    default: None,
+                    issue: None,
+                };
+                let file = match self.file(client, None) {
+                    Ok(file) => file,
+                    Err(refused) => {
+                        status.issue = Some(refused.code);
+                        return status;
+                    }
+                };
+                let mut check = Check::new(&file, None, Instant::now(), Cancellation::default());
+                status.issue = check.way(&file, endpoint).err().map(|fault| fault.code);
+                status.file = Some(check.report.file);
+                status.chosen_by = Some(file.chosen_by);
+                status.in_settings_file = check.report.server_key.is_some();
+                status.configured_scope = check.report.configured_scope;
+                status
+            })
+            .collect()
+    }
+}
+
+struct Check {
+    report: ConnectionReport,
+    deadline: Instant,
+    cancellation: Cancellation,
+    /// The project folder as an argument, for the commands in the texts.
+    place: String,
+}
+
+impl Check {
+    fn new(
+        file: &SettingsFile,
+        project: Option<&Path>,
+        deadline: Instant,
+        cancellation: Cancellation,
+    ) -> Self {
+        Self {
+            deadline,
+            cancellation,
+            place: match project {
                 Some(folder) => format!(" --project-folder \"{}\"", folder.display()),
                 None => String::new(),
             },
             report: ConnectionReport {
-                client: test.client,
+                client: file.client,
                 scope: file.scope(),
                 file: file.path.display().to_string(),
                 server_key: None,
@@ -124,17 +187,8 @@ impl ClientSettings {
                 citation: None,
                 note: NOT_OBSERVED.into(),
             },
-        };
-        let ended = check.run(&file, test.service, test.cause).err();
-        Ok(check.finish(ended))
+        }
     }
-}
-
-struct Check {
-    report: ConnectionReport,
-    deadline: Instant,
-    /// The project folder as an argument, for the commands in the texts.
-    place: String,
 }
 
 /// AIRK's entry, as the client sends it.
@@ -171,8 +225,13 @@ impl Check {
             )
         })?;
         let way = self.way(file, &expected)?;
-        let mut session = Session::open(way.port, way.scope.as_deref(), self.deadline)
-            .map_err(|fault| self.unanswered(fault))?;
+        let mut session = Session::open(
+            way.port,
+            way.scope.as_deref(),
+            self.deadline,
+            self.cancellation.clone(),
+        )
+        .map_err(|fault| self.unanswered(fault))?;
         let tools = session.tools().map_err(|fault| self.unanswered(fault))?;
         self.report.tools = u32::try_from(tools.len()).ok();
         let label = self.report.client.label();

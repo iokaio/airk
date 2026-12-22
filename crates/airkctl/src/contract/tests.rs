@@ -70,8 +70,7 @@ fn exact_agent_entry_contract_round_trips_and_rejects_malformed_selectors() {
             case["name"]
         );
     }
-    // Independent bounds retain the existing session admission contract. The
-    // future CLI handler must also apply them before decoding a raw --entry.
+    // Pin the retained session admission bounds in the R01 fixture.
     assert_eq!(fixture["budgets"]["max_invoke_args"], MAX_INVOKE_ARGS);
     assert_eq!(
         fixture["budgets"]["max_invoke_arg_bytes"],

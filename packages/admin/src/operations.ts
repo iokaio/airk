@@ -56,6 +56,13 @@ export const CALLS = {
   skillsPreview: 'skills.preview',
   skillsApply: 'skills.apply',
   skillsCompare: 'skills.compare',
+  agentsStatus: 'agents.status',
+  agentsConfig: 'agents.config',
+  agentsTest: 'agents.test',
+  agentsPreview: 'agents.preview',
+  agentsApply: 'agents.apply',
+  startup: 'service.startup',
+  startupSet: 'service.startup_set',
 } as const;
 export type Operation = (typeof CALLS)[keyof typeof CALLS];
 export type BrowserOperation = Operation;

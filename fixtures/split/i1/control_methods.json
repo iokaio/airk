@@ -817,6 +817,10 @@
         {
           "name": "unsupported",
           "bytes": "{\"status\":\"login_startup\",\"login\":{\"schema\":1,\"supported\":false,\"registered\":false,\"detail\":\"login startup is not managed by the service on this platform\"}}"
+        },
+        {
+          "name": "ownership_unproven",
+          "bytes": "{\"status\":\"login_startup_refused\",\"code\":\"login_startup_ownership_unproven\",\"message\":\"launchd absence unverified. Check the AIRK entry in the system sign-in settings before trying again.\"}"
         }
       ],
       "rejected_responses": [

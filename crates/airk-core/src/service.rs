@@ -1212,6 +1212,10 @@ pub enum ControlResponse {
     LoginStartup {
         login: crate::storage_admin::LoginStartupStatus,
     },
+    LoginStartupRefused {
+        code: String,
+        message: String,
+    },
     KeepRunning {
         keep_running: bool,
         /// What keeps it running now, whatever the choice is.

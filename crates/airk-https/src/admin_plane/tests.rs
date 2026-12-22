@@ -952,11 +952,18 @@ async fn keyed_mutations_fill_the_key_from_the_service_epoch() {
 #[test]
 fn rows_without_a_control_method_follow_the_reviewed_mapping() {
     use operations::{MAPPINGS, Served, served};
-    let expected: [(&str, Served); 8] = [
+    let expected: [(&str, Served); 15] = [
         ("LogsExport", Served::Equivalent("Logs")),
         ("IndexStatus", Served::Local),
         ("EvidenceRead", Served::Local),
         ("LocationTree", Served::Local),
+        ("AgentsStatus", Served::Local),
+        ("AgentsConfig", Served::Local),
+        ("AgentsTest", Served::Local),
+        ("AgentsPreview", Served::Local),
+        ("AgentsApply", Served::Local),
+        ("Startup", Served::Local),
+        ("StartupSet", Served::Local),
         ("SkillsList", Served::Local),
         ("SkillsPreview", Served::Local),
         ("SkillsApply", Served::Local),

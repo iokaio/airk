@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -69,7 +69,7 @@ function owner() {
   };
 }
 
-async function journey(directory, skipped) {
+async function journey(directory, skipped, agentSetup) {
   // The last requests and replies of the service, kept in memory for the report about a page that failed.
   const replies = [], asked = new Map();
   const listen = (method, params) => {
@@ -142,7 +142,113 @@ async function journey(directory, skipped) {
     await user.see(`document.querySelector('.ev-refresh')?.innerText.trim() !== 'Cancel refresh' && document.querySelector('.ev [aria-label="Results"]')?.getAttribute('aria-busy') === 'false'`, INDEXING);
   }
 
-  const cases = [
+  async function capture(name) {
+    for (const theme of ['Light', 'Dark']) {
+      await admin.appearance(theme);
+      await user.see('document.fonts.status === "loaded"');
+      // Admin scrolls inside main. Give that scroll area enough height before
+      // asking Chromium for the full page, including the review at the end.
+      const fullHeight = await browser.evaluate(
+        '(() => { const main = document.querySelector("main"); return innerHeight + Math.max(0, main.scrollHeight - main.clientHeight) + 2; })()',
+      );
+      await size(1280, fullHeight);
+      await browser.evaluate('document.querySelector("main").scrollTop = 0');
+      const { cssContentSize: { width, height } } = await browser.call('Page.getLayoutMetrics');
+      const { data } = await browser.call('Page.captureScreenshot', {
+        format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 },
+      });
+      await writeFile(join(directory, name + '-' + theme.toLowerCase() + '.png'), Buffer.from(data, 'base64'), { flag: 'wx' });
+      await size(1280, 900);
+    }
+  }
+
+  async function connectAndTest() {
+    await signIn();
+    // The scoped overview cites this manifest, which the test must open.
+    await writeFile(join(folders.specs, 'Cargo.toml'), '[package]\nname = "agent-setup-fixture"\nversion = "0.1.0"\n', { flag: 'wx' });
+    await admin.press('Add folder');
+    await addFolder({ path: folders.specs, name: 'Specs', exclude: ['Archive'], watch: false });
+    await admin.row('Specs', 'Change');
+    await admin.press('Specs is available to AI agents');
+    await admin.press('Review changes');
+    await admin.press('Save sharing');
+    await admin.see('Sharing for Specs is saved.');
+    await admin.tab('Agent setup');
+    const file = resolve((await ask({ need: 'client_file' })).file);
+    assert.equal(basename(file), 'config.toml');
+    assert.equal(basename(dirname(file)), '.codex');
+    assert.equal(basename(dirname(dirname(file))), 'profile');
+    assert.equal(basename(dirname(dirname(dirname(file)))), 'i4');
+    assert.ok(resolve(file).toLowerCase().startsWith(resolve(directory, '..').toLowerCase() + '\\'));
+    await admin.press('Test connection');
+    await admin.see('Needs review');
+    await user.see("document.querySelectorAll('.agent-stage').length === 5");
+    await admin.see('Skipped');
+    await gone('airk mcp connect codex --in NAME');
+    await capture('connection-failed');
+    await admin.press('Connect', 'Connection test');
+    await admin.see('Connect an MCP client');
+    await user.see('document.activeElement === (' + named('Default search location') + ')');
+    const location = named('Default search location');
+    const specs = await user.see('Array.from(' + location + '?.options ?? []).find(option => option.textContent.includes("Specs"))?.value');
+    await admin.choose('Default search location', specs);
+    await admin.press('View config');
+    await admin.see(file);
+    await admin.press('Connect');
+    await admin.see('Review settings change');
+    await capture('connection-review');
+    const other = '[mcp_servers.other]\nurl = "https://example.invalid"\nheaders = { authorization = "journey-secret" }\n';
+    await writeFile(file, other, { flag: 'wx' });
+    await admin.press('Save change');
+    await user.see(named('Close review'));
+    await capture('connection-changed-file');
+    await admin.press('Close review');
+    assert.equal(await readFile(file, 'utf8'), other);
+    assert.ok(!(await read()).includes('journey-secret'));
+    await admin.press('Connect');
+    await admin.see('Review settings change');
+    await admin.press('Save change');
+    await admin.see('AIRK’s entry is in the settings file.');
+    assert.ok((await readFile(file, 'utf8')).includes(other.trimEnd()));
+    await capture('connection-saved');
+    await admin.press('Test connection');
+    await admin.see('AIRK answered');
+    await user.see("Array.from(document.querySelectorAll('.agent-stage')).filter(stage => stage.innerText.includes('Passed')).length === 5");
+    await admin.see('Specs · 1 folder');
+    await user.see("document.querySelector('.agent-citation')?.textContent.includes('Cargo.toml')");
+    await capture('connection-passed');
+  }
+
+  async function startup() {
+    await admin.see('Service startup');
+    await admin.press('Start AIRK when I sign in');
+    await admin.press('Review sign-in startup');
+    await admin.see('Start AIRK at sign-in changes from Off to On.');
+    await capture('startup-sign-in-review');
+    await admin.press('Save change');
+    await admin.see('At sign-in: On');
+    await admin.press('Start AIRK manually');
+    await admin.press('Review sign-in startup');
+    await admin.press('Save change');
+    await admin.see('At sign-in: Off');
+    const keep = named('Keep running for agents');
+    const previous = await user.see(keep + '?.getAttribute("aria-checked")');
+    await admin.press('Keep running for agents');
+    await admin.press('Review keep running');
+    await admin.see('Keep running for agents changes');
+    await capture('startup-keep-running-review');
+    await admin.press('Save change');
+    await admin.see(previous === 'true' ? 'Saved setting: Off.' : 'Saved setting: On.');
+    await capture('startup-saved');
+    await admin.press('Back to Agent setup');
+    await admin.press('Disconnect');
+    await admin.see('Review settings change');
+    await admin.press('Save change');
+    await admin.see('AIRK’s entry was removed.');
+    await capture('connection-removed');
+  }
+
+  const cases = agentSetup ? [['connection review and test', connectAndTest], ['startup and disconnect', startup]] : [
     ['a first visit leads to Add folder, and nothing is indexed before the approval', async () => {
       await signIn();
       await admin.see('Add your first folder');
@@ -527,8 +633,10 @@ async function journey(directory, skipped) {
   console.error(`${done.length} passed, ${left.length} not run`);
 }
 
-const [directory, ...options] = process.argv.slice(2);
-assert.ok(directory && options.every((word, at) => at % 2 === 1 || word === '--skip'), 'Usage: node browser-journey.mjs <empty private directory> [--skip <case>]…');
+const [directory, ...flags] = process.argv.slice(2);
+const agentSetup = flags.includes('--agent-setup');
+const options = flags.filter(flag => flag !== '--agent-setup');
+assert.ok(directory && options.every((word, at) => at % 2 === 1 || word === '--skip'), 'Usage: node browser-journey.mjs <empty private directory> [--agent-setup] [--skip <case>]…');
 assert.deepEqual(await readdir(resolve(directory)), [], 'The directory must be empty');
-await journey(resolve(directory), options.filter((_, at) => at % 2 === 1));
+await journey(resolve(directory), options.filter((_, at) => at % 2 === 1), agentSetup);
 process.exit(0);

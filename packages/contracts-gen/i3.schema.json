@@ -158,8 +158,6 @@
     "AgentConfigRefusalReason": {
       "enum": [
         "automatic_policy",
-        "recovery_copy_unavailable",
-        "conflict_retained",
         "outcome_unknown"
       ],
       "type": "string"
@@ -207,6 +205,113 @@
       ],
       "type": "object"
     },
+    "AgentSetupApply": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ClientAction"
+        },
+        "client": {
+          "$ref": "#/$defs/SkillClient"
+        },
+        "default": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "request_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "client",
+        "action",
+        "default",
+        "request_id"
+      ],
+      "type": "object"
+    },
+    "AgentSetupConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "client": {
+          "$ref": "#/$defs/SkillClient"
+        },
+        "default": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "client",
+        "default"
+      ],
+      "type": "object"
+    },
+    "AgentSetupPreview": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ClientAction"
+        },
+        "client": {
+          "$ref": "#/$defs/SkillClient"
+        },
+        "default": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "client",
+        "action",
+        "default"
+      ],
+      "type": "object"
+    },
+    "AgentSetupStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "choices": {
+          "items": {
+            "$ref": "#/$defs/DefaultLocation"
+          },
+          "type": "array"
+        },
+        "clients": {
+          "items": {
+            "$ref": "#/$defs/ClientStatus"
+          },
+          "type": "array"
+        },
+        "endpoint": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "endpoint",
+        "clients",
+        "choices"
+      ],
+      "type": "object"
+    },
+    "AgentSetupTest": {
+      "additionalProperties": false,
+      "properties": {
+        "client": {
+          "$ref": "#/$defs/SkillClient"
+        }
+      },
+      "required": [
+        "client"
+      ],
+      "type": "object"
+    },
     "Authorization": {
       "oneOf": [
         {
@@ -227,6 +332,321 @@
           "type": "string"
         }
       ]
+    },
+    "ClientAction": {
+      "enum": [
+        "connect",
+        "disconnect"
+      ],
+      "type": "string"
+    },
+    "ClientConfig": {
+      "additionalProperties": false,
+      "description": "Exact text and its place, for a person who edits the file by hand.",
+      "properties": {
+        "chosen_by": {
+          "$ref": "#/$defs/FileChosenBy"
+        },
+        "client": {
+          "$ref": "#/$defs/SkillClient"
+        },
+        "command": {
+          "description": "The client's own command for the same entry, where it has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "type": "string"
+        },
+        "format": {
+          "description": "`json` or `toml`.",
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "client",
+        "scope",
+        "file",
+        "chosen_by",
+        "format",
+        "text",
+        "note"
+      ],
+      "type": "object"
+    },
+    "ClientResult": {
+      "description": "One change, before or after it was made.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ClientAction"
+        },
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "before": {
+          "description": "AIRK's entries as they are, without the values of fields that AIRK\ndoes not write.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "change": {
+          "$ref": "#/$defs/EntryChange"
+        },
+        "changed": {
+          "description": "Whether the file is different now.",
+          "type": "boolean"
+        },
+        "chosen_by": {
+          "$ref": "#/$defs/FileChosenBy"
+        },
+        "client": {
+          "$ref": "#/$defs/SkillClient"
+        },
+        "default": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DefaultLocation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "file": {
+          "type": "string"
+        },
+        "file_exists": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string"
+        },
+        "other_entries": {
+          "items": {
+            "$ref": "#/$defs/OtherEntry"
+          },
+          "type": "array"
+        },
+        "project_folder": {
+          "description": "The resolved project folder, when the caller named one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "server_key": {
+          "description": "Null when the change covers several entries or none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "Null for a disconnect.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/SetupWarning"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "action",
+        "client",
+        "scope",
+        "file",
+        "file_exists",
+        "chosen_by",
+        "change",
+        "warnings",
+        "other_entries",
+        "changed",
+        "note"
+      ],
+      "type": "object"
+    },
+    "ClientReview": {
+      "description": "One change, before or after it was made.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ClientAction"
+        },
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "before": {
+          "description": "AIRK's entries as they are, without the values of fields that AIRK\ndoes not write.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "change": {
+          "$ref": "#/$defs/EntryChange"
+        },
+        "chosen_by": {
+          "$ref": "#/$defs/FileChosenBy"
+        },
+        "client": {
+          "$ref": "#/$defs/SkillClient"
+        },
+        "default": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DefaultLocation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expires_at_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file": {
+          "type": "string"
+        },
+        "file_exists": {
+          "type": "boolean"
+        },
+        "other_entries": {
+          "items": {
+            "$ref": "#/$defs/OtherEntry"
+          },
+          "type": "array"
+        },
+        "project_folder": {
+          "description": "The resolved project folder, when the caller named one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "request_id": {
+          "description": "Send it with the same request to make this change.",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "server_key": {
+          "description": "Null when the change covers several entries or none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "Null for a disconnect.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/SetupWarning"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "request_id",
+        "expires_at_unix_ms",
+        "action",
+        "client",
+        "scope",
+        "file",
+        "file_exists",
+        "chosen_by",
+        "change",
+        "warnings",
+        "other_entries"
+      ],
+      "type": "object"
+    },
+    "ClientStatus": {
+      "additionalProperties": false,
+      "description": "A signed-in owner's observation of AIRK's entry in one known file.",
+      "properties": {
+        "chosen_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FileChosenBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "client": {
+          "$ref": "#/$defs/SkillClient"
+        },
+        "configured_scope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "default": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DefaultLocation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "in_settings_file": {
+          "type": "boolean"
+        },
+        "issue": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "client",
+        "in_settings_file"
+      ],
+      "type": "object"
     },
     "Confirmation": {
       "description": "How a destructive row's typed text is checked (U98). The service reads\nthe target's current display name; the browser's text must equal it.",
@@ -271,6 +691,126 @@
       ],
       "type": "string"
     },
+    "ConnectionReport": {
+      "additionalProperties": false,
+      "properties": {
+        "citation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpenedCitation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "client": {
+          "$ref": "#/$defs/SkillClient"
+        },
+        "configured_scope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "type": "string"
+        },
+        "location": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TestedLocation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only the agent route fills these two and `citation`."
+        },
+        "note": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "server_key": {
+          "description": "From AIRK's entry; null until the endpoint stage found it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stages": {
+          "description": "Always the five stages, in their order.",
+          "items": {
+            "$ref": "#/$defs/StageReport"
+          },
+          "type": "array"
+        },
+        "tools": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verified": {
+          "description": "All five stages passed.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "client",
+        "scope",
+        "file",
+        "verified",
+        "stages",
+        "note"
+      ],
+      "type": "object"
+    },
+    "DefaultLocation": {
+      "additionalProperties": false,
+      "description": "Where the client starts to search. It gives no access.",
+      "properties": {
+        "available": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "folders": {
+          "description": "The folders that it covers, and how many of them agents may read.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "description": "The stable ID, so that a later rename does not disconnect the client.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/LocationKind"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "name",
+        "folders",
+        "available"
+      ],
+      "type": "object"
+    },
     "Effect": {
       "oneOf": [
         {
@@ -286,6 +826,16 @@
           "type": "string"
         }
       ]
+    },
+    "EntryChange": {
+      "description": "What an apply writes.",
+      "enum": [
+        "add",
+        "update",
+        "remove",
+        "none"
+      ],
+      "type": "string"
     },
     "Envelope": {
       "anyOf": [
@@ -381,6 +931,30 @@
       ],
       "type": "object"
     },
+    "FileChosenBy": {
+      "description": "Why this file and no other.",
+      "oneOf": [
+        {
+          "enum": [
+            "codex_home",
+            "claude_config_dir",
+            "copilot_home",
+            "vscode_portable"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "default",
+          "description": "The client's documented place.",
+          "type": "string"
+        },
+        {
+          "const": "project_folder",
+          "description": "The project folder that the user named.",
+          "type": "string"
+        }
+      ]
+    },
     "HookClient": {
       "description": "`Copilot` is GitHub Copilot's CLI and its VS Code agent, which share one user\nhook configuration.",
       "enum": [
@@ -441,6 +1015,33 @@
         }
       ]
     },
+    "LineRange": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "LocationKind": {
+      "enum": [
+        "folder",
+        "group"
+      ],
+      "type": "string"
+    },
     "LogKind": {
       "enum": [
         "service_started",
@@ -470,6 +1071,42 @@
         "records_dropped"
       ],
       "type": "string"
+    },
+    "LoginStartupStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "description": "What the registration starts, as the OS records it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registered": {
+          "type": "boolean"
+        },
+        "schema": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "supported": {
+          "description": "False where the service cannot manage it. `registered` is then unknown\nand reported false.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema",
+        "supported",
+        "registered"
+      ],
+      "type": "object"
     },
     "ManualClient": {
       "enum": [
@@ -504,6 +1141,30 @@
       },
       "required": [
         "preparation"
+      ],
+      "type": "object"
+    },
+    "OpenedCitation": {
+      "additionalProperties": false,
+      "description": "The passage that the test opened again.",
+      "properties": {
+        "lines": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineRange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null for a place in a document."
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
       ],
       "type": "object"
     },
@@ -590,6 +1251,30 @@
         "effect",
         "idempotency",
         "conformance"
+      ],
+      "type": "object"
+    },
+    "OtherEntry": {
+      "additionalProperties": false,
+      "description": "An entry of AIRK that this change leaves as it is.",
+      "properties": {
+        "container_path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "file": {
+          "type": "string"
+        },
+        "server_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "container_path",
+        "server_key"
       ],
       "type": "object"
     },
@@ -751,6 +1436,38 @@
         "method"
       ],
       "type": "object"
+    },
+    "Scope": {
+      "enum": [
+        "project",
+        "user"
+      ],
+      "type": "string"
+    },
+    "ServiceNeed": {
+      "description": "What keeps the service running now, also when it need not stay.",
+      "oneOf": [
+        {
+          "const": "watched_folders",
+          "description": "AIRK watches at least one folder for changes. A new folder is watched.",
+          "type": "string"
+        },
+        {
+          "const": "work",
+          "description": "A read, a job or a change is running or waits, or an update of AIRK has\nbeen prepared and is not settled yet.",
+          "type": "string"
+        },
+        {
+          "const": "connection",
+          "description": "An agent or a browser has an open connection.",
+          "type": "string"
+        },
+        {
+          "const": "browser_session",
+          "description": "Somebody is signed in to the AIRK pages of this service.",
+          "type": "string"
+        }
+      ]
     },
     "SettingChange": {
       "additionalProperties": false,
@@ -986,6 +1703,20 @@
         "values"
       ],
       "type": "object"
+    },
+    "SetupWarning": {
+      "oneOf": [
+        {
+          "const": "default_partial",
+          "description": "Agents may not read every folder of the default search location.",
+          "type": "string"
+        },
+        {
+          "const": "entry_disabled",
+          "description": "The entry is turned off in the client. AIRK leaves that choice alone.",
+          "type": "string"
+        }
+      ]
     },
     "SkillAction": {
       "enum": [
@@ -1851,6 +2582,207 @@
         }
       ]
     },
+    "Stage": {
+      "description": "The stages in their order. The first one that does not pass ends the test.",
+      "oneOf": [
+        {
+          "const": "service",
+          "description": "AIRK runs.",
+          "type": "string"
+        },
+        {
+          "const": "endpoint",
+          "description": "The client's entry leads to it.",
+          "type": "string"
+        },
+        {
+          "const": "access",
+          "description": "Agents may read the default search location.",
+          "type": "string"
+        },
+        {
+          "const": "index",
+          "description": "It has an index.",
+          "type": "string"
+        },
+        {
+          "const": "retrieval",
+          "description": "A citation of that index opens again.",
+          "type": "string"
+        }
+      ]
+    },
+    "StageReport": {
+      "additionalProperties": false,
+      "description": "The code is stable, the texts are not.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next": {
+          "description": "What the user can do now.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stage": {
+          "$ref": "#/$defs/Stage"
+        },
+        "state": {
+          "$ref": "#/$defs/StageState"
+        }
+      },
+      "required": [
+        "stage",
+        "state",
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "StageState": {
+      "oneOf": [
+        {
+          "enum": [
+            "passed",
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "not_testable",
+          "description": "Nothing is known to be wrong, and nothing could be proved.",
+          "type": "string"
+        },
+        {
+          "const": "skipped",
+          "description": "An earlier stage ended the test.",
+          "type": "string"
+        }
+      ]
+    },
+    "StartupChange": {
+      "additionalProperties": false,
+      "properties": {
+        "setting": {
+          "$ref": "#/$defs/StartupSetting"
+        },
+        "to": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "setting",
+        "to"
+      ],
+      "type": "object"
+    },
+    "StartupRead": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StartupChange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "StartupReview": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "$ref": "#/$defs/StartupChange"
+        },
+        "expires_at_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "change",
+        "from",
+        "request_id",
+        "expires_at_unix_ms"
+      ],
+      "type": "object"
+    },
+    "StartupSave": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "$ref": "#/$defs/StartupChange"
+        },
+        "request_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "change",
+        "request_id"
+      ],
+      "type": "object"
+    },
+    "StartupSetting": {
+      "enum": [
+        "login",
+        "keep_running"
+      ],
+      "type": "string"
+    },
+    "StartupStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "explicitly_stopped": {
+          "type": "boolean"
+        },
+        "keep_running": {
+          "type": "boolean"
+        },
+        "login": {
+          "$ref": "#/$defs/LoginStartupStatus"
+        },
+        "needed_by": {
+          "items": {
+            "$ref": "#/$defs/ServiceNeed"
+          },
+          "type": "array"
+        },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StartupReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "login",
+        "keep_running",
+        "explicitly_stopped",
+        "needed_by"
+      ],
+      "type": "object"
+    },
     "SuccessEnvelope": {
       "additionalProperties": false,
       "properties": {
@@ -1902,6 +2834,30 @@
         "admin"
       ],
       "type": "string"
+    },
+    "TestedLocation": {
+      "additionalProperties": false,
+      "description": "The default search location as the agent route answered for it.",
+      "properties": {
+        "folders": {
+          "description": "Its folders that agents may read.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/LocationKind"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "folders"
+      ],
+      "type": "object"
     },
     "WorkspaceDefault": {
       "additionalProperties": false,
@@ -2285,7 +3241,19 @@
     "SkillReview",
     "SkillResult",
     "SkillComparison",
-    "SkillRefusal"
+    "SkillRefusal",
+    "AgentSetupStatus",
+    "AgentSetupConfig",
+    "AgentSetupTest",
+    "AgentSetupPreview",
+    "AgentSetupApply",
+    "StartupRead",
+    "StartupSave",
+    "StartupStatus",
+    "ConnectionReport",
+    "ClientConfig",
+    "ClientReview",
+    "ClientResult"
   ],
   "title": "airk admin I3 contract"
 }

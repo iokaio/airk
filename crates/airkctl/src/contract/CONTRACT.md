@@ -482,9 +482,7 @@ then the best guide for a question with up to four others. Nothing found is
 These stay out of Help, completion and the CLI reference. Their arguments and
 output can change with their one consumer.
 
-A session relays only the `airk editor agents …` commands of this table, without
-`skills`. It refuses `agents hooks remove-all` and every private `service`
-command before it reads an input or contacts the service: `service uninstall`
+A session refuses installer hook removal and every private service command before it reads an input or contacts the service: `service uninstall`
 and `service rpc` with `session_command_refused`, the others with
 `native_owner_required`. The extension starts `service setup-receipt` as its own
 process and calls no other private `service` command. The match in
@@ -493,7 +491,6 @@ Test: `private_commands_are_refused_in_a_session_and_still_run_directly`.
 
 | Interface | Form | Consumer |
 |---|---|---|
-| `airk editor agents list`, `connect`, `repair`, `remove`, `manual`, `endpoint` | `--json`, `airk.cli/1` | None since Trim T13 |
 | `airk agents hooks remove-all --output json` | Own documents, `airkctl_error:1` | The installers; see [Installer hook removal](#installer-hook-removal) |
 | `airk session` | Protocol 2 | The VS Code extension |
 | `airk hook <client> [event]` | Silent, exit 0 | Client files that still name it |
@@ -784,7 +781,7 @@ client" means that this `airk` must be the client that the record names.
 | `open`, `open <page>`, `help … --web` | Full. Then recorded, this client, to start a stopped service | Started |
 | `open … --url` | Full | Refused |
 | `mcp config`, `mcp connect` | Recorded, this client | Started. They need its address |
-| `mcp status`, `mcp test`, `editor agents …` | Recorded, this client, then full | Reported. None starts it |
+| `mcp status`, `mcp test` | Recorded, this client, then full | Reported. None starts it |
 | `mcp disconnect` | None. It edits one client file | Not asked |
 | `skills list --client`, `skills compare`, `skills install`, `skills update`, `skills remove` | Recorded, this client, then full. The receipts are in the state folder of the installation | Not asked |
 | `service start`, `service stop`, `service restart` | Full | As each command defines |
@@ -879,16 +876,6 @@ that qualification uses the matched pair.
 - **Version document** (`VersionDocument`, schema `airkctl-version/1`): local
   only, never contacts the service. Readers ignore unknown fields.
   `capabilities` lists only served operations of this exact pair.
-- **Exact agent-entry removal input:** the existing
-  native agent-config `Entry` is the I2 schema root for a repeatable
-  `editor agents remove --entry <JSON>` argument. Its camel-case report representation
-  stays unchanged. Unknown fields, missing identity fields/status, unknown enums
-  and noncanonical connection IDs are refused. The explicit `status: null`
-  observation remains valid. Native custom keys and container paths are carried
-  unchanged, including custom keys recognized through a legacy AIRK credential
-  marker (U110) or a verified launcher.
-  The contract landed before the handler. The served handler advertises
-  `agents-entry-remove/1`; consumers require it from the verified CLI.
 - **Agent connection:** `mcp connect <client> --in <folder or group>` and
   `mcp disconnect <client>` change AIRK's own entry in one settings file of the
   client, after a review: `--preview` answers with the change and its
@@ -913,15 +900,6 @@ that qualification uses the matched pair.
   `service_started`, `service_stopped` or `service_failed` record of the log, in
   that order. Only `airksvc` reads the saved Stop: its private role
   `saved-service-state` opens the registry read-only.
-- **Editor agent entries (U110):** `editor agents connect --client
-  <claude|codex|vscode> [--project-folder <folder> | --user]
-  [--server-key <airk…>]` writes an entry naming only the live loopback
-  endpoint URL and prints
-  `{"schema":1,"client","scope","file","serverKey","url","changed"}` as `data`.
-  `editor agents repair` rewrites entries that name another endpoint or carry
-  legacy credential fields to the URL-only form. Its actions and those of
-  `editor agents remove` keep their existing fields, `connectionId` included
-  (the id a legacy credential field names, else null).
 - **Workspace defaults:** `group default --workspace <folder>… [--in <scope>]`
   stores the default scope of each folder in the service. `--clear` without
   `--in` removes it, and `mcp status` lists all of them. `data` is
@@ -985,15 +963,6 @@ clean bookmark redirect follow the
   surface (contracts §3.8, U103) and the two
   [evidence reads](#session-relay-of-evidence-reads-trim-t08-for-t13); others are `session_command_refused`.
 - `airk` depends only on `airk-core`, `airk-process` and `airk-ipc` (U27).
-- Exact-entry removal requires `agents-entry-remove/1` from the
-  verified CLI. It refuses missing, duplicate,
-  changed or out-of-scope selected rows, and never falls back to all entries.
-  Compare the complete observed `Entry` again against live source inside the
-  existing config-edit boundary before deletion. Equality covers observed
-  identity/classification, not arbitrary declaration bytes. Existing unrelated
-  bytes and the actions/blockers result shape remain intact; per-action errors
-  must remain visible. Existing invocation argument/frame limits apply to raw
-  selectors; a row too large for those limits is refused, never reduced.
 
 ## Fixtures
 
@@ -1005,22 +974,14 @@ requires a matching placing operation, a closed receipt without failure, and
 ordered successful record/pointer publication followed by terminal completion.
 Health or the presence of installed files cannot substitute for this proof.
 
-Edits of agent settings have a separate
-[contract](../../../airk-ipc/src/agent_clients/CONTRACT.md). For the
-`editor agents` commands, file errors use nonretryable
-`agent_config_edit_refused` or `agent_config_edit_outcome_unknown`; the latter
-uses the existing outcome-unknown exit class.
-
-Repair/remove preserve per-action errors and omit `reason` for a general
-refusal. `outcome_unknown` keeps `changed: null` and the native error naming the
-file that AIRK kept.
+The [native settings contract](../../../airk-ipc/src/agent_clients/CONTRACT.md) describes review, publication and refusal.
 
 `fixtures/wire/airkctl_session_frames.json`, `fixtures/split/i2/exit_codes.json`,
 `fixtures/split/i2/error_lines.json`, `fixtures/split/i2/version.json`.
-`fixtures/split/agents/entry_remove_cases.json` pins the new input's exact
-shape, strict decoding and existing transport budgets. Actual subprocess,
-session and configuration-edit tests cover selector custody and revalidation;
-extension composition tests cover reviewed scope and complete action errors.
+The file `fixtures/split/agents/entry_remove_cases.json` pins the retained
+`Entry` shape used by `mcp status`. The native settings tests cover approval,
+the target file and concurrent edits.
+
 The compatibility matrix and offline-operation fixtures land with their first
 consumer.
 
@@ -1097,23 +1058,13 @@ A changed compiled SDK requires a new scientific protocol/input freeze. Earlier
 calls, samples and unknown failures remain immutable under their old identities.
 
 
-## Final-plan D04 additive agent setup output
+## Agent setup output
 
-`editor agents endpoint` retains the checked endpoint fields and adds `manual`, three
-Rust-owned project-relative `AgentManualEntry` values. This presentation field
-is outside the persisted endpoint descriptor, its schema and its digest.
-`mcp config <client>` and `editor agents manual --client <claude|codex|vscode>
-[--project-folder <folder>] [--user] [--server-key <airk…>]` return one entry naming the exact resolved target.
-Both are read-only and valid through the ordinary session command path.
-`AgentManualEntry` and `AgentConfigRefusal` are generated I2 schema roots,
-shared directly from Core with I3. Connect success adds `manual`; failures keep
-the existing error class/code and expose typed recovery details as described in
-the agent-config contract. Full original native errors remain available.
-
-The verified CLI advertises `agents-manual/1` only when the read-only manual
-command and typed connect recovery projection are served. Older clients can
-ignore the additive field; consumers can report unavailable support without
-attempting an unrecognized command.
+The native AgentEndpoint reply carries Rust-owned project-relative manual
+entries beside the runtime descriptor. They are outside the persisted
+endpoint schema and its digest. The generated I2 and I3 contracts share
+the Core types. `mcp config <client>` prints the exact configuration and
+its target. `mcp status` still reports the native descriptor and findings.
 
 ## Invoke deadline
 

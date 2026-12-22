@@ -27,7 +27,10 @@ use airk_core::{
     identity::{Sha256Digest, framed_digest},
 };
 use serde_json::{Map, Value, json};
-use std::path::{Path, PathBuf};
+use std::{
+    cell::Cell,
+    path::{Path, PathBuf},
+};
 
 /// The key of a new entry. An entry that AIRK finds keeps its own key.
 const SERVER_KEY: &str = "airk";
@@ -286,6 +289,25 @@ impl ClientSettings {
         request: &Request,
         now_unix_ms: u64,
     ) -> Result<ClientReview, SetupRefusal> {
+        self.preview_at(request, now_unix_ms, None)
+    }
+
+    /// A browser review binds the whole present file and exposes only AIRK's entry.
+    pub fn preview_for_browser(
+        &self,
+        request: &Request,
+        now_unix_ms: u64,
+        endpoint: &str,
+    ) -> Result<ClientReview, SetupRefusal> {
+        self.preview_at(request, now_unix_ms, Some(endpoint))
+    }
+
+    fn preview_at(
+        &self,
+        request: &Request,
+        now_unix_ms: u64,
+        endpoint: Option<&str>,
+    ) -> Result<ClientReview, SetupRefusal> {
         let file = self.file(request.client, request.project.as_deref())?;
         file.require_no_other_change()?;
         let source = file.read()?;
@@ -294,8 +316,14 @@ impl ClientSettings {
             file.require_writable(source.is_some())?;
         }
         let expires_at_unix_ms = now_unix_ms.saturating_add(REVIEW_LASTS_MS);
-        let change = self.shown(&file, request, source.is_some(), &plan);
-        let digest = identity(&change, &plan, expires_at_unix_ms)?;
+        let change = self.shown(&file, request, source.is_some(), &plan, endpoint.is_none());
+        let digest = identity(
+            &change,
+            &plan,
+            expires_at_unix_ms,
+            endpoint,
+            source.as_deref(),
+        )?;
         Ok(ClientReview {
             request_id: format!("{REVIEW_PREFIX}{expires_at_unix_ms:016x}{digest}"),
             expires_at_unix_ms,
@@ -310,6 +338,28 @@ impl ClientSettings {
         request_id: &str,
         now_unix_ms: u64,
     ) -> Result<ClientResult, SetupRefusal> {
+        self.apply_at(request, request_id, now_unix_ms, None, &|| true)
+    }
+
+    pub fn apply_for_browser(
+        &self,
+        request: &Request,
+        request_id: &str,
+        now_unix_ms: u64,
+        endpoint: &str,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<ClientResult, SetupRefusal> {
+        self.apply_at(request, request_id, now_unix_ms, Some(endpoint), allowed)
+    }
+
+    fn apply_at(
+        &self,
+        request: &Request,
+        request_id: &str,
+        now_unix_ms: u64,
+        endpoint: Option<&str>,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<ClientResult, SetupRefusal> {
         let approved = Approval::parse(request_id)?;
         if now_unix_ms >= approved.expires_at_unix_ms {
             return Err(refused(
@@ -321,8 +371,16 @@ impl ClientSettings {
         file.require_no_other_change()?;
         let review = |source: Option<&str>| -> Result<(ClientChange, Plan), SetupRefusal> {
             let plan = Plan::new(&file, request, source)?;
-            let change = self.shown(&file, request, source.is_some(), &plan);
-            if identity(&change, &plan, approved.expires_at_unix_ms)?.to_string() != approved.digest
+            let change = self.shown(&file, request, source.is_some(), &plan, endpoint.is_none());
+            if identity(
+                &change,
+                &plan,
+                approved.expires_at_unix_ms,
+                endpoint,
+                source,
+            )?
+            .to_string()
+                != approved.digest
             {
                 return Err(refused(
                     "review_changed",
@@ -335,7 +393,7 @@ impl ClientSettings {
         let (change, plan) = review(source.as_deref())?;
         if plan.change != EntryChange::None {
             file.require_writable(source.is_some())?;
-            write(&file, request.action(), |present| {
+            write(&file, request.action(), allowed, |present| {
                 review(present).map(|(_, plan)| plan.text)
             })?;
         }
@@ -352,6 +410,7 @@ impl ClientSettings {
         request: &Request,
         file_exists: bool,
         plan: &Plan,
+        include_other_entries: bool,
     ) -> ClientChange {
         let agent = file.agent();
         let shown_file = file.shown();
@@ -363,12 +422,11 @@ impl ClientSettings {
         if plan.after.iter().any(|row| disabled(&row.fields)) {
             warnings.push(SetupWarning::EntryDisabled);
         }
-        let mut other_entries: Vec<_> = plan
-            .left
-            .iter()
-            .map(|row| other(&shown_file, row))
-            .collect();
-        other_entries.extend(self.elsewhere(file));
+        let mut other_entries = Vec::new();
+        if include_other_entries {
+            other_entries.extend(plan.left.iter().map(|row| other(&shown_file, row)));
+            other_entries.extend(self.elsewhere(file));
+        }
         let key = match (&plan.after[..], &plan.before[..]) {
             ([only], _) | ([], [only]) => Some(only.server_key.clone()),
             _ => None,
@@ -403,13 +461,19 @@ impl ClientSettings {
 fn write(
     file: &SettingsFile,
     action: ClientAction,
+    allowed: &dyn Fn() -> bool,
     edit: impl FnOnce(Option<&str>) -> Result<String, SetupRefusal>,
 ) -> Result<(), SetupRefusal> {
     let mut own = None;
-    let outcome = io::edit_file(
+    let ended = Cell::new(false);
+    let outcome = io::edit_file_while(
         &file.path,
         file.project.as_deref(),
         action == ClientAction::Connect,
+        &|| {
+            ended.set(ended.get() || !allowed());
+            !ended.get()
+        },
         |source| {
             edit(source).map_err(|refusal| {
                 let message = refusal.message.clone();
@@ -421,6 +485,9 @@ fn write(
     match (outcome, own) {
         (_, Some(refusal)) => Err(refusal),
         (Ok(_), None) => Ok(()),
+        (Err(failure), None) if ended.get() && failure.kind == EditFailureKind::Refused => {
+            Err(refused("admin_session_invalid", failure.to_string()))
+        }
         (Err(failure), None) => Err(file.not_edited(&failure)),
     }
 }
@@ -730,6 +797,8 @@ fn identity(
     change: &ClientChange,
     plan: &Plan,
     expires_at_unix_ms: u64,
+    endpoint: Option<&str>,
+    source: Option<&str>,
 ) -> Result<Sha256Digest, SetupRefusal> {
     let account = crate::endpoint::caller_identity().map_err(|error| {
         refused(
@@ -749,9 +818,25 @@ fn identity(
         complete(&plan.before),
         complete(&plan.after),
     ]);
+    let bound = bound.to_string();
+    if let Some(endpoint) = endpoint {
+        let file = source.map_or_else(
+            || framed_digest(b"airk.client-settings.absent/1", &[]),
+            |text| framed_digest(b"airk.client-settings.present/1", &[text.as_bytes()]),
+        );
+        return Ok(framed_digest(
+            b"airk.client-settings.browser-review/1",
+            &[
+                bound.as_bytes(),
+                endpoint.as_bytes(),
+                file.as_bytes(),
+                plan.text.as_bytes(),
+            ],
+        ));
+    }
     Ok(framed_digest(
         b"airk.client-settings.review/1",
-        &[bound.to_string().as_bytes()],
+        &[bound.as_bytes()],
     ))
 }
 

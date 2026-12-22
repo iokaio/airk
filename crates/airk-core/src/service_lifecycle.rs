@@ -34,7 +34,7 @@ pub struct KeepRunningChange {
 }
 
 /// What keeps the service running now, also when it need not stay.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ServiceNeed {
     /// AIRK watches at least one folder for changes. A new folder is watched.

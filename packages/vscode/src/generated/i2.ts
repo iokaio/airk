@@ -19,7 +19,7 @@ export type AgentConfigRefusal = {
     reason: AgentConfigRefusalReason;
 };
 
-export type AgentConfigRefusalReason = "automatic_policy" | "recovery_copy_unavailable" | "conflict_retained" | "outcome_unknown";
+export type AgentConfigRefusalReason = "automatic_policy" | "outcome_unknown";
 
 /**
  * Exact text to merge into the named configuration file; never replace unrelated entries.

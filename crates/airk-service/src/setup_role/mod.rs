@@ -4663,11 +4663,16 @@ fn settle_pending_login(target: &LoginTarget, keep: bool) -> Result<()> {
 }
 
 /// Register login startup (idempotent: `already_registered`).
-pub(crate) fn login_install(target: &LoginTarget) -> Result<&'static str> {
+pub(crate) fn login_install(
+    target: &LoginTarget,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<&'static str> {
     let _lock = files::lock()?;
     transaction::ordinary_management_allowed(&files::pointer_path()?)?;
     require_current_login_target(target)?;
+    check()?;
     settle_pending_login(target, true)?;
+    check()?;
     let (phase, outcome, detail) = effects::register_login(
         Host::current(),
         &target.state,
@@ -4695,7 +4700,10 @@ fn started_by_login(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> 
 /// the instance the registration started (`ServiceManager::stop`), which is
 /// the serving service itself, so that case is refused: the reply could
 /// never be delivered.
-pub(crate) fn login_uninstall(target: &LoginTarget) -> Result<&'static str> {
+pub(crate) fn login_uninstall(
+    target: &LoginTarget,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<&'static str> {
     let _lock = files::lock()?;
     transaction::ordinary_management_allowed(&files::pointer_path()?)?;
     require_current_login_target(target)?;
@@ -4704,6 +4712,7 @@ pub(crate) fn login_uninstall(target: &LoginTarget) -> Result<&'static str> {
             !started_by_login(std::env::args_os().skip(1)) || !login_registered(target)?,
             "login_startup_in_use: run airk service stop, then airk service start, then airk service settings --login off"
         );
+        check()?;
         return effects::unregister_login(
             Host::current(),
             &target.state,
@@ -4712,6 +4721,7 @@ pub(crate) fn login_uninstall(target: &LoginTarget) -> Result<&'static str> {
             None,
         );
     }
+    check()?;
     settle_pending_login(target, false)?;
     let manager = target.manager()?;
     if manager.owned_registration_exists()? {
@@ -4720,6 +4730,7 @@ pub(crate) fn login_uninstall(target: &LoginTarget) -> Result<&'static str> {
             "login_startup_in_use: removing login startup ends the instance it started, which is this service"
         );
     }
+    check()?;
     effects::unregister_login(
         Host::current(),
         &target.state,

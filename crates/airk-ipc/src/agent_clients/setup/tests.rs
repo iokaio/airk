@@ -771,3 +771,66 @@ fn a_command_of_the_vendor_is_only_text() {
     );
     assert_eq!(command(Client::Vscode, id), None);
 }
+
+#[test]
+fn a_browser_review_exposes_only_airk_and_binds_the_entire_file_and_address() {
+    let home = Home::new();
+    let file = home.file(Client::Codex);
+    let original = "[mcp_servers.other]\nurl = \"https://example.invalid\"\nheaders = { authorization = \"private-value\" }\n";
+    fs::write(&file, original).unwrap();
+    let request = connect(Client::Codex);
+    let review = home
+        .settings
+        .preview_for_browser(&request, NOW, URL)
+        .unwrap();
+    assert!(
+        !serde_json::to_string(&review)
+            .unwrap()
+            .contains("private-value")
+    );
+    assert!(review.change.other_entries.is_empty());
+    let changed = original.replace("private-value", "new-private-value");
+    fs::write(&file, &changed).unwrap();
+    let apply = |endpoint| {
+        home.settings
+            .apply_for_browser(&request, &review.request_id, NOW + 1, endpoint, &|| true)
+    };
+    assert_eq!(apply(URL).unwrap_err().code, "review_changed");
+    assert_eq!(read(&file), changed);
+    fs::write(&file, original).unwrap();
+    assert_eq!(
+        apply("http://127.0.0.1:57430/mcp").unwrap_err().code,
+        "review_changed"
+    );
+    assert_eq!(read(&file), original);
+    assert!(apply(URL).unwrap().changed);
+    assert!(read(&file).contains("private-value"));
+}
+
+#[test]
+fn a_browser_sign_out_after_staging_leaves_only_the_original_settings() {
+    use std::{cell::Cell, rc::Rc};
+    let home = Home::new();
+    let file = home.file(Client::Codex);
+    let original = "# personal settings\n";
+    fs::write(&file, original).unwrap();
+    let request = connect(Client::Codex);
+    let review = home
+        .settings
+        .preview_for_browser(&request, NOW, URL)
+        .unwrap();
+    let signed_in = Rc::new(Cell::new(true));
+    let session = signed_in.clone();
+    let result = with_before_publish(
+        move |_| session.set(false),
+        || {
+            home.settings
+                .apply_for_browser(&request, &review.request_id, NOW + 1, URL, &|| {
+                    signed_in.get()
+                })
+        },
+    );
+    assert_eq!(result.unwrap_err().code, "admin_session_invalid");
+    assert_eq!(read(&file), original);
+    assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
+}

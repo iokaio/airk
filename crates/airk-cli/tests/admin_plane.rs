@@ -347,18 +347,6 @@ fn compare_agent_management_transports(
         )?,
         browser_endpoint
     );
-    // The editor's private command prints the descriptor itself, with the full manual
-    // entries beside its fields rather than in the Admin envelope.
-    let mut cli_endpoint = native_endpoint["endpoint"].clone();
-    cli_endpoint["manual"] = native_endpoint["manual"].clone();
-    let printed = common::ctl::Ctl::new()
-        .without_installation()
-        .arg("--service-runtime-dir")
-        .arg(control)
-        .args(["editor", "agents", "endpoint", "--json"])
-        .output()?;
-    assert_eq!(common::ctl::data(&printed)?, cli_endpoint);
-
     let help_args = json!({"question": "How do I connect an agent and configure its hooks?",
         "max_bytes": 32768});
     let help_body = json!({"tools_call": {"tool":"help", "arguments":help_args,

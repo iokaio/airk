@@ -994,6 +994,134 @@
    ]
   },
   {
+   "operation": "agents.status",
+   "method": "AgentsStatus",
+   "plane": "management",
+   "surfaces": [
+    "admin"
+   ],
+   "authorization": [
+    "admin_local_read"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ]
+  },
+  {
+   "operation": "agents.config",
+   "method": "AgentsConfig",
+   "plane": "management",
+   "surfaces": [
+    "admin"
+   ],
+   "authorization": [
+    "admin_local_read"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ]
+  },
+  {
+   "operation": "agents.test",
+   "method": "AgentsTest",
+   "plane": "management",
+   "surfaces": [
+    "admin"
+   ],
+   "authorization": [
+    "admin_local_read"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ]
+  },
+  {
+   "operation": "agents.preview",
+   "method": "AgentsPreview",
+   "plane": "management",
+   "surfaces": [
+    "admin"
+   ],
+   "authorization": [
+    "admin_local_read"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ]
+  },
+  {
+   "operation": "service.startup",
+   "method": "Startup",
+   "plane": "management",
+   "surfaces": [
+    "admin"
+   ],
+   "authorization": [
+    "admin_local_read"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ]
+  },
+  {
+   "operation": "agents.apply",
+   "method": "AgentsApply",
+   "plane": "management",
+   "surfaces": [
+    "admin"
+   ],
+   "authorization": [
+    "admin_local"
+   ],
+   "effect": "mutation",
+   "idempotency": "operation_digest",
+   "conformance": [
+    "P2",
+    "P3",
+    "P5",
+    "P9"
+   ]
+  },
+  {
+   "operation": "service.startup_set",
+   "method": "StartupSet",
+   "plane": "management",
+   "surfaces": [
+    "admin"
+   ],
+   "authorization": [
+    "admin_local"
+   ],
+   "effect": "mutation",
+   "idempotency": "operation_digest",
+   "conformance": [
+    "P2",
+    "P3",
+    "P5",
+    "P9"
+   ]
+  },
+  {
    "operation": "indexes.prepare_storage",
    "method": "PrepareStorage",
    "plane": "management",

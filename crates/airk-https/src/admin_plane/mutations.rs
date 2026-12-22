@@ -385,6 +385,7 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         ControlResponse::Incompatible { .. } => {
             NativeOutcome::Refused("runtime_incompatible".into())
         }
+        ControlResponse::LoginStartupRefused { code, .. } => NativeOutcome::Refused(code.clone()),
         ControlResponse::ToolCallFailed { .. } => NativeOutcome::Refused("tool_call_failed".into()),
         ControlResponse::AgentRefused { .. } => NativeOutcome::Refused("agent_refused".into()),
         ControlResponse::ConfigurationRefused { .. } => {

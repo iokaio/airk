@@ -100,6 +100,7 @@ struct State {
     last_client_activity: Mutex<Instant>,
     /// The saved choice, as the running service uses it.
     keep_running: Mutex<bool>,
+    login_startup: Mutex<()>,
     user: String,
     executable_sha256: String,
     runtime_sha256: Option<String>,
@@ -1041,25 +1042,8 @@ fn canonical_control(
                     },
                 }
             }
-            ControlMethod::LoginStartup { action } if state.portable_locations.is_some() => {
-                login::portable(action)
-            }
             ControlMethod::LoginStartup { action } => {
-                let control = state.control_root.clone();
-                let answer = tokio::task::spawn_blocking(move || {
-                    native_admin::check_effect(effect_check.as_ref())?;
-                    login::login_startup(action, &control)
-                })
-                .await;
-                match answer {
-                    Ok(Ok(login)) => ControlResponse::LoginStartup { login },
-                    Ok(Err(error)) => ControlResponse::Failure {
-                        code: storage::failure_code(&error, login::UNAVAILABLE),
-                    },
-                    Err(_) => ControlResponse::Failure {
-                        code: login::UNAVAILABLE.into(),
-                    },
-                }
+                login::answer(&state, action, None, effect_check).await
             }
             ControlMethod::KeepRunning { change } => {
                 keep_running::answer(&state, change, effect_check).await
@@ -1793,6 +1777,30 @@ async fn run_resident(
             skill_state.clone(),
         ))
     }));
+    let startup_state = reader_state.clone();
+    let admin = admin.with_browser_agent_setup(
+        {
+            use airk_ipc::agent_clients::setup::ClientSettings;
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            if let Some(root) = airk_process::user_folders::i4_fixture_root() {
+                let home = root.join("profile");
+                use airk_ipc::agent_clients::UserEnv;
+                ClientSettings::new(UserEnv {
+                    home: Some(home.to_string_lossy().into_owned()),
+                    appdata: Some(home.join("AppData/Roaming").to_string_lossy().into_owned()),
+                    ..UserEnv::default()
+                })
+            } else {
+                ClientSettings::of_process()
+            }
+            #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
+            ClientSettings::of_process()
+        },
+        Arc::new(move |change, allowed| {
+            let state = startup_state.get().and_then(std::sync::Weak::upgrade);
+            Box::pin(async move { login::browser_startup(state, change, allowed).await })
+        }),
+    );
     let policy_state = reader_state.clone();
     let admin = admin.with_delivery_guard_factory(Arc::new(move |context| {
         let state = policy_state
@@ -1819,6 +1827,7 @@ async fn run_resident(
         started: Instant::now(),
         last_client_activity: Mutex::new(Instant::now()),
         keep_running: Mutex::new(lifecycle::keep_running(root)),
+        login_startup: Mutex::new(()),
         user: local_ipc::current_user()?,
         executable_sha256: airk_host::runtime_pair::current_executable_sha256()?,
         runtime_sha256: if is_portable {

@@ -7,7 +7,8 @@ use crate::tcp_peer;
 use serde_json::{Value, json};
 use std::{
     io::{ErrorKind, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpStream},
+    net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -36,23 +37,78 @@ pub(super) enum Fault {
     NotAirk,
 }
 
+/// Stops the active socket and prevents opening another one if the browser leaves.
+#[derive(Clone, Default)]
+pub struct Cancellation(Arc<Mutex<Connection>>);
+
+#[derive(Default)]
+struct Connection {
+    stopped: bool,
+    socket: Option<TcpStream>,
+}
+
+impl Cancellation {
+    pub fn cancel(&self) {
+        if let Ok(mut connection) = self.0.lock() {
+            connection.stopped = true;
+            if let Some(socket) = connection.socket.take() {
+                let _ = socket.shutdown(Shutdown::Both);
+            }
+        }
+    }
+
+    fn check(&self) -> Result<(), Fault> {
+        if self.0.lock().is_ok_and(|connection| !connection.stopped) {
+            Ok(())
+        } else {
+            Err(Fault::Deadline)
+        }
+    }
+
+    fn watch(&self, socket: &TcpStream) -> Result<Watch<'_>, Fault> {
+        let mut connection = self.0.lock().map_err(|_| Fault::Deadline)?;
+        if connection.stopped {
+            return Err(Fault::Deadline);
+        }
+        connection.socket = Some(socket.try_clone().map_err(|_| Fault::Silent)?);
+        Ok(Watch(self))
+    }
+}
+
+struct Watch<'a>(&'a Cancellation);
+
+impl Drop for Watch<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut connection) = self.0.0.lock() {
+            connection.socket = None;
+        }
+    }
+}
+
 pub(super) struct Session {
     address: SocketAddr,
     scope: Option<String>,
     id: Option<String>,
     deadline: Instant,
     sent: u64,
+    cancellation: Cancellation,
 }
 
 impl Session {
     /// `scope` holds no control character: the caller has checked it.
-    pub(super) fn open(port: u16, scope: Option<&str>, deadline: Instant) -> Result<Self, Fault> {
+    pub(super) fn open(
+        port: u16,
+        scope: Option<&str>,
+        deadline: Instant,
+        cancellation: Cancellation,
+    ) -> Result<Self, Fault> {
         let mut session = Self {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
             scope: scope.map(str::to_owned),
             id: None,
             deadline,
             sent: 0,
+            cancellation,
         };
         let first = deadline.min(Instant::now() + FIRST_ANSWER);
         let hello = json!({
@@ -129,7 +185,11 @@ impl Session {
         answers: Option<u64>,
         until: Instant,
     ) -> Result<Option<Value>, Fault> {
-        let mut stream = connect(self.address, until)?;
+        self.cancellation.check()?;
+        let mut stream = TcpStream::connect_timeout(&self.address, left(until)?.min(CONNECT))
+            .map_err(|_| left(until).err().unwrap_or(Fault::Silent))?;
+        let _watch = self.cancellation.watch(&stream)?;
+        prove_listener(&stream, self.address, until, &self.cancellation)?;
         let body = body.map(Value::to_string).unwrap_or_default();
         let address = self.address;
         let mut head = format!(
@@ -207,14 +267,20 @@ fn fault(error: std::io::Error) -> Fault {
 /// A connection to a listener of this account. Connecting can return before
 /// the other side accepts, and Linux can leave a socket out of one look at its
 /// table, so an owner that is not known yet is looked up again.
-fn connect(address: SocketAddr, until: Instant) -> Result<TcpStream, Fault> {
-    let stream = TcpStream::connect_timeout(&address, left(until)?.min(CONNECT))
-        .map_err(|_| left(until).err().unwrap_or(Fault::Silent))?;
+fn prove_listener(
+    stream: &TcpStream,
+    address: SocketAddr,
+    until: Instant,
+    cancellation: &Cancellation,
+) -> Result<(), Fault> {
     let local = stream.local_addr().map_err(|_| Fault::Silent)?;
     loop {
+        cancellation.check()?;
         match tcp_peer::account(address, local) {
             tcp_peer::Account::Foreign => return Err(Fault::Foreign),
-            tcp_peer::Account::Same if tcp_peer::recheck(address, local) => return Ok(stream),
+            tcp_peer::Account::Same if tcp_peer::recheck(address, local) => {
+                return cancellation.check();
+            }
             tcp_peer::Account::Same | tcp_peer::Account::Unavailable => {}
         }
         left(until)?;
@@ -353,5 +419,26 @@ fn chunks(mut rest: &[u8]) -> Result<(Vec<u8>, bool), Fault> {
             return Ok((body, false));
         };
         rest = next;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn browser_cancellation_closes_the_active_socket_and_prevents_another_request() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let stop = Cancellation::default();
+        let watch = stop.watch(&socket).unwrap();
+        stop.cancel();
+        assert_eq!(peer.read(&mut [0; 1]).unwrap(), 0);
+        assert_eq!(stop.check(), Err(Fault::Deadline));
+        drop(watch);
+        assert!(matches!(stop.watch(&socket), Err(Fault::Deadline)));
     }
 }

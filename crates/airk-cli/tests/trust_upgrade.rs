@@ -11,9 +11,6 @@
 //!   Linux invokes no trust command. Every host removes the owned TLS files;
 //! - the published endpoint serves plain HTTP, as the next endpoint
 //!   generation chained to the old record's digest;
-//! - an agent config naming the old `https://` URL is listed as an endpoint
-//!   mismatch and `airk agents repair` rewrites it to the live `http://`
-//!   URL, stripping its old bearer and helper fields;
 //! - a receipt in phase `prepared` is reported as residue and not acted on.
 mod common;
 use airk_cli::http_endpoint::legacy_trust::{self, LegacyTrust};
@@ -24,7 +21,7 @@ use airk_core::{
 };
 use airk_process::cert_trust::Host;
 use anyhow::{Context, Result, ensure};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -216,103 +213,6 @@ fn an_old_https_installation_upgrades_to_plain_http_and_its_owned_ca_is_removed(
     let reply = get_tools(active_port)?;
     ensure!(reply.starts_with("HTTP/1.1 200"), "{reply}");
     ensure!(reply.contains("airk.local-api/1"), "{reply}");
-
-    // An agent config the old build wrote is AIRK's and is repaired.
-    // The retained-edit fixture of the live agents test (tools.rs): an
-    // owner-private project in an isolated Git repository, so repair can keep
-    // its recovery copy under the ignored `.airk/`.
-    let folder = scratch.path().canonicalize()?.join("agent-project");
-    airk_cli::local_ipc::prepare_root(&folder)?;
-    let folder = PathBuf::from(
-        folder
-            .to_str()
-            .context("non-UTF8 project")?
-            .strip_prefix(r"\\?\")
-            .unwrap_or(folder.to_str().context("non-UTF8 project")?),
-    );
-    let git = std::env::split_paths(&std::env::var_os("PATH").context("PATH")?)
-        .map(|directory| directory.join(if cfg!(windows) { "git.exe" } else { "git" }))
-        .find(|candidate| candidate.is_absolute() && candidate.is_file())
-        .context("Git is required for the retained-edit fixture")?
-        .canonicalize()?;
-    let git_run = |arguments: &[&str]| -> Result<()> {
-        use airk_process::bounded_command::{Invocation, execute_with_timeout};
-        let mut args = vec![
-            "--no-optional-locks",
-            "-c",
-            "core.fsmonitor=false",
-            "-C",
-            folder.to_str().context("non-UTF8 project")?,
-        ];
-        args.extend_from_slice(arguments);
-        let output = execute_with_timeout(
-            &Invocation::new(&git, &args),
-            std::time::Duration::from_secs(5),
-        )?;
-        ensure!(output.success, "fixture Git setup failed: {}", output.text);
-        Ok(())
-    };
-    git_run(&["init", "--quiet", "--template="])?;
-    let excludes = folder.join("empty-excludes");
-    std::fs::write(&excludes, b"")?;
-    git_run(&[
-        "config",
-        "core.excludesFile",
-        excludes.to_str().context("excludes")?,
-    ])?;
-    std::fs::write(folder.join(".gitignore"), b".airk/\n")?;
-    std::fs::write(
-        folder.join("package.json"),
-        br#"{"name":"airk-trust-upgrade-fixture","version":"0.0.0","packageManager":"npm@11.12.1","files":["payload"],"main":"payload/main.js"}"#,
-    )?;
-    std::fs::create_dir(folder.join("payload"))?;
-    std::fs::write(folder.join("payload/main.js"), b"fixture\n")?;
-    let file = folder.join(".mcp.json");
-    let old_url = format!("https://127.0.0.1:{port}/mcp");
-    std::fs::write(
-        &file,
-        serde_json::to_string_pretty(&json!({"mcpServers":{"airk":{"type":"http","url":old_url,
-            "headers":{"X-AIRK-Response-Mode":"terse","Authorization":"Bearer retired"},
-            "headersHelper":"retired airk agents credential --connection-id <connection-id> --format header-json"},
-            "other":{"command":"node","args":["x"]}}}))?,
-    )?;
-    let ctl = |arguments: &[&str]| -> Result<Value> {
-        let output = common::ctl::Ctl::new()
-            .with_fixture_discovery(service.fixture_discovery())
-            .arg("--service-runtime-dir")
-            .arg(&control)
-            .args(["editor", "agents"])
-            .args(arguments)
-            .arg("--json")
-            .output()?;
-        common::ctl::data(&output)
-    };
-    let folder_text = folder.to_str().context("non-UTF8 project")?;
-    let listed = ctl(&["list", "--project-folder", folder_text, "--no-user"])?;
-    let findings = listed["findings"].as_array().context("findings")?;
-    assert_eq!(findings.len(), 1, "{listed}");
-    assert_eq!(findings[0]["url"], old_url.as_str(), "{listed}");
-    assert_eq!(
-        findings[0]["problem"], "https_unknown_connection",
-        "{listed}"
-    );
-    let repaired = ctl(&["repair", "--project-folder", folder_text, "--no-user"])?;
-    assert_eq!(repaired["actions"][0]["changed"], true, "{repaired}");
-    let text: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
-    assert_eq!(text["mcpServers"]["airk"]["url"], after.url.to_string());
-    assert!(text["mcpServers"]["airk"].get("headersHelper").is_none());
-    assert!(
-        text["mcpServers"]["airk"]["headers"]
-            .get("Authorization")
-            .is_none()
-    );
-    assert_eq!(
-        text["mcpServers"]["other"],
-        json!({"command":"node","args":["x"]})
-    );
-    // Now current: the live endpoint, no finding.
-    let listed = ctl(&["list", "--project-folder", folder_text, "--no-user"])?;
-    assert_eq!(listed["findings"], json!([]), "{listed}");
 
     // A receipt of an interrupted trust change is residue, never acted on.
     let receipt = json!({"schema":1,"binding":{"installation":after.installation,

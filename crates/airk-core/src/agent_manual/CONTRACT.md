@@ -16,9 +16,7 @@ It grants no permission to replace an existing file. A port change requires
 new text. Invalid URLs, non-AIRK keys, control characters and unbounded targets
 refuse. `AgentConfigRefusal` preserves typed outcome reason, complete detail,
 target file and optional usable manual entry without parsing display strings.
-No writer produces `recovery_copy_unavailable` or `conflict_retained` since
-Decision 190; both go with the `editor agents` commands. `outcome_unknown`
-keeps its nonreplay semantics.
+Predecessor hook cleanup uses this refusal shape. An unknown outcome requires checking current settings before another edit.
 
 I2/I3 schema roots reference these same Rust types. Native semantic emission is
 `emit_agent_manual_semantic_cases` with `AIRK_AGENT_MANUAL_CASES_OUTPUT`; literal

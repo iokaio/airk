@@ -1695,7 +1695,7 @@ fn a_later_package_finishes_the_sign_in_switch_it_takes_over() -> Result<()> {
             replacement.moved(&before),
             "{stop}"
         );
-        login_uninstall(&replacement.login_target()?)?;
+        login_uninstall(&replacement.login_target()?, &|| Ok(()))?;
         assert!(replacement.scope.tasks.definitions().is_empty(), "{stop}");
     }
     Ok(())
@@ -1740,7 +1740,7 @@ fn a_later_package_keeps_startup_off_when_the_record_says_so() -> Result<()> {
 
             // The user's own later request still turns it on.
             if sign_in == SignIn::Deleted {
-                assert_eq!(login_install(&target)?, "registered");
+                assert_eq!(login_install(&target, &|| Ok(()))?, "registered");
                 assert!(login_registered(&target)?);
                 assert_eq!(replacement.scope.tasks.definitions().len(), 1);
             }
@@ -1811,7 +1811,7 @@ fn setup_and_login_commands_leave_a_file_that_is_not_their_record() -> Result<()
                 for command in [login_install, login_uninstall] {
                     // Retrying without moving the file is refused again.
                     for _ in 0..2 {
-                        let error = format!("{:#}", command(&target).unwrap_err());
+                        let error = format!("{:#}", command(&target, &|| Ok(())).unwrap_err());
                         assert!(error.starts_with("login_startup_failed: "), "{error}");
                         assert!(
                             error.contains(&display_path(&record))
@@ -1836,7 +1836,7 @@ fn setup_and_login_commands_leave_a_file_that_is_not_their_record() -> Result<()
                         .with_file_name("moved-login-carry.json"),
                 )?;
                 assert_eq!(
-                    login_install(&target)?,
+                    login_install(&target, &|| Ok(()))?,
                     if carried {
                         "already_registered"
                     } else {

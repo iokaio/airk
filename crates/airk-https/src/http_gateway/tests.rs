@@ -492,6 +492,25 @@ async fn real_loopback_http_gateway_serves_tokenless_canonical_json_and_drains()
     Ok(())
 }
 
+#[tokio::test]
+async fn accepted_peer_refuses_a_reset_before_http_starts() -> anyhow::Result<()> {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+    let client = TcpStream::connect(listener.local_addr()?).await?;
+    let (socket, peer) = listener.accept().await?;
+    let (socket, _) = prepare_http_socket(socket, peer)
+        .await
+        .expect("an idle live peer is ready for HTTP");
+
+    client.set_zero_linger()?;
+    drop(client);
+    // No bytes were sent. Wait for the reset to make the socket readable
+    // without reading it or taking its pending error before the check.
+    tokio::time::timeout(Duration::from_secs(2), socket.readable()).await??;
+    assert!(socket.local_addr().is_ok());
+    assert!(prepare_http_socket(socket, peer).await.is_none());
+    Ok(())
+}
+
 /// The owner admits each accepted connection and knows when it is over. A
 /// connection that it does not admit gets no answer.
 #[tokio::test]

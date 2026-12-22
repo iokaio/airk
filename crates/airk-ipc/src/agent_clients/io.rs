@@ -117,6 +117,19 @@ pub fn edit_file(
     create: bool,
     edit: impl FnOnce(Option<&str>) -> Result<String, String>,
 ) -> Result<bool, EditFailure> {
+    edit_file_while(path, project_root, create, &|| true, edit)
+}
+
+pub(super) fn edit_file_while(
+    path: &Path,
+    project_root: Option<&Path>,
+    create: bool,
+    allowed: &dyn Fn() -> bool,
+    edit: impl FnOnce(Option<&str>) -> Result<String, String>,
+) -> Result<bool, EditFailure> {
+    if !allowed() {
+        return Err("The sign-in ended before the change.".into());
+    }
     if project_root.is_some_and(|root| !path.starts_with(root)) {
         return Err(format!("{} is outside the project.", path.display()).into());
     }
@@ -140,8 +153,8 @@ pub fn edit_file(
         return Err("Updated configuration would exceed 1 MiB.".into());
     }
     match start {
-        Start::Existing(existing) => existing.replace(&after)?,
-        Start::Absent(place) => place.create(&after)?,
+        Start::Existing(existing) => existing.replace(&after, allowed)?,
+        Start::Absent(place) => place.create(&after, allowed)?,
     }
     Ok(true)
 }

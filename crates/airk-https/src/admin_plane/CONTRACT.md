@@ -17,7 +17,12 @@ route checks the actual listener Host and Origin, `Sec-Fetch-Site`, the header
 value of `Sec-Fetch-Site` other than `same-origin` and `none` is refused, and
 an API call also refuses `none`. `/mcp` and `/api/v1/tools*` require
 `ConnectionPeer::proof()` and answer 403 `peer_refused` when it is absent or
-foreign. Both send `X-Frame-Options: DENY` and
+foreign. The first account observation and its recheck share a 500 ms budget.
+The gateway resolves them before serving HTTP and checks the accepted TCP stream
+for a reset immediately afterward. It drops reset streams before reading a
+request. An unavailable observation or a failed recheck refuses local admission.
+A same-account proof is kept only after its native identity is rechecked.
+Both send `X-Frame-Options: DENY` and
 `Cross-Origin-Resource-Policy: same-origin`.
 
 `POST /admin/api/v1/launch` uses Bearer and the ordinary API checks. It keeps
@@ -110,6 +115,32 @@ origin, `/mcp` and `/api/v1` are refused.
 - A native refusal keeps its code, `retryable` and `retry_after_ms`, and the
   complete native error is in `error.native`. Closing the request cancels the
   read.
+
+## Agent setup
+
+The seven Agent setup operations are `Served::Local` and need a current
+browser session, valid origin, method and CSRF, and proof that the local
+TCP peer is the service owner. The native Admin transport, batch and MCP
+cannot serve them.
+
+- `agents.status` observes AIRK entries and available defaults. `agents.config`
+  returns AIRK`s exact text and the chosen file. `agents.preview` discloses
+  before and after text for AIRK`s entry. Other servers and settings stay.
+- `agents.apply` requires the reviewed identity. The service recomputes it
+  from the client, action, default, verified service address, present file
+  and planned entry and rechecks the session before publishing. A default
+  with partial availability gives a warning. With zero available folders,
+  `default_unusable` refuses the write.
+- `agents.test` uses one deadline and one active test per session. It cancels
+  when the browser leaves and sends only to the verified service endpoint,
+  through the default`s scope. A refusal of scope names no withheld folder.
+- `service.startup` reads current settings or builds a review without writing.
+  `service.startup_set` repeats its request identity and saves one setting.
+  A saved Stop takes precedence. The request itself is not a reason to keep
+  AIRK running. `login_startup_refused` settles as a refusal with the stable
+  code and the bounded native remedy.
+- After either unknown write outcome, the client reads current state.
+  It does not automatically repeat the save.
 
 ## Personal skills
 

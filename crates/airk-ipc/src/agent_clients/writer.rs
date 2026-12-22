@@ -482,7 +482,7 @@ impl<'a> Staged<'a> {
 
     /// Before the settings change: they are still the version `before`, AIRK's
     /// file is still its own, and the second name is free.
-    fn last_look(&self, before: Option<&Version>) -> Result<()> {
+    fn last_look(&self, before: Option<&Version>, allowed: &dyn Fn() -> bool) -> Result<()> {
         let path = &self.place.path;
         // It also shows whether this file system has a flush.
         let live = self
@@ -505,6 +505,9 @@ impl<'a> Staged<'a> {
         if !matches!(entry(&self.place.folder, &self.old), Ok(None)) {
             let reason = format!("{} exists", shown(&self.place.folder_path.join(&self.old)));
             return Err(self.withdraw(refused(path, reason)));
+        }
+        if !allowed() {
+            return Err(self.withdraw(refused(path, "the sign-in ended before the change")));
         }
         Ok(())
     }
@@ -576,7 +579,7 @@ impl<'a> Staged<'a> {
 
     /// Exchange the settings for the file `from`. On Windows they go to `out`,
     /// elsewhere to `from`.
-    fn exchange(&self, from: &OsStr, out: &OsStr) -> io::Result<()> {
+    fn exchange(&self, from: &OsStr, out: &OsStr, allowed: &dyn Fn() -> bool) -> io::Result<()> {
         let place = self.place;
         patient(|| {
             #[cfg(test)]
@@ -587,6 +590,9 @@ impl<'a> Staged<'a> {
             if from != out && entry(&place.folder, out)?.is_some() {
                 return Err(io::Error::from(ErrorKind::AlreadyExists));
             }
+            if !allowed() {
+                return Err(io::Error::other("the sign-in ended before the change"));
+            }
             native::swap(&place.folder, &place.folder_path, &place.name, from, out)
         })
     }
@@ -595,9 +601,9 @@ impl<'a> Staged<'a> {
     /// AIRK's text.
     fn put_back(&self, out: &Version) -> Result<bool> {
         let outcome = if cfg!(windows) {
-            self.exchange(&self.old, &self.new)
+            self.exchange(&self.old, &self.new, &|| true)
         } else {
-            self.exchange(&self.new, &self.new)
+            self.exchange(&self.new, &self.new, &|| true)
         };
         match outcome {
             Ok(()) => self.settle(Some(out), &"another program saved it twice"),
@@ -606,14 +612,14 @@ impl<'a> Staged<'a> {
     }
 
     /// Put AIRK's file in the place of `version`.
-    fn replace(&self, version: &Version) -> Result<()> {
+    fn replace(&self, version: &Version, allowed: &dyn Fn() -> bool) -> Result<()> {
         let place = self.place;
         let path = &place.path;
-        self.last_look(Some(version))?;
+        self.last_look(Some(version), allowed)?;
         // Windows gives the displaced file its own name. The others exchange
         // the two names.
         let displaced = if cfg!(windows) { &self.old } else { &self.new };
-        if let Err(error) = self.exchange(&self.new, displaced) {
+        if let Err(error) = self.exchange(&self.new, displaced, allowed) {
             return Err(if self.settle(Some(version), &error)? {
                 refused(path, format!("it cannot be exchanged safely ({error})"))
             } else {
@@ -664,10 +670,10 @@ impl<'a> Staged<'a> {
     }
 
     /// Give AIRK's file the free name of the settings.
-    fn publish(&self) -> Result<()> {
+    fn publish(&self, allowed: &dyn Fn() -> bool) -> Result<()> {
         let place = self.place;
         let path = &place.path;
-        self.last_look(None)?;
+        self.last_look(None, allowed)?;
         if let Err(error) = self.give_name() {
             let error = format!("{error:#}");
             self.settle(None, &error)?;
@@ -698,21 +704,21 @@ impl Existing {
     }
 
     /// Exchange the file for one with the text `after`.
-    pub fn replace(self, after: &str) -> Result<()> {
+    pub fn replace(self, after: &str, allowed: &dyn Fn() -> bool) -> Result<()> {
         let staged = Staged::make(&self.place, after.as_bytes(), Some(&self.version.access))?;
         #[cfg(any(test, feature = "test-support"))]
         super::io::observe_before_publish(&self.place.path);
-        staged.replace(&self.version)
+        staged.replace(&self.version, allowed)
     }
 }
 
 impl Place {
     /// Create the settings file, which does not exist. Never replaces one.
-    pub fn create(self, text: &str) -> Result<()> {
+    pub fn create(self, text: &str, allowed: &dyn Fn() -> bool) -> Result<()> {
         let staged = Staged::make(&self, text.as_bytes(), None)?;
         #[cfg(any(test, feature = "test-support"))]
         super::io::observe_before_publish(&self.path);
-        staged.publish()
+        staged.publish(allowed)
     }
 }
 

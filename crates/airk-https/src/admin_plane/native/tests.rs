@@ -843,3 +843,45 @@ async fn native_admin_refuses_a_third_call_while_two_are_running() {
     assert_complete(health(&plane, &session, numbered(3), deadline(), &count).await);
     assert_eq!(count.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn agent_setup_calls_cannot_be_served_by_the_native_admin_transport() {
+    let plane = plane();
+    let session = open(&plane);
+    let count = Arc::new(AtomicUsize::new(0));
+    for (number, operation) in [
+        "agents.status",
+        "agents.config",
+        "agents.test",
+        "agents.preview",
+        "agents.apply",
+        "service.startup",
+        "service.startup_set",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let reply = plane
+            .native_call(
+                session.clone(),
+                id(number as u8 + 1),
+                operation.to_owned(),
+                body("{}"),
+                deadline(),
+                observed(count.clone()),
+                Arc::new(|| true),
+            )
+            .await;
+        let ControlResponse::AdminNativeChunk { chunk } = reply else {
+            panic!("expected the refused envelope for {operation}");
+        };
+        assert!(chunk.done);
+        let envelope: Value = serde_json::from_slice(&chunk.data).unwrap();
+        assert_eq!(envelope["ok"], false, "{operation}: {envelope}");
+        assert_eq!(
+            envelope["error"]["code"], "admin_malformed_request",
+            "{operation}"
+        );
+    }
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+}

@@ -13,6 +13,7 @@ import { openWorkbenchWith } from './workbenchOpening';
 
 /** One request with its body of the contract. The answer is the one that the service or the program gives. */
 export type SkillCalls = Readonly<Record<'list' | 'preview' | 'apply' | 'compare', (body: object, signal?: AbortSignal) => Promise<CallResult>>>;
+export type AgentSetupCalls = Readonly<Record<'status' | 'config' | 'test' | 'preview' | 'apply' | 'startup' | 'startupSet', (body: object, signal?: AbortSignal) => Promise<CallResult>>>;
 export type PageHost = {
   /** An editor has no browser sign-in, and its links have no address. */
   kind: 'browser' | 'editor';
@@ -24,6 +25,8 @@ export type PageHost = {
   saveText(name: string, text: string): Promise<boolean>;
   /** The requests for personal skills. Null while this program has no way for them. */
   skills: SkillCalls | null;
+  /** Agent setup can be served by a browser or by the CLI-backed editor host. */
+  agentSetup?: AgentSetupCalls;
   /** Only in an editor: opens Admin in the browser, for what needs its sign-in. */
   openBrowser?(): void;
 };
@@ -37,6 +40,15 @@ const browser: PageHost = {
     link.href = address; link.download = name; link.click();
     setTimeout(() => URL.revokeObjectURL(address), 60_000);
     return true;
+  },
+  agentSetup: {
+    status: (body, signal) => call(CALLS.agentsStatus, body, signal),
+    config: (body, signal) => call(CALLS.agentsConfig, body, signal),
+    test: (body, signal) => call(CALLS.agentsTest, body, signal, 46_000),
+    preview: (body, signal) => call(CALLS.agentsPreview, body, signal),
+    apply: (body, signal) => call(CALLS.agentsApply, body, signal),
+    startup: (body, signal) => call(CALLS.startup, body, signal),
+    startupSet: (body, signal) => call(CALLS.startupSet, body, signal),
   },
   skills: {
     list: (body, signal) => call(CALLS.skillsList, body, signal), preview: (body, signal) => call(CALLS.skillsPreview, body, signal),
