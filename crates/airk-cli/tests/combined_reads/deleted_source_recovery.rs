@@ -47,6 +47,12 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
     let baseline = healthy_deletion_read(&f, &mut healthy, 2).await?;
 
     let retirement = policy_draft(&f, 232, SourceMutationSelection::RetireIndex).await?;
+    // The source coordinator appends a completion event after durable cleanup.
+    #[cfg(target_os = "linux")]
+    let mut changes = crate::combined_reads::fixture_changes::FixtureChanges::watch(
+        &f.control.join(airk_core::service_logs::LOG_DIRECTORY),
+    )?;
+    #[cfg(not(target_os = "linux"))]
     let mut changes = crate::combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
     apply_policy(&f, &retirement).await?;
     purge_retained_index(&f, 234).await?;
@@ -54,9 +60,14 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
     let retired = CatalogEntity::Index { id: f.indexes[2] };
     loop {
         let removed = || {
-            let mut registry = ServiceRegistry::open_saved_before(&f.control, Some(deadline))?;
-            Ok(registry.project_was_removed(old.binding)?
-                && registry.catalog_detail(&retired, None)?.item.is_none())
+            let registry = ServiceRegistry::open_saved_before(&f.control, Some(deadline))?;
+            let removed = registry.project_was_removed(old.binding)?;
+            #[cfg(not(target_os = "linux"))]
+            let removed = {
+                let mut registry = registry;
+                removed && registry.catalog_detail(&retired, None)?.item.is_none()
+            };
+            Ok(removed)
         };
         match removed() {
             Ok(true) => break,
@@ -73,6 +84,18 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
             .await
             .context("waiting for the fresh subset retirement record")?;
     }
+    #[cfg(target_os = "linux")]
+    let fresh_key = {
+        // Obtaining the existing setup key runs the metadata owner's pruning
+        // turn after the exact removal is recorded.
+        let key = tokio::time::timeout_at(deadline.into(), policy_key(&f, 233)).await??;
+        let mut registry = ServiceRegistry::open_saved_before(&f.control, Some(deadline))?;
+        ensure!(
+            registry.catalog_detail(&retired, None)?.item.is_none(),
+            "the acknowledged retirement still has a catalog definition"
+        );
+        key
+    };
     let worker = crate::common::registry::request(
         &f.control,
         ControlMethod::Worker {
@@ -97,8 +120,10 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
     // exercises ordinary setup, without any inherited child.
     let selected_root = Path::new(&old.root).join("api").canonicalize()?;
     let new_data = f.owner.path().canonicalize()?.join("fresh-api-index");
+    #[cfg(not(target_os = "linux"))]
+    let fresh_key = policy_key(&f, 233).await?;
     let selection = IndexSetupSelection {
-        key: policy_key(&f, 233).await?,
+        key: fresh_key,
         expected_catalog_revision: policy_revision(&f)?,
         name: "Fresh API-only index".into(),
         primary_root: selected_root

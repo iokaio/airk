@@ -353,12 +353,29 @@ fn a_source_never_overlaps_an_installed_location() -> Result<()> {
             );
             if cfg!(any(windows, target_os = "macos")) {
                 sources.extend([cased.clone(), cased.join("below")]);
-            } else {
-                registry.preflight_source_isolation(
-                    &ordinary,
-                    &[cased.join("below").to_str().unwrap().to_owned()],
-                )?;
             }
+            #[cfg(target_os = "linux")]
+            if exists {
+                // Existing objects can prove whether the two spellings alias,
+                // even on a filesystem that can fold case.
+                use std::os::unix::fs::MetadataExt;
+                std::fs::create_dir_all(&cased)?;
+                let installed = std::fs::metadata(location)?;
+                let candidate = std::fs::metadata(&cased)?;
+                if (installed.dev(), installed.ino()) == (candidate.dev(), candidate.ino()) {
+                    sources.extend([cased.clone(), cased.join("below")]);
+                } else {
+                    registry.preflight_source_isolation(
+                        &ordinary,
+                        &[cased.join("below").to_str().unwrap().to_owned()],
+                    )?;
+                }
+            }
+            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+            registry.preflight_source_isolation(
+                &ordinary,
+                &[cased.join("below").to_str().unwrap().to_owned()],
+            )?;
             // A link to the folder above the location.
             #[cfg(unix)]
             {

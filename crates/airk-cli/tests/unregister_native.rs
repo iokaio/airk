@@ -182,11 +182,26 @@ fn paused_removal_drains_clients_deletes_project_state_preserves_other_projects_
         unrelated["publication"]
     );
     let deadline = Instant::now() + Duration::from_secs(90);
-    while data.path().join("collections-1.4/unregister-a").exists() {
-        ensure!(
-            Instant::now() < deadline,
-            "full removal did not delete index files"
-        );
+    let collection = data.path().join("collections-1.4/unregister-a");
+    loop {
+        let removed = !collection.exists();
+        #[cfg(target_os = "linux")]
+        let removed = removed && {
+            use airk_store::service::registry::{ServiceRegistry, is_read_contention};
+            // Physical purge precedes the final registry commit that lets the
+            // same binding register again.
+            let completion = ServiceRegistry::open_saved_before(&service.control, Some(deadline))
+                .and_then(|registry| registry.project_was_removed(service.project.binding));
+            match completion {
+                Ok(complete) => complete,
+                Err(error) if is_read_contention(&error) => false,
+                Err(error) => return Err(error),
+            }
+        };
+        if removed {
+            break;
+        }
+        ensure!(Instant::now() < deadline, "full removal did not settle");
         std::thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(
@@ -194,12 +209,14 @@ fn paused_removal_drains_clients_deletes_project_state_preserves_other_projects_
         original_a
     );
     assert_eq!(fs::read_to_string(b.path().join("other.rs"))?, original_b);
-    assert!(matches!(
-        service.request(Method::Register {
-            project: service.project.clone()
-        }),
-        Response::Registered { .. }
-    ));
+    let registered = service.request(Method::Register {
+        project: service.project.clone(),
+    });
+    assert!(
+        matches!(registered, Response::Registered { .. }),
+        "re-registration refused: {}",
+        serde_json::to_string(&registered)?
+    );
     assert!(
         matches!(submit(), response @ Response::Failure { .. } if !common::registry::unknown(&response)),
         "deleted receipts must not replay a removal against a new registration"

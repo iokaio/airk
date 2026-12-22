@@ -721,6 +721,9 @@ fn a_folder_kept_from_agents_answers_its_owner_during_an_exclusion() -> Result<(
         .as_str()
         .context("the setup receipt names its folder")?
         .to_owned();
+    #[cfg(target_os = "linux")]
+    let binding: airk_core::service::ProjectBinding =
+        serde_json::from_value(added["receipt"]["request"]["registration"]["binding"].clone())?;
     service.run(&["index", "refresh", "--in", &folder, "--wait"])?;
     let search = ["search", "payout", "--in", &folder];
     let paths = |found: &Value| -> Result<std::collections::BTreeSet<String>> {
@@ -742,7 +745,28 @@ fn a_folder_kept_from_agents_answers_its_owner_during_an_exclusion() -> Result<(
         let shown = service.ask(&["index", "status", "--in", &folder])?;
         let freshness = &shown["folders"][0]["index_status"]["freshness"];
         let settled = freshness["state"] == "unknown" && freshness["reason"] == "unwatched";
+        #[cfg(target_os = "linux")]
+        let settled = settled && {
+            use airk_store::service::registry::{ServiceRegistry, is_read_contention};
+            // Freshness can settle before the registry's verification job.
+            // Source-policy review requires the exact backing's queue to settle too.
+            let idle = || -> Result<bool> {
+                let registry = ServiceRegistry::open_saved_before(&service.control, Some(until))?;
+                Ok(registry.pending_job_observation(binding)?.is_none()
+                    && !service.background_pending_until(binding, until)?)
+            };
+            match idle() {
+                Ok(idle) => idle,
+                Err(error) if is_read_contention(&error) => false,
+                Err(error) => return Err(error),
+            }
+        };
         if settled || std::time::Instant::now() >= until {
+            #[cfg(target_os = "linux")]
+            ensure!(
+                settled,
+                "the reviewed folder did not settle before exclusion: {shown}"
+            );
             break shown;
         }
         std::thread::sleep(Duration::from_millis(100));

@@ -386,6 +386,18 @@ mod linux {
                 },
                 "{kind}"
             );
+            // Missing names cannot supply a directory identity.
+            let parent = super::here(&mounts, "/x".into(), chain("/x", &[]), |_| true)?;
+            let missing = Place::At(parent.clone(), vec!["Docs".into()]);
+            let below = Place::At(parent, vec!["docs".into(), "guide".into()]);
+            assert_eq!(
+                relate(&missing, &below),
+                Relation {
+                    uncertain: !exact,
+                    ..Relation::default()
+                },
+                "{kind}, missing paths"
+            );
             // The objects show that the two spellings are one directory.
             let one = [("/x/Docs", "/x/docs")];
             let (docs, guide) = (place("/x/Docs", &one)?, place("/x/docs/guide", &one)?);

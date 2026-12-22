@@ -44,6 +44,7 @@ const INSTANCE: Incarnation = Incarnation::from_bytes([31; 16]);
 #[tokio::test]
 async fn confirmed_missing_retirement_purges_usage_before_the_metadata_turn_finishes() -> Result<()>
 {
+    #[cfg(not(target_os = "linux"))]
     use airk_catalog_control::catalog_source_change_control::NativeMissingSourceEvent;
     use airk_core::{agent_usage::UtcDay, usage::ClientFamily};
     use airk_store::service::agent_usage::{AgentUsageFile, Batch, CallKey, Calls};
@@ -71,6 +72,12 @@ async fn confirmed_missing_retirement_purges_usage_before_the_metadata_turn_fini
         anyhow::bail!("fixture index absent");
     };
     let binding = index.backing.binding;
+    // The native watcher reports with the current worker and watch generations.
+    // The initial index worker can change both while the test seeds usage.
+    #[cfg(target_os = "linux")]
+    service
+        ._sources
+        .set_missing_reporter(service.management.missing_reporter())?;
     let response = service
         .management
         .request(ControlMethod::ConfigureWatch {
@@ -83,6 +90,7 @@ async fn confirmed_missing_retirement_purges_usage_before_the_metadata_turn_fini
         "{}",
         serde_json::to_string(&response)?
     );
+    #[cfg(not(target_os = "linux"))]
     let watch = service.saved()?.watch(binding)?;
     let search = |folder| CallKey {
         day,
@@ -114,20 +122,23 @@ async fn confirmed_missing_retirement_purges_usage_before_the_metadata_turn_fini
     let fixture = service._owner.path().canonicalize()?;
     assert!(source.starts_with(fixture));
     std::fs::rename(&source, source.with_extension("missing"))?;
-    let event = NativeMissingSourceEvent::observed(
-        &service.saved()?,
-        binding,
-        watch.project.fencing_generation,
-        watch.configuration_epoch,
-    )?
-    .context("no confirmed missing source")?;
-    assert!(
-        service
-            .management
-            .missing_reporter()
-            .try_report(event)
-            .is_ok()
-    );
+    #[cfg(not(target_os = "linux"))]
+    {
+        let event = NativeMissingSourceEvent::observed(
+            &service.saved()?,
+            binding,
+            watch.project.fencing_generation,
+            watch.configuration_epoch,
+        )?
+        .context("no confirmed missing source")?;
+        assert!(
+            service
+                .management
+                .missing_reporter()
+                .try_report(event)
+                .is_ok()
+        );
+    }
     let retired = tokio::time::timeout(Duration::from_secs(30), settled.recv())
         .await?
         .context("no retirement completion")?;
