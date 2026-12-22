@@ -576,6 +576,13 @@ pub(crate) fn saved_stop(control: &Path) -> bool {
         .unwrap_or(false)
 }
 
+pub fn automatic_start_command(mut command: std::process::Command) -> std::process::Command {
+    command
+        .args(["service", "start", "--unless-stopped", "--json"])
+        .stdin(std::process::Stdio::null());
+    command
+}
+
 /// Start the installed service through the installed `airk` (U94). The start is
 /// an automatic one, so it never clears a saved Stop. A fresh installation has
 /// none. Returns the `Health` line it printed.
@@ -584,22 +591,23 @@ pub(crate) fn start(airkctl: &Path) -> Result<String> {
     if let Some(result) = super::in_place_journey::start(airkctl) {
         return result;
     }
-    let output = std::process::Command::new(airkctl)
-        .args(["--output", "json", "service", "start", "--unless-stopped"])
-        .stdin(std::process::Stdio::null())
+    let output = automatic_start_command(std::process::Command::new(airkctl))
         .output()
         .with_context(|| format!("service_start_failed: {}", airkctl.display()))?;
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    read_start_reply(&output)
+}
+
+fn read_start_reply(output: &std::process::Output) -> Result<String> {
+    use airk_installer::manual_start::{service_data, service_start_error};
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
     if output.status.success() {
-        return Ok(stdout);
+        return service_data(&stdout, "service start")
+            .map(|health| health.to_string())
+            .context("service_not_healthy: airk service start did not return its health document");
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let message = stderr
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str::<Value>(line).ok())
-        .and_then(|line| line["message"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| stderr.trim().to_owned());
+    let message = service_start_error(&stdout, &stderr);
     bail!("service_not_healthy: {message}")
 }
 
@@ -645,6 +653,29 @@ pub(crate) fn purge_held(
 
 #[cfg(unix)]
 pub(super) mod rooted_purge;
+
+#[cfg(test)]
+mod start_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn setup_receipt_keeps_the_native_health_document() {
+        let health = json!({"status": "health", "observation": {"version": "1.9.202"}});
+        let output = std::process::Output {
+            status: std::process::ExitStatus::default(),
+            stdout: serde_json::to_vec(&json!({
+                "schema": "airk.cli/1", "ok": true, "command": "service start", "data": health
+            }))
+            .unwrap(),
+            stderr: Vec::new(),
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(&read_start_reply(&output).unwrap()).unwrap(),
+            health
+        );
+    }
+}
 
 #[cfg(test)]
 mod session_wait_tests {

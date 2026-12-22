@@ -207,7 +207,8 @@ class ServiceInstallCheckTests(unittest.TestCase):
         cases += [(fault, True) for fault in (None, "instance", "envelope", "agent_read_refused", "agent_read_changed",
                                               "agent_reply_discloses", "cli_read_failed", "cli_read_other_command", "cli_read_empty", "cli_read_changed", "refresh_other_folder",
                                               "api_extra_field", "api_malformed", "api_no_text", "api_flag_missing",
-                                              "api_flag_changed", "api_structured_changed")]
+                                              "api_flag_changed", "api_structured_changed",
+                                              "sharing_other_folder", "sharing_other_request", "agent_other_scope")]
         for fault, split in cases:
             with self.subTest(fault=fault, split=split), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -226,13 +227,19 @@ class ServiceInstallCheckTests(unittest.TestCase):
                 project = {"binding":"b" * 64,"root":str(source),"data_root":str(root / "data"),"collection":"fixture"}
                 health = {"instance":"c" * 32,"runtime_sha256":"d" * 64}
                 clients, calls, enrollments = [], [], []
+                approved_folders = []
                 body = {"schema":"airk.agent.document/2","path":"sentinel.md","locations":[{"text":"Original source proof"}]}
                 document = {"content":[{"type":"text","text":json.dumps(body)}],"isError":False}
                 tool = "read_source" if split else "read_document"
                 envelope = document
                 if split:
                     text = "Other" if fault == "agent_read_changed" else "Original source proof"
-                    agent = {"result":{"op":"read","output":{"kind":"document","path":"sentinel.md","locations":[{"text":text}]}}}
+                    scoped_id = "idx_other" if fault == "agent_other_scope" else "idx_original"
+                    agent = {
+                        "status": {"members": [{"index_id": scoped_id, "revision": "airk-r1:fixture"}]},
+                        "result": {"op": "read", "output": {"kind": "document", "path": "sentinel.md",
+                                                           "locations": [{"text": text}]}},
+                    }
                     if fault == "agent_read_refused":
                         agent = {"error":{"code":"scoped_read_unavailable","message":"x","retryable":False}}
                     envelope = {"content":[{"type":"text","text":json.dumps(agent)}],"structuredContent":agent,"isError":"error" in agent}
@@ -253,6 +260,7 @@ class ServiceInstallCheckTests(unittest.TestCase):
                         self_outer.assertEqual(selection, {"configured": "idx_original"} if split
                                                else {"scope": {"index_ids": ["idx_original"]}})
                         self_outer.assertNotIn("credential_file", endpoint)
+                        self_outer.assertEqual(approved_folders, ["idx_original"] if split else [])
                         self.responses = {}; self.closed = False; clients.append(self)
                         self.session = "owned-session-" + str(len(clients))
                     def send(self, message):
@@ -330,6 +338,22 @@ class ServiceInstallCheckTests(unittest.TestCase):
                         return {"schema":1,"connection_id":requested["connection_id"],"selection":{"kind":"scoped","selection":authority},"credential_file":str(credential),"ca_certificate_file":str(ca)}
                     if arguments[-1] == "index": return {"job":{"id":"job-owned"}}
                     if split and arguments[0] == "--service-runtime-dir":
+                        if arguments[2:4] == ("folder", "edit"):
+                            self.assertEqual(arguments[4:7], ("idx_original", "--mcp", "on"))
+                            self.assertFalse(approved_folders)
+                            self.assertFalse(clients, "The sentinel clients opened before sharing was approved")
+                            if arguments[7:] == ("--preview", "--json"):
+                                index = "idx_other" if fault == "sharing_other_folder" else "idx_original"
+                                data = {"request_id": "owned-sharing-review",
+                                        "preview": {"operation": {"operation": "set_agent_availability",
+                                                                  "id": index, "enabled": True}}}
+                            else:
+                                self.assertEqual(arguments[7:], ("--apply", "owned-sharing-review", "--json"))
+                                self.assertNotEqual(fault, "sharing_other_folder")
+                                request_id = "other-review" if fault == "sharing_other_request" else "owned-sharing-review"
+                                data = {"request_id": request_id, "receipt": {"enabled": True}}
+                                approved_folders.append("idx_original")
+                            return {"schema": "airk.cli/1", "ok": True, "command": "folder edit", "data": data}
                         if arguments[2] == "read":
                             self.assertEqual(arguments[2:], ("read", "sentinel.md", "--in", "idx_original", "--json"))
                             return protected
@@ -366,7 +390,9 @@ class ServiceInstallCheckTests(unittest.TestCase):
                     agent_reply=native_transport.agent_reply)
                 reads = SimpleNamespace(metadata_rpc=lambda invoke,method:invoke(json.dumps(method),None), read_retry_delay=lambda _:None,
                                         wait_native_work_settled=REAL_CLIENTS.wait_native_work_settled,
-                                        public_command=REAL_CLIENTS.public_command)
+                                        public_command=REAL_CLIENTS.public_command,
+                                        approve_fixture_agent_access=REAL_CLIENTS.approve_fixture_agent_access,
+                                        assert_agent_evidence=REAL_CLIENTS.assert_agent_evidence)
                 def load(_name,file):
                     return {"check-runtime-upgrade.py":reviewed,"http_fixture.py":transport,"check-service-clients.py":reads}[file]
                 with mock.patch.object(smoke,"load_fixture",side_effect=load):
@@ -389,6 +415,13 @@ class ServiceInstallCheckTests(unittest.TestCase):
                     elif fault == "authority":
                         with self.assertRaisesRegex(ValueError, "endpoint identity"):
                             smoke.modern_client_lifecycle(*args)
+                    elif fault in ("sharing_other_folder", "sharing_other_request", "agent_other_scope"):
+                        expected = {"sharing_other_folder": "idx_other", "sharing_other_request": "other-review",
+                                    "agent_other_scope": "idx_other"}[fault]
+                        with self.assertRaisesRegex(AssertionError, expected):
+                            smoke.modern_client_lifecycle(*args, cli=cli)
+                        if fault != "agent_other_scope":
+                            self.assertEqual(clients, [])
                     else:
                         expected = {"agent_read_refused":"sentinel source read failed",
                                     "agent_read_changed":"agent's sentinel read lost exact original",

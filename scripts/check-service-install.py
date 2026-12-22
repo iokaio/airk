@@ -273,15 +273,17 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
     project, selected = reviewed.reviewed_fixture(
         rpc, source, data, collection="install-lifetime", persistent_grant=cli is None)
     if cli is not None:
+        index_id = selected["index_id"]
+
         def public(*arguments):
-            document = user("--service-runtime-dir", control, *arguments, "--in", selected["index_id"], "--json")
+            document = user("--service-runtime-dir", control, *arguments, "--json")
             if (document.get("schema") != "airk.cli/1" or document.get("ok") is not True or "error" in document
                     or document.get("command") != reads.public_command(arguments)
                     or not isinstance(document.get("data"), dict) or not document["data"]):
                 raise RuntimeError("Public command did not answer with its data: " + json.dumps(document)[:4096])
             return document["data"]
-        folder, = public("index", "refresh")["folders"]
-        if folder["index_id"] != selected["index_id"]:
+        folder, = public("index", "refresh", "--in", index_id)["folders"]
+        if folder["index_id"] != index_id:
             raise RuntimeError("Index refresh queued another folder")
         job = folder["job"]
     else:
@@ -303,6 +305,12 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
     proof = {"project": project, "selection": selected, "index_job": observed, "connections": [], "responses": []}
     def retain():
         evidence_file.write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
+    if cli is not None:
+        # Selecting a folder in the HTTP header does not grant access to it.
+        # Review and enable sharing only for the fictional folder we set up.
+        proof["agent_availability"] = reads.approve_fixture_agent_access(public, index_id)
+        retain()
+
     def open_client():
         endpoint = transport.read_endpoint(control)
         native = rpc("health")["observation"]
@@ -359,9 +367,10 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
         if cli is not None:
             # The agent's read and the owner's own read are two answers from the same file.
             agent = transport.agent_reply(envelope)
+            reads.assert_agent_evidence(agent, index_id)
             if agent["result"]["op"] != "read" or original not in json.dumps(agent["result"]["output"], ensure_ascii=False):
                 raise RuntimeError("The agent's sentinel read lost exact original source evidence")
-            body = public("read", "sentinel.md")
+            body = public("read", "sentinel.md", "--in", index_id)
             proof["responses"].append({"transport":"cli","result":body}); retain()
         if (body.get("schema") != "airk.agent.document/2" or body.get("path") != "sentinel.md"
                 or not any(original in (row.get("text") or "") for row in body.get("locations") or [])):

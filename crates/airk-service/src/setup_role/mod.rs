@@ -10,6 +10,8 @@
 //! (`effects`). `service-login` is the login registration's entry: it serves
 //! like `service-detached` in automatic mode after its authority check.
 pub(crate) mod effects;
+#[cfg(feature = "test-support")]
+pub use effects::automatic_start_command;
 mod files;
 mod in_place;
 #[cfg(all(test, windows))]

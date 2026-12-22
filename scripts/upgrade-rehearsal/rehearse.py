@@ -640,6 +640,7 @@ def uninstall_command(system, installed, log):
         require(not Path(relative).is_absolute() and ".." not in Path(relative).parts,
                 "Recorded AIRK CLI path escapes its program folder.")
         cli = verified_placed_file(program, installed["executables"]["airkctl"], relative)
+        # Private installer command with a bare JSON removal receipt on both versions.
         return [cli, "service", "uninstall", "--yes", "--purge-indexes", "--output", "json"]
 
     handoff_path = program / "wrapper-handoff.json"

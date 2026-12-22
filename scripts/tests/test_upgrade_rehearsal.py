@@ -560,6 +560,26 @@ class RehearsalTests(unittest.TestCase):
                                       self.root / "pointer", command,
                                       self.root / "uninstall.log", baselines, None)
 
+    def test_native_uninstall_uses_the_private_receipt_command(self):
+        for system, kind, relative, version in (
+            ("Linux", "install_sh", "bin/airk", "1.9.0"),
+            ("Darwin", "dmg", "AIRK.app/Contents/MacOS/airk", "1.9.202"),
+        ):
+            with self.subTest(system=system, version=version):
+                cli = self.root / relative
+                cli.parent.mkdir(parents=True)
+                cli.write_bytes(b"verified fixture CLI")
+                installed = {
+                    "version": version,
+                    "locations": {"program": self.root},
+                    "installed_by": {"installer": kind},
+                    "executables": {"airkctl": {"path": relative, "bytes": cli.stat().st_size,
+                                              "sha256": rehearse.digest(cli)}},
+                }
+                argv = rehearse.uninstall_command(system, installed, self.root / "uninstall.log")
+                self.assertEqual(argv, [cli, "service", "uninstall", "--yes",
+                                        "--purge-indexes", "--output", "json"])
+
     def test_portable_registration_cannot_launch_rehearsal_uninstall(self):
         installed = {"locations": {"program": self.root / "portable"},
                      "installed_by": {"installer": "portable"}}

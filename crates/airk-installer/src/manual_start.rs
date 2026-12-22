@@ -94,13 +94,31 @@ fn version(health: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// The error message of an `airk --output json` error line, if any.
-fn error_message(stderr: &str) -> Option<String> {
+fn service_reply(stdout: &str, command: &str, ok: bool) -> Option<Value> {
+    let reply: Value = serde_json::from_str(stdout.trim()).ok()?;
+    (reply["schema"] == "airk.cli/1" && reply["command"] == command && reply["ok"] == ok)
+        .then_some(reply)
+}
+
+/// Read the native document from a public service command's success reply.
+pub fn service_data(stdout: &str, command: &str) -> Option<Value> {
+    let mut reply = service_reply(stdout, command, true)?;
+    reply.get_mut("data").map(Value::take)
+}
+
+/// Read a public start failure, falling back to the process diagnostics.
+pub fn service_start_error(stdout: &str, stderr: &str) -> String {
+    if let Some(reply) = service_reply(stdout, "service start", false)
+        && let Some(message) = reply["error"]["message"].as_str()
+    {
+        return message.to_owned();
+    }
     stderr
         .lines()
         .rev()
         .find_map(|line| serde_json::from_str::<Value>(line).ok())
         .and_then(|line| line["message"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| stderr.trim().to_owned())
 }
 
 /// Whether a status document says the service answers.
@@ -122,7 +140,7 @@ pub fn already_running(health: &Value) -> Outcome {
 /// No arguments, after `airk service start` exited with `code`.
 pub fn started(code: i32, stdout: &str, stderr: &str) -> Outcome {
     if code == 0 {
-        let health = serde_json::from_str::<Value>(stdout.trim()).unwrap_or(Value::Null);
+        let health = service_data(stdout, "service start").unwrap_or(Value::Null);
         let health = health.get("observation").unwrap_or(&health);
         return Outcome {
             message: format!(
@@ -135,7 +153,7 @@ pub fn started(code: i32, stdout: &str, stderr: &str) -> Outcome {
     Outcome {
         message: format!(
             "The AIRK service did not start: {}\nIts logs: `airk service logs`, or `airk service logs --export <file>` for all of them.",
-            error_message(stderr).unwrap_or_else(|| stderr.trim().to_owned())
+            service_start_error(stdout, stderr)
         ),
         code: 1,
     }
@@ -171,13 +189,25 @@ fn airkctl(program: &Path) -> Command {
     Command::new(program)
 }
 
-/// Run the verified paired `airk` with `--output json` and `arguments`.
-fn captured_airkctl(program: &Path, arguments: &[&str]) -> std::io::Result<(i32, String, String)> {
-    let output = airkctl(program)
-        .args(["--output", "json"])
-        .args(arguments)
-        .stdin(Stdio::null())
-        .output()?;
+fn service_command(program: &Path, action: &str) -> Command {
+    let mut command = airkctl(program);
+    command
+        .args(["service", action, "--json"])
+        .stdin(Stdio::null());
+    command
+}
+
+/// The two commands used by the manual-start path, for testing with the CLI parser.
+#[cfg(feature = "test-support")]
+pub fn manual_service_commands(program: &Path) -> [Command; 2] {
+    [
+        service_command(program, "status"),
+        service_command(program, "start"),
+    ]
+}
+
+fn captured_airkctl(mut command: Command) -> std::io::Result<(i32, String, String)> {
+    let output = command.output()?;
     Ok((
         output.status.code().unwrap_or(1),
         String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -202,9 +232,9 @@ pub fn run(airk: &Path, user_arguments: bool) -> Outcome {
         Err(_) if user_arguments => return takes_no_commands(None),
         Err(message) => return Outcome { message, code: 1 },
     };
-    let status = captured_airkctl(&program, &["service", "status"]);
+    let status = captured_airkctl(service_command(&program, "status"));
     let status = match status {
-        Ok((_, stdout, _)) => serde_json::from_str::<Value>(stdout.trim()).ok(),
+        Ok((_, stdout, _)) => service_data(&stdout, "service status"),
         Err(error) if user_arguments => {
             let _ = error;
             None
@@ -220,7 +250,7 @@ pub fn run(airk: &Path, user_arguments: bool) -> Outcome {
     if let Some(health) = status.as_ref().and_then(running_health) {
         return already_running(health);
     }
-    match captured_airkctl(&program, &["service", "start"]) {
+    match captured_airkctl(service_command(&program, "start")) {
         Ok((code, stdout, stderr)) => started(code, &stdout, &stderr),
         Err(error) => missing(&program, &error),
     }
@@ -244,7 +274,9 @@ mod tests {
         assert!(running.message.contains("airk service stop"));
         let started_ok = started(
             0,
-            &json!({"status": "health", "observation": {"version": "1.9.0"}}).to_string(),
+            &json!({"schema": "airk.cli/1", "ok": true, "command": "service start",
+                "data": {"status": "health", "observation": {"version": "1.9.0"}}})
+            .to_string(),
             "",
         );
         assert_eq!(started_ok.code, 0);
@@ -256,11 +288,10 @@ mod tests {
         );
         let failed = started(
             3,
+            &json!({"schema": "airk.cli/1", "ok": false, "command": "service start",
+                "error": {"code": "service_start_failed", "message": "the AIRK service did not become ready within 60 seconds"}})
+            .to_string(),
             "",
-            &format!(
-                "{}\n",
-                json!({"class": "service_missing", "code": "service_start_failed", "message": "the AIRK service did not become ready within 60 seconds"})
-            ),
         );
         assert_ne!(failed.code, 0);
         assert!(
@@ -283,9 +314,23 @@ mod tests {
     }
 
     #[test]
+    fn start_error_keeps_stderr_for_a_process_that_did_not_reply() {
+        assert_eq!(
+            service_start_error("", "loader refused\n"),
+            "loader refused"
+        );
+        assert_eq!(
+            service_start_error("", r#"{"message":"command thread failed"}"#),
+            "command thread failed"
+        );
+    }
+
+    #[test]
     fn a_status_document_is_running_only_with_a_running_service() {
-        let running = json!({"service": {"state": "running", "health": {"version": "1.9.0"}}});
-        assert_eq!(running_health(&running).unwrap()["version"], "1.9.0");
+        let running = json!({"schema": "airk.cli/1", "ok": true, "command": "service status",
+            "data": {"service": {"state": "running", "health": {"version": "1.9.0"}}}});
+        let status = service_data(&running.to_string(), "service status").unwrap();
+        assert_eq!(running_health(&status).unwrap()["version"], "1.9.0");
         assert!(running_health(&json!({"service": {"state": "not_running"}})).is_none());
         assert!(running_health(&json!({})).is_none());
     }

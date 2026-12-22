@@ -808,8 +808,10 @@ reported and left in place while removal continues.
   proof of the installed pair for later operations. Native setup normalizes
   and archives that proof under the installation lock before a different
   operation is admitted. Read-only review leaves the original owner intact.
-- `start`: the installed `airk --output json service start --unless-stopped`
-  (U94, one start implementation). It is an automatic start, so setup never
+- `start`: the installed `airk service start --unless-stopped --json`
+  (U94, one start implementation). The Healthy receipt records the health
+  document from the reply's `data`. A failed start reports the reply's error
+  message, with process diagnostics as a fallback. It is an automatic start, so setup never
   clears a saved Stop. When the kept state has one, setup starts nothing and
   records `started` with the outcome `stays_stopped`. That is a success, also
   for a resumed setup: `healthy` is then not needed to close the receipt. Setup

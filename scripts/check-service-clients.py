@@ -270,6 +270,20 @@ def tool_value(envelope):
     return value
 
 
+def approve_fixture_agent_access(public, index):
+    """Review and apply agent availability for the fixture's already verified folder."""
+    command = ("folder", "edit", index, "--mcp", "on")
+    review = public(*command, "--preview")
+    operation = review["preview"]["operation"]
+    assert operation["operation"] == "set_agent_availability" and operation["id"] == index, operation
+    assert operation["enabled"] is True, operation
+    request_id = review["request_id"]
+    assert isinstance(request_id, str) and request_id, review
+    applied = public(*command, "--apply", request_id)
+    assert applied["request_id"] == request_id and applied["receipt"], applied
+    return applied
+
+
 def public_command(arguments):
     """The `command` member of the reply to these public command words."""
     grouped = arguments[0] in ("folder", "group", "index", "job", "mcp", "service", "skills")
@@ -1242,15 +1256,7 @@ class Fixture:
         # The native Windows reply may use an extended-length path.
         assert any(parent.samefile(self.owner) for parent in root.parents), registration
         index = self.scopes[project]["index_id"]
-        command = ("folder", "edit", index, "--mcp", "on")
-        review = self.public(*command, "--preview")
-        operation = review["preview"]["operation"]
-        assert operation["operation"] == "set_agent_availability" and operation["id"] == index, operation
-        assert operation["enabled"] is True, operation
-        request_id = review["request_id"]
-        assert isinstance(request_id, str) and request_id, review
-        applied = self.public(*command, "--apply", request_id)
-        assert applied["request_id"] == request_id and applied["receipt"], applied
+        approve_fixture_agent_access(self.public, index)
 
     def arguments(self, name):
         assert not self.named_index_scope, "Current tool calls must name their index per call"
