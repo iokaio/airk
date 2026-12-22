@@ -19,17 +19,35 @@ use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
     os::windows::process::CommandExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
 const NO_WINDOW: u32 = 0x0800_0000;
 
+/// These journeys run managed owner commands. Use the console that binds its CLI
+/// to the disposable I4 record before dispatch, not the normal installed CLI.
+fn journey_client() -> Result<PathBuf> {
+    const REQUIRED: &str =
+        "set AIRK_TEST_I4_CONSOLE to the debug examples/i4_console.exe for this journey";
+    let requested = std::env::var_os("AIRK_TEST_I4_CONSOLE")
+        .or_else(|| std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT"))
+        .context(REQUIRED)?;
+    let example = isolated_client(Some(requested))?;
+    ensure!(
+        example
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("i4_console.exe")),
+        "{REQUIRED}"
+    );
+    Ok(example)
+}
+
 #[test]
-#[ignore = "needs AIRK_ISOLATED_FIXTURE_CLIENT, node and Playwright Chromium in AIRK_BROWSER"]
+#[ignore = "needs AIRK_TEST_I4_CONSOLE, node and Playwright Chromium in AIRK_BROWSER"]
 fn a_person_adds_searches_shares_and_removes_folders_in_the_browser() -> Result<()> {
-    let client = isolated_client(std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT"))?;
+    let client = journey_client()?;
     let parent = std::env::temp_dir().canonicalize()?;
     let install = I4Fixture::prepare(&parent, &client)?;
     let sources = tempfile::tempdir_in(&parent)?;
@@ -79,7 +97,7 @@ fn a_person_adds_searches_shares_and_removes_folders_in_the_browser() -> Result<
 #[test]
 #[ignore = "needs the private I4 client and compiled VS Code host"]
 fn the_editor_agent_setup_runs_the_reviewed_owner_commands() -> Result<()> {
-    let client = isolated_client(std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT"))?;
+    let client = journey_client()?;
     let parent = std::env::temp_dir().canonicalize()?;
     let install = I4Fixture::prepare(&parent, &client)?;
     drop(airk_host::catalog_test_fixture::authority_one(

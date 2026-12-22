@@ -470,11 +470,11 @@ test('while the list is slow, the page says so and the tabs work', options, asyn
 
 test('every Admin page has the header and the tabs, and names no internal thing', options, async t => {
   const page = await shellPage(t);
-  for (const [tab, words, path] of [['Groups', 'Saved groups', 'groups'], ['Diagnostics', 'Service and diagnostics', 'diagnostics'], ['Agent setup', 'Agent setup', 'agents'], ['Folders', 'The index matches the saved files', 'folders']]) {
+  for (const [tab, words, path] of [['Groups', 'Saved groups', 'groups'], ['Diagnostics', 'Service and diagnostics', 'diagnostics'], ['Agent setup', 'Agent setup', 'agents'], ['Usage', 'Agent tool calls', 'usage'], ['Folders', 'The index matches the saved files', 'folders']]) {
     await page.tab(tab);
     await page.user.see(`location.pathname === '/admin/manage/${path}'`);
     await page.see(words);
-    assert.equal(await page.browser.evaluate(`[...document.querySelectorAll('nav[aria-label="AIRK"] a, nav[aria-label="Admin"] a')].map(node => node.innerText).join()`), 'Workbench,Admin,Help,Folders,Groups,Diagnostics,Agent setup');
+    assert.equal(await page.browser.evaluate(`[...document.querySelectorAll('nav[aria-label="AIRK"] a, nav[aria-label="Admin"] a')].map(node => node.innerText).join()`), 'Workbench,Admin,Help,Folders,Groups,Diagnostics,Agent setup,Usage');
     assert.deepEqual(await page.browser.evaluate(`[...document.querySelectorAll('[aria-current]')].map(node => node.innerText)`), ['Admin', tab]);
     await page.read();
   }

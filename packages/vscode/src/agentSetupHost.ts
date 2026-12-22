@@ -6,7 +6,7 @@ type ApiResult = { kind: 'ok'; status: number; envelope: SuccessEnvelope }
     | { kind: 'failed'; status: number; envelope: FailureEnvelope }
     | { kind: 'no_session' };
 import { CALLS } from './adminCalls';
-import { SKILL_NAME_PATTERN } from './generated/skillName';
+import { SKILL_CLIENTS, SKILL_NAME_PATTERN } from './generated/skillName';
 import type { CommandResult } from './airkctl/reply';
 import { captureAdminBody } from './adminUiContract';
 
@@ -17,13 +17,12 @@ type Invocation = {
     apply?: string;
     confirm?: string;
 };
-const clients: readonly SkillClient[] = ['codex', 'claude', 'vscode', 'copilot', 'grok', 'antigravity'];
 const own = (value: unknown): Record<string, unknown> | null =>
     value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 function fields(row: Record<string, unknown>, ...names: string[]): boolean {
     return Object.keys(row).length === names.length && names.every(name => Object.hasOwn(row, name));
 }
-function client(value: unknown): value is SkillClient { return clients.some(name => name === value); }
+function client(value: unknown): value is SkillClient { return SKILL_CLIENTS.some(name => name === value); }
 const skillName = new RegExp(SKILL_NAME_PATTERN);
 function skill(value: unknown): value is string { return typeof value === 'string' && skillName.exec(value)?.[0] === value; }
 function id(value: unknown): value is string { return typeof value === 'string' && /^[a-z0-9_]{1,128}$/.test(value); }

@@ -129,7 +129,10 @@ class Render(unittest.TestCase):
             root = Path(temporary)
             schema = root / "fixture.schema.json"
             schema.write_text(json.dumps({"title": "fixture", contract + "_contract": 1,
-                "$defs": {"A": {"type": "array", "items": {"type": ["string", "null"]}}},
+                "$defs": {
+                    "A": {"type": "array", "items": {"type": ["string", "null"]}},
+                    "SkillClient": {"type": "string", "enum": ["fixture-client", "other-client"]},
+                },
                 "skill_name_pattern": "^[a-z]{1,12}$",
                 "browser_pages": [
                     {"page": "workbench", "path": "/admin/workbench"},
@@ -154,10 +157,14 @@ class Render(unittest.TestCase):
                 names = alias.with_name("skillName.ts")
                 generated = names.read_text(encoding="utf-8")
                 self.assertIn('export const SKILL_NAME_PATTERN = "^[a-z]{1,12}$";', generated)
-                names.write_text(generated.replace("{1,12}", "{1,13}"), encoding="utf-8")
-                self.assertEqual(TYPES.main([contract, "--check"]), 1)
-                self.assertEqual(TYPES.main([contract, "--write"]), 0)
-                self.assertEqual(TYPES.main([contract, "--check"]), 0)
+                clients = generated.split("export const SKILL_CLIENTS = ", 1)[1]
+                self.assertEqual(json.loads(clients.removesuffix(" as const satisfies readonly SkillClient[];\n")),
+                                 ["fixture-client", "other-client"])
+                for old, new in (("{1,12}", "{1,13}"), ("fixture-client", "unexpected-client")):
+                    names.write_text(generated.replace(old, new), encoding="utf-8")
+                    self.assertEqual(TYPES.main([contract, "--check"]), 1)
+                    self.assertEqual(TYPES.main([contract, "--write"]), 0)
+                    self.assertEqual(TYPES.main([contract, "--check"]), 0)
                 runtime.write_text(source.replace('"help"', '"unknown"'), encoding="utf-8")
                 self.assertEqual(TYPES.main([contract, "--check"]), 1)
                 self.assertEqual(TYPES.main([contract, "--write"]), 0)

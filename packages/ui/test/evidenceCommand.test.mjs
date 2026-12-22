@@ -4,6 +4,7 @@
 // request that was sent.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import test from 'node:test';
 import { evidenceModules } from './evidenceModules.mjs';
 
@@ -71,12 +72,24 @@ const REQUESTS = [
   map({ kind: 'target', target: 'src/csv.rs:87' }), map({ kind: 'target', target: '-1' }), map({ kind: 'change', change: '--rename "the column"' }), map({ kind: 'change', change: "don't rename" }, { focus: 'consumers', order: 'code_first', limit: 12 }),
 ].flatMap(operation => [asked(operation), asked(operation, named("folder:Tyler's -files"), { include: [{ mode: 'subtree', at: { folder: "Tyler's -files", path: '-odd/a b' } }, { mode: 'repository', at: { path: '--deep' } }], exclude: [{ folder: 'Specs', path: '@shared/x"y' }] })]);
 
+function bashProgram() {
+  if (process.platform !== 'win32') return 'bash';
+  // Windows also ships a bash.exe launcher for WSL. These requests run with
+  // Windows Node, so select the native Git for Windows shell from its Git.
+  try {
+    const execPath = execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim();
+    return resolve(execPath, '../../../bin/bash.exe');
+  } catch {
+    return null;
+  }
+}
+
 const available = program => { try { execFileSync(program, program === 'pwsh' ? ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.Major'] : ['--version']); return true; } catch { return false; } };
 for (const [shell, program, args, call] of [
   ['powershell', 'pwsh', script => ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(`[Console]::OutputEncoding = [Text.UTF8Encoding]::new()\n${script}`, 'utf16le').toString('base64')], node => `& '${node.replace(/'/g, "''")}'`],
-  ['posix', 'bash', script => ['-c', script], node => `'${node.replace(/\\/g, '/')}'`],
+  ['posix', bashProgram(), script => ['-c', script], node => `'${node.replace(/\\/g, '/')}'`],
 ]) {
-  test(`${command.SHELLS[shell]} hands over the exact request`, { skip: available(program) ? false : `${program} is not installed` }, () => {
+  test(`${command.SHELLS[shell]} hands over the exact request`, { skip: available(program) ? false : `${program ?? 'Git for Windows Bash'} is not installed` }, () => {
     const print = `process.stdout.write(JSON.stringify(process.argv.slice(1)) + String.fromCharCode(10))`, lines = REQUESTS.map(request => line(request, shell));
     // Only the program changes: Node prints the arguments that airk would get.
     const script = lines.map(text => text.replace(/^airk /, () => `${call(process.execPath)} -e '${print}' -- `)).join('\n');

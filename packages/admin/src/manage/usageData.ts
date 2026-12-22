@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Usage presentation shared by the browser and VS Code. The read owns both UTC windows and the agent totals.
 import type { AgentUsage, ClientFamily, UsagePeriod, UsageRow } from '../../../contracts-gen/i3';
+import { CLIENT_FAMILIES } from '../../../contracts-gen/i3.agent-catalog';
 import { call } from '../api';
 import { CALLS } from '../operations';
 import type { Catalog, Folder } from './catalog';
 import { arr, pickReply, num, rec, str, type Reply } from './native';
 
-const AGENTS: Record<ClientFamily, string> = {
+// The native schema owns the roster. Keep the existing Usage labels that
+// require special spacing, capitalization or a different display name.
+const labelOverrides: Partial<Record<ClientFamily, string>> = {
   unknown: 'Other', native_scheduler: 'AIRK scheduler', cli: 'AIRK CLI', vscode: 'VS Code',
-  claude_code: 'Claude Code', codex: 'Codex', cursor: 'Cursor', gemini: 'Gemini', cline: 'Cline',
-  roo: 'Roo Code', junie: 'Junie', copilot_cli: 'GitHub Copilot CLI', open_code: 'OpenCode',
-  kilo: 'Kilo', amazon_q: 'Amazon Q', windsurf: 'Windsurf', explorer: 'Explorer',
-  workbench: 'Workbench', antigravity: 'Antigravity', grok: 'Grok', connection_test: 'Connection test',
+  roo: 'Roo Code', copilot_cli: 'GitHub Copilot CLI', open_code: 'OpenCode',
+  amazon_q: 'Amazon Q', connection_test: 'Connection test',
 };
+const agentLabels = new Map<string, string>(CLIENT_FAMILIES.map(agent =>
+  [agent, labelOverrides[agent] ?? agent.replace(/(?:^|_)([a-z])/g, (_, letter: string) => ' ' + letter.toUpperCase()).trim()]));
+const agentLabel = (agent: ClientFamily): string => agentLabels.get(agent) ?? agent;
+
 const toolNames = new Map(Object.entries({
   project_overview: 'Overview', search: 'Search', read_source: 'Read source', map_change: 'Map change',
   related_code: 'Related code', airk_help: 'Help',
@@ -51,7 +56,7 @@ function rowOf(input: unknown): ExactRow | null {
   const row = rec(input), scope = rec(row?.of), agent = str(row?.agent), tool = str(row?.tool);
   const calls = exact(row?.calls), failed = exact(row?.failed);
   if (agent === null || tool === null || calls === null || failed === null || calls <= 0n || failed > calls) return null;
-  const family = Object.hasOwn(AGENTS, agent) ? agent as ClientFamily : 'unknown';
+  const family = agentLabels.has(agent) ? agent as ClientFamily : 'unknown';
   if (scope?.kind === 'agent') return { agent: family, tool, calls, failed, of: { kind: 'agent' } };
   const id = str(scope?.index_id);
   return scope?.kind === 'folder' && id !== null && typeof scope.removed === 'boolean'
@@ -126,7 +131,7 @@ export function folderOptions(snapshot: UsageSnapshot | null, catalog: Catalog |
 export type DisplayRow = Counts & { id: string; label: string; agent: ClientFamily; folder: FolderOption | null; tools: Map<string, Counts> };
 export type UsageGroup = { main: DisplayRow; children: DisplayRow[] };
 const fresh = (agent: ClientFamily, folder: FolderOption | null): DisplayRow =>
-  ({ ...ZERO, agent, folder, label: folder?.label ?? AGENTS[agent], id: folder ? agent + '-' + folder.id : agent, tools: new Map() });
+  ({ ...ZERO, agent, folder, label: folder?.label ?? agentLabel(agent), id: folder ? agent + '-' + folder.id : agent, tools: new Map() });
 
 export function usageResults(snapshot: UsageSnapshot, days: Days, folder: string | null, sort: Sort, known: ReadonlyMap<string, FolderOption>) {
   const period = snapshot.periods.get(days)!, rows = period.rows;
@@ -178,7 +183,7 @@ export function usageCsv(snapshot: UsageSnapshot, dates: ReturnType<typeof cover
       const flag = snapshot.incomplete !== null || (folder !== null && result.hidden > 0n) ? 'Yes' : 'No';
       for (const tool of result.tools) {
         const { calls, failed } = toolCounts(row, tool);
-        lines.push([dates.from, dates.through, folder ? 'Folder' : 'Agent total', AGENTS[row.agent], folder?.label ?? '',
+        lines.push([dates.from, dates.through, folder ? 'Folder' : 'Agent total', agentLabel(row.agent), folder?.label ?? '',
           toolLabel(tool), String(calls), String(failed), flag].map(csvField).join(','));
       }
     }

@@ -20,10 +20,12 @@ The journey adds the folders of a fictional payout investigation in Admin, makes
 ```powershell
 $features = 'airk-cli/test-i4-fixture,airkctl/test-i4-fixture'
 cargo build --locked -p airk-cli --bin airksvc -p airkctl --example i4_console --test browser_journey --no-default-features --features $features
-$env:AIRK_ISOLATED_FIXTURE_CLIENT = '<absolute path to target\debug\examples\i4_console.exe>'
+$env:AIRK_TEST_I4_CONSOLE = '<absolute path to target\debug\examples\i4_console.exe>'
 $env:AIRK_BROWSER = '<absolute path to the chrome.exe of Playwright Chromium>'
 cargo test --locked -p airk-cli --test browser_journey --no-default-features --features $features -- --ignored --nocapture
 ```
+
+The browser and Agent Setup journeys use the debug example `i4_console.exe` from `AIRK_TEST_I4_CONSOLE`. If that variable is unset, `AIRK_ISOLATED_FIXTURE_CLIENT` can point to the same example. The console verifies and binds its private installation record before it runs the owner command. The regular `airk.exe` consults the workstation's registered installation.
 
 The service holds the bundle in `crates/airk-cli/admin-assets`, so run `npm run build --prefix packages/admin` before the first command when a page changed.
 

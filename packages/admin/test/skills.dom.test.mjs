@@ -297,7 +297,7 @@ test('a refusal is shown in the words of the service, and nothing is claimed', o
   await page.see(said);
   await page.see('The state of your skills is not known.');
   page.state.broken = false;
-  await page.press('Try again');
+  await page.press('Try again', 'AIRK skills');
   await page.see('Use one guide at a time or keep a collection for future tasks.');
   await page.press('Install all 11');
   page.state.changed = true;

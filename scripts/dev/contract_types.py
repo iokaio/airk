@@ -224,6 +224,26 @@ def declaration_target(contract):
     return ROOT / f"packages/vscode/src/generated/{contract}.d.ts" if contract == "i3" else None
 
 
+def string_enum_values(schema):
+    """Extract runtime values for the native string enums consumed by I3."""
+    if schema.get("type") == "string":
+        if "enum" in schema and all(isinstance(value, str) for value in schema["enum"]):
+            return schema["enum"]
+        if isinstance(schema.get("const"), str):
+            return [schema["const"]]
+    if "oneOf" in schema:
+        return [value for variant in schema["oneOf"] for value in string_enum_values(variant)]
+    raise Unsupported("I3 runtime values require a closed string enum")
+
+
+def runtime_enum_source(document, definition, export):
+    values = string_enum_values(document.get("$defs", {}).get(definition, {}))
+    if not values or len(values) != len(set(values)):
+        raise Unsupported(f"I3 requires unique {definition} values")
+    return (f"\nexport const {export} = {json.dumps(values, indent=4)}"
+            f" as const satisfies readonly {definition}[];\n")
+
+
 def agent_catalog_source(schema, document):
     catalog = document.get("agent_catalog")
     if not isinstance(catalog, dict) or not catalog or not all(
@@ -234,10 +254,11 @@ def agent_catalog_source(schema, document):
     header = HEADER.format(schema=schema.relative_to(ROOT).as_posix(), title=document["title"])
     return (
         header
-        + 'import type { AgentCatalogRow } from "./i3";\n\n'
+        + 'import type { AgentCatalogRow, ClientFamily } from "./i3";\n\n'
         + "export const AGENT_CATALOG = "
         + json.dumps(catalog, indent=4, ensure_ascii=False)
         + " as const satisfies Record<string, readonly AgentCatalogRow[]>;\n"
+        + runtime_enum_source(document, "ClientFamily", "CLIENT_FAMILIES")
     )
 
 
@@ -265,6 +286,11 @@ def main(argv=None):
         if not isinstance(pattern, str) or not pattern:
             print("I3 requires the Rust skill name pattern", file=sys.stderr)
             return 1
+        try:
+            skill_clients = runtime_enum_source(document, "SkillClient", "SKILL_CLIENTS")
+        except Unsupported as error:
+            print(str(error), file=sys.stderr)
+            return 1
         routes_target = schema.with_name("i3.routes.ts")
         routes_source = HEADER.format(schema=schema.relative_to(ROOT).as_posix(),
                                       title=document["title"])
@@ -280,7 +306,9 @@ def main(argv=None):
         skill_name_target = alias.with_name("skillName.ts")
         skill_name_source = HEADER.format(schema=schema.relative_to(ROOT).as_posix(),
                                           title=document["title"])
+        skill_name_source += 'import type { SkillClient } from "./i3";\n\n'
         skill_name_source += "export const SKILL_NAME_PATTERN = " + json.dumps(pattern) + ";\n"
+        skill_name_source += skill_clients
         if args.write:
             skill_name_target.parent.mkdir(parents=True, exist_ok=True)
             skill_name_target.write_text(skill_name_source, encoding="utf-8", newline="\n")

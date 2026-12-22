@@ -7,9 +7,10 @@ import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { workbenchSteps } from '../../../scripts/ui-review/workbench-steps.mjs';
 import { evidenceFolders } from './shellFixture.mjs';
-import { held, none, shellPage } from './shellPageTest.mjs';
+import { held, none, shellPage as openShellPage } from './shellPageTest.mjs';
 
 const options = { skip: browserSkip, timeout: 90_000, concurrency: false };
+const shellPage = (t, setup) => openShellPage(t, { ...setup, isolatedBrowser: true });
 const FOLDERS = '/admin/manage/folders', DIAGNOSTICS = '/admin/manage/diagnostics', OWN = /Exporter|D:\\work|Payments/;
 const signOut = async page => { await page.press('Sign out all browsers'); await page.press('Sign out'); };
 const visibility = (page, state) => page.browser.evaluate(`Object.defineProperty(document, 'visibilityState', { value: ${JSON.stringify(state)}, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`);

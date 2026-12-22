@@ -11,10 +11,28 @@ const { engineGuides, nativeHelpContent, sharedHelpManifest } = createRequire(im
 test('the bundled Help names no page or control of the retired Workbench', async () => {
   const manifest = JSON.parse(await readFile(new URL('../generated/help-manifest.json', import.meta.url), 'utf8'));
   for (const topic of manifest.native.topics) {
-    // Usage is a current page when reached from Admin.
-    const withoutAdminUsage = topic.text.replaceAll('**Admin**, then **Usage**', '**Admin**');
+    // Decision 191 restores Usage in Admin on both surfaces.
+    const withoutAdminUsage = topic.text.replaceAll('**Admin**, then **Usage**', '**Admin**')
+      .replaceAll('**Usage** in browser Admin or VS Code Management', 'Usage in browser Admin or VS Code Management');
     assert.doesNotMatch(withoutAdminUsage, /\*\*(?:Records|New review|Add to context|Activity|Usage|Jobs and logs|Indexes|Projects|Project dispositions|Management)\*\*|Open citation and check|excerpt for chat|agent turn credential/i, topic.id);
   }
+});
+
+function boldControlText(topic) {
+  // A bold introduction names a step or an entry.
+  return topic.replace(/^(\s*(?:- |\d+\. )?)\*\*[^*\r\n]*[.:,?]\*\*/gm, '$1')
+    .replace(/\bSee \*\*([^*\r\n]+)\*\* below\b/g, (reference, heading, at, text) =>
+      // An in-topic cross-reference names a heading only if it actually follows.
+      [...text.slice(at + reference.length).matchAll(/^#{3,6} (.+)$/gm)]
+        .some(([, title]) => title.trim() === heading) ? 'See ' + heading + ' below' : reference);
+}
+
+test('a bold Help cross-reference must point to a later heading in its topic', () => {
+  const introduction = '**A long introduction that is removed before checking the controls:**\n\n';
+  const heading = '### Details';
+  assert.match(boldControlText(introduction + heading + '\n\nSee **Details** below.'), /\*\*Details\*\*/);
+  assert.match(boldControlText(introduction + 'See **Details** below.\n\n' + heading), /See Details below\./);
+  assert.match(boldControlText(introduction + 'See **Missing** below.\n\n' + heading), /\*\*Missing\*\*/);
 });
 
 test('bold control names in Help exist in the AIRK surfaces', async () => {
@@ -34,8 +52,7 @@ test('bold control names in Help exist in the AIRK surfaces', async () => {
     'Reuse', 'Upgrade', 'Review upgrade', 'Remove everything',
   ]);
   const missing = new Set();
-  // A bold sentence or word at the start of a line introduces a step or an entry. It names no control.
-  const text = docs.replace(/^(\s*(?:- |\d+\. )?)\*\*[^*\r\n]*[.:,?]\*\*/gm, '$1');
+  const text = docs.split(/^## /m).map(boldControlText).join('\n');
   for (const clause of text.split(/(?<=[.!?])\s+|\s+or\s+(?=\*\*)/)) {
     const host = /^In (?:the )?browser,|\bin browser Management[.!?]?$/i.test(clause) ? 'browser'
       : /^In VS Code,|\bin VS Code[.!?]?$/.test(clause) ? 'VS Code' : 'both';

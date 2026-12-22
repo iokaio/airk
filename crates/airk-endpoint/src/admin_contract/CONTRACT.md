@@ -301,8 +301,11 @@ endpoint digest or source authority.
 
 ## Shared agent catalog
 
-The schema's agent_catalog value contains the Core agent rows for Windows,
-Linux and macOS. Its generated i3.agent-catalog.ts is available to Admin
-and the extension before the service starts. The static catalog describes
-platform capabilities and aliases.
+The schema's `agent_catalog` value contains the Core agent rows for Windows,
+Linux and macOS. The generated `i3.agent-catalog.ts` describes platform
+capabilities and aliases and exports `CLIENT_FAMILIES` from the native
+`ClientFamily` definition for the shared Usage page. The extension's packaged
+`generated/skillName.js` also carries `SKILL_CLIENTS`, generated from the native
+`SkillClient` definition for Agent Setup request validation. Both projections
+are covered by the I3 TypeScript generator's drift check.
 [Agent inventory contract](../../../airk-core/src/workbench_owner/CONTRACT.md)

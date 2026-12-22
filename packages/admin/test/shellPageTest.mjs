@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Opens the whole app for one test: a fixture service of its own, one browser
-// for the whole file, and a clipboard and saved files that the test can read.
+// Opens the whole app with a fixture service, clipboard and saved files for
+// each test. A file can reuse its browser or request a fresh profile per test.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after } from 'node:test';
@@ -16,9 +16,11 @@ let shared;
 after(async () => { await (await shared)?.close(); });
 
 /** `ask` answers a call itself, as `exchange` of the fixture does. `media` sets browser preferences such as forced colours. */
-export async function shellPage(t, { path = '/admin/manage/folders', state, ask, stopped, opening, media = [], before = '' } = {}) {
-  const fixture = await shellFixture({ ...(state ? { state } : {}), exchange: ask, stopped, opening }), browser = await (shared ??= browserHarness());
+export async function shellPage(t, { path = '/admin/manage/folders', state, ask, stopped, opening, media = [], before = '', isolatedBrowser = false } = {}) {
+  const fixture = await shellFixture({ ...(state ? { state } : {}), exchange: ask, stopped, opening });
   t.after(() => fixture.close());
+  const browser = await (isolatedBrowser ? browserHarness() : shared ??= browserHarness());
+  if (isolatedBrowser) t.after(() => browser.close());
   const run = crypto.randomUUID();
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 1080, height: 800, deviceScaleFactor: 1, mobile: false });
   await browser.call('Emulation.setEmulatedMedia', { features: media });
@@ -28,7 +30,7 @@ export async function shellPage(t, { path = '/admin/manage/folders', state, ask,
     window.copied = [];
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied.push(text); } } });
     ${before}` });
-  t.after(() => browser.call('Page.removeScriptToEvaluateOnNewDocument', { identifier }));
+  if (!isolatedBrowser) t.after(() => browser.call('Page.removeScriptToEvaluateOnNewDocument', { identifier }));
   const visit = to => browser.call('Page.navigate', { url: fixture.origin + to });
   // On the port of an earlier fixture, an address that differs only in its fragment would keep the page of that fixture.
   await browser.call('Page.navigate', { url: 'about:blank' });
@@ -49,7 +51,7 @@ export async function shellPage(t, { path = '/admin/manage/folders', state, ask,
       await browser.call('Runtime.evaluate', { expression: `window.other = window.open(${JSON.stringify(to)}); other !== null`, userGesture: true });
       // The person goes on in the first tab.
       await browser.call('Page.bringToFront');
-      t.after(() => browser.evaluate('window.other?.close()').catch(() => {}));
+      if (!isolatedBrowser) t.after(() => browser.evaluate('window.other?.close()').catch(() => {}));
       const words = `(window.other.document.body?.innerText ?? '').replace(/\\s+/g, ' ')`;
       return { see: said => user.see(`${words}.includes(${JSON.stringify(said)})`), read: () => browser.evaluate(words) };
     },
