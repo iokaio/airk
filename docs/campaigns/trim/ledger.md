@@ -2520,3 +2520,10 @@ The packets and full rulings are in the private run folder, P202.
   - Review (Antigravity, P202/FINAL/review/infra-review.md): accepted with 2 should fix (mountedContainment parent read; net-return double restore) and notes; corrections in b7d1a6092 accepted on re-check with 0 findings.
   - Not yet run: the five SMB outage journeys (net-agent, net-toggle, net-return, net-eight, group-share) wait for the owner's UAC approval of the elevated batch; their results follow as repair rows. Removable drive and Process Monitor rows stay unverified.
   - Full Windows gate on bd308e8be: fmt, strict Clippy, test build, pair, i4_console and all script checks passed; live 1,124/1,124; library 4,642/4,644: held_registry_maintenance_serves_the_committed_job_and_discloses_a_real_store_lock passed alone 3/3 (intermittent); a_silent_or_endless_listener_ends_by_the_limits (airk-ipc, known load-only, no path shared with this candidate) passed alone 1/3, repair row 52.
+
+### 1.9.202 private build version lands (22 December, generation 22)
+
+- **Version 1.9.202, the final-round private Trim build, landed as 203a1360d** (tree 120a3699, 20 paths: 6 source, 7 generated, 7 prose). Written by the stage 3 Sol (P202/FINAL/inst/version-receipt.md); reviewed and accepted by the coordinator (version literals, regenerated Help, UI pilot fixture, Help manifest and sealed Admin assets only; no test needed a rewrite).
+  - The writer's sandbox could not write the shared Git metadata of its linked worktree, so it froze the commit in a run-local repository (P202/FINAL/inst/version.git); the coordinator fetched it as refs/trim/final-inst-version and confirmed the worktree content is identical.
+  - Writer checks: release-version check, strict Clippy, model-free pair, i4_console, generated-contract and Admin drift checks, 627 distinct native cases, repository checks.
+  - Full Windows gate on 9a9bb393c: fmt, strict Clippy, test build, pair, i4_console and all script checks passed; live 1,124/1,124; library 4,642/4,644, the two failures (row 52 listener; a_publication_during_a_page_…) passed alone.
