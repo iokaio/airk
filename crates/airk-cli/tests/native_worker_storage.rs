@@ -33,6 +33,8 @@ struct Worker {
     reader: Option<thread::JoinHandle<()>>,
     stderr: PathBuf,
     identity: WorkerIdentity,
+    source_root: String,
+    next_lease: u64,
 }
 
 impl Worker {
@@ -81,6 +83,8 @@ impl Worker {
             input,
             replies,
             reader: Some(reader),
+            source_root: project.root.clone(),
+            next_lease: 1,
             stderr,
             identity: WorkerIdentity {
                 service,
@@ -140,9 +144,108 @@ impl Worker {
     }
 
     fn query_original(&mut self, root: &Path) -> Result<Value> {
-        self.send(&Control::Grant {
-            caller: airk_cli::local_ipc::caller_identity()?,
+        use airk_core::{
+            evidence_read::{EvidenceMember, LineSpan, MemberOperation, document_binding},
+            index_catalog::{CatalogRevision, IndexId, SourceRootId},
+            location_selection::Location,
+            location_tree::TreeRoot,
+            native_reads::NativeRead,
+            read_scope::ReadAudience,
+            scoped_reads::{
+                MemberSelection, ReadArm, SelectionOwnerKind, SelectionScopeRef, SourceDescriptor,
+            },
+            service::ScopedReadRef,
+        };
+        use airk_kernel::{scoped_reads::OpenReadAuthority, service_broker::new_instance_id};
+        let index_id = IndexId::from_identity(new_instance_id()?);
+        let source_root_id = SourceRootId::from_identity(new_instance_id()?);
+        let selection = SelectionScopeRef {
+            owner: SelectionOwnerKind::Agent,
+            grant_nonce: new_instance_id()?,
+            service_instance: self.identity.service,
+            scope_identity: Sha256Digest::from_bytes([1; 32]),
+            catalog_revision: CatalogRevision::INITIAL,
+        };
+        let member = MemberSelection {
+            index_id,
+            arms: vec![ReadArm::below(Location {
+                index_id,
+                source_root_id,
+                path: String::new(),
+            })],
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+        };
+        let authority = OpenReadAuthority {
+            schema: OpenReadAuthority::SCHEMA,
+            backing: self.identity.project,
+            index_id,
+            selection,
+            member: member.clone(),
+            scope: Sha256Digest::from_bytes([2; 32]),
+            sources: vec![SourceDescriptor {
+                source_root_id,
+                original_root: self.source_root.clone(),
+            }],
+            source_revision: CatalogRevision::INITIAL,
+            policy_epoch: 0,
+            policy_digest: None,
+        };
+        let scope = ScopedReadRef {
+            schema: 1,
+            index_id,
+            selection,
+            lease_generation: self.next_lease,
+            fingerprint: authority.fingerprint()?,
+        };
+        let expires_unix_ms = u64::try_from(
+            (std::time::SystemTime::now() + Duration::from_secs(30))
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis(),
+        )?;
+        self.next_lease += 1;
+        self.send(&Control::InstallOpenScope {
+            identity: self.identity,
+            authority: Box::new(authority),
+            previous: None,
+            lease_generation: scope.lease_generation,
+            expires_unix_ms,
         })?;
+        ensure!(
+            matches!(self.reply()?, Reply::SelectionScopeInstalled { identity, lease }
+                if identity == self.identity && Some(lease) == protocol::SelectionLease::of(&scope)),
+            "production worker refused fixture scope"
+        );
+        self.send(&Control::GrantScoped {
+            identity: self.identity,
+            caller: airk_cli::local_ipc::caller_identity()?,
+            scope,
+        })?;
+        let native = NativeRead::EvidenceRead(Box::new(EvidenceMember {
+            audience: ReadAudience::Owner,
+            index_id,
+            roots: vec![TreeRoot {
+                source_root_id,
+                aliases: Vec::new(),
+            }],
+            selection: member,
+            included: Vec::new(),
+            excluded: Vec::new(),
+            repositories: Vec::new(),
+            refresh: None,
+            operation: MemberOperation::Read {
+                request: serde_json::from_value(serde_json::json!({"path":"original.html"}))?,
+                lines: Some(LineSpan { start: 1, end: 1 }),
+                binding: document_binding(&Sha256Digest::from_bytes([3; 32]), &scope.fingerprint),
+                payload_bytes: 4096,
+                cited: None,
+            },
+        }));
+        let context = airk_mcp::read_attempt::ReadAttemptContext::new(
+            Instant::now() + Duration::from_secs(5),
+            Default::default(),
+        );
+        let read_attempt = airk_host::read_attempt::encode(&context, new_instance_id()?)?;
         let Reply::Grant { grant } = self.reply()? else {
             anyhow::bail!("production worker refused query grant");
         };
@@ -152,31 +255,49 @@ impl Worker {
         );
         let identity = self.identity;
         tokio::runtime::Runtime::new()?.block_on(async {
-            let endpoint = airk_cli::local_ipc::endpoint(&root.join("control"), &protocol::role(identity.worker))?;
-            let mut stream = tokio::time::timeout(Duration::from_secs(5), airk_cli::local_ipc::connect(&endpoint)).await??;
+            let endpoint = airk_cli::local_ipc::endpoint(
+                &root.join("control"),
+                &protocol::role(identity.worker),
+            )?;
+            let mut stream = tokio::time::timeout(
+                Duration::from_secs(5),
+                airk_cli::local_ipc::connect(&endpoint),
+            )
+            .await??;
             airk_cli::local_ipc::write_message(&mut stream, &grant, Duration::from_secs(5)).await?;
-            let accepted: protocol::Accepted = airk_cli::local_ipc::read_message(&mut stream, Duration::from_secs(5)).await?.context("query acceptance EOF")?;
-            ensure!(accepted.identity == identity, "accepted query changed worker");
+            let accepted: protocol::Accepted =
+                airk_cli::local_ipc::read_message(&mut stream, Duration::from_secs(5))
+                    .await?
+                    .context("query acceptance EOF")?;
+            ensure!(
+                accepted.identity == identity,
+                "accepted query changed worker"
+            );
             // native read: exactly one first evidence request proves activation did not require a hidden warm-up or replay.
-            airk_cli::local_ipc::write_message(&mut stream, &protocol::Query {
-                read_attempt: None,
-                frontend: None,
-                tool: "airk_read_file".into(),
-                arguments: serde_json::json!({"path":"original.html","start_line":1,"end_line":1,"max_bytes":4096,"response_mode":"full"}).as_object().context("fixture arguments")?.clone(),
-                native: None,
-                status_receipt: Default::default(),
-            }, Duration::from_secs(5)).await?;
-            let reply: protocol::QueryResult = airk_cli::local_ipc::read_message(&mut stream, Duration::from_secs(20)).await?.context("evidence EOF")?;
+            airk_cli::local_ipc::write_message(
+                &mut stream,
+                &protocol::Query {
+                    read_attempt: Some(read_attempt),
+                    frontend: None,
+                    tool: String::new(),
+                    arguments: Default::default(),
+                    native: Some(native),
+                    status_receipt: Default::default(),
+                },
+                Duration::from_secs(5),
+            )
+            .await?;
+            let reply: protocol::QueryResult =
+                airk_cli::local_ipc::read_message(&mut stream, Duration::from_secs(20))
+                    .await?
+                    .context("evidence EOF")?;
             Ok::<_, anyhow::Error>(reply.result)
         })
     }
 
     fn read_original(&mut self, root: &Path) -> Result<()> {
         let reply = self.query_original(root)?;
-        ensure!(
-            reply.get("isError") != Some(&Value::Bool(true)),
-            "first evidence failed: {reply}"
-        );
+        ensure!(reply["state"] == "page", "first evidence failed: {reply}");
         let evidence = reply.to_string();
         ensure!(
             evidence.contains("copper lighthouse") && evidence.contains("original.html"),
@@ -836,7 +957,7 @@ fn native_worker_damaged_selected_source_refuses_evidence() -> Result<()> {
     // native read: one deliberate corruption request must refuse; retrying would conceal whether this worker observed the damage.
     let reply = worker.query_original(worker_root)?;
     ensure!(
-        reply.get("isError") == Some(&Value::Bool(true)),
+        reply["error"]["code"].is_string() || reply["state"] == "refused",
         "damaged retained source returned successful evidence: {reply}"
     );
     worker.send(&Control::Stop)?;

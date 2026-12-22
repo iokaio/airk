@@ -838,6 +838,7 @@ fn relay_rule(method: &ControlMethod) -> Relay {
         // A1 is owner pipe only (contracts §2.7, §3.8); A2 belongs to an
         // admin session, which a window session never is.
         | M::ScopedLogs { .. }
+        | M::IndexStatus { .. }
         | M::AgentSettingsApplyOwner { .. } => Relay::Refuse,
         _ if method_name(method).is_some_and(|name| session_methods().contains(&name)) => {
             Relay::Forward

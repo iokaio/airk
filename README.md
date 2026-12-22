@@ -37,11 +37,10 @@ If the signed Windows uninstaller reports “file in use,” it may leave progra
 
 Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, with no token and no certificate step. AIRK ignores any `Authorization` header. Because there is no token, any local process that can reach that endpoint can read the indexes this installation serves.
 
-- `rk agents endpoint` prints the URL. Regenerate a client's entry if the service port changes.
-- `rk agents connect --client claude|codex|vscode` writes the client's MCP entry. The Admin **Agents** page offers the same connection.
-- `rk --output json agents manual --client codex --project-folder "<absolute project folder>"` prints the exact file and entry for manual setup. Replace `codex` with `claude` or `vscode` for those clients.
-- An agent does not choose its own scope. Its calls read the scope configured in its entry, or else the workspace default for the folder its client has open. `rk scope defaults` lists the saved defaults.
-
+- `rk mcp status` shows the endpoint and saved defaults. Refresh a client's entry if the service port changes.
+- `rk mcp connect codex --in "<folder or group>" --preview` previews a saved client entry. Review and apply it with the displayed request ID. The Admin **Agents** page also manages these connections.
+- `rk mcp config codex --in "<folder or group>"` prints an entry for manual setup. Substitute the supported client name you use.
+- Each call reads the folder or group configured for that connection, or the workspace's saved default when the client supplies its workspace.
 [Agent setup](docs/product/setup/agent-integration.md)
 
 **Agent read tools.** [Agent tool contract](crates/airk-core/src/agent_assist/CONTRACT.md)
@@ -51,9 +50,11 @@ Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, 
 | `project_overview` | Describes the folders, indexed content and structure in the connected scope. |
 | `search` | Finds names, phrases, IDs and values in indexed code and documents. |
 | `read_source` | Opens cited source lines or document locations such as a section, slide or table cells. |
+| `map_change` | Shows indexed evidence for the places a proposed change could affect. |
+| `related_code` | Finds one kind of code relationship, such as callers or tests. |
 | `airk_help` | Answers questions about AIRK from the bundled help. |
 
-Locations that `find_code` and `related_code` return are checked against the file itself. AIRK keeps no change history, so use Git to see what changed.
+Read results include citations and source checks. Use Git to see what changed between edits.
 
 ## Local text indexing and search
 
@@ -205,32 +206,22 @@ The 1.8.14 managed payload used HTTPS. AIRK 1.9 clients use the local HTTP inter
 
 ## Native CLI
 
-Install/select an independently approved matching service/client payload using the [installation contract](docs/product/setup/service-installation.md). A manifest's own checksum is not executable approval. The CLI uses the verified service control owner; MCP clients use HTTP. `airksvc` is the service and `airk` is the canonical CLI executable. User examples use the default `rk` shortcut. Substitute the selected alias recorded in `airkctl-aliases.txt`: unattended setup uses the first available `rk`, `rk1`, `rk2`, and so on; interactive setup offers a custom name or no alias. Use `airk` if you chose no alias. Run `airk service start` to start the service. `airk` finds the installation from its install record; neither executable edits `PATH`. For Trim portable use, extract the archive to a private, writable folder. Run `.\rk.cmd open` on Windows or `./rk open` on macOS and Linux from that folder. Approve source folders separately in AIRK Management. Use the same launcher with `doctor` to inspect the copy or `service stop` to stop it. It leaves PATH and login startup alone. The managed examples below assume `rk` is on PATH and an Index mapping has already been reviewed. `init` does not create one from a folder. For guided first use, see [standalone onboarding](docs/product/setup/agent-integration.md#standalone-onboarding-without-vs-code).
+Install/select an independently approved matching service/client payload using the [installation contract](docs/product/setup/service-installation.md). A manifest's own checksum is not executable approval. The CLI uses the verified service control owner; MCP clients use HTTP. `airksvc` is the service and `airk` is the canonical CLI executable. User examples use the default `rk` shortcut. Substitute the selected alias recorded in `airkctl-aliases.txt`: unattended setup uses the first available `rk`, `rk1`, `rk2`, and so on; interactive setup offers a custom name or no alias. Use `airk` if you chose no alias. Run `airk service start` to start the service. `airk` finds the installation from its install record; neither executable edits `PATH`. For Trim portable use, extract the archive to a private, writable folder. Run `.\rk.cmd open` on Windows or `./rk open` on macOS and Linux from that folder. Approve source folders separately in AIRK Management. Use the same launcher with `doctor` to inspect the copy or `service stop` to stop it. It leaves PATH and login startup alone. The managed examples below assume `rk` is on PATH and a folder named `project-a` has been reviewed. For guided first use, see [standalone onboarding](docs/product/setup/agent-integration.md#standalone-onboarding-without-vs-code).
 
 ```console
-airk
-rk --root <source> --data-dir <data> --collection project-a init
-rk --root <source> --data-dir <data> --collection project-a index
-rk --root <source> --data-dir <data> --collection project-a tools call airk_status
-rk agents connect --client codex
+rk folder list
+rk index refresh --in project-a
+rk index status --in project-a --json
+rk search "configuration" --in project-a
 ```
 
-`init` acknowledges an existing reviewed Index mapping; it does not register an unreviewed folder or create storage. `index` reports durable job acceptance; completion and discovery readiness are separate. CLI requests save their exact key before submission and support explicit recovery after a lost acknowledgment. Read aliases and `tools shell` share native authority checks and canonical read handlers. A saved opaque binding supports retained reads when sources are unavailable. Missing or incompatible service state fails explicitly; there is no local-store fallback.
-
-The old window scheduler and public direct-store maintenance commands are retired. Full rebuilds require a guarded native preview and separate approval. Advanced native management is available through bounded typed metadata RPC (`rk service rpc`). See [client adapters and request recovery](docs/architecture/service/service-client-adapters.md) and [project setup](docs/product/setup/service-project-setup.md).
+`index refresh` returns the accepted job. `index status` reports the publication, readiness and typed errors through the same owner operation Admin uses. CLI requests save their exact key before submitting a job to support recovery after a lost acknowledgment. Advanced service metadata is available through typed `rk service rpc` methods. [Client adapters and request recovery](docs/architecture/service/service-client-adapters.md) · [Project setup](docs/product/setup/service-project-setup.md)
 
 ## Indexed evidence and response size
 
-The agent catalog offers `project_overview`, `search`, `read_source` and `airk_help`. Use `airk_help` for version-matched Workbench guidance, CLI commands and tool schemas. Native diagnostics report jobs, queues, watcher status and sampled waits.
+Agent reads report coverage, freshness and source citations. A returned continuation resumes the same request under its saved selection and publication. `airk_help` describes each tool's inputs and output limits. Owner CLI reads use the same indexed evidence as Admin and the agent tools, with the owner's reviewed scope. [MCP contract](docs/product/interfaces/mcp.md)
 
-`airk_status` includes a runtime JSON bundle for the MCP frontend, index worker and native service: compiled versions, process identities, executable/payload hashes and available build receipt metadata. Missing observations remain explicit; see the [MCP contract](docs/product/interfaces/mcp.md).
-
-Native reads provide bounded file discovery, outlines, symbols, code/document facts, imports, references, relationships, search, reads, context and capabilities. **Terse is the default.** It sends the exact token once, uses shared source bindings and `items`, and avoids repeated static diagnostics. Full mode supplies detailed provenance, coverage and readiness for audits or surprising results; agents can request it per call. Compact navigation uses names, kinds, lines and signatures. Syntax call targets remain labeled candidates.
-
-Results describe indexed evidence. AIRK keeps no change history (retired 29 November 2026, [plan step 7.5](docs/history/campaigns/arbiter/back-to-rust.md#retiring-retained-change-history-75)): `find_code` and `related_code` check each location against the file itself, and index readiness alone is never proof that a file is unchanged. Reads retain usable prior generations during publication or disclose a finite retry hint. See [response modes](docs/product/interfaces/mcp-response-modes.md) and the [MCP contract](docs/product/interfaces/mcp.md).
-
-Storage uses independent collection ownership, admitted publication/replacement space, bounded readers and conservative recovery. Scoped repair preserves original sources and reports partial failures. See [publication](docs/architecture/service/service-publication.md), [storage ownership](docs/architecture/service/service-storage-ownership.md) and [maintenance plans](docs/architecture/service/service-maintenance.md).
-
+Storage admission keeps collections independent and preserves source files during maintenance. [Publication](docs/architecture/service/service-publication.md) · [Storage ownership](docs/architecture/service/service-storage-ownership.md) · [Maintenance plans](docs/architecture/service/service-maintenance.md)
 ## Development and records
 
 [Build tooling](scripts/README.md) documents native producers and verification. Generated artifacts stay outside the tracked source checkout.

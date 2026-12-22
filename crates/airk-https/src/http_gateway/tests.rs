@@ -123,7 +123,7 @@ async fn abandoned_native_validation_retains_its_bounded_blocking_capacity() -> 
     let mut callers = Vec::new();
     for expected in 1..=AUTH_TASKS {
         let gateway = f.gateway.clone();
-        let input = request(&f, "/api/v1/tools/airk_search");
+        let input = request(&f, "/api/v1/tools/search");
         callers.push(tokio::spawn(async move {
             gateway.handle(input, CancellationToken::new()).await
         }));
@@ -142,7 +142,7 @@ async fn abandoned_native_validation_retains_its_bounded_blocking_capacity() -> 
     let refused = f
         .gateway
         .handle(
-            request(&f, "/api/v1/tools/airk_search"),
+            request(&f, "/api/v1/tools/search"),
             CancellationToken::new(),
         )
         .await;
@@ -276,7 +276,7 @@ async fn tokenless_tool_http_refuses_foreign_peer_and_cross_site() -> anyhow::Re
     for (path, method) in [
         ("/mcp", "GET"),
         ("/api/v1/tools", "GET"),
-        ("/api/v1/tools/airk_search", "POST"),
+        ("/api/v1/tools/search", "POST"),
     ] {
         for (peer, fetch_site, refusal_code) in [
             (PeerProof::OtherUser, None, Some("peer_refused")),
@@ -339,7 +339,7 @@ async fn every_request_revalidates_native_admission_before_reusing_its_session_c
         let response = f
             .gateway
             .handle(
-                request(&f, "/api/v1/tools/airk_search"),
+                request(&f, "/api/v1/tools/search"),
                 CancellationToken::new(),
             )
             .await;
@@ -473,7 +473,7 @@ async fn real_loopback_http_gateway_serves_tokenless_canonical_json_and_drains()
         requests.spawn(async move {
             let mut socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
             let wire = format!(
-                "POST /api/v1/tools/airk_search HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{authorization}Content-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                "POST /api/v1/tools/search HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{authorization}Content-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
             );
             socket.write_all(wire.as_bytes()).await?;
             let mut bytes = Vec::new();
@@ -553,7 +553,7 @@ async fn a_connection_is_admitted_once_and_held_until_it_closes() -> anyhow::Res
     };
     let connect = || tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port));
     let request = format!(
-        "POST /api/v1/tools/airk_search HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+        "POST /api/v1/tools/search HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
     );
     let mut socket = connect().await?;
     until(1).await?;
@@ -837,7 +837,7 @@ async fn real_http_keeps_sequential_and_pipelined_requests_on_their_own_flush_bo
     for _ in 0..3 {
         let request = Request::builder()
             .method("POST")
-            .uri("/api/v1/tools/airk_search")
+            .uri("/api/v1/tools/search")
             .header("host", format!("127.0.0.1:{port}"))
             .header("authorization", format!("Bearer {}", f.token))
             .header("content-type", "application/json")
@@ -853,7 +853,7 @@ async fn real_http_keeps_sequential_and_pipelined_requests_on_their_own_flush_bo
     let mut socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     let wire = |close: bool| {
         format!(
-            "POST /api/v1/tools/airk_search HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n{}\r\n{{}}",
+            "POST /api/v1/tools/search HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n{}\r\n{{}}",
             f.token,
             if close { "Connection: close\r\n" } else { "" }
         )
@@ -909,7 +909,7 @@ async fn real_http_scope_refusal_preserves_fresh_403_and_fences_old_unsent_evide
         };
         // Use the actual native gateway dispatch to bind the old validated read
         // context, then hold its real result unsent before any socket write.
-        let mut old_request = request(&f, "/api/v1/tools/airk_search");
+        let mut old_request = request(&f, "/api/v1/tools/search");
         old_request
             .extensions_mut()
             .insert(crate::admin_plane::ConnectionPeer::proven(
@@ -957,7 +957,7 @@ async fn real_http_scope_refusal_preserves_fresh_403_and_fences_old_unsent_evide
         let (mut sender, connection) =
             hyper::client::conn::http1::handshake(TokioIo::new(fresh)).await?;
         let client = tokio::spawn(connection);
-        let mut req = request(&f, "/api/v1/tools/airk_search");
+        let mut req = request(&f, "/api/v1/tools/search");
         req.headers_mut().insert(
             http::header::CONNECTION,
             http::HeaderValue::from_static("close"),
@@ -1069,7 +1069,7 @@ async fn post_checkpoint_guard_survives_handler_body_and_network_clones() -> any
     let response = f
         .gateway
         .handle(
-            request(&f, "/api/v1/tools/airk_search"),
+            request(&f, "/api/v1/tools/search"),
             CancellationToken::new(),
         )
         .await;
@@ -1255,7 +1255,7 @@ async fn async_scope_validation_cannot_cross_the_captured_delivery_fence() -> an
     let response = f
         .gateway
         .handle(
-            request(&f, "/api/v1/tools/airk_search"),
+            request(&f, "/api/v1/tools/search"),
             CancellationToken::new(),
         )
         .await;
@@ -1277,7 +1277,7 @@ async fn a_native_fence_after_validation_cannot_be_undone_by_delayed_cache_inser
             let initial = f
                 .gateway
                 .handle(
-                    request(&f, "/api/v1/tools/airk_search"),
+                    request(&f, "/api/v1/tools/search"),
                     CancellationToken::new(),
                 )
                 .await;

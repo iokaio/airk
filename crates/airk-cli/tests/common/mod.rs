@@ -44,44 +44,6 @@ pub(crate) type FixtureForeground = reviewed::FixtureForeground;
 type Scope = (PathBuf, PathBuf, String);
 static FIXTURES: OnceLock<Mutex<HashMap<Scope, Weak<Service>>>> = OnceLock::new();
 
-/// Independently reviewed canonical native read catalog. Annotation checks
-/// remain separate so adding a read never licenses a management operation.
-pub(crate) fn assert_native_mcp_catalog_names(tools: &[serde_json::Value]) {
-    let expected = [
-        "airk_capabilities",
-        "airk_code_facts",
-        "airk_context",
-        "airk_covering_tests",
-        "airk_diagnostics",
-        "airk_document_facts",
-        "airk_file_info",
-        "airk_find_code",
-        "airk_help",
-        "airk_imports",
-        "airk_list_files",
-        "airk_outline",
-        "airk_parse",
-        "airk_query_scope",
-        "airk_read_document",
-        "airk_read_file",
-        "airk_references",
-        "airk_related_code",
-        "airk_relationships",
-        "airk_search",
-        "airk_status",
-        "airk_symbols",
-    ];
-    let mut actual = tools
-        .iter()
-        .map(|tool| tool["name"].as_str().expect("canonical native tool name"))
-        .collect::<Vec<_>>();
-    actual.sort_unstable();
-    assert_eq!(
-        actual, expected,
-        "complete canonical native MCP read catalog"
-    );
-}
-
 pub(crate) fn service_diagnostic_tail(path: &Path) -> String {
     use std::io::{Read, Seek, SeekFrom};
     const MAX_BYTES: u64 = 4096;
@@ -453,10 +415,6 @@ impl Service {
     /// read whole.
     pub fn open_scope(&self) -> http::Scope {
         http::Scope::indexes([self.reviewed_scope().index_id])
-    }
-    /// The open read (U105) of this fixture's one index through the pipe.
-    pub fn open_tools(&self) -> Arc<pipe::PipeTools> {
-        pipe::PipeTools::open(&self.control, &[self.reviewed_scope().index_id])
     }
     /// This fixture's window (W1/W4 over its Index and Project), renewed and
     /// granted at the current catalog revision. One window is kept per
@@ -921,7 +879,6 @@ impl Service {
                 },
                 until,
             );
-            last = serde_json::to_string(&progress).ok();
             let Response::Progress {
                 project,
                 observation,
@@ -1041,25 +998,7 @@ impl Service {
                 std::thread::sleep(Duration::from_millis(25));
                 continue;
             }
-            let status = native::body(&self.tool_until(
-                "airk_diagnostics",
-                serde_json::json!({}),
-                until,
-            )?)?;
-            if !read_retry::publication_pending(
-                &status,
-                &self.project.collection,
-                &self.project.binding.to_string(),
-            )? && idle
-                && watch.completed_revision == watch.requested_revision
-            {
-                return Ok(());
-            }
-            anyhow::ensure!(
-                Instant::now() + Duration::from_millis(25) < until,
-                "native Index settlement deadline exhausted: {status}"
-            );
-            std::thread::sleep(Duration::from_millis(25));
+            return self.published_status_until(until).map(|_| ());
         }
     }
     pub fn configure(&self, draft: airk_cli::service_configuration::Draft) {

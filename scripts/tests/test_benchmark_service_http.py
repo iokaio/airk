@@ -286,7 +286,7 @@ class ProducerTests(unittest.TestCase):
             binary, cli, control = root / "airk", root / "airk", root / "control"
             binary.write_bytes(b"approved-main"); cli.write_bytes(b"approved-cli"); control.mkdir()
             (root / "airk-runtime.json").write_text(json.dumps({"version": "1.8.207"}))
-            selected = {"index_id": "idx_fixture", "namespace": "native"}
+            selected = {"index_id": "idx_" + "61" * 16, "namespace": "native"}
             service = SimpleNamespace(single_image=True, binary=binary, cli=cli, control=control,
                 projects={"owned": {"root": str(root)}}, scopes={"owned": selected},
                 enroll_http=mock.Mock(side_effect=AssertionError("U110 enrolls no read credentials")),
@@ -297,12 +297,13 @@ class ProducerTests(unittest.TestCase):
             self.assertEqual(result["launcher_sha256"], INVESTIGATION.digest_bytes(cli.read_bytes()))
             self.assertEqual(result["args"], [])
             self.assertEqual(result["control"], str(control)); self.assertEqual(result["source_root"], str(root))
-            self.assertEqual(result["scope"], {"index_ids": ["idx_fixture"]})
+            self.assertEqual(result["scope"], {"index_ids": ["idx_" + "61" * 16]})
+            self.assertEqual(result["agent_scope"], "idx_" + "61" * 16)
             service.enroll_http.assert_not_called()
             self.assertNotIn("connections_file", result)
             self.assertEqual(list(control.iterdir()), [])
             result["scope"]["index_ids"][0] = "changed"
-            self.assertEqual(selected["index_id"], "idx_fixture")
+            self.assertEqual(selected["index_id"], "idx_" + "61" * 16)
             service.single_image = False; service.cli = None
             service.arguments = lambda _: ["--root", str(root)]
             (root / "airk-runtime.json").write_text(json.dumps({"version": "1.8.12"}))
@@ -334,9 +335,12 @@ class ProducerTests(unittest.TestCase):
                     def __init__(self, runtime, owner, **kwargs):
                         nonlocal fixture
                         fixture, self.owner, self.projects = self, owner, {}
+                        self.scopes = {}
                     def __enter__(self): return self
                     def __exit__(self, *_): return False
-                    def register(self, name, root, data): self.projects[name] = {"binding": name}
+                    def register(self, name, root, data):
+                        self.projects[name] = {"binding": name}
+                        self.scopes[name] = {"index_id": "idx_" + "b1" * 16}
                     def rpc(self, value):
                         return {"status": "health", "observation": self.managed_health} if value == "health" else {"job": {"state": "succeeded"}}
                     def configure(self, *args): pass
@@ -345,11 +349,13 @@ class ProducerTests(unittest.TestCase):
                     def wait(self, *args): pass
                     def arguments(self, name): return [name]
                     def run(self, *args, **kwargs): return SimpleNamespace(returncode=0, stdout=json.dumps(envelope()))
-                    def open_call(self, *args, **kwargs): return 0, envelope()
+                    def agent_call(self, *args, **kwargs): return {"ok": True, "data": envelope()["structuredContent"]}
                 def envelope():
                     path = fixture.owner / "load-0" / "file-0.txt"
-                    value = {"collection": "load-0", "hits": [{
-                        "text": "projectmarker0", "citation": {"path": "file-0.txt", "content_hash": SERVICE.hashlib.sha256(path.read_bytes()).hexdigest()}}]}
+                    value = {"status": {"members": [{"index_id": "idx_" + "b1" * 16, "revision": "airk-r1:fixture"}]},
+                             "result": {"op": "search", "output": {"results": [{
+                                 "text": "projectmarker0", "path": "file-0.txt",
+                                 "content_hash": SERVICE.hashlib.sha256(path.read_bytes()).hexdigest()}]}}}
                     return {"content": [{"type": "text", "text": json.dumps(value)}], "isError": False, "structuredContent": value}
                 class Session:
                     def __init__(self, connection, control, observer=None):

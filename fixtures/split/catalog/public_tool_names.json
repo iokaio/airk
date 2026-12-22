@@ -1,6 +1,6 @@
 {
   "decision": "completion plan decision 12, 26 November 2026: clean rename at 1.9",
-  "mcp_decision": "Trim T15 scopes the agent catalog to Project Overview, Search, Read Source and Help. T03c retires saved-work reads.",
+  "mcp_decision": "Trim T15 serves only the six tools in the agent catalog.",
   "mcp_tools": [
     "project_overview",
     "search",

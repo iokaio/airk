@@ -375,10 +375,13 @@ The authenticated `service.health` operation returns the native Health observati
     `airk_status` body in `structuredContent`. A "service starting" status
     (decision 84) arrives as that same success, with unknown readiness and
     null counts. A refusal keeps its native code.
-  - The request-local status selection passes the shared catalog check and
-    remains bound to that catalog revision through delivery.
+  - The request-local worker lease is backed by the Admin grant and remains
+    bound to that catalog revision through delivery. Revoking the Admin grant
+    revokes its worker lease.
   - A catalog without a revision, a retired or unknown index and a changed
-    catalog answer `scoped_read_unavailable`. A busy registry answers the
+    catalog answer `scoped_read_unavailable`. A current authorized read that
+    exhausts the shared 32-lease budget answers `selection_busy` with
+    `retryable: true` and `retry_after_ms: 25`. A busy registry answers the
     retryable `registry_busy`. A body with any other field, a malformed id
     or a `ControlMethod` is 400 `admin_malformed_request`, before any read.
   - The row is admin-only, `admin_local_read`, read, with no request key.

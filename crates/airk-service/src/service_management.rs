@@ -63,12 +63,6 @@ enum Envelope {
         ManagementReply,
         Option<airk_https::admin_plane::NativeDispatchCheck>,
     ),
-    /// In-process selection admission (§3.2 step 4): no `ControlMethod`.
-    Selection(
-        Box<airk_catalog_control::catalog_authority::SelectionConnectRequest>,
-        Look,
-        oneshot::Sender<Result<airk_supervisor::project_supervisor::ScopedConnectionDelivery>>,
-    ),
     /// U105: in-process admission of one whole index of an open agent read.
     Open(
         Box<airk_catalog_control::catalog_authority::OpenConnectRequest>,
@@ -105,7 +99,7 @@ fn receive_checkpoint_frozen(
                     active.fetch_sub(1, Ordering::AcqRel);
                     let _ = reply.send(Err(anyhow::anyhow!("runtime_upgrade_in_progress")));
                 }
-                Envelope::Selection(_, _, reply) | Envelope::Open(_, _, reply) => {
+                Envelope::Open(_, _, reply) => {
                     active.fetch_sub(1, Ordering::AcqRel);
                     let _ = reply.send(Err(anyhow::anyhow!("runtime_upgrade_in_progress")));
                 }
@@ -366,28 +360,6 @@ impl CatalogRuntime {
         let completed = registry.catalog_reconcile_policy_completions(16)?;
         self.policy_completions_pending = completed.len() == 16;
         Ok(!completed.is_empty())
-    }
-    /// Admit one index of an in-memory selection grant (§3.2 step 4). The
-    /// gate's clock must equal the grant's revision exactly; a newer clock
-    /// refuses (`CatalogRevisionChanged`) and is never rolled forward.
-    fn connect_selection(
-        &self,
-        registry: &mut ServiceRegistry,
-        request: airk_catalog_control::catalog_authority::SelectionConnectRequest,
-        look: Look,
-    ) -> Result<airk_supervisor::project_supervisor::ScopedConnectionDelivery> {
-        self.reconcile(registry)?;
-        anyhow::ensure!(
-            self.gate
-                .catalog_clock()
-                .is_some_and(
-                    |clock| clock.namespace == request.window_selection.namespace
-                        && clock.revision == request.selection_ref.catalog_revision
-                ),
-            airk_catalog_control::catalog_coordinator::CatalogRevisionChanged
-        );
-        self.control
-            .issue_selection(request, look, Duration::from_secs(300))
     }
     /// U105: admit one whole index of an open agent read, at exactly the
     /// agent selection's revision; a newer clock refuses and is never
@@ -1175,7 +1147,7 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::Worker { .. }
         | ControlMethod::RestartProject { .. }
         | ControlMethod::ConfigureResources { .. }
-        | ControlMethod::ToolsCall { .. }
+        | ControlMethod::IndexStatus { .. }
         | ControlMethod::AgentTool { .. }
         | ControlMethod::EvidenceRead { .. }
         | ControlMethod::LocationTree { .. }
@@ -1251,23 +1223,6 @@ impl maintenance::RegistryOwner {
                 };
                 ctx.active.fetch_sub(1, Ordering::AcqRel);
                 let _ = sender.send(result);
-                return;
-            }
-            Envelope::Selection(request, look, sender) => {
-                let result = match (registry.as_mut(), catalog.as_ref()) {
-                    (Ok(registry), Some(native)) => {
-                        native.connect_selection(registry, *request, look)
-                    }
-                    _ => Err(anyhow::anyhow!("catalog_authority_unavailable")),
-                };
-                trace_scoped_admission_failure("selection", &result);
-                ctx.active.fetch_sub(1, Ordering::AcqRel);
-                match result {
-                    Ok(delivery) => delivery.handoff_native(sender),
-                    Err(error) => {
-                        let _ = sender.send(Err(error));
-                    }
-                }
                 return;
             }
             Envelope::Open(request, look, sender) => {
@@ -1698,22 +1653,6 @@ impl Management {
             .await
             .map_err(|_| anyhow::anyhow!("native administrative admission outcome unknown"))?
             .map_err(|_| anyhow::anyhow!("native administrative owner unavailable"))?
-    }
-    /// The service's own M3 handler admits a selection read in process
-    /// (§3.2 step 4); the result is consumed only by `take_in_process`.
-    pub(crate) async fn connect_selection(
-        &self,
-        request: airk_catalog_control::catalog_authority::SelectionConnectRequest,
-    ) -> Result<airk_supervisor::project_supervisor::ScopedConnectionDelivery> {
-        let deadline = Instant::now() + CONNECTION_BUDGET;
-        let asked = request.clone();
-        let look = self
-            .look_ahead(deadline, move |registry| asked.require_look(registry))
-            .await?;
-        self.connect_in_process(deadline, |sender| {
-            Envelope::Selection(Box::new(request), look, sender)
-        })
-        .await
     }
     /// U105: the service's own open-read handler admits one whole index in
     /// process; the result is consumed only by `take_in_process`.

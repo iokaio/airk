@@ -113,7 +113,7 @@ all these paths as one universal ranking pipeline would overstate the evidence.
 | Symbol and usage navigation | Native written-definition facts, textual references and candidate hints; not general compiler-resolved cross-file understanding. [A1] [A10] | Documentation describes usages through references, implementations and definitions supplied by editor language intelligence. The relevant implementations are not all in this copy. [C11] | Copilot documents stronger editor-integrated navigation; that wider ability is not independently validated by this subset. |
 | Scope and exclusions | Collection/root authorization plus literal prefixes, language/evidence-kind filters and ignore policy; metadata filtering precedes top-k. [A1] [A5] [A13] | Multi-folder globs, editor exclusions and repository authorization. The text tool supports explicitly including ignored files; documentation says opened/selected ignored files can enter editor context. [C5] [C9] [C11] | Copilot offers more flexible editor discovery. AIRK's configured source boundary is more appropriate for strict retrieval isolation. Ignore patterns and authorization are different controls. |
 | Incomplete or unavailable search | Discovery and semantic readiness, byte/result truncation, explicit policies while vectors are pending, and separate coverage observations. [A1] [A4] [A9] | Strategy state, warnings, timeouts and cancellation. Missing local-diff results can produce a remote-only warning. [C1] [C2] [C7] | Both handle partial availability. AIRK has more structured evidence completeness; Copilot often supplies more direct next-action wording. |
-| Interfaces | CLI, MCP and Workbench share native handlers/full response data; actual-handler parity tests exist. [A14] | Search view and language-model tools consume shared workspace search but reshape output for their particular use. [C5] [C7] | AIRK supplies a reusable evidence service outside one editor. The copied subset is insufficient to judge all Copilot transports or parity. |
+| Interfaces | CLI, MCP and Workbench share native handlers/full response data; actual-handler parity tests exist. `git show 816ca8cba:crates/airk-mcp/src/workbench.rs` | Search view and language-model tools consume shared workspace search but reshape output for their particular use. [C5] [C7] | AIRK supplies a reusable evidence service outside one editor. The copied subset is insufficient to judge all Copilot transports or parity. |
 | Scale and storage | Local disk-backed retrieval, incremental publications, shared embedding occurrences and bounded subset ranking. Local CPU, disk and scan budgets still limit work. [A6] [A15] | Remote repository indexes amortize work across clients; local caches and bounded diff search reduce repeat work. Server index internals are absent. [C2] [C4] [C11] | Copilot has a structural distribution advantage for hosted repositories. No throughput, memory or large-repository winner is established. |
 | Evaluation and observability | Contract, scope, extraction, continuity and semantic-unit assertions; local status/readiness reporting. [A9] [A11] [A13] [A15] | Ranking insights, search timing, strategy and fallback telemetry; unit/scenario test scaffolds. [C5] [C13] [C14] | AIRK can learn from stage-level relevance diagnosis. Neither inspected test set is a matched comparison of retrieval quality. |
 
@@ -263,7 +263,7 @@ ambiguous relevance. Keep it separate from integrity and transport tests. [A13]
    Workbench, with shared handlers and complete response data. This is useful for
    multiple coding clients and investigations that do not need a chat model.
    Existing parity tests provide evidence of intent, not a fresh transport
-   qualification result from this review. [A14]
+   qualification result from this review. `git show 816ca8cba:crates/airk-mcp/src/workbench.rs`
 5. **Explicit limits rather than implied completeness.** Readiness, extraction
    failures, result bounds and incomplete coverage can be inspected separately.
    This is valuable when someone must explain why evidence is missing. [A1] [A9]
@@ -385,7 +385,7 @@ links pin the two Copilot research revisions; they do not follow a moving `main`
 [A11]: https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airk-retrieval/src/vector_units.rs
 [A12]: ../../crates/airk-ingest/src/documents.rs
 [A13]: ../../crates/airk-kernel/tests/search_filters.rs
-[A14]: ../../crates/airk-mcp/src/workbench.rs
+
 [A15]: ../../crates/airk-kernel/tests/current_runtime.rs
 [C1]: https://github.com/microsoft/vscode-copilot-chat/blob/5863f5a7088958050792b5dccbe8b46c6e13eccc/src/platform/workspaceChunkSearch/node/workspaceChunkSearchService.ts
 [C2]: https://github.com/microsoft/vscode-copilot-chat/blob/5863f5a7088958050792b5dccbe8b46c6e13eccc/src/platform/workspaceChunkSearch/node/codeSearch/codeSearchChunkSearch.ts

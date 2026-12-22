@@ -3,6 +3,7 @@
 //! the native fixture to removed ancestors and missing storage; they do not
 //! assert that production currently poisons unrelated indexes.
 use super::*;
+use airk_core::identity::RevisionToken;
 
 /// The dedicated deletion read: one Project and one of its Indexes. Reads go
 /// through a window over exactly these atoms, granted at the service's current
@@ -20,8 +21,7 @@ async fn deletion_read_grant(
 }
 
 fn deletion_query() -> Value {
-    json!({"query":"boundaryneedle","mode":"lexical","limit":12,"max_bytes":8192,
-        "verification":"off","response_mode":"full"})
+    json!({"query":"boundaryneedle","limit":12,"max_bytes":16384})
 }
 
 #[tokio::test]
@@ -37,7 +37,7 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
     let old = f.registrations[2].clone();
     f.session = deletion_read_grant(&f, 2, 2, 230).await?;
     let mut old_mcp = McpSession::start(&f)?;
-    let original = old_mcp.call(1, "airk_search", deletion_query())?;
+    let original = old_mcp.call_mcp(11, "search", deletion_query())?;
     ensure!(
         original["result"]["isError"] != true,
         "original index unavailable: {original}"
@@ -194,34 +194,20 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
     Ok(())
 }
 
-/// Every read through a window over a group in review is refused, whatever the
-/// read asks for.
-async fn group_window_refuses(f: &Fixture, group: usize) -> Result<()> {
-    let scope = SessionScope {
-        project_ids: vec![f.projects[group]],
-        index_ids: None,
-    };
-    let window = f.window_for(&scope).await?;
-    for (mode, availability) in [
-        ("off", None),
-        ("report", None),
-        ("require", None),
-        ("off", Some("require")),
+/// A group in review refuses every owner evidence operation under that base.
+async fn group_read_refuses(f: &Fixture, group: usize) -> Result<()> {
+    let group = f.projects[group].to_string();
+    for operation in [
+        json!({"op":"search","input":{"query":"boundaryneedle","limit":12}}),
+        json!({"op":"read","input":{"path":"api/policy.md"}}),
+        json!({"op":"overview","input":{"brief":true}}),
     ] {
-        let mut args = json!({"query":"boundaryneedle","mode":"lexical","limit":12,
-            "max_bytes":16384,"response_mode":"full","verification":mode,
-            "project_ids":scope.project_ids});
-        if let Some(availability) = availability {
-            args["member_availability"] = json!(availability);
-        }
-        let refused = pipe_read(f, window.tool_selection(), "airk_search", &args)
+        let refused = common::native::owner_evidence(&f.control, &group, operation, None, None)
             .await?
             .err()
-            .with_context(|| format!("a group in review answered a read ({mode})"))?;
-        assert_eq!(
-            refused["code"], "group_review_required",
-            "{mode}: {refused}"
-        );
+            .context("a group in review answered an owner read")?;
+        assert_eq!(refused.code, "group_review_required", "{refused:?}");
+        assert!(!refused.retryable);
     }
     Ok(())
 }
@@ -270,59 +256,235 @@ async fn group_needs_review(f: &Fixture, group: usize, gone: usize, why: &str) -
 const PLACE_GONE: &str = "the folder was deleted, moved or replaced, or cannot be reached";
 
 async fn healthy_deletion_read(f: &Fixture, mcp: &mut McpSession, id: u64) -> Result<Value> {
-    let query = deletion_query();
-    let native = f.session_read("airk_search", &query).await?;
-    // That read started the worker. Compare the transports once it is at rest.
-    wait_at_rest(f, 1, "unwatched").await?;
-    // U110: the local session holds no grant, but a catalog commit (retirement,
-    // setup, cleanup) still closes the gateway's open TCP/TLS connections.
-    // Each independent read opens a fresh pinned connection on the same MCP
-    // session; a failed read is never replayed.
-    mcp.transport.fresh_tcp()?;
-    let wire = mcp.call(id, "airk_search", query)?;
-    if native["isError"] == true || wire["result"]["isError"] == true {
-        anyhow::bail!(
-            "healthy selected member refused at read {id}: native={native}; MCP={wire}; {}",
-            deletion_read_diagnostics(f)
-        );
-    }
-    // U110: the MCP read names its index per call; it compares with the same
-    // open read through the pipe. The window reads the reviewed grant.
-    let piped = mcp.pipe(f, "airk_search", &deletion_query()).await?;
-    policy_parity(
-        "healthy index across unrelated source loss (open pipe/MCP)",
-        &piped,
-        &wire["result"],
-    )?;
-    let result = body(&native)?;
-    let members = result["members"]
-        .as_array()
-        .context("healthy member inventory missing")?;
+    healthy_deletion_read_checked(f, mcp, id, false).await
+}
+
+/// The fixture purges folder 2 while these reads select only folder 1.
+async fn healthy_deletion_read_checked(
+    f: &Fixture,
+    mcp: &mut McpSession,
+    id: u64,
+    pruning: bool,
+) -> Result<Value> {
     let expected = f
         .session
         .index_ids
         .as_ref()
         .filter(|ids| ids.len() == 1)
-        .context("healthy grant must select exactly one explicit index")?[0];
-    ensure!(
-        members.len() == 1 && members[0]["index_id"] == expected.to_string(),
-        "healthy read broadened or crossed index scope: {result}"
-    );
-    let member = member_body(&result, &members[0])?;
-    ensure!(
-        member["hits"]
-            .as_array()
-            .is_some_and(|hits| !hits.is_empty()),
-        "healthy member evidence missing at read {id}: {member}; {}",
-        deletion_read_diagnostics(f)
-    );
-    // Only the exact retained publication is compared across independent dated reads.
-    Ok(
-        result["publication_vector"]["members"][0]["publication"]["token"]
-            .as_str()
-            .context("healthy publication token missing")?
-            .into(),
+        .context("healthy read must select exactly one index")?[0];
+    let folder = expected.to_string();
+    wait_at_rest(f, 1, "unwatched").await?;
+    let owner = common::native::owner_evidence(
+        &f.control,
+        &folder,
+        json!({"op":"search","input":{"query":"boundaryneedle","limit":12}}),
+        None,
+        None,
     )
+    .await?
+    .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let args = deletion_query();
+    let (wire, piped) = if pruning {
+        deletion_reads_across_prune(f, mcp, id, &args).await?
+    } else {
+        mcp.transport.fresh_tcp()?;
+        let wire = mcp.call_mcp(id, "search", args.clone())?;
+        (wire, mcp.pipe(f, "search", &args).await?)
+    };
+    if wire["result"]["isError"] == true || piped["isError"] == true {
+        anyhow::bail!(
+            "healthy index refused: MCP={wire}; pipe={piped}; {}",
+            deletion_read_diagnostics(f)
+        );
+    }
+    let agent = agent_parity_body(&piped)?;
+    assert_eq!(agent, agent_parity_body(&wire["result"])?);
+    let publication = owner.context.publications.as_slice();
+    ensure!(
+        publication.len() == 1 && publication[0].index_id == expected,
+        "healthy owner read changed its index scope: {publication:?}"
+    );
+    let airk_core::evidence_read::EvidenceResult::Search(search) = owner.result else {
+        anyhow::bail!("owner search returned another operation");
+    };
+    assert!(
+        !search.results.is_empty(),
+        "the owner lost healthy evidence"
+    );
+    assert_eq!(
+        agent["result"]["output"]["results"],
+        serde_json::to_value(&search.results)?
+    );
+    assert_eq!(agent["status"]["members"][0]["index_id"], json!(expected));
+    assert_eq!(
+        agent["status"]["members"][0]["revision"],
+        json!(publication[0].revision)
+    );
+    let revision = publication[0].revision.context("healthy publication")?;
+    if pruning {
+        assert_healthy_deletion_results(f, &agent, revision)?;
+    }
+    serde_json::to_value(revision).map_err(Into::into)
+}
+
+/// Observe the specific retirement using one read-only registry snapshot.
+/// A cleanup receipt may appear before the definition and its disabled source
+/// are pruned, so the receipt alone does not identify the availability cut.
+#[derive(Debug)]
+struct PruneObservation {
+    availability: i64,
+    tombstone: bool,
+    disabled_sources: i64,
+    removal_recorded: bool,
+}
+
+impl PruneObservation {
+    fn read(f: &Fixture) -> Result<Self> {
+        let registry = Connection::open_with_flags(
+            f.control.join("service-1.4.sqlite3"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        let index = f.indexes[2].to_string();
+        let project = f.registrations[2].binding.to_string();
+        Ok(registry.query_row(
+            "SELECT revision,
+                    EXISTS(SELECT 1 FROM index_definitions WHERE id=?1 AND tombstone=1),
+                    (SELECT count(*) FROM index_sources WHERE index_id=?1 AND enabled=0),
+                    EXISTS(SELECT 1 FROM service_removed_projects WHERE binding=?2)
+             FROM agent_availability_fence WHERE id=1",
+            rusqlite::params![index, project],
+            |row| {
+                Ok(Self {
+                    availability: row.get(0)?,
+                    tombstone: row.get(1)?,
+                    disabled_sources: row.get(2)?,
+                    removal_recorded: row.get(3)?,
+                })
+            },
+        )?)
+    }
+
+    /// The Store registry contract advances the service-wide availability
+    /// fence when the disabled source row of the retired definition is removed.
+    fn check_reply(&self, after: &Self, reply: &Value) -> Result<bool> {
+        if reply["isError"] != true {
+            assert_eq!(reply["isError"], false, "{reply}");
+            return Ok(false);
+        }
+        assert!(
+            self.tombstone
+                && self.disabled_sources == 1
+                && !after.tombstone
+                && after.disabled_sources == 0
+                && after.removal_recorded
+                && self.availability.checked_add(1) == Some(after.availability),
+            "healthy read refused without the exact retired-source prune: {self:?} -> {after:?}; {reply}"
+        );
+        let [item] = reply["content"]
+            .as_array()
+            .context("refusal content")?
+            .as_slice()
+        else {
+            anyhow::bail!("the refusal returned extra content: {reply}");
+        };
+        assert_eq!(item["type"], "text");
+        assert_eq!(
+            agent_parity_body(reply)?,
+            json!({"error":{
+                "code":"scoped_read_unavailable",
+                "message":"Nothing that agents may read is there. Check the path, or ask the user to check the default search location and Available to AI agents in Admin.",
+                "retryable":false
+            }})
+        );
+        Ok(true)
+    }
+}
+
+async fn deletion_reads_across_prune(
+    f: &Fixture,
+    mcp: &mut McpSession,
+    id: u64,
+    args: &Value,
+) -> Result<(Value, Value)> {
+    mcp.transport.fresh_tcp()?;
+    let before_mcp = PruneObservation::read(f)?;
+    let params = json!({"name":"search","arguments":args});
+    let wire = mcp.request(id, "tools/call", params.clone())?;
+    let before_pipe = PruneObservation::read(f)?;
+    let mcp_crossed = before_mcp.check_reply(&before_pipe, &wire["result"])?;
+    let piped = mcp.pipe(f, "search", args).await?;
+    let pipe_crossed = before_pipe.check_reply(&PruneObservation::read(f)?, &piped)?;
+    if !mcp_crossed && !pipe_crossed {
+        return Ok((wire, piped));
+    }
+
+    // The crossed reply was checked as a refusal. Compare two new admissions
+    // after the prune, each of which must return the complete healthy result.
+    eprintln!(
+        "retired-source pruning fenced a healthy read (MCP={mcp_crossed}, pipe={pipe_crossed})"
+    );
+    mcp.transport.fresh_tcp()?;
+    let wire = mcp.request(id + 1_000, "tools/call", params)?;
+    let piped = mcp.pipe(f, "search", args).await?;
+    Ok((wire, piped))
+}
+
+fn assert_healthy_deletion_results(
+    f: &Fixture,
+    agent: &Value,
+    revision: RevisionToken,
+) -> Result<()> {
+    use sha2::{Digest, Sha256};
+
+    let output = &agent["result"]["output"];
+    assert_eq!(agent["result"]["op"], "search");
+    assert_eq!(agent["status"]["coverage"], "complete");
+    assert_eq!(agent["status"]["members"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        agent["status"]["selection"],
+        json!({"include":[{"at":place(f, 1, ""),"mode":"subtree"}]})
+    );
+    assert_eq!(output["total"], json!({"kind":"exact","count":4}));
+    let rows = output["results"].as_array().context("healthy results")?;
+    assert_eq!(rows.len(), 4);
+    let verification = output["verification"]
+        .as_array()
+        .context("healthy verification")?;
+    assert_eq!(verification.len(), 4);
+    for directory in ["api", "api-other", "impl", "private"] {
+        let path = format!("{directory}/policy.md");
+        let text = format!("# boundaryneedle 1 {directory}");
+        let source = format!("{text}\nOriginal isolated source.\n");
+        let digest = Sha256Digest::from_bytes(Sha256::digest(source).into());
+        let at = place(f, 1, &path);
+        let row = rows
+            .iter()
+            .find(|row| row["at"] == at)
+            .context("healthy hit")?;
+        assert_eq!(row["path"], path);
+        assert_eq!(row["text"], text);
+        assert_eq!(row["revision"], json!(revision));
+        assert_eq!(row["content_hash"], json!(digest));
+        assert_eq!(
+            row["citation"],
+            json!({"at":at,"revision":revision,"content_hash":digest,
+                "location":{"Lines":{"start":1,"end":1}}})
+        );
+        assert_eq!(row["category"], "documents");
+        assert_eq!(row["hit"], "reference");
+        let reference = airk_core::evidence_reference::EvidenceReference::parse(
+            row["ref"].as_str().context("healthy reference")?,
+        )?;
+        assert_eq!(serde_json::to_value(reference.at)?, at);
+        assert_eq!(reference.content_hash, digest);
+        assert_eq!(
+            reference.location,
+            airk_core::DocumentLocation::Lines { start: 1, end: 1 }
+        );
+        assert_eq!(reference.cells, None);
+        assert!(verification.contains(&json!({"at":at,"check":"matched"})));
+    }
+    Ok(())
 }
 
 fn deletion_read_diagnostics(f: &Fixture) -> String {
@@ -356,26 +518,25 @@ fn deletion_read_diagnostics(f: &Fixture) -> String {
 // member beside a healthy folder it is in `union_loss_observations`.
 async fn missing_storage_reads(f: &Fixture, mcp: &mut McpSession, first_id: u64) -> Result<()> {
     group_needs_review(f, 2, 2, PLACE_GONE).await?;
-    group_window_refuses(f, 2).await?;
+    group_read_refuses(f, 2).await?;
     for id in first_id..first_id + 2 {
-        let args = deletion_query();
-        let wire = mcp.call(id, "airk_search", args.clone())?;
+        let arguments = json!({"path":"api/policy.md"});
+        let wire = mcp.call_mcp(id, "read_source", arguments.clone())?;
         ensure!(
             wire.get("error").is_none() && wire["result"].is_object(),
             "missing storage produced an RPC failure instead of a tool result: {wire}"
         );
-        let piped = mcp.pipe(f, "airk_search", &args).await?;
-        ensure!(
-            wire["result"]["isError"] == true && piped["isError"] == true,
-            "missing storage open read invented evidence: MCP={wire}; pipe={piped}"
-        );
-        policy_parity("missing storage open pipe/MCP", &piped, &wire["result"])?;
-        let error = &body(&piped)?["error"];
-        ensure!(
-            error["code"] == "scoped_connection_unavailable"
-                && error["query_submitted"] == false
-                && error["retryable"] == false,
-            "missing storage failed for another reason: {error}"
+        let piped = mcp.pipe(f, "read_source", &arguments).await?;
+        assert_eq!(wire["result"]["isError"], true, "{wire}");
+        assert_eq!(piped["isError"], true, "{piped}");
+        policy_parity("missing storage agent pipe/MCP", &piped, &wire["result"])?;
+        assert_eq!(
+            body(&piped)?,
+            json!({"error":{
+                "code":"scoped_read_unavailable","retryable":false,
+                "message":"Nothing that agents may read is there. Check the path, or ask the user to check the default search location and Available to AI agents in Admin."
+            }}),
+            "{piped}"
         );
     }
     Ok(())
@@ -433,7 +594,7 @@ async fn deleted_ancestor_case(data_lost: bool, policy_bearing: bool) -> Result<
     let affected_session = deletion_read_grant(&f, 2, 2, 143).await?;
     f.session = affected_session.clone();
     let mut affected = McpSession::start(&f)?;
-    let warm = affected.call(10, "airk_search", deletion_query())?;
+    let warm = affected.call_mcp(10, "search", deletion_query())?;
     ensure!(
         warm["result"]["isError"] != true,
         "affected baseline failed: {warm}"
@@ -544,7 +705,7 @@ async fn deleted_ancestor_case(data_lost: bool, policy_bearing: bool) -> Result<
         drop(registry);
         // Continuously exercise B while A's asynchronous cleanup is observed.
         ensure!(
-            healthy_deletion_read(&f, &mut healthy, 70).await? == baseline,
+            healthy_deletion_read_checked(&f, &mut healthy, 70, true).await? == baseline,
             "healthy member became unusable during A cleanup"
         );
         changes
@@ -661,27 +822,41 @@ async fn post_p14_individual_file_removal_keeps_healthy_index_and_reconciles_ret
     super::super::retention::pause_quiescent_original(&f, 2).await?;
     f.session = affected_session.clone();
     let mut affected = McpSession::start(&f)?;
-    let args = json!({"prefix":"api/","limit":16,"max_bytes":8192,"response_mode":"full"});
-    let native = f.session_read("airk_list_files", &args).await?;
     wait_at_rest(&f, 2, "unwatched").await?;
-    let wire = affected.call(102, "airk_list_files", args.clone())?;
-    ensure!(
-        native["isError"] != true && wire["result"]["isError"] != true,
-        "surviving A index refused after ordinary reconciliation: {native}; {wire}"
+    let folder = f.indexes[2].to_string();
+    let owner = common::native::owner_evidence(
+        &f.control,
+        &folder,
+        json!({"op":"search","input":{"query":"boundaryneedle","limit":12}}),
+        None,
+        None,
+    )
+    .await?
+    .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let airk_core::evidence_read::EvidenceResult::Search(search) = owner.result else {
+        anyhow::bail!("owner search returned another operation");
+    };
+    let args = deletion_query();
+    let wire = affected.call_mcp(102, "search", args.clone())?;
+    let piped = affected.pipe(&f, "search", &args).await?;
+    let actual = agent_parity_body(&wire["result"])?;
+    assert_eq!(actual, agent_parity_body(&piped)?);
+    let rows = serde_json::to_value(&search.results)?;
+    assert_eq!(rows, actual["result"]["output"]["results"]);
+    let mut paths = search
+        .results
+        .iter()
+        .map(|row| row.path.as_str())
+        .collect::<Vec<_>>();
+    paths.sort_unstable();
+    assert_eq!(
+        paths,
+        ["api-other/policy.md", "impl/policy.md", "private/policy.md"]
     );
-    let piped = affected.pipe(&f, "airk_list_files", &args).await?;
-    policy_parity(
-        "removed-file native retained inventory (open pipe/MCP)",
-        &piped,
-        &wire["result"],
-    )?;
-    ensure!(
-        !serde_json::to_string(&body(&wire["result"])?)?.contains("api/policy.md"),
-        "reconciled MCP file inventory still contains removed path"
-    );
-    ensure!(
-        !serde_json::to_string(&body(&native)?)?.contains("api/policy.md"),
-        "reconciled file inventory still contains removed path"
+    let absent = affected.call_mcp(111, "read_source", json!({"path":"api/policy.md"}))?;
+    assert_eq!(
+        http::agent_error(&absent)?["code"],
+        "scoped_read_unavailable"
     );
     ensure!(
         ServiceRegistry::open_saved(&f.control)?.is_registered(f.registrations[2].binding)?,
@@ -723,7 +898,7 @@ async fn post_p14_individual_file_removal_keeps_healthy_index_and_reconciles_ret
         );
         f.session = healthy_session.clone();
         ensure!(
-            healthy_deletion_read(&f, &mut healthy, 105).await? == before,
+            healthy_deletion_read_checked(&f, &mut healthy, 105, true).await? == before,
             "healthy member changed during explicit A retirement"
         );
         changes
@@ -860,7 +1035,7 @@ async fn post_p14_missing_collection_settles_ordinary_credit_without_poisoning_h
         );
         drop(registry);
         ensure!(
-            healthy_deletion_read(&f, &mut healthy, 112).await? == before,
+            healthy_deletion_read_checked(&f, &mut healthy, 112, true).await? == before,
             "healthy B failed while exact A credit settled"
         );
         changes
@@ -1208,84 +1383,56 @@ async fn deletion_default_union(f: &mut Fixture) -> Result<()> {
     Ok(())
 }
 
-fn union_member(value: &Value, index: IndexId) -> Result<&Value> {
-    value["members"]
-        .as_array()
-        .context("union members absent")?
-        .iter()
-        .find(|member| member["index_id"] == json!(index))
-        .context("selected union member omitted")
+fn union_operation() -> Value {
+    json!({"op":"search","input":{"query":"boundaryneedle","limit":12}})
 }
 
-fn union_healthy_identity(value: &Value, index: IndexId) -> Result<Value> {
-    let member = union_member(value, index)?;
-    ensure!(
-        member["outcome"] == "complete" && member["is_error"] == false,
-        "healthy member did not complete: {value}"
-    );
-    let materialized = member_body(value, member)?;
-    let hits = materialized["hits"]
-        .as_array()
-        .context("healthy hits absent")?;
-    ensure!(
-        !hits.is_empty(),
-        "healthy union returned no evidence: {value}"
-    );
-    let publications = value["publication_vector"]["members"]
-        .as_array()
-        .context("union publication inventory absent")?;
-    let publication = publications
-        .iter()
-        .find(|entry| entry["index_id"] == json!(index))
-        .context("healthy publication omitted")?;
-    ensure!(
-        publication["publication"]["token"].is_string(),
-        "healthy publication token absent"
-    );
-    // Verification receipts are dated observations. Retained hits and the exact
-    // publication are literal across modes; full replies are compared separately.
-    Ok(json!({"token":publication["publication"]["token"], "hits":hits}))
-}
-
-/// The default Project as its owner reads it. The combined session freezes
-/// precisely this one Project and leaves index_ids absent.
-async fn union_read(f: &Fixture) -> Result<Value> {
-    let args = json!({"query":"boundaryneedle","mode":"lexical","limit":12,
-        "max_bytes":16384,"response_mode":"full","verification":"off",
-        "project_ids":f.session.project_ids});
-    let native = f.session_read("airk_search", &args).await?;
-    wait_at_rest(f, 1, "unwatched").await?;
-    let value = body(&native)?;
-    let members = value["members"]
-        .as_array()
-        .with_context(|| format!("union members absent; complete bounded native body: {value}"))?;
-    let ids: std::collections::BTreeSet<_> = members
-        .iter()
-        .map(|member| serde_json::from_value::<IndexId>(member["index_id"].clone()))
-        .collect::<std::result::Result<_, _>>()?;
-    ensure!(
-        members.len() == 2 && ids == [f.indexes[1], f.indexes[2]].into_iter().collect(),
-        "default selected union broadened or silently omitted A: {value}"
-    );
-    Ok(
-        json!({"is_error": native.get("isError").cloned().unwrap_or(json!(false)),
-        "value":value}),
+async fn union_read(f: &Fixture) -> Result<airk_core::evidence_read::EvidenceReadReply> {
+    common::native::owner_evidence(
+        &f.control,
+        &f.projects[2].to_string(),
+        union_operation(),
+        None,
+        None,
     )
+    .await?
+    .map_err(|error| anyhow::anyhow!("reviewed group refused: {error:?}"))
 }
 
+fn union_healthy_identity(
+    reply: &airk_core::evidence_read::EvidenceReadReply,
+    index: IndexId,
+) -> Result<Value> {
+    use airk_core::evidence_read::EvidenceResult;
+    let publication = reply
+        .context
+        .publications
+        .iter()
+        .find(|member| member.index_id == index)
+        .context("healthy publication omitted")?;
+    let EvidenceResult::Search(found) = &reply.result else {
+        anyhow::bail!("union reply omitted search results");
+    };
+    let rows: Vec<_> = found
+        .results
+        .iter()
+        .filter(|row| row.at.index_id == index)
+        .collect();
+    ensure!(
+        !rows.is_empty(),
+        "selected folder yielded no evidence: {reply:?}"
+    );
+    Ok(json!({"publication":publication, "rows":rows}))
+}
 /// The healthy folder of the union as an agent and its owner read it by name.
 async fn union_healthy_folder(f: &Fixture) -> Result<(Value, Value)> {
     let id = f.indexes[1].to_string();
-    let open = owner_read(
-        f,
-        open_selection(&[&id], &[]),
-        "airk_search",
-        &deletion_query(),
-    )
-    .await?;
+    let open = owner_read(f, open_selection(&[&id], &[]), "search", &deletion_query()).await?;
     ensure!(
-        open["publication"]["token"].is_string()
-            && open["hits"].as_array().is_some_and(|hits| !hits.is_empty()),
+        open["status"]["members"][0]["revision"].is_string()
+            && open["result"]["output"]["results"]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty()),
         "the healthy folder returned no evidence: {open}"
     );
     let shown = public(f, &["search", "boundaryneedle", "--in", &id, "--json"]).await?;
@@ -1298,7 +1445,7 @@ async fn union_healthy_folder(f: &Fixture) -> Result<(Value, Value)> {
     // When the folder was looked at differs, and what was found does not.
     let shown = json!({"results": shown["results"].take(), "members": shown["members"].take()});
     Ok((
-        json!({"publication": open["publication"], "hits": open["hits"]}),
+        json!({"publication": open["status"]["members"][0]["revision"], "hits": open["result"]["output"]["results"]}),
         shown,
     ))
 }
@@ -1314,22 +1461,24 @@ async fn union_loss_observations(
     data_lost: bool,
 ) -> Result<()> {
     group_needs_review(f, 2, 2, PLACE_GONE).await?;
-    group_window_refuses(f, 2).await?;
+    group_read_refuses(f, 2).await?;
     assert_eq!(&union_healthy_folder(f).await?, healthy);
-    let (kept, gone) = (f.indexes[1].to_string(), f.indexes[2].to_string());
-    for mode in ["off", "report", "require"] {
-        let mut args = deletion_query();
-        args["verification"] = json!(mode);
-        let refused = pipe_read(
-            f,
-            open_selection(&[&kept, &gone], &[]),
-            "airk_search",
-            &args,
-        )
-        .await?
-        .err()
-        .with_context(|| format!("an agent read a folder that is gone ({mode})"))?;
-        assert_eq!(refused["code"], "scoped_read_unavailable", "{refused}");
+    let gone = f.indexes[2].to_string();
+    for (tool, arguments) in [
+        ("read_source", json!({"path":"api/policy.md"})),
+        ("map_change", json!({"target":"api/policy.md"})),
+        (
+            "related_code",
+            json!({"target":"api/policy.md","focus":"callers"}),
+        ),
+    ] {
+        let response = read_envelope(f, open_selection(&[&gone], &[]), tool, &arguments).await?;
+        assert_eq!(response["isError"], true, "{response}");
+        assert_eq!(
+            body(&response)?["error"]["code"],
+            "scoped_read_unavailable",
+            "{response}"
+        );
     }
     let shown = String::from_utf8(public(f, &["folder", "show", &gone]).await?.stdout)?;
     let lines: Vec<_> = shown.lines().collect();
@@ -1375,15 +1524,25 @@ async fn deleted_default_union_case(data_lost: bool) -> Result<()> {
     let b_bytes = fs::read(&b_source)?;
     wait_at_rest(&f, 2, "unwatched").await?;
     let before = union_read(&f).await?;
-    ensure!(
-        before["is_error"] == false,
-        "default union baseline failed: {before}"
+    let bindings: std::collections::BTreeSet<_> = before
+        .context
+        .publications
+        .iter()
+        .map(|member| member.index_id)
+        .collect();
+    assert_eq!(bindings, [f.indexes[1], f.indexes[2]].into_iter().collect());
+    let state = serde_json::to_value(&before)?;
+    assert_eq!(
+        state["status"]["selection"],
+        json!({"include":[
+            {"at":place(&f, 1, "api"), "mode":"subtree"},
+            {"at":place(&f, 2, ""), "mode":"subtree"},
+        ]}),
+        "{state}"
     );
-    let expected_b = union_healthy_identity(&before["value"], f.indexes[1])?;
-    ensure!(
-        union_member(&before["value"], f.indexes[2])?["outcome"] == "complete",
-        "affected A never had real baseline evidence: {before}"
-    );
+    assert_eq!(state["status"]["coverage"], "complete", "{state}");
+    let expected_b = union_healthy_identity(&before, f.indexes[1])?;
+    union_healthy_identity(&before, f.indexes[2])?;
     let healthy = union_healthy_folder(&f).await?;
     let warm_window = f.session_window().await?;
     if data_lost {
@@ -1454,7 +1613,7 @@ async fn deleted_default_union_case(data_lost: bool) -> Result<()> {
         ServiceRegistry::open_saved(&f.control)?.is_registered(f.registrations[2].binding)?,
         "source absence implicitly retired A"
     );
-    retire_default_union_and_review_same_project(&mut f, &expected_b).await?;
+    retire_default_union_and_review_same_project(&mut f, &expected_b, &before.context).await?;
     stop_deletion_service(&f, &mut service).await?;
     Ok(())
 }
@@ -1471,32 +1630,11 @@ async fn post_p14_default_project_union_preserves_healthy_member_after_source_an
     deleted_default_union_case(true).await
 }
 
-fn retired_union_refusal(reply: &Value, window: &pipe::Window) -> Result<()> {
-    ensure!(
-        reply["isError"] == true,
-        "old default union unexpectedly succeeded: {reply}"
-    );
-    let value = body(reply)?;
-    ensure!(
-        matches!(
-            value["error"]["code"].as_str(),
-            Some("combined_scope_unavailable" | "combined_scope_expired")
-        ) && value["error"]["retryable"] == false
-            && value["error"]["query_replay_safe"] == false
-            && value["requested_scope"]["confirmed"] == false
-            && value["requested_scope"]["selection"]
-                == json!({"window_scope_selection":window.selection,
-                    "scope_identity":window.scope_identity}),
-        "old default union failed for an unexpected reason: {value}"
-    );
-    Ok(())
-}
-
 async fn retire_and_check_fixed_window(
     f: &Fixture,
-    old_window: &pipe::Window,
     project_before: &airk_core::index_catalog::QueryProject,
-) -> Result<Value> {
+    old_context: &airk_core::evidence_read::ReadContext,
+) -> Result<()> {
     use airk_core::catalog_management::CatalogItem;
     let retirement = policy_draft(f, 223, SourceMutationSelection::RetireIndex).await?;
     let expected_scope_revision = project_before.scope_revision.next()?;
@@ -1546,20 +1684,29 @@ async fn retire_and_check_fixed_window(
             .await
             .context("awaiting the retired Index's exact Store removal record")?;
     }
-    // A restrictive catalog change expires the OLD exact window selection. Do
-    // not silently shrink it, reuse its transport, or convert this into a
-    // healthy read.
-    let args = deletion_query();
-    let fixed = pipe::PipeTools::window(&f.control, old_window.clone());
-    if let Some(native) = old_authority_reply(fixed.as_ref(), "airk_search", &args).await? {
-        retired_union_refusal(&native, old_window)?;
-    }
-    Ok(args)
+    // The old scope stays refused while the owner reviews the removed folder.
+    let refusal = common::native::owner_evidence(
+        &f.control,
+        &f.projects[2].to_string(),
+        union_operation(),
+        Some(old_context),
+        None,
+    )
+    .await?
+    .err()
+    .context("pre-retirement context read a group pending review")?;
+    assert_eq!(refusal.code, "read_context_changed", "{refusal:?}");
+    assert!(!refusal.retryable);
+    assert_eq!(
+        serde_json::to_value(refusal.details)?,
+        json!({"kind":"changed","what":"scope"})
+    );
+    group_read_refuses(f, 2).await
 }
-
 async fn retire_default_union_and_review_same_project(
     f: &mut Fixture,
     expected_b: &Value,
+    old_context: &airk_core::evidence_read::ReadContext,
 ) -> Result<()> {
     use airk_core::catalog_management::{CatalogEntity, CatalogItem};
     let old_session = f.session.clone();
@@ -1580,10 +1727,10 @@ async fn retire_default_union_and_review_same_project(
     let b_source = fs::read(&b_path)?;
     // W2 owns the original lease across the catalog mutation and physical cleanup.
     // W4 stays fixed so the two reads must see the restrictive fence.
-    let args = pipe::while_owned(
+    pipe::while_owned(
         &f.control,
         &old_window,
-        retire_and_check_fixed_window(f, &old_window, &project_before),
+        retire_and_check_fixed_window(f, &project_before, old_context),
     )
     .await?;
     let mut registry = ServiceRegistry::open_saved(&f.control)?;
@@ -1654,41 +1801,45 @@ async fn retire_default_union_and_review_same_project(
         f.session.project_ids == old_session.project_ids && f.session.index_ids.is_none(),
         "cleanup test narrowed the default Project selection"
     );
-    let native = f.session_read("airk_search", &args).await?;
-    // U110: MCP names the surviving index B per call (read whole).
-    let mut fresh = McpSession::start_scope(f, http::Scope::indexes([f.indexes[1]]))?;
-    let wire = fresh.call(241, "airk_search", args.clone())?;
-    let piped = fresh.pipe(f, "airk_search", &args).await?;
-    ensure!(
-        wire.get("error").is_none() && wire["result"].is_object(),
-        "fresh default MCP transport failed: {wire}"
+    let expired = common::native::owner_evidence(
+        &f.control,
+        &f.projects[2].to_string(),
+        union_operation(),
+        Some(old_context),
+        None,
+    )
+    .await?
+    .err()
+    .context("pre-retirement context silently narrowed to B")?;
+    assert_eq!(expired.code, "read_context_changed", "{expired:?}");
+    assert!(!expired.retryable);
+    assert_eq!(
+        serde_json::to_value(expired.details)?,
+        json!({"kind":"changed","what":"scope"})
     );
-    for value in [&native, &wire["result"], &piped] {
-        ensure!(
-            value
-                .get("isError")
-                .is_none_or(|flag| flag == &json!(false)),
-            "fresh default evidence failed: {value}; {}",
-            deletion_read_diagnostics(f)
-        );
-    }
-    policy_parity(
-        "fresh open pipe/MCP of B after A cleanup",
-        &piped,
-        &wire["result"],
-    )?;
-    let value = body(&native)?;
-    let members = value["members"]
-        .as_array()
-        .context("fresh default member inventory absent")?;
-    ensure!(
-        members.len() == 1 && members[0]["index_id"] == json!(f.indexes[1]),
-        "fresh default Project retained A: {value}"
+    let native = union_read(f).await?;
+    assert_eq!(
+        native
+            .context
+            .publications
+            .iter()
+            .map(|member| member.index_id)
+            .collect::<Vec<_>>(),
+        [f.indexes[1]]
     );
-    ensure!(
-        union_healthy_identity(&value, f.indexes[1])? == *expected_b,
-        "A cleanup changed B publication/hits: {value}"
+    assert_eq!(&union_healthy_identity(&native, f.indexes[1])?, expected_b);
+
+    let mut fresh = McpSession::start_scope(f, http::Scope::sets([f.projects[2]]))?;
+    let arguments = deletion_query();
+    let wire = fresh.call_mcp(241, "search", arguments.clone())?;
+    let piped = fresh.pipe(f, "search", &arguments).await?;
+    let read = agent_parity_body(&wire["result"])?;
+    assert_eq!(agent_parity_body(&piped)?, read);
+    assert_eq!(
+        read["status"]["members"],
+        serde_json::to_value(&native.status)?["members"]
     );
+    assert_eq!(read["result"]["output"]["results"], expected_b["rows"]);
     ensure!(
         fs::read(b_path)? == b_source,
         "A retirement/cleanup changed healthy B source bytes"
@@ -1699,21 +1850,10 @@ async fn retire_default_union_and_review_same_project(
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 async fn published_sibling_search(f: &Fixture) -> Result<Value> {
     let index = f.indexes[1].to_string();
-    let observed = owner_read(
-        f,
-        open_selection(&[&index], &[]),
-        "airk_search",
-        &json!({"query":"boundaryneedle","mode":"lexical","limit":4}),
-    )
-    .await?;
-    ensure!(
-        observed["publication"]["token"].is_string()
-            && observed["hits"]
-                .as_array()
-                .is_some_and(|hits| !hits.is_empty()),
-        "sibling search did not read indexed evidence: {observed}"
-    );
-    Ok(json!({"publication":observed["publication"],"hits":observed["hits"]}))
+    let reply = common::native::owner_evidence(&f.control, &index, union_operation(), None, None)
+        .await?
+        .map_err(|error| anyhow::anyhow!("sibling evidence failed: {error:?}"))?;
+    union_healthy_identity(&reply, f.indexes[1])
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]

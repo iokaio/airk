@@ -47,7 +47,7 @@ use std::{
 /// own time limit. Every step uses it, from the catalog listing to the last
 /// written byte. A limit that is out of range is refused later, by the read.
 pub(super) fn read_context(request: &LocationTreeRequest) -> Result<ReadAttemptContext> {
-    let context = tools_call::read_context(TREE_OPERATION, Some(request.read_attempt))?;
+    let context = tools_call::read_context(TREE_OPERATION, request.read_attempt)?;
     Ok(match request.limits.settle() {
         Ok(limits) => context.narrowed(Instant::now() + Duration::from_millis(limits.time_ms)),
         Err(_) => context,
@@ -103,13 +103,12 @@ pub(super) fn owner_read(
     state: &Arc<State>,
     reader: &SelectionScopeRef,
     owner: &SelectionScopeRef,
-) -> Result<Lease, Stopped> {
+) -> anyhow::Result<Lease> {
     let gate = state
         .catalog_gate
         .as_ref()
-        .ok_or_else(|| refused(SCOPE_UNAVAILABLE))?;
-    gate.register_owner_read(reader, owner)
-        .map_err(|_| refused(SCOPE_UNAVAILABLE))?;
+        .ok_or(airk_core::scoped_reads::ScopeReadRefused)?;
+    gate.register_owner_read(reader, owner)?;
     Ok(Lease {
         state: Arc::clone(state),
         nonce: reader.grant_nonce,

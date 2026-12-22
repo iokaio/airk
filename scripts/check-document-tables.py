@@ -60,67 +60,54 @@ def main():
         fixture.start()
         fixture.register("tables", root, state)
 
-        def run(*command):
-            if command == ("collections", "extraction", "show"):
-                # A current pair reads project settings through its registration.
-                return fixture.project_setting("tables", "extraction_policy")
-            if command[:3] == ("collections", "extraction", "detail"):
-                return fixture.configure("tables", {"operation": "detail", "level": command[3]})
-            if command == ("index",):
-                fixture.job("tables", "index")
-                return fixture.published_status("tables")
-            if command[0] == "facts":
-                arguments = {"path_prefix": command[1], "compact": False, "response_mode": "full"}
-                for option, value in zip(command[2::2], command[3::2]):
-                    assert option in ("--kind", "--name")
-                    arguments[option[2:]] = value
-                return fixture.tool("tables", "airk_document_facts", arguments)
-            assert command[:3] == ("search", "--mode", "lexical")
-            arguments = {"query": command[3], "mode": "lexical", "response_mode": "full"}
-            for option, value in zip(command[4::2], command[5::2]):
-                assert option in ("--path-prefix", "--max-bytes")
-                arguments[option[2:].replace("-", "_")] = int(value) if option == "--max-bytes" else value
-            return fixture.tool("tables", "airk_search", arguments)
+        def index():
+            fixture.job("tables", "index")
+            return fixture.published_status("tables")
 
-        assert run("collections", "extraction", "show")["configured_detail"] == "agent_lean"
-        indexed = run("index")
+        def search(query, **arguments):
+            data = fixture.agent_read("tables", "search", {"query": query, **arguments})
+            return data, data["result"]["output"]["results"]
+
+        def passage(path, **selectors):
+            data = fixture.agent_read("tables", "read_source", {"path": path, **selectors})
+            value = data["result"]["output"]
+            assert value["path"] == path and value["outcome"] == "found", value
+            return value["locations"]
+
+        assert fixture.project_setting("tables", "extraction_policy")["configured_detail"] == "agent_lean"
+        indexed = index()
         assert indexed["files"] == 3, indexed
-        for filename, location in [
-            (xlsx.name, {"WorksheetRow": {"sheet": "Requirements", "row": 14}}),
-            (docx.name, {"TableRow": {"table": 1, "row": 2}}),
+        for filename, marker, location in [
+            (xlsx.name, "REQ-9", {"WorksheetRow": {"sheet": "Requirements", "row": 14}}),
+            (docx.name, "REQ-8", {"TableRow": {"table": 1, "row": 2}}),
         ]:
-            facts = run("facts", filename, "--kind", "requirement")["items"]
-            table_fact = next(fact for fact in facts if fact["citation"]["location"] == location)
-            assert table_fact["citation"]["content_hash"] == originals[filename]
-            assert table_fact["document"]["table"]["cells"][1]["header"] == "Requirement"
-            assert table_fact["document"]["quantities"]
-        # Agent Lean preserves useful requirement rows above. The optional
-        # individual-cell/header inventory requires Rich Structure.
-        run("collections", "extraction", "detail", "balanced")
-        indexed = run("index")
+            _, hits = search(marker, path=[filename])
+            hit, = [row for row in hits if row["citation"]["location"] == location]
+            assert hit["content_hash"] == originals[filename], hit
+
+        # Rich extraction retains saved formula text and cache observations.
+        fixture.configure("tables", {"operation": "detail", "level": "balanced"})
+        indexed = index()
         assert indexed["files"] == 3, indexed
         for number, witness in enumerate(("firstorderwitness", "secondorderwitness"), 1):
-            hits = run("search", "--mode", "lexical", witness, "--path-prefix", slides.name)["hits"]
+            _, hits = search(witness, path=[slides.name])
             assert len(hits) == 1 and hits[0]["citation"]["location"] == {"Slide": {"number": number}}, hits
-        assert not run("facts", pdf.name)["items"], "Unsupported PDF published facts"
-        formula = run("facts", xlsx.name, "--kind", "table_cell", "--name", "C14")["items"][0]
-        assert formula["document"]["table"]["cells"][0]["formula"] == "1+1"
-        assert formula["document"]["table"]["cells"][0]["cached_value"] is True
-        for address, present in [("D14", True), ("E14", False), ("F14", False)]:
-            cell = run("facts", xlsx.name, "--kind", "table_cell", "--name", address)["items"][0]
-            assert cell["document"]["table"]["cells"][0]["cached_value"] is present
-        continuation = run("facts", xlsx.name, "--kind", "table_cell", "--name", "B21")["items"][0]
-        assert continuation["document"]["table"]["cells"][0]["address"] == "B21"
-        assert continuation["document"]["table"]["cells"][0]["column_span"] == 1
-        assert continuation["document"]["table"]["cells"][0]["merged_range"] == "A20:C21"
-        docx_requirements = run("facts", docx.name, "--kind", "requirement")["items"]
-        assert len(docx_requirements) == 1, "Header/body paragraphs must not become duplicate requirements"
-        header = next(fact for fact in run("facts", docx.name, "--kind", "table_row")["items"]
-                      if fact["citation"]["location"]["TableRow"]["row"] == 1)
-        assert header["document"]["table"]["is_header"] is True
-        search = run("search", "--mode", "lexical", "200", "--path-prefix", xlsx.name)
-        assert search["hits"][0]["citation"]["location"]["WorksheetRow"]["row"] == 14
-        assert sum(len(hit["text"].encode()) for hit in run("search", "--mode", "lexical", "200", "--max-bytes", "17")["hits"]) <= 17
+
+        for address, text, present in [("C14", "1+1", True), ("D14", '""', True),
+                                       ("E14", "1=1", False), ("F14", "2+2", False)]:
+            cell, = passage(xlsx.name, sheet="Requirements", range=address)
+            assert cell["cell"] == address and cell["formula"] == {"text": text, "cached": present}, cell
+        continuation, = passage(xlsx.name, sheet="Requirements", range="B21")
+        assert continuation["cell"] == "B21" and continuation["text"] == "Stored continuation", continuation
+
+        header, = passage(docx.name, table=1, row=1)
+        requirement, = passage(docx.name, table=1, row=2)
+        assert header["location"] == {"TableRow": {"table": 1, "row": 1}} and "Requirement" in header["text"]
+        assert requirement["location"] == {"TableRow": {"table": 1, "row": 2}} and "8 MiB" in requirement["text"]
+        search_reply, hits = search("200", path=[xlsx.name], max_bytes=4096)
+        assert hits[0]["citation"]["location"]["WorksheetRow"]["row"] == 14, hits
+        assert len(json.dumps(search_reply, separators=(",", ":"), ensure_ascii=False).encode()) <= 4096
+        revision = hits[0]["revision"]
         for path in documents:
             assert hashlib.sha256(path.read_bytes()).hexdigest() == originals[path.name], "Source file was modified"
         # Retrieval stays on indexed bytes until a successful new generation.
@@ -134,14 +121,16 @@ def main():
                 "xl/_rels/workbook.xml.rels": '<Relationships><Relationship Id="r1" Type="o/worksheet" Target="worksheets/spec.xml"/></Relationships>',
                 "xl/worksheets/spec.xml": worksheet,
             })
-        assert run("search", "--mode", "lexical", "200", "--path-prefix", xlsx.name)["generation"] == search["generation"]
-        changed = run("index")
-        assert changed["generation"] > indexed["generation"]
+        _, retained = search("200", path=[xlsx.name])
+        assert retained[0]["revision"] == revision, retained
+        changed = index()
+        assert changed["publication"]["token"] != indexed["publication"]["token"], changed
         assert changed["files"] == 2, changed
-        assert not run("facts", xlsx.name)["items"], "Failed replacement must not retain stale evidence"
-        for name in ("wrong-part.xlsx", "duplicate-values.xlsx"):
-            assert not run("facts", name)["items"], "Malformed input must not publish table evidence"
-        assert run("facts", docx.name, "--kind", "table_row")["items"], "Unrelated document lost"
+        for marker in ("REQ-9", "Fabricated wrong-part evidence", "duplicate-values.xlsx"):
+            _, replacement = search(marker)
+            assert replacement == [], replacement
+        _, unrelated = search("REQ-8", path=[docx.name])
+        assert unrelated and unrelated[0]["path"] == docx.name, unrelated
     summary = {"schema": 1, "indexed_office_files": 3, "unsupported_files": 1,
                "source_bytes_preserved_before_replacement": True}
     if args.report:

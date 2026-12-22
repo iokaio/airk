@@ -59,8 +59,7 @@ fn crash_child() -> Result<()> {
 }
 
 #[test]
-fn scoped_and_open_reads_recover_captured_updates_after_process_exit_and_expire_old_tokens()
--> Result<()> {
+fn owner_and_agent_reads_recover_captured_updates_and_refuse_changed_citations() -> Result<()> {
     for boundary in ["prepared", "applying"] {
         let root = tempfile::tempdir()?;
         let data = tempfile::tempdir()?;
@@ -122,31 +121,25 @@ fn scoped_and_open_reads_recover_captured_updates_after_process_exit_and_expire_
                 ),
                 "recovery fixture did not pause"
             );
-            let arguments = json!({"path":"captured.txt","start_line":1,"end_line":1});
-            let recovered = service.read_tool("airk_read_file", arguments.clone())?;
-            let open = native_payload(&open_call(
-                root.path(),
-                data.path(),
-                "project-a",
-                "airk_read_file",
-                &arguments,
-            )?)?;
-            // Opening a read-only connection cannot authorize prepared replay.
-            for (transport, reply) in [("scoped", recovered), ("open", open)] {
-                assert!(
-                    reply.to_string().contains("captured original source"),
-                    "{transport}: {reply}"
+            let folder = service.folder();
+            let read = || service.ask(&["read", "captured.txt", "--lines", "1:1", "--in", &folder]);
+            let args = json!({"path":"captured.txt","lines":"1:1"});
+            let owner = read()?;
+            let reference = owner["ref"].as_str().context("recovered citation")?;
+            let mut agent = connect(&service)?;
+            let opened = call(&mut agent, 2, "read_source", args.clone())?;
+            let passage = &opened["result"]["output"];
+            // Neither the owner's read nor the agent's read may replay the interrupted work.
+            for reply in [&owner, passage] {
+                assert_eq!(
+                    reply["text"], "captured original source",
+                    "{boundary}: {reply}"
                 );
-                assert!(
-                    !reply.to_string().contains("LIVE_UNINDEXED_SENTINEL"),
-                    "{transport}: {reply}"
+                assert_eq!(
+                    reply["citation"]["revision"],
+                    json!(old),
+                    "{boundary}: {reply}"
                 );
-                let observed: airk_core::identity::RevisionToken =
-                    reply["read"]["publication"]["token"]
-                        .as_str()
-                        .context("recovered publication")?
-                        .parse()?;
-                assert_eq!(observed, old, "{boundary}, {transport}");
             }
             ensure!(
                 matches!(
@@ -164,40 +157,32 @@ fn scoped_and_open_reads_recover_captured_updates_after_process_exit_and_expire_
                 matches!(recovered.outcome, Some(JobOutcome::Succeeded { revision: Some(token) }) if token == old),
                 "plain SQLite recovery must retain the committed publication after {boundary}: {recovered:?}"
             );
-            let still_indexed = service.read_tool(
-                "airk_file_info",
-                json!({"path":"captured.txt","revision":old.to_string()}),
-            )?;
+            assert_eq!(read()?["citation"]["revision"], json!(old));
+            service.index()?;
+            let current = read()?;
+            let token: airk_core::identity::RevisionToken =
+                serde_json::from_value(current["citation"]["revision"].clone())?;
+            assert_eq!(token.generation, old.generation + 1, "{boundary}");
+            assert_eq!(current["text"], "LIVE_UNINDEXED_SENTINEL", "{boundary}");
+            let command = service
+                .cli()
+                .args(["read", "--ref", reference, "--in", &folder, "--json"])
+                .output()?;
+            let (exit, error, _) = common::ctl::error(&command)?;
+            assert_eq!(exit, 1);
+            assert_eq!(error["code"], "reference_changed");
+            let refusal = call(&mut agent, 3, "read_source", json!({"ref":reference}))?;
+            assert_eq!(refusal["error"]["code"], "scoped_read_unavailable");
+            let refreshed = call(&mut agent, 4, "read_source", args)?;
             assert_eq!(
-                still_indexed["read"]["publication"]["token"],
-                old.to_string()
-            );
-            service.job(JobKind::Index);
-            let recovered = service.read_tool("airk_file_info", json!({"path":"captured.txt"}))?;
-            let current: airk_core::identity::RevisionToken =
-                recovered["read"]["publication"]["token"]
-                    .as_str()
-                    .unwrap()
-                    .parse()?;
-            assert_eq!(current.generation, old.generation + 1, "{boundary}");
-            let new_text = service.read_tool("airk_read_file", arguments)?;
-            assert!(
-                new_text.to_string().contains("LIVE_UNINDEXED_SENTINEL"),
-                "{boundary}: {new_text}"
+                refreshed["result"]["output"]["citation"]["revision"],
+                json!(token)
             );
             assert_eq!(
-                service.refused_tool(
-                    "airk_file_info",
-                    json!({"path":"captured.txt","revision":old.to_string()}),
-                )?,
-                json!({
-                    "code": "read_failed",
-                    "message": "current revision expired; repeat the request against the current index",
-                    "retryable": false,
-                })
+                refreshed["result"]["output"]["text"],
+                "LIVE_UNINDEXED_SENTINEL"
             );
-            let second = service.read_tool("airk_file_info", json!({"path":"captured.txt"}))?;
-            assert_eq!(second["read"]["publication"]["token"], current.to_string());
+            agent.close()?;
             assert_eq!(
                 fs::read_to_string(root.path().join("captured.txt"))?,
                 "LIVE_UNINDEXED_SENTINEL\n"

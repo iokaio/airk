@@ -137,7 +137,7 @@ No new crate is proposed. Add owned modules and narrow facades inside existing c
 | `airk-kernel` | Collection eligibility, bounded reads, proposal preparation and selection | [Workbench](../../../../crates/airk-kernel/src/workbench.rs), including `parse_text` |
 | `airk-cli` | Service inference lifecycle, admission, provisioning, drain and management | `service inference`, `inference owner`, `completion ledger` |
 | `airk-store` | Ownership-checked persistence, quotas and cleanup | [store filesystem contract](../../../../crates/airk-store/src/store_fs/CONTRACT.md); define state ownership before records |
-| `airk-mcp` | Canonical read schemas, handlers and full result conversion | [Workbench adapter](../../../../crates/airk-mcp/src/workbench.rs) |
+| `airk-mcp` | Canonical read schemas, handlers and full result conversion | Workbench adapter (`git show 816ca8cba:crates/airk-mcp/src/workbench.rs`) |
 | `airk`, Workbench/Admin | Presentation and authorized service requests | [service tool path](../../../../crates/airk-service/src/service_runtime/tools_call.rs), [CLI contract](../../../../crates/airkctl/src/contract/CONTRACT.md) |
 
 Core gains no inference, filesystem or scheduler implementation. `airk` keeps its restricted dependencies. Evidence stays on the scoped worker/read path, outside the serialized metadata actor. Extend service inference ownership; do not add a second Workbench scheduler or recursive MCP calls.

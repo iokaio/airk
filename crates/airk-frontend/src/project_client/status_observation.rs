@@ -422,6 +422,7 @@ impl StatusOwner {
         }
         *self.cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
+    #[cfg(test)]
     pub(crate) fn source_scope(&self, fence: SourceFence) {
         self.set_scope(CacheScope::Source(fence));
     }
@@ -436,13 +437,6 @@ impl StatusOwner {
             project,
             selection,
         });
-    }
-    pub(crate) fn clear_scope(&self) {
-        let mut scope = self.scope.lock().unwrap_or_else(|e| e.into_inner());
-        self.retire_domain(*scope, None);
-        self.invalidate();
-        *scope = None;
-        *self.receipt.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
     }
     fn set_scope(&self, scope: CacheScope) {
         let mut current = self.scope.lock().unwrap_or_else(|e| e.into_inner());
@@ -1297,7 +1291,6 @@ mod ownership_tests {
                 member_channel: airk_host::read_attempt::member::RedeemedChannel::from_token(
                     airk_core::identity::Sha256Digest::from_bytes([18; 32]),
                 ),
-                scoped: false,
                 read_scope: None,
                 read_attempt_supported: false,
                 stream: Some(local_ipc::connect(&endpoint).await?),
@@ -1383,7 +1376,6 @@ mod ownership_tests {
             member_channel: airk_host::read_attempt::member::RedeemedChannel::from_token(
                 airk_core::identity::Sha256Digest::from_bytes([18; 32]),
             ),
-            scoped: false,
             read_scope: None,
             read_attempt_supported: false,
             stream: Some(stream),

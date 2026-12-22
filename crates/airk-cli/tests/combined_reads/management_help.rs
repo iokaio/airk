@@ -200,10 +200,16 @@ async fn compare(
     id: i64,
     args: &Value,
 ) -> Result<Value> {
-    let native = service.request(serde_json::from_value(json!({"tools_call":{
-        "tool": TOOL, "arguments": args, "selection": "unselected",
-        "response_mode": "terse", "usage_client": "unknown"
-    }}))?)?;
+    let native = service.request(ControlMethod::AgentTool {
+        name: TOOL.into(),
+        arguments: serde_json::from_value(args.clone())?,
+        scope: None,
+        workspace: None,
+        usage_client: airk_core::usage::ClientFamily::Unknown,
+        read_attempt: common::registry::read_attempt(
+            Instant::now() + airk_core::read_attempt::read_budget_for_tool(TOOL),
+        )?,
+    })?;
     let ControlResponse::ToolResult { result: expected } = native else {
         bail!("Native Help refused: {}", serde_json::to_string(&native)?)
     };

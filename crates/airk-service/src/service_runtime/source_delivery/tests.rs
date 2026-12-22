@@ -38,7 +38,6 @@ async fn actual_outer_write_checks_live_nonce_even_when_native_generation_did_no
         let mut writer = crate::service_runtime::policy_writer::PolicyWriter {
             inner: &mut raw,
             started: &Default::default(),
-            window: None,
             context: &context,
         };
         airk_ipc::endpoint::write_message(
@@ -102,7 +101,6 @@ async fn ordinary_search_outer_write_refuses_revocation_without_replacing_result
             let mut writer = crate::service_runtime::policy_writer::PolicyWriter {
                 inner: &mut raw,
                 started: &Default::default(),
-                window: None,
                 context: &context,
             };
             airk_ipc::endpoint::write_message(&mut writer, &original_result, Duration::from_secs(5))
@@ -154,71 +152,6 @@ async fn ordinary_search_outer_write_refuses_revocation_without_replacing_result
     Ok(())
 }
 
-#[tokio::test]
-async fn held_window_discloses_source_policy_refusal_before_the_first_byte() -> Result<()> {
-    use crate::service_runtime::window_plane::tests::{admit, granted_window};
-    use std::sync::atomic::{AtomicU64, Ordering};
-    let clock = Arc::new(AtomicU64::new(0));
-    let (plane, window) = granted_window(&clock);
-    let context =
-        ReadAttemptContext::new(Instant::now() + Duration::from_secs(90), Default::default());
-    let read = admit(&plane, &window, 90_000, context.cancellation()).await;
-    let selection = read.grant.selection_ref;
-    let namespace = read.grant.selection.namespace;
-    let gate = NativeCatalogAdmission::new(
-        selection.service_instance,
-        namespace,
-        selection.catalog_revision,
-        1,
-    )?;
-    gate.register_selection(&selection)?;
-    let issue = gate.begin_issue(namespace, selection.catalog_revision)?;
-    context.retain_source_delivery_guard(Arc::new(SourceDelivery {
-        gate: gate.clone(),
-        issue,
-        selection: Some(selection),
-        identity: selection.scope_identity,
-    }))?;
-    clock.store(40_000, Ordering::SeqCst);
-    read.confirm_delivery().unwrap();
-    let request = airk_core::catalog_management::CatalogRequest {
-        caller: Incarnation::from_bytes([38; 16]),
-        key: airk_core::service::RequestKey {
-            namespace,
-            epoch: 1,
-            nonce: Incarnation::from_bytes([39; 16]),
-        },
-        expected_catalog_revision: selection.catalog_revision,
-        operation: airk_core::catalog_management::CatalogOperation::DeleteProject {
-            id: read.grant.selection.project_ids[0],
-            expected_definition_revision: CatalogRevision::INITIAL,
-            expected_scope_revision: CatalogRevision::INITIAL,
-            expected_defaults_revision: CatalogRevision::INITIAL,
-        },
-    };
-    gate.close_request_admission(&request)?;
-    let (mut writer, mut reader) = tokio::io::duplex(1024);
-    let evidence = ControlResponse::ToolResult {
-        result: serde_json::json!({"secret_source":"original"}),
-    };
-    crate::service_runtime::policy_writer::write_response(
-        &mut writer,
-        &context,
-        Some(&read),
-        crate::service_runtime::policy_writer::Form::Other,
-        &evidence,
-        1024,
-    )
-    .await?;
-    drop(writer);
-    let actual: ControlResponse =
-        airk_ipc::endpoint::read_message(&mut reader, Duration::from_secs(5))
-            .await?
-            .context("missing refusal frame")?;
-    assert!(matches!(actual, ControlResponse::Failure {code} if code == "scoped_read_unavailable"));
-    Ok(())
-}
-
 /// A page or a refusal of the folder tree describes a folder. When the read
 /// loses its selection after the folder was resolved, only the fixed refusal
 /// reaches the caller.
@@ -265,7 +198,6 @@ async fn a_folder_tree_answer_becomes_the_fixed_refusal_when_access_is_lost() ->
         crate::service_runtime::policy_writer::write_response(
             &mut writer,
             &context,
-            None,
             crate::service_runtime::policy_writer::Form::Other,
             &response,
             4096,
@@ -393,7 +325,6 @@ async fn lost_access_ends_the_reply_at_the_write_that_was_waiting() -> Result<()
     crate::service_runtime::policy_writer::write_response(
         &mut writer,
         &delivery.context,
-        None,
         crate::service_runtime::policy_writer::Form::Other,
         &page,
         4096,
@@ -420,7 +351,6 @@ async fn lost_access_ends_the_reply_at_the_write_that_was_waiting() -> Result<()
                 crate::service_runtime::policy_writer::write_response(
                     &mut writer,
                     &context,
-                    None,
                     crate::service_runtime::policy_writer::Form::Other,
                     &page,
                     4096,
@@ -533,7 +463,6 @@ async fn a_reply_that_may_no_longer_start_is_the_fixed_refusal_of_its_form() -> 
         crate::service_runtime::policy_writer::write_response(
             &mut writer,
             &delivery.context,
-            None,
             crate::service_runtime::policy_writer::Form::Other,
             &reply,
             64 * 1024,
@@ -563,7 +492,6 @@ async fn a_reply_that_may_no_longer_start_is_the_fixed_refusal_of_its_form() -> 
         crate::service_runtime::policy_writer::write_response(
             &mut writer,
             &context,
-            None,
             crate::service_runtime::policy_writer::Form::Evidence,
             &ControlResponse::EvidenceReadFailed {
                 error: Box::new(located.clone()),
@@ -599,7 +527,6 @@ async fn the_configured_deadline_ends_the_reply_through_the_real_writer() -> Res
     let error = crate::service_runtime::policy_writer::write_response(
         &mut writer,
         &delivery.context,
-        None,
         crate::service_runtime::policy_writer::Form::Other,
         &page,
         4096,
@@ -620,7 +547,6 @@ async fn the_configured_deadline_ends_the_reply_through_the_real_writer() -> Res
     let written = crate::service_runtime::policy_writer::write_response(
         &mut writer,
         &late,
-        None,
         crate::service_runtime::policy_writer::Form::Other,
         &page,
         4096,
@@ -630,28 +556,52 @@ async fn the_configured_deadline_ends_the_reply_through_the_real_writer() -> Res
     Ok(())
 }
 
-/// A Find whose caller takes nothing of its reply until the operation's time
-/// limit is answered with the typed expiry in the tool shape, and not with the
-/// late reply. Any other tool's channel closes there.
+/// When a reply never starts before its operation ends, each evidence method
+/// sends its typed expiry. The closed IndexStatus channel sends no late bytes.
 #[tokio::test]
-async fn a_find_reply_that_never_started_ends_as_its_typed_expiry() -> Result<()> {
+async fn an_unstarted_evidence_reply_sends_its_typed_expiry() -> Result<()> {
     use crate::service_runtime::policy_writer::{Form, write_response};
     let reply = ControlResponse::ToolResult {
         result: serde_json::json!({"isError": true, "structuredContent": {
             "error": {"code": "invalid_arguments"}}}),
     };
-    let expired = refusal_frame(&ControlResponse::ToolResult {
+    let agent_expired = refusal_frame(&ControlResponse::ToolResult {
         result: crate::service_runtime::evidence_read::tool_failure(
             &airk_core::evidence_read::EvidenceRefused::ReadAttemptExpired.error(),
         ),
     })
     .await?;
-    let method = |tool: &str| -> Result<airk_core::service::ControlMethod> {
-        Ok(serde_json::from_value(serde_json::json!({"tools_call": {
-            "tool": tool, "arguments": {}, "selection": "unselected",
-            "response_mode": "full", "usage_client": "unknown"}}))?)
-    };
-    for (tool, typed) in [("find_code", true), ("airk_search", false)] {
+    let evidence_expired = refusal_frame(&ControlResponse::EvidenceReadFailed {
+        error: Box::new(airk_core::evidence_read::EvidenceRefused::ReadAttemptExpired.error()),
+    })
+    .await?;
+    let parent =
+        ReadAttemptContext::new(Instant::now() + Duration::from_secs(90), Default::default());
+    let attempt = airk_host::read_attempt::encode(&parent, Incarnation::from_bytes([71; 16]))?;
+    let cases = [
+        (
+            serde_json::json!({"agent_tool": {"name": "search", "arguments": {"query": "probe"},
+            "usage_client": "unknown", "read_attempt": attempt}}),
+            Form::AgentTool,
+            Some(agent_expired),
+        ),
+        (
+            serde_json::json!({"evidence_read": {"request": {"base": {"kind": "named", "name": "example"},
+            "operation": {"op": "search", "input": {"query": "probe"}},
+            "usage_client": "unknown", "read_attempt": attempt}}}),
+            Form::Evidence,
+            Some(evidence_expired),
+        ),
+        (
+            serde_json::json!({"index_status": {"project": "ab".repeat(32),
+            "read_attempt": attempt}}),
+            Form::Other,
+            None,
+        ),
+    ];
+    for (request, form, expected) in cases {
+        let method = serde_json::from_value(request.clone())?;
+        assert!(Form::of_method(&method) == form, "{request}");
         // The operation ends first, long before the transport's own attempt.
         let context =
             ReadAttemptContext::new(Instant::now() + Duration::from_secs(90), Default::default())
@@ -662,16 +612,19 @@ async fn a_find_reply_that_never_started_ends_as_its_typed_expiry() -> Result<()
         let written = write_response(
             &mut writer,
             &context,
-            None,
-            Form::of_method(&method(tool)?),
+            Form::of_method(&method),
             &reply,
             64 * 1024,
         )
         .await;
         drop(waker.await?);
-        assert_eq!(written.is_ok(), typed, "{tool}: {written:?}");
+        assert_eq!(
+            written.is_ok(),
+            expected.is_some(),
+            "{request}: {written:?}"
+        );
         let accepted = accepted.lock().unwrap().clone();
-        assert_eq!(accepted, if typed { expired.clone() } else { Vec::new() });
+        assert_eq!(accepted, expected.unwrap_or_default());
     }
     Ok(())
 }
@@ -747,7 +700,6 @@ async fn an_evidence_reply_needs_the_grant_that_backs_its_reader() -> Result<()>
         crate::service_runtime::policy_writer::write_response(
             &mut writer,
             &context,
-            None,
             crate::service_runtime::policy_writer::Form::Evidence,
             &page,
             1 << 20,
@@ -764,5 +716,53 @@ async fn an_evidence_reply_needs_the_grant_that_backs_its_reader() -> Result<()>
             assert_eq!(actual, serde_json::to_value(&page)?, "{change}");
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_revoked_owner_grant_still_refuses_when_the_evidence_lease_budget_is_full() -> Result<()> {
+    let service = Incarnation::from_bytes([11; 16]);
+    let namespace = Incarnation::from_bytes([12; 16]);
+    let gate = NativeCatalogAdmission::new(service, namespace, CatalogRevision::INITIAL, 1)?;
+    let live = SelectionScopeRef {
+        owner: SelectionOwnerKind::Window,
+        grant_nonce: Incarnation::from_bytes([13; 16]),
+        service_instance: service,
+        scope_identity: Sha256Digest::from_bytes([14; 32]),
+        catalog_revision: CatalogRevision::INITIAL,
+    };
+    let revoked = SelectionScopeRef {
+        grant_nonce: Incarnation::from_bytes([15; 16]),
+        ..live
+    };
+    gate.register_selection(&live)?;
+    gate.register_selection(&revoked)?;
+    gate.revoke_selection(&[revoked.grant_nonce])?;
+    for index in 33..65 {
+        let reader = SelectionScopeRef {
+            owner: SelectionOwnerKind::Agent,
+            grant_nonce: Incarnation::from_bytes([index; 16]),
+            ..live
+        };
+        gate.register_owner_read(&reader, &live)?;
+    }
+    let extra = SelectionScopeRef {
+        owner: SelectionOwnerKind::Agent,
+        grant_nonce: Incarnation::from_bytes([65; 16]),
+        ..live
+    };
+    let full = gate.register_owner_read(&extra, &live).unwrap_err();
+    assert!(full.is::<airk_catalog_control::catalog_admission::SelectionLeaseFull>());
+    let refused = gate.register_owner_read(&extra, &revoked).unwrap_err();
+    assert!(refused.is::<airk_core::scoped_reads::ScopeReadRefused>());
+    let error = crate::service_runtime::evidence_read::owner_lease_refusal(&refused);
+    assert_eq!(
+        serde_json::to_value(error)?,
+        serde_json::json!({
+            "code": "scoped_read_unavailable",
+            "message": "read is outside the installed authority or cannot be safely scoped",
+            "retryable": false
+        })
+    );
     Ok(())
 }

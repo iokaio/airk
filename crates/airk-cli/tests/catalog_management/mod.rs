@@ -660,16 +660,32 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
         let shown = service.ask(&["index", "status", "--in", &index.to_string()])?;
         let row = &shown["folders"][0];
         assert_eq!(row["index_id"], json!(index), "{shown}");
-        let cli = &row["index_status"];
-        for field in ["schema", "index_state", "files", "chunks", "publication"] {
-            assert!(!ready[field].is_null(), "{field}: {ready}");
-            assert_eq!(cli[field], ready[field], "{field}: {shown} beside {ready}");
+        let mut cli = row["index_status"].clone();
+        let mut admin = ready;
+        for body in [&mut cli, &mut admin] {
+            let observed = body.as_object_mut().unwrap().remove("observed_unix_ms");
+            assert!(
+                observed.is_some_and(|time| time.as_u64().is_some()),
+                "{body}"
+            );
+            assert_eq!(body["schema"], "airk.index.status/3");
+            assert_eq!(body["discovery_readiness"]["state"], "ready");
+            assert!(body["chunks"].as_u64().is_some());
+            assert!(body["publication"]["token"].is_string());
+            assert!(body.get("vector_counts").is_none());
+            let observation: airk_core::scoped_reads::ScopeObservation =
+                serde_json::from_value(body["scope_observation"].clone())?;
+            observation.validate()?;
+            assert_eq!(observation.members.len(), 1);
+            assert_eq!(observation.members[0].index_id, index);
+            // Requests own separate grants and sample freshness at different times.
+            body["scope_observation"]
+                .as_object_mut()
+                .unwrap()
+                .remove("fingerprint");
+            common::native::drop_freshness_time(&mut body["freshness"])?;
         }
-        assert_eq!(
-            cli["scope_observation"]["members"], ready["scope_observation"]["members"],
-            "whole-index scope differs: {shown} beside {ready}"
-        );
-        assert!(cli.get("vector_counts").is_none(), "{shown}");
+        assert_eq!(cli, admin, "complete CLI and Admin index status documents");
 
         // Status is retained on management and CLI. MCP advertises evidence tools.
         let mut mcp = common::http::HttpMcpSession::start(

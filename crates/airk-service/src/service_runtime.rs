@@ -154,8 +154,14 @@ fn agents(
         Box::new(|| new_instance_id().expect("the OS random source is available")),
         Box::new(
             move |selection: &airk_core::scoped_reads::SelectionScopeRef| match &gate {
-                Some(gate) => gate.register_selection(selection).map_err(|_| ()),
-                None => Err(()),
+                Some(gate) => gate.register_selection(selection).map_err(|error| {
+                    if error.is::<airk_catalog_control::catalog_admission::SelectionLeaseFull>() {
+                        agent_plane::LeaseRefused::Capacity
+                    } else {
+                        agent_plane::LeaseRefused::Unavailable
+                    }
+                }),
+                None => Err(agent_plane::LeaseRefused::Unavailable),
             },
         ),
     )
@@ -230,14 +236,6 @@ fn revoke_nonces_in_gate(
 /// no longer live, so its scope is unusable even before the worker answers.
 fn revoke_dropped(state: &State, dropped: window_plane::Dropped) {
     revoke_scopes(state, revoke_in_gate(state.catalog_gate.as_ref(), dropped));
-}
-
-/// [`revoke_dropped`] for the agent plane's dropped leases.
-fn revoke_agent_dropped(state: &State, dropped: agent_plane::Dropped) {
-    revoke_scopes(
-        state,
-        revoke_nonces_in_gate(state.catalog_gate.as_ref(), dropped.into_nonces()),
-    );
 }
 
 /// `RevokeScope` for each pair on a blocking thread.
@@ -328,7 +326,6 @@ fn admin_selection_reader(
             }
             let grant = tools_call::SelectionGrant {
                 selection: read.selection,
-                scope_identity: read.scope_identity,
                 selection_ref: read.selection_ref,
             };
             match tools_call::admin_index_status(&state, &grant, read.context).await {
@@ -469,9 +466,10 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
         .is_none_or(|expected| expected == state.instance);
     let mut delivery_context = if request.protocol == PROTOCOL_VERSION && instance_matches {
         let minted = match &request.method {
-            ControlMethod::ToolsCall {
-                tool, read_attempt, ..
-            } => Some(tools_call::read_context(tool, *read_attempt)),
+            ControlMethod::IndexStatus { read_attempt, .. } => Some(tools_call::read_context(
+                airk_core::read_attempt::INDEX_STATUS_OPERATION,
+                *read_attempt,
+            )),
             ControlMethod::LocationTree { request } => Some(location_tree::read_context(request)),
             ControlMethod::AgentTool {
                 name, read_attempt, ..
@@ -523,7 +521,6 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
     } else {
         None
     };
-    let mut window_read = None;
     let reply_form = policy_writer::Form::of_method(&request.method);
     let admin_delivery = match &request.method {
         ControlMethod::AdminNativeCall {
@@ -645,13 +642,7 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
                 .then_some(())
                 .and(delivery_context.as_ref())
                 .map(|context| context.cancellation().clone());
-                let work = canonical_control(
-                    state.clone(),
-                    method,
-                    None,
-                    delivery_context.clone(),
-                    &mut window_read,
-                );
+                let work = canonical_control(state.clone(), method, None, delivery_context.clone());
                 let (response, requested_shutdown) = match watched {
                     Some(cancellation) => {
                         until_closed(&mut stream, || cancellation.cancel(), work).await?
@@ -697,7 +688,6 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
             policy_writer::write_response(
                 &mut stream,
                 context,
-                window_read.as_deref(),
                 reply_form,
                 &response,
                 response_budget,
@@ -725,9 +715,8 @@ fn portable_data_root(locations: &airk_core::install_record::Locations, path: &P
 
 /// Canonical control behavior shared by the authenticated pipe and native Admin.
 /// Boxed at this boundary so the private facade cannot form an async type cycle.
-type ControlFuture<'a> = std::pin::Pin<
-    Box<dyn std::future::Future<Output = Result<(ControlResponse, bool)>> + Send + 'a>,
->;
+type ControlFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(ControlResponse, bool)>> + Send>>;
 
 /// The future of one operation, on the heap. It is built in the frame of this
 /// function, which ends before the future runs. Built where it is awaited, an
@@ -748,8 +737,7 @@ fn canonical_control(
     method: ControlMethod,
     effect_check: Option<airk_https::admin_plane::NativeDispatchCheck>,
     captured_context: Option<airk_mcp::read_attempt::ReadAttemptContext>,
-    window_read: &mut Option<Arc<window_plane::ReadGrant>>,
-) -> ControlFuture<'_> {
+) -> ControlFuture {
     Box::pin(async move {
         if let Some(check) = &effect_check
             && let Err(code) = check()
@@ -1158,69 +1146,14 @@ fn canonical_control(
                     ),
                 },
             },
-            // M3 under a window's W4 grant (selection authority §3.2).
-            ControlMethod::ToolsCall {
-                tool,
-                arguments,
-                selection: airk_core::service::ToolSelection::Window { window_id, lease },
-                response_mode,
-                usage_client,
-                read_attempt,
-            } => {
-                let context = match captured_context
-                    .map_or_else(|| tools_call::read_context(&tool, read_attempt), Ok)
-                {
-                    Ok(context) => context,
-                    Err(error) => return Ok((tools_call::failed(&error), false)),
-                };
-                let (response, hold) = on_heap(|| {
-                    tools_call::window_response(
-                        &state,
-                        (window_id, lease),
-                        tool,
-                        arguments,
-                        response_mode,
-                        usage_client,
-                        context,
-                    )
-                })
-                .await;
-                *window_read = hold;
-                response
-            }
-            // U105: an open read (named indexes and sets, or a workspace
-            // default), leased through the agent plane.
-            ControlMethod::ToolsCall {
-                tool,
-                arguments,
-                selection:
-                    airk_core::service::ToolSelection::Open {
-                        index_ids,
-                        index_set_ids,
-                        workspace,
-                    },
-                response_mode,
-                usage_client,
-                read_attempt,
-            } => {
-                let context = match captured_context
-                    .map_or_else(|| tools_call::read_context(&tool, read_attempt), Ok)
-                {
-                    Ok(context) => context,
-                    Err(error) => return Ok((tools_call::failed(&error), false)),
-                };
-                let call = open_reads::OpenCall {
-                    index_names: index_ids,
-                    set_names: index_set_ids,
-                    workspace,
-                    configured_scope: None,
-                    tool,
-                    arguments,
-                    mode: response_mode,
-                    client: usage_client,
-                };
-                on_heap(|| open_reads::response_with_context(&state, call, context)).await
-            }
+            ControlMethod::IndexStatus { project, .. } => match captured_context {
+                Some(context) => {
+                    on_heap(|| tools_call::index_status(&state, project, context)).await
+                }
+                None => ControlResponse::Failure {
+                    code: scope_grant::SCOPE_UNAVAILABLE.into(),
+                },
+            },
             // The same entry as the loopback agent routes. Only the native pipe
             // captures the context and delivers the reply under its guards.
             ControlMethod::AgentTool {
@@ -1249,73 +1182,6 @@ fn canonical_control(
                     ),
                 },
             },
-            ControlMethod::ToolsCall {
-                tool,
-                arguments,
-                selection,
-                response_mode,
-                usage_client,
-                read_attempt,
-            } => {
-                let context = match captured_context
-                    .map_or_else(|| tools_call::read_context(&tool, read_attempt), Ok)
-                {
-                    Ok(context) => context,
-                    Err(error) => return Ok((tools_call::failed(&error), false)),
-                };
-                // The owner's Find and Read of one registered folder run on
-                // the one executor, never on the raw worker (T07 B9).
-                if let airk_core::service::ToolSelection::Project { binding } = &selection
-                    && evidence_read::is_tool(&tool)
-                {
-                    ControlResponse::ToolResult {
-                        result: on_heap(|| {
-                            evidence_read::project_tool(
-                                &state,
-                                *binding,
-                                &tool,
-                                arguments,
-                                response_mode,
-                                usage_client,
-                                context,
-                            )
-                        })
-                        .await,
-                    }
-                } else if let airk_core::service::ToolSelection::Project { binding } = &selection
-                    && airk_core::tool_names::operation(&tool) == "status"
-                    && let Some(answer) = on_heap(|| {
-                        tools_call::project_index_status(
-                            &state,
-                            *binding,
-                            arguments.clone(),
-                            response_mode,
-                            usage_client,
-                            context.clone(),
-                        )
-                    })
-                    .await
-                    .transpose()
-                {
-                    match answer {
-                        Ok(result) => ControlResponse::ToolResult { result },
-                        Err(refusal) => refusal.into_response(),
-                    }
-                } else {
-                    on_heap(|| {
-                        tools_call::response(
-                            &state.control_root,
-                            tool,
-                            arguments,
-                            selection,
-                            response_mode,
-                            usage_client,
-                            context,
-                        )
-                    })
-                    .await
-                }
-            }
             ControlMethod::AgentSettings { section } => agent_settings::read(&section),
             ControlMethod::AgentSettingsApply { request } => agent_settings::apply(&request, false),
             ControlMethod::AgentSettingsApplyOwner { .. } => ControlResponse::Failure {
@@ -1969,9 +1835,12 @@ async fn run_resident(
                 } else {log.record(airk_core::service_logs::LogKind::ControlCapacity,None,None);}
             },
             _ = agent_sweep.tick() => {
-                let dropped = state.agents.lock().map(|mut agents| agents.sweep());
-                if let Ok(dropped) = dropped {
-                    revoke_agent_dropped(&state, dropped);
+                // Lease admission uses the same plane-then-gate order.
+                let revoked = state.agents.lock().map(|mut agents| {
+                    revoke_nonces_in_gate(state.catalog_gate.as_ref(), agents.sweep().into_nonces())
+                });
+                if let Ok(revoked) = revoked {
+                    revoke_scopes(&state, revoked);
                 }
             },
             _ = state.shutdown.notified() => {log.record(airk_core::service_logs::LogKind::ShutdownRequested,None,None);break},

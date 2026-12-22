@@ -197,10 +197,10 @@ async fn leased(
         index_ids: base.folders.clone(),
         project_ids: base.groups.clone(),
     };
-    let (_, grant) = open_reads::leased_base(&listing, Ok(named), |identity, revision| {
-        open_reads::lease(state, identity, revision)
-    })
-    .map_err(|_| unavailable())?;
+    let grant = open_reads::lease(state, &listing, &named).map_err(|refused| match refused {
+        agent_plane::LeaseRefused::Capacity => selection_busy(),
+        agent_plane::LeaseRefused::Stale | agent_plane::LeaseRefused::Unavailable => unavailable(),
+    })?;
     source_delivery::retain_selection(state, context, grant).map_err(|_| unavailable())?;
     context.retain_delivery().map_err(|_| unavailable())?;
     Ok(Held::new(base, None, grant))

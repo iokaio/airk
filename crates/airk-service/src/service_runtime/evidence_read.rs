@@ -37,7 +37,7 @@ use airk_core::{
     identity::{Incarnation, RevisionToken, Sha256Digest, framed_digest},
     index_catalog::{CatalogRevision, IndexId},
     index_freshness::{FolderFreshness, FreshnessCoverage, IndexFreshness},
-    location_selection::{Location, LocationRequest, LocationSet},
+    location_selection::{Location, LocationSet},
     location_tree::indexed_spelling,
     native_reads::NativeRead,
     project_profile::CitedSource,
@@ -48,7 +48,7 @@ use airk_core::{
     scoped_reads::{MemberSelection, ScopeReadRefused, SelectionOwnerKind, SelectionScopeRef},
     service::{
         ControlResponse, JobError, JobKind, JobOutcome, JobState, MAX_FRAME_BYTES, ManagementRetry,
-        ProjectBinding, REGISTRY_BUSY_RETRY_MS, ToolResponseMode,
+        ProjectBinding, REGISTRY_BUSY_RETRY_MS,
     },
     service_resources::{WORKER_START_EXHAUSTED, WORKER_START_EXHAUSTED_MESSAGE},
 };
@@ -146,6 +146,22 @@ fn retry(retry: ManagementRetry) -> Stopped {
         details: None,
         context: None,
     })
+}
+
+/// The shared selection lease limit has the existing read-admission hint.
+fn selection_busy() -> Stopped {
+    retry(ManagementRetry {
+        code: "selection_busy".into(),
+        retry_after_ms: std::num::NonZeroU64::new(25).unwrap(),
+    })
+}
+
+pub(super) fn owner_lease_refusal(error: &anyhow::Error) -> Stopped {
+    if error.is::<airk_catalog_control::catalog_admission::SelectionLeaseFull>() {
+        selection_busy()
+    } else {
+        stop(EvidenceRefused::ScopedReadUnavailable)
+    }
 }
 
 /// A folder's worker used up its starts. It says something about the service
@@ -437,9 +453,6 @@ pub(super) struct Held {
     /// stays under. Only the owner's reads (the pipe and a project selection)
     /// have none and read under the owner's custody.
     pub(super) grant: Option<SelectionScopeRef>,
-    /// The folders the caller named with a legacy `index_ids`, set only by
-    /// [`Held::narrow`].
-    requested: Option<Vec<airk_core::index_catalog::IndexId>>,
 }
 
 impl Held {
@@ -452,96 +465,7 @@ impl Held {
             base,
             within,
             grant: Some(grant),
-            requested: None,
         }
-    }
-
-    /// The legacy combined selectors of a tool call, translated onto this
-    /// authority before anything is resolved. Nothing is ever widened.
-    ///
-    /// - `project_ids` keeps those groups of the held base, and only them:
-    ///   the held direct folders drop out unless `index_ids` names them.
-    /// - `index_ids` keeps those folders; each must be a held direct folder
-    ///   or a member of a kept group, inside the grant (the resolver checks).
-    /// - `member_availability: report` is what every read does already.
-    ///
-    /// As before, `index_ids` and `member_availability` need `project_ids`.
-    /// `member_availability: require`, `origin_publication`,
-    /// `limit_per_index`, `project`, `index_set_ids` and `workspace` have no
-    /// equivalent on the one executor and are `invalid_arguments`.
-    fn narrow(
-        &mut self,
-        arguments: &mut serde_json::Map<String, Value>,
-    ) -> Result<(), EvidenceRefused> {
-        use airk_core::{
-            combined_reads::MemberAvailability,
-            index_catalog::{IndexId, QueryProjectId},
-        };
-        fn take<T: serde::de::DeserializeOwned>(
-            arguments: &mut serde_json::Map<String, Value>,
-            key: &str,
-        ) -> Result<Option<T>, EvidenceRefused> {
-            arguments
-                .remove(key)
-                .map(serde_json::from_value)
-                .transpose()
-                .map_err(|_| EvidenceRefused::InvalidArguments)
-        }
-        const UNSUPPORTED: [&str; 6] = [
-            "origin_publication",
-            "limit_per_index",
-            "project",
-            "index_set_ids",
-            "workspace",
-            "configured_scope",
-        ];
-        if UNSUPPORTED.iter().any(|key| arguments.contains_key(*key)) {
-            return Err(EvidenceRefused::InvalidArguments);
-        }
-        let projects = take::<Vec<QueryProjectId>>(arguments, "project_ids")?;
-        let indexes = take::<Vec<IndexId>>(arguments, "index_ids")?;
-        let availability = take::<MemberAvailability>(arguments, "member_availability")?;
-        if availability == Some(MemberAvailability::Require) {
-            return Err(EvidenceRefused::InvalidArguments);
-        }
-        let Some(projects) = projects else {
-            return match (indexes, availability) {
-                (None, None) => Ok(()),
-                _ => Err(EvidenceRefused::InvalidArguments),
-            };
-        };
-        let unique: BTreeSet<_> = projects.iter().collect();
-        if unique.len() != projects.len()
-            || projects
-                .iter()
-                .any(|project| !self.base.groups.contains(project))
-        {
-            return Err(EvidenceRefused::InvalidArguments);
-        }
-        let folders = match &indexes {
-            Some(ids) => {
-                let unique: BTreeSet<_> = ids.iter().collect();
-                if unique.len() != ids.len() {
-                    return Err(EvidenceRefused::InvalidArguments);
-                }
-                self.base
-                    .folders
-                    .iter()
-                    .filter(|id| ids.contains(id))
-                    .copied()
-                    .collect()
-            }
-            None => Vec::new(),
-        };
-        if folders.is_empty() && projects.is_empty() {
-            return Err(EvidenceRefused::InvalidArguments);
-        }
-        self.base = BaseChoice {
-            folders,
-            groups: projects,
-        };
-        self.requested = indexes;
-        Ok(())
     }
 }
 
@@ -623,7 +547,7 @@ impl Custody {
             ..self.backing
         };
         let reading = location_tree::owner_read(state, &reader, &self.backing)
-            .map_err(|_| stop(EvidenceRefused::ScopedReadUnavailable))?;
+            .map_err(|error| owner_lease_refusal(&error))?;
         Ok((reader, Some(reading)))
     }
 }
@@ -835,7 +759,7 @@ struct Call<'a> {
     /// What the reference of the request names. Its text was judged; whether
     /// the reader may see any of it was not.
     cited: Option<&'a EvidenceReference>,
-    /// What the reply may take after reserving any legacy schema field.
+    /// The budget of the reply in its delivered shape.
     max_bytes: u64,
     shape: Shape,
     context: &'a ReadAttemptContext,
@@ -845,8 +769,6 @@ struct Call<'a> {
 #[derive(Clone, Copy)]
 enum Shape {
     Native,
-    /// A legacy tool reply with its extra schema field.
-    Legacy(u64),
     /// An agent's reply, without the read context.
     Agent,
 }
@@ -855,7 +777,7 @@ impl Call<'_> {
     /// What the native reply around `context` may take.
     fn room(&self, context: &ReadContext) -> Result<u64, Stopped> {
         Ok(match self.shape {
-            Shape::Native | Shape::Legacy(_) => self.max_bytes,
+            Shape::Native => self.max_bytes,
             Shape::Agent => {
                 let context = serde_json::to_vec(context).map_err(|error| failed(&error.into()))?;
                 self.max_bytes + (r#","context":"#.len() + context.len()) as u64
@@ -930,7 +852,7 @@ async fn read(
         base: &base,
         within: location_resolution::Within {
             held: held.and_then(|held| held.within.as_deref()),
-            requested: held.and_then(|held| held.requested.as_deref()),
+            requested: None,
         },
         audience,
         availability: availability.as_ref(),
@@ -982,10 +904,7 @@ async fn read(
         request_digest: &request_digest,
         reader: &reader,
         cited: cited.as_ref(),
-        max_bytes: match shape {
-            Shape::Legacy(bytes) => limits.max_bytes.saturating_sub(bytes),
-            _ => limits.max_bytes,
-        },
+        max_bytes: limits.max_bytes,
         shape,
         context,
     };
@@ -2594,468 +2513,6 @@ impl Uncut {
             _ => {}
         }
         Ok(())
-    }
-}
-
-/// The legacy tools that run on this executor.
-#[derive(Clone, Copy)]
-enum LegacyTool {
-    Find,
-    Related,
-    Document,
-}
-
-impl LegacyTool {
-    fn of(tool: &str) -> Option<Self> {
-        match airk_core::tool_names::operation(tool) {
-            "find_code" => Some(Self::Find),
-            "related_code" => Some(Self::Related),
-            airk_core::agent_assist::document::TOOL => Some(Self::Document),
-            _ => None,
-        }
-    }
-
-    /// The schema that a Find or Related reply names beside the native fields.
-    /// A document has its own shape.
-    fn schema(self) -> Option<&'static str> {
-        match self {
-            Self::Find => Some(airk_core::evidence_read::SEARCH_VERSION),
-            Self::Related => Some(airk_core::change_map::RELATED_SCHEMA),
-            Self::Document => None,
-        }
-    }
-
-    /// What [`Self::schema`] adds to the native reply.
-    fn shape_bytes(self) -> u64 {
-        self.schema()
-            .map_or(0, |schema| (r#""schema":"","#.len() + schema.len()) as u64)
-    }
-}
-
-/// Whether `tool` runs on this executor: `find_code`, `related_code` and
-/// `read_document`.
-pub(super) fn is_tool(tool: &str) -> bool {
-    LegacyTool::of(tool).is_some()
-}
-
-/// A refusal that an agent's adapter decides before the executor runs, in the
-/// executor's own shape and in the form an agent may see. A name that does not
-/// exist and one that the owner withholds therefore look alike.
-pub(super) fn agent_refusal(code: &str) -> Value {
-    let code = EvidenceRefused::from_code(code).unwrap_or(EvidenceRefused::ScopedReadUnavailable);
-    tool_failure(&Reader { agent: true }.refuse(code))
-}
-
-/// One legacy evidence tool call on this executor, under the adapter's held
-/// authority. Its arguments are translated or refused before anything
-/// resolves; Find replies `airk.agent.find/2`, Related `airk.agent.related/2`,
-/// Read T10's `airk.agent.document/2`, and every refusal is the typed error in
-/// the tool shape. A page token and read context travel as `continuation` and
-/// `context`. A tool that the settings turned off answers that it is off, as
-/// on every other route.
-///
-/// The reply of Find and Related is always the full one. `mode` stands for `response_mode` when
-/// the arguments do not name it, as for every tool that takes one, and the
-/// translator refuses a mode that the full reply does not satisfy. Read takes
-/// no mode.
-///
-/// `context` ends at the operation's own time limit, which the entry of the
-/// call took ([`ReadAttemptContext::within_operation`]).
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn tool(
-    state: &Arc<State>,
-    mut held: Held,
-    audience: ReadAudience,
-    tool: &str,
-    mut arguments: serde_json::Map<String, Value>,
-    mode: ToolResponseMode,
-    client: airk_core::usage::ClientFamily,
-    context: ReadAttemptContext,
-) -> Value {
-    let Some(legacy) = LegacyTool::of(tool) else {
-        return tool_failure(&stop(EvidenceRefused::ScopedReadUnavailable));
-    };
-    if let Some(refusal) = context.tool_availability_refusal(tool) {
-        return serde_json::to_value(refusal)
-            .unwrap_or_else(|_| tool_failure(&stop(EvidenceRefused::ScopedReadUnavailable)));
-    }
-    let translated = held.narrow(&mut arguments).and_then(|()| match legacy {
-        LegacyTool::Document => read_request(&mut arguments, client, &context),
-        LegacyTool::Find => {
-            find_request(&mut arguments, mode, client, &context).map(|request| (request, None))
-        }
-        LegacyTool::Related => {
-            related_request(&mut arguments, mode, client, &context).map(|request| (request, None))
-        }
-    });
-    let (request, index) = match translated {
-        Ok(translated) => translated,
-        Err(code) => return tool_failure(&stop(code)),
-    };
-    let limits = match request.check() {
-        Ok(limits) => limits,
-        Err(code) => return tool_failure(&stop(code)),
-    };
-    let context = context.narrowed(Instant::now() + Duration::from_millis(limits.time_ms));
-    let answer = Box::pin(read(
-        state,
-        &request,
-        Some(&held),
-        Shape::Legacy(legacy.shape_bytes()),
-        &context,
-        audience,
-        &mut Evaluated::default(),
-    ))
-    .await;
-    // Delivery is judged exactly as for the pipe's reply.
-    let reply = match deliverable(&context, answer) {
-        Ok(reply) => reply,
-        Err(error) => return tool_failure(&error),
-    };
-    match legacy.schema() {
-        None => document_reply(reply, index.as_deref()),
-        Some(schema) => match serde_json::to_value(&reply) {
-            Ok(mut body) => {
-                body["schema"] = schema.into();
-                airk_mcp::response::success(body)
-            }
-            Err(_) => tool_failure(&stop(EvidenceRefused::ScopedReadUnavailable)),
-        },
-    }
-}
-
-/// The evidence tools of a caller that makes several calls under one authority.
-pub(super) struct Reads {
-    pub(super) state: Arc<State>,
-    pub(super) held: Held,
-    pub(super) audience: ReadAudience,
-    pub(super) client: airk_core::usage::ClientFamily,
-}
-
-/// A multi-read response can retain a map from before its later constituent
-/// reads. Keep the original visibility until the full response is checked.
-pub(super) struct ReviewAvailability {
-    admitted: AvailabilitySnapshot,
-    folders: BTreeSet<IndexId>,
-}
-
-impl Reads {
-    pub(super) async fn review_availability(
-        &self,
-        context: &ReadAttemptContext,
-    ) -> Result<Option<ReviewAvailability>, Stopped> {
-        if self.audience == ReadAudience::Owner {
-            return Ok(None);
-        }
-        let listing = bounded(context, async {
-            open_reads::listing_before_query(&self.state)
-                .await
-                .map_err(from_selection)
-        })
-        .await?;
-        let admitted = bounded(context, availability(&self.state, context)).await?;
-        let folders = read_folders(&listing, &self.held.base, Some(&self.held));
-        Ok(Some(ReviewAvailability { admitted, folders }))
-    }
-
-    pub(super) async fn finish_review(
-        &self,
-        context: &ReadAttemptContext,
-        before: Option<ReviewAvailability>,
-    ) -> Result<(), Stopped> {
-        live(context)?;
-        if let Some(before) = before {
-            let now = bounded(context, availability(&self.state, context)).await?;
-            if !reads_alike(&before.admitted, &now, &before.folders) {
-                return Err(stop(EvidenceRefused::ScopedReadUnavailable));
-            }
-        }
-        Ok(())
-    }
-
-    /// One [`tool`] call within its own time limit and the caller's.
-    pub(super) async fn call(
-        &self,
-        name: &str,
-        arguments: serde_json::Map<String, Value>,
-        context: &ReadAttemptContext,
-    ) -> Value {
-        tool(
-            &self.state,
-            self.held.clone(),
-            self.audience,
-            name,
-            arguments,
-            ToolResponseMode::Full,
-            self.client,
-            context.clone().within_operation(name),
-        )
-        .await
-    }
-}
-
-/// The owner's Find, Related or Read of one registered folder (`ToolSelection::Project`
-/// over the pipe): that folder whole, under the owner's custody, on this
-/// executor. A binding the catalog does not list reads nothing.
-pub(super) async fn project_tool(
-    state: &Arc<State>,
-    binding: airk_core::service::ProjectBinding,
-    tool: &str,
-    arguments: serde_json::Map<String, Value>,
-    mode: ToolResponseMode,
-    client: airk_core::usage::ClientFamily,
-    context: ReadAttemptContext,
-) -> Value {
-    let listing = match bounded(&context, async {
-        open_reads::listing_before_query(state)
-            .await
-            .map_err(from_selection)
-    })
-    .await
-    {
-        Ok(listing) => listing,
-        Err(error) => return tool_failure(&error),
-    };
-    let Some(folder) = listing.folder_of(binding) else {
-        return tool_failure(&stop(EvidenceRefused::ScopedReadUnavailable));
-    };
-    let held = Held {
-        base: BaseChoice {
-            folders: vec![folder],
-            groups: Vec::new(),
-        },
-        within: None,
-        grant: None,
-        requested: None,
-    };
-    self::tool(
-        state,
-        held,
-        ReadAudience::Owner,
-        tool,
-        arguments,
-        mode,
-        client,
-        context,
-    )
-    .await
-}
-
-/// The legacy `read_document` reply: T10's `airk.agent.document/2`, its
-/// excerpt token sealed to the caller's `index` selector as the former router
-/// sealed it. A code file has no document reply and is T10's
-/// `use_file_tools`, as before.
-fn document_reply(reply: EvidenceReadReply, index: Option<&str>) -> Value {
-    use airk_core::agent_assist::{document::seal_continuation, tools::AgentToolErrorCode};
-    let EvidenceResult::Read(output) = reply.result else {
-        return tool_failure(&stop(EvidenceRefused::ScopedReadUnavailable));
-    };
-    let ReadOutput::Document(mut document) = *output else {
-        return tool_failure(&document_refused(AgentToolErrorCode::UseFileTools));
-    };
-    document.continuation = match reply.continuation {
-        Some(token) => match seal_continuation(&token, index) {
-            Some(sealed) => Some(sealed),
-            None => return tool_failure(&stop(EvidenceRefused::ScopedReadUnavailable)),
-        },
-        None => None,
-    };
-    match serde_json::to_value(&document) {
-        Ok(body) => airk_mcp::response::success(body),
-        Err(_) => tool_failure(&stop(EvidenceRefused::ScopedReadUnavailable)),
-    }
-}
-
-/// The `read_document` arguments as one read. `index` qualifies the folder
-/// that holds `path`; the excerpt token was sealed to that selector, as sent,
-/// and is opened with it, so a token resumed under another selector binds
-/// nothing. Also returns the selector, to seal the next token.
-fn read_request(
-    arguments: &mut serde_json::Map<String, Value>,
-    client: airk_core::usage::ClientFamily,
-    context: &ReadAttemptContext,
-) -> Result<(EvidenceReadRequest, Option<String>), EvidenceRefused> {
-    use airk_core::agent_assist::document::{DocumentRequest, seal_continuation};
-    let request: DocumentRequest = serde_json::from_value(Value::Object(std::mem::take(arguments)))
-        .map_err(|_| EvidenceRefused::InvalidArguments)?;
-    request
-        .validate()
-        .map_err(|_| EvidenceRefused::InvalidArguments)?;
-    let continuation = request
-        .continuation
-        .as_deref()
-        .map(|token| {
-            seal_continuation(token, request.index.as_deref())
-                .ok_or(EvidenceRefused::ContinuationInvalid)
-        })
-        .transpose()?;
-    let input = ReadInput {
-        folder: request.index.clone(),
-        path: Some(request.path),
-        reference: None,
-        outline: false,
-        lines: None,
-        section: request.section,
-        slide: request.slide,
-        block: request.block,
-        table: request.table,
-        row: request.row,
-        sheet: request.sheet,
-        range: request.range,
-        header: request.header,
-        phrase: request.phrase,
-        detail: request.detail,
-    };
-    Ok((
-        EvidenceReadRequest {
-            // The adapter's base is held, never named (as for Find).
-            base: EvidenceBase::Named {
-                name: "selection".into(),
-            },
-            locations: LocationRequest::default(),
-            operation: EvidenceOperation::Read(input),
-            limits: airk_core::location_tree::RequestedLimits::default(),
-            continuation,
-            context: None,
-            refresh: Vec::new(),
-            usage_client: client,
-            read_attempt: held_attempt(context),
-        },
-        request.index,
-    ))
-}
-
-/// The `find_code` arguments as one search. `path` narrows to one subtree,
-/// and a `uses` kind is a reference.
-fn find_request(
-    arguments: &mut serde_json::Map<String, Value>,
-    mode: ToolResponseMode,
-    client: airk_core::usage::ClientFamily,
-    context: &ReadAttemptContext,
-) -> Result<EvidenceReadRequest, EvidenceRefused> {
-    use airk_core::{
-        agent_assist::tools::FindKind,
-        location_selection::{LocationInclude, LocationMode, LocationSelector},
-        result_page::{HitKind, MAX_PAGE, MatchMode, ResultFilters, ResultOrder, SEARCH_PAGE},
-    };
-    let page = LegacyPage::take(arguments, mode)?;
-    let find = airk_mcp::combined::find_code_arguments(arguments)
-        .map_err(|_| EvidenceRefused::InvalidArguments)?;
-    let limit = u32::try_from(find.limit.unwrap_or(SEARCH_PAGE))
-        .ok()
-        .filter(|limit| (1..=MAX_PAGE as u32).contains(limit))
-        .ok_or(EvidenceRefused::InvalidArguments)?;
-    let locations = match find.path {
-        Some(path) => LocationRequest {
-            include: Some(vec![LocationInclude {
-                mode: LocationMode::Subtree,
-                at: LocationSelector { folder: None, path },
-            }]),
-            exclude: Vec::new(),
-        },
-        None => LocationRequest::default(),
-    };
-    let operation = EvidenceOperation::Search(SearchInput {
-        query: find.query,
-        match_mode: MatchMode::Terms,
-        kind: find.kind.map(|kind| match kind {
-            FindKind::Definition => HitKind::Definition,
-            FindKind::Uses => HitKind::Reference,
-            FindKind::Text => HitKind::Text,
-        }),
-        filters: ResultFilters::default(),
-        order: ResultOrder::Best,
-        limit,
-        detail: find.detail,
-    });
-    Ok(page.request(locations, operation, None, client, context))
-}
-
-/// The `related_code` arguments as one map. `purpose: trace` follows the call
-/// path; a change gets the diverse map. `deadline_ms` can only shorten the
-/// read. `detail` changes nothing: a map always states its rules, citations
-/// and conditions.
-fn related_request(
-    arguments: &mut serde_json::Map<String, Value>,
-    mode: ToolResponseMode,
-    client: airk_core::usage::ClientFamily,
-    context: &ReadAttemptContext,
-) -> Result<EvidenceReadRequest, EvidenceRefused> {
-    let page = LegacyPage::take(arguments, mode)?;
-    let (map, time_ms) = airk_mcp::combined::related_code_arguments(arguments)
-        .map_err(|_| EvidenceRefused::InvalidArguments)?;
-    Ok(page.request(
-        LocationRequest::default(),
-        EvidenceOperation::Map(map),
-        time_ms,
-        client,
-        context,
-    ))
-}
-
-/// The paging and size arguments that Find and Related share.
-struct LegacyPage {
-    continuation: Option<String>,
-    context: Option<ReadContext>,
-    max_bytes: Option<u64>,
-}
-
-impl LegacyPage {
-    /// Take them out of `arguments`, which keep the tool's own. `mode` stands
-    /// for a `response_mode` that they do not name.
-    fn take(
-        arguments: &mut serde_json::Map<String, Value>,
-        mode: ToolResponseMode,
-    ) -> Result<Self, EvidenceRefused> {
-        fn taken<T: serde::de::DeserializeOwned>(
-            arguments: &mut serde_json::Map<String, Value>,
-            key: &str,
-        ) -> Result<Option<T>, EvidenceRefused> {
-            arguments
-                .remove(key)
-                .map(serde_json::from_value)
-                .transpose()
-                .map_err(|_| EvidenceRefused::InvalidArguments)
-        }
-        let page = Self {
-            continuation: taken(arguments, "continuation")?,
-            context: taken(arguments, "context")?,
-            // The former combined byte budget is the reply's byte limit,
-            // checked against the executor's own range.
-            max_bytes: taken(arguments, "max_bytes")?,
-        };
-        if arguments.get("response_mode").is_none_or(Value::is_null) {
-            arguments.insert("response_mode".into(), serde_json::json!(mode));
-        }
-        Ok(page)
-    }
-
-    fn request(
-        self,
-        locations: LocationRequest,
-        operation: EvidenceOperation,
-        time_ms: Option<u64>,
-        client: airk_core::usage::ClientFamily,
-        context: &ReadAttemptContext,
-    ) -> EvidenceReadRequest {
-        EvidenceReadRequest {
-            // The adapter's base is held, never named. This value only enters
-            // the request digest, the same for every page of the sequence.
-            base: EvidenceBase::Named {
-                name: "selection".into(),
-            },
-            locations,
-            operation,
-            limits: airk_core::location_tree::RequestedLimits {
-                time_ms,
-                max_bytes: self.max_bytes,
-            },
-            continuation: self.continuation,
-            context: self.context,
-            refresh: Vec::new(),
-            usage_client: client,
-            read_attempt: held_attempt(context),
-        }
     }
 }
 

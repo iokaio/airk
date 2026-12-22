@@ -349,10 +349,18 @@ fn compare_agent_management_transports(
     );
     let help_args = json!({"question": "How do I connect an agent and configure its hooks?",
         "max_bytes": 32768});
-    let help_body = json!({"tools_call": {"tool":"help", "arguments":help_args,
-        "selection":"unselected", "response_mode":"terse", "usage_client":"unknown"}});
     let read_help = || -> Result<Value> {
-        let native = serde_json::to_value(request(serde_json::from_value(help_body.clone())?)?)?;
+        let native = serde_json::to_value(request(ControlMethod::AgentTool {
+            name: "airk_help".into(),
+            arguments: serde_json::from_value(help_args.clone())?,
+            scope: None,
+            workspace: None,
+            usage_client: airk_core::usage::ClientFamily::Unknown,
+            read_attempt: common::registry::read_attempt(
+                std::time::Instant::now()
+                    + airk_core::read_attempt::read_budget_for_tool("airk_help"),
+            )?,
+        })?)?;
         Ok(serde_json::from_str(
             native["result"]["content"][0]["text"]
                 .as_str()

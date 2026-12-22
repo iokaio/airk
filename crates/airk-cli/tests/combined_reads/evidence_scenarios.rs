@@ -311,7 +311,7 @@ async fn an_agent_never_learns_of_withheld_matches() -> Result<()> {
     let open = open_selection(&[&fixture.indexes[2].to_string()], &[]);
     let find = json!({"query":"wb_page","kind":"definition","limit":2});
     let read = async |arguments: &Value| -> Result<Value> {
-        pipe_read(&fixture, open.clone(), "find_code", arguments)
+        pipe_read(&fixture, open.clone(), "search", arguments)
             .await?
             .map_err(|refused| anyhow::anyhow!("{refused}"))
     };
@@ -692,7 +692,7 @@ async fn a_documents_token_holds_only_for_its_own_request_and_publication() -> R
 
     let open = open_selection(&[&fixture.indexes[2].to_string()], &[]);
     let mut arguments = json!({"path":"docs/plan.md"});
-    let opened = pipe_read(&fixture, open.clone(), "read_document", &arguments)
+    let opened = pipe_read(&fixture, open.clone(), "read_source", &arguments)
         .await?
         .map_err(|refused| anyhow::anyhow!("{refused}"))?;
     arguments["continuation"] = opened["structuredContent"]["continuation"].clone();
@@ -708,7 +708,7 @@ async fn a_documents_token_holds_only_for_its_own_request_and_publication() -> R
         (error.code.as_str(), error.message.as_str()),
         ("stale", STALE)
     );
-    let legacy = pipe_read(&fixture, open, "read_document", &arguments)
+    let legacy = pipe_read(&fixture, open, "read_source", &arguments)
         .await?
         .map_err(|refused| anyhow::anyhow!("{refused}"))?;
     let error = &legacy["structuredContent"]["error"];
@@ -733,7 +733,7 @@ async fn an_agents_open_selection_hides_why_and_keeps_group_rules() -> Result<()
         pipe_read(
             &fixture,
             open_selection(indexes, groups),
-            "find_code",
+            "search",
             arguments,
         )
         .await?
@@ -758,22 +758,17 @@ async fn an_agents_open_selection_hides_why_and_keeps_group_rules() -> Result<()
         &[(2, "", RuleMode::Subtree), (2, "api", RuleMode::Exclude)],
     )
     .await?;
-    let both = read(&[&folder], &[&group], &find).await?;
+    let both = read(&[], &[&group], &find).await?;
     assert_eq!(shown(&both), ["svc/page_c.rs"], "{both}");
 
-    // An agent's own changed context does not say what changed.
+    // A stored owner context is outside the agent tool's accepted arguments.
     let mut again = find.clone();
-    again["context"] = both["structuredContent"]["context"].clone();
-    publish(
-        &fixture,
-        2,
-        &[("svc/page_d.rs", "pub fn wb_page() -> i32 { 4 }\n")],
-    )
-    .await?;
-    let changed = read(&[&folder], &[&group], &again).await?;
-    let error = &changed["structuredContent"]["error"];
-    assert_eq!(error["code"], "read_context_changed", "{changed}");
-    assert!(error.get("details").is_none(), "{changed}");
+    again["context"] = json!({"publications":[]});
+    let rejected = read(&[], &[&group], &again).await?;
+    assert_eq!(
+        rejected["structuredContent"]["error"]["code"],
+        "invalid_arguments"
+    );
 
     // A name that is unknown, and one of a folder that the owner switched off.
     let unknown = read(&["Nowhere"], &[], &find).await?;
@@ -791,7 +786,7 @@ async fn an_agents_open_selection_hides_why_and_keeps_group_rules() -> Result<()
     let off = read(&[&folder], &[], &find).await?;
     assert_eq!(off["isError"], true, "{off}");
     assert_eq!(off, unknown);
-    assert_eq!(read(&[&folder], &[&group], &find).await?, unknown);
+    assert_eq!(read(&[], &[&group], &find).await?, unknown);
     Ok(())
 }
 
@@ -925,13 +920,13 @@ async fn a_folder_without_an_index_tells_only_the_owner_why() -> Result<()> {
             .await?
             .map_err(|refused| anyhow::anyhow!("{refused}"))
     };
-    let shown = agent("find_code", json!({"query":"wb_page"})).await?;
+    let shown = agent("search", json!({"query":"wb_page"})).await?;
     assert_eq!(
         shown["structuredContent"]["status"]["coverage_gaps"],
         gaps(None),
         "{shown}"
     );
-    let refused = agent("read_document", json!({"path":"api/plan.md"})).await?;
+    let refused = agent("read_source", json!({"path":"api/plan.md"})).await?;
     assert_eq!(
         refused["structuredContent"]["error"]["code"], "scoped_read_unavailable",
         "{refused}"

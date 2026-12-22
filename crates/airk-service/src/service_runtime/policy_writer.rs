@@ -19,20 +19,19 @@ use tokio::io::AsyncWrite;
 pub(super) async fn write_response<S: AsyncWrite + Unpin>(
     stream: &mut S,
     context: &ReadAttemptContext,
-    window: Option<&super::window_plane::ReadGrant>,
     form: Form,
     response: &ControlResponse,
     limit: usize,
 ) -> anyhow::Result<()> {
     let started = AtomicBool::new(false);
-    let written = guarded(stream, context, window, &form, response, limit, &started).await;
+    let written = guarded(stream, context, &form, response, limit, &started).await;
     if started.load(Ordering::Relaxed) {
         return written;
     }
     let Err(error) = written else {
         return Ok(());
     };
-    match refusal(context, window, &form) {
+    match refusal(context, &form) {
         Some(refusal) => {
             crate::local_ipc::write_message_limited(stream, &refusal, WRITE_TIMEOUT, limit).await
         }
@@ -49,9 +48,6 @@ pub(super) enum Form {
     Evidence,
     /// `AgentTool`: the tool result with the refusal that an agent receives.
     AgentTool,
-    /// A Find or Read tool call: the channel's fixed refusal, and the typed
-    /// error in the tool shape for its own passed deadline.
-    EvidenceTool,
     /// Any other read, and a chunk of an Admin reply: the channel's fixed
     /// refusal. Its passed deadline closes the channel.
     Other,
@@ -64,9 +60,6 @@ impl Form {
         match method {
             ControlMethod::EvidenceRead { .. } => Self::Evidence,
             ControlMethod::AgentTool { .. } => Self::AgentTool,
-            ControlMethod::ToolsCall { tool, .. } if super::evidence_read::is_tool(tool) => {
-                Self::EvidenceTool
-            }
             _ => Self::Other,
         }
     }
@@ -75,21 +68,19 @@ impl Form {
 async fn guarded<S: AsyncWrite + Unpin>(
     stream: &mut S,
     context: &ReadAttemptContext,
-    window: Option<&super::window_plane::ReadGrant>,
     form: &Form,
     response: &ControlResponse,
     limit: usize,
     started: &AtomicBool,
 ) -> anyhow::Result<()> {
     super::tools_call::require_live(context)?;
-    if refusal(context, window, form).is_some() {
+    if refusal(context, form).is_some() {
         anyhow::bail!("the read lost its custody before its reply started");
     }
     tokio::time::timeout_at(tokio::time::Instant::from_std(context.deadline()), async {
         let mut writer = PolicyWriter {
             inner: stream,
             context,
-            window,
             started,
         };
         crate::local_ipc::write_message_limited(&mut writer, response, WRITE_TIMEOUT, limit)
@@ -106,11 +97,7 @@ async fn guarded<S: AsyncWrite + Unpin>(
 /// The fixed refusal of a read whose reply may no longer start, or none while
 /// it may. Only the evidence operations have a refusal for their own passed
 /// deadline; another read's channel just closes.
-fn refusal(
-    context: &ReadAttemptContext,
-    window: Option<&super::window_plane::ReadGrant>,
-    form: &Form,
-) -> Option<ControlResponse> {
+fn refusal(context: &ReadAttemptContext, form: &Form) -> Option<ControlResponse> {
     let typed = |code: EvidenceRefused| ControlResponse::EvidenceReadFailed {
         error: Box::new(code.error()),
     };
@@ -130,32 +117,20 @@ fn refusal(
         return match form {
             Form::Evidence => Some(typed(expired)),
             Form::AgentTool => Some(agent(expired)),
-            Form::EvidenceTool => Some(ControlResponse::ToolResult {
-                result: super::evidence_read::tool_failure(&expired.error()),
-            }),
             Form::Other => None,
         };
     }
-    let code = match window.map(|window| window.confirm_delivery()) {
-        Some(Err(code)) if code == super::window_plane::WINDOW_UNKNOWN => {
-            super::window_plane::WINDOW_UNKNOWN
-        }
-        Some(Err(_)) => super::scope_grant::SCOPE_UNAVAILABLE,
-        Some(Ok(())) | None
-            if matches!(
-                context.poll_source_delivery(&mut || Poll::Ready(Ok(0))),
-                Poll::Ready(Err(_))
-            ) =>
-        {
-            super::scope_grant::SCOPE_UNAVAILABLE
-        }
-        _ => return None,
-    };
+    if !matches!(
+        context.poll_source_delivery(&mut || Poll::Ready(Ok(0))),
+        Poll::Ready(Err(_))
+    ) {
+        return None;
+    }
     Some(match form {
         Form::Evidence => typed(EvidenceRefused::ScopedReadUnavailable),
         Form::AgentTool => agent(EvidenceRefused::ScopedReadUnavailable),
         _ => ControlResponse::Failure {
-            code: code.to_owned(),
+            code: super::scope_grant::SCOPE_UNAVAILABLE.into(),
         },
     })
 }
@@ -163,25 +138,9 @@ fn refusal(
 pub(super) struct PolicyWriter<'a, S> {
     pub inner: &'a mut S,
     pub context: &'a ReadAttemptContext,
-    pub window: Option<&'a super::window_plane::ReadGrant>,
     /// Set once the stream has accepted a byte of the frame.
     pub started: &'a AtomicBool,
 }
-fn with_window<T>(
-    window: Option<&super::window_plane::ReadGrant>,
-    effect: impl FnOnce() -> Poll<std::io::Result<T>>,
-) -> Poll<std::io::Result<T>> {
-    match window {
-        Some(window) => window.with_live(effect).unwrap_or_else(|code| {
-            Poll::Ready(Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                code,
-            )))
-        }),
-        None => effect(),
-    }
-}
-
 impl<S: AsyncWrite + Unpin> AsyncWrite for PolicyWriter<'_, S> {
     fn poll_write(
         mut self: Pin<&mut Self>,
@@ -189,37 +148,33 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for PolicyWriter<'_, S> {
         bytes: &[u8],
     ) -> Poll<std::io::Result<usize>> {
         let this = &mut *self;
-        with_window(this.window, || {
-            this.context.poll_delivery(&mut || {
-                this.context.poll_source_delivery(&mut || {
-                    if let Err(error) = this.context.check_delivery_live() {
-                        return Poll::Ready(Err(error));
-                    }
-                    let written = Pin::new(&mut *this.inner).poll_write(cx, bytes);
-                    if matches!(written, Poll::Ready(Ok(count)) if count > 0) {
-                        this.started.store(true, Ordering::Relaxed);
-                    }
-                    written
-                })
+        this.context.poll_delivery(&mut || {
+            this.context.poll_source_delivery(&mut || {
+                if let Err(error) = this.context.check_delivery_live() {
+                    return Poll::Ready(Err(error));
+                }
+                let written = Pin::new(&mut *this.inner).poll_write(cx, bytes);
+                if matches!(written, Poll::Ready(Ok(count)) if count > 0) {
+                    this.started.store(true, Ordering::Relaxed);
+                }
+                written
             })
         })
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = &mut *self;
-        with_window(this.window, || {
-            this.context
-                .poll_delivery(&mut || {
-                    this.context.poll_source_delivery(&mut || {
-                        if let Err(error) = this.context.check_delivery_live() {
-                            return Poll::Ready(Err(error));
-                        }
-                        Pin::new(&mut *this.inner)
-                            .poll_flush(cx)
-                            .map(|result| result.map(|()| 0))
-                    })
+        this.context
+            .poll_delivery(&mut || {
+                this.context.poll_source_delivery(&mut || {
+                    if let Err(error) = this.context.check_delivery_live() {
+                        return Poll::Ready(Err(error));
+                    }
+                    Pin::new(&mut *this.inner)
+                        .poll_flush(cx)
+                        .map(|result| result.map(|()| 0))
                 })
-                .map(|result| result.map(|_| ()))
-        })
+            })
+            .map(|result| result.map(|_| ()))
     }
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         // Cleanup may close a revoked exchange; it does not disclose bytes.

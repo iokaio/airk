@@ -43,23 +43,11 @@ mod admin;
 mod admission;
 mod scopes;
 
-/// A boxed observation future returned by a [`Hooks`] observer.
-pub(crate) type Observation<'a> =
-    std::pin::Pin<Box<dyn std::future::Future<Output = serde_json::Value> + Send + 'a>>;
-
 /// Service functions the project owner calls but does not own. The service
 /// composition root supplies them (split plan G5), so this module depends on
 /// neither runtime metadata, installation nor reference-refresh control.
 #[derive(Clone)]
 pub struct Hooks {
-    /// Runtime bundle for an unscoped `airk_diagnostics` call.
-    pub(crate) runtime_bundle: for<'a> fn(
-        &'a Path,
-        WorkerIdentity,
-        Option<airk_core::service::RuntimeProcess>,
-    ) -> Observation<'a>,
-    /// Work summary for an unscoped `airk_diagnostics` call.
-    pub(crate) runtime_work: for<'a> fn(&'a Path, WorkerIdentity) -> Observation<'a>,
     /// Rebuild observation bound to the project's kernel.
     pub(crate) rebuild_observation: fn(
         &Path,
@@ -74,7 +62,6 @@ pub struct Hooks {
 struct State {
     control: std::path::PathBuf,
     identity: WorkerIdentity,
-    hooks: Hooks,
     storage: airk_store::service::data_scope::BoundDataRoot,
     broker: Mutex<Broker>,
     tools: airk_mcp::local::LocalTools,
@@ -559,28 +546,7 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
                 if let Some(observer) = &status {
                     context = context.with_status_observer(observer.clone());
                 }
-                if state.execution.is_some()
-                    && purpose == SessionPurpose::Evidence
-                    && request.native.is_none()
-                    && let (Some(wire), Some(scope)) = (wire_attempt, grant.scope)
-                    && let Some(capture) = airk_host::read_attempt::member::claim(wire, member_channel, state.identity, scope, &request.tool)
-                {
-                    return context.with_member_capture(capture);
-                }
-                if state.execution.is_some()
-                    && purpose == SessionPurpose::Evidence
-                    && request.native.is_none()
-                    && airk_core::tool_names::operation(&request.tool) == "search"
-                    && let (Some(wire), Some(scope)) = (wire_attempt, grant.scope)
-                    && let Some(origin) = airk_host::read_attempt::claim_lexical_repair(
-                        wire,
-                        airk_host::read_attempt::LexicalRepairConsumer { worker: state.identity, scope },
-                    )
-                {
-                    context.with_claimed_lexical_repair(origin)
-                } else {
-                    context
-                }
+                context
             });
             tools.restore_status_receipt(request.status_receipt);
             // The permit and revision materialization survive transport cancellation.
@@ -597,21 +563,8 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
                         None => tools.read_native(native, state.identity.project).await,
                     },
                     None => {
-                        if request.tool == "airk_diagnostics" && grant.scope.is_none() {
-                            tools.set_runtime((state.hooks.runtime_bundle)(&state.control, state.identity, request.frontend).await);
-                            tools.set_work(
-                                (state.hooks.runtime_work)(
-                                    &state.control,
-                                    state.identity,
-                                )
-                                .await,
-                            );
-                        }
                         mark("worker_status_handler_started");
-                        let result = match &read_context {
-                            Some(context) => tools.call_with_read_context(request.tool, request.arguments, context.clone()).await?,
-                            None => tools.call(request.tool, request.arguments).await?,
-                        };
+                        let result = tools.index_status(request.arguments, read_context.clone()).await?;
                         mark("worker_status_handler_finished");
                         Ok(serde_json::to_value(result)?)
                     },
@@ -1145,7 +1098,6 @@ pub(crate) async fn serve(
     let state = Arc::new(State {
         control: init.runtime.clone(),
         identity,
-        hooks,
         storage,
         broker: Mutex::new(broker),
         tools: airk_mcp::local::LocalTools::with_client(

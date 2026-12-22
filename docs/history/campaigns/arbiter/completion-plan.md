@@ -677,7 +677,7 @@ A passing gate therefore shows what Answer does when it is called the
 wrapper's way. It does not show that an agent holding the product's tools
 chooses Answer, or can call it. The installed service may be older than
 the candidate, so the first step below records the candidate's own catalog.
-Wrapper tool lists (`git show 609d3ae1e:scripts/arbiter-answer-eval/README.md`) · [Server guidance](../../../../crates/airk-mcp/src/unified.rs) · [Public catalog](../../../../crates/airk-mcp/src/combined.rs) · Answer request (`git show 609d3ae1e:crates/airk-core/src/arbiter/answer_loop.rs`)
+Wrapper tool lists (`git show 609d3ae1e:scripts/arbiter-answer-eval/README.md`) · [Server guidance](../../../../crates/airk-mcp/src/unified.rs) · Public catalog (`git show 816ca8cba:crates/airk-mcp/src/combined.rs`) · Answer request (`git show 609d3ae1e:crates/airk-core/src/arbiter/answer_loop.rs`)
 
 **Approved public Answer call for the Stage A baseline.** The user selected
 option A on 25 November 2026. Advertise `task` as the only required argument.

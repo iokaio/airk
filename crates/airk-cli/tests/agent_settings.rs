@@ -165,52 +165,49 @@ fn settings_apply_restore_and_open_the_indexed_tools() -> Result<()> {
     );
     assert_eq!(restored.digest, default_digest);
 
-    // Exercise explicit indexed tools after checking the fresh settings and restore behavior.
-    let schema_of = |value: &serde_json::Value, schema: &str| -> Result<serde_json::Value> {
-        fn walk<'a>(v: &'a serde_json::Value, schema: &str) -> Option<&'a serde_json::Value> {
-            match v {
-                serde_json::Value::Object(m)
-                    if m.get("schema").and_then(|s| s.as_str()) == Some(schema) =>
-                {
-                    Some(v)
-                }
-                serde_json::Value::Object(m) => m.values().find_map(|v| walk(v, schema)),
-                serde_json::Value::Array(a) => a.iter().find_map(|v| walk(v, schema)),
-                serde_json::Value::String(text) if text.contains(schema) => None,
-                _ => None,
-            }
-        }
-        walk(value, schema)
-            .cloned()
-            .with_context(|| format!("no {schema} in {value}"))
-    };
     common::block_on(common::set_agent_tool(
         &service.control,
         "tools.coveringTests.enabled",
         true,
     ))?;
-    let tests = service.read_tool("airk_covering_tests", json!({"path":"src/App/Widget.cs"}))?;
-    let tests = schema_of(&tests, "airk.agent.tests/1")?;
-    assert_eq!(
-        tests["links"][0]["path"], "tests/App.Tests/WidgetTests.cs",
-        "{tests}"
-    );
-    assert!(
-        tests["settings"]["digest"]
-            .as_str()
-            .is_some_and(|d| d.len() == 16),
-        "{tests}"
-    );
-    let found = service.read_tool("airk_find_code", json!({"query":"WidgetBuilder"}))?;
-    let found = schema_of(&found, "airk.agent.find/2")?;
-    let first = &found["result"]["output"]["results"][0];
-    assert_eq!(first["path"], "src/App/Widget.cs", "{found}");
-    assert_eq!(first["hit"], "definition", "{found}");
+    let found = service.agent_result(
+        "search",
+        json!({"query":"WidgetBuilder","kind":"definition"}),
+    )?;
+    let row = &found["result"]["output"]["results"][0];
+    assert_eq!(row["path"], "src/App/Widget.cs", "{found}");
+    assert_eq!(row["hit"], "definition", "{found}");
+    assert_eq!(row["definition"]["name"], "WidgetBuilder", "{found}");
     check_unscoped_mcp_calls(&service)?;
-    let related = service.read_tool("airk_related_code", json!({"target":"WidgetBuilder"}))?;
-    let related = schema_of(&related, "airk.agent.related/2")?;
+    let related = service.agent_result(
+        "related_code",
+        json!({"target":"WidgetBuilder","focus":"callers"}),
+    )?;
     let target = &related["result"]["output"]["targets"][0];
     assert_eq!(target["at"]["path"], "src/App/Widget.cs", "{related}");
+    let tests = service.agent_result("related_code", json!({"target":"Make","focus":"tests"}))?;
+    let rows = tests["result"]["output"]["relationships"]
+        .as_array()
+        .context("test relationships")?;
+    assert_eq!(rows.len(), 1, "{tests}");
+    let test = &rows[0];
+    assert_eq!(test["relation"], "tests", "{test}");
+    assert_eq!(test["subject"]["name"], "MakesOne", "{test}");
+    assert_eq!(
+        test["subject"]["at"]["path"], "tests/App.Tests/WidgetTests.cs",
+        "{test}"
+    );
+    assert_eq!(
+        test["citations"][0]["location"]["Lines"],
+        json!({"start":9,"end":9}),
+        "{test}"
+    );
+    assert_eq!(test["citations"][0]["at"], test["subject"]["at"], "{test}");
+    assert_eq!(test["target"]["written"], "Make", "{test}");
+    assert_eq!(
+        test["target"]["candidates"][0]["at"]["path"], "src/App/Widget.cs",
+        "{test}"
+    );
 
     // Nothing in this run may leave the records an older AIRK kept about an agent.
     for name in [

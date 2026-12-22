@@ -89,12 +89,6 @@ def grant(at, window=WINDOW_A, scope=SCOPE_1, index=INDEX):
                         "expires_at_ms": at + TTL})]
 
 
-def read(at, window=WINDOW_A, instance=INSTANCE):
-    return pipe(at, {"tools_call": {"tool": "search", "arguments": {"query": "fixture"},
-                                    "selection": {"window": lease_of(window)}, "read_budget": "elided",
-                                    "usage_client": "elided"}}, instance)
-
-
 SEARCH = {"invoke": {"argv": ["search", "--query", "fixture"], "deadline_ms": 60000}}
 
 
@@ -134,7 +128,7 @@ def cases():
     yield case("scope_select_in_memory_grant", "W4 (U77): selects existing indexes only; nothing persisted", [
         *open_window(), session(1, 2, {"scope_select": {"selection": selection()}}), *grant(1),
         session_reply(1, 2, {"status": "scope", "scope_identity": SCOPE_1, "catalog_revision": 12}),
-        session(2, 3, SEARCH), read(2), answer(2, {"status": "tool_result", "result": "elided"}),
+        session(2, 3, SEARCH),
         session_reply(2, 3, {"status": "invoked", "exit_code": 0, "class": "success", "stdout": "elided",
                              "stderr": ""}),
         pipe(3, {"window_scope_grant": {**lease_of(WINDOW_A), "selection": selection(MISSING_INDEX)}}),
@@ -149,18 +143,16 @@ def cases():
         pipe(2, {"window_scope_release": lease_of(WINDOW_A)}), answer(2, {"status": "window_scope_released"}),
         session_reply(2, 2, {"status": "scope_released"}),
         pipe(3, {"window_scope_release": lease_of(WINDOW_A)}), answer(3, {"status": "window_scope_released"}),
-        read(4), answer(4, failure("window_scope_not_granted")),
     ], {"active_scope": None})
     yield case("grant_revoked_on_service_restart", "All W state is per instance; no stale grant is reused", [
         *open_window(), *grant(1), session(2, 2, SEARCH),
-        harness(2, "service_restarts", service_instance=RESTARTED), read(2),
-        answer(2, failure("service_instance_changed")),
+        harness(2, "service_restarts", service_instance=RESTARTED),
         session_reply(2, 2, refused("service_restarted", retryable=True)),
         event(2, {"kind": "resync", "reason": "service_restarted"}),
         pipe(3, {"window_renew": lease_of(WINDOW_A)}, RESTARTED), answer(3, failure("window_unknown")),
         pipe(3, {"window_open": {"label": "workspace A", "owner_pid": 4242}}, RESTARTED),
-        answer(3, opened(WINDOW_A2, RESTARTED)), session(4, 3, SEARCH), read(4, WINDOW_A2, RESTARTED),
-        answer(4, failure("window_scope_not_granted")), session_reply(4, 3, invoked_refusal("window_scope_not_granted")),
+        answer(3, opened(WINDOW_A2, RESTARTED)), session(4, 3, SEARCH),
+        session_reply(4, 3, invoked_refusal("window_scope_not_granted")),
     ], {"active_scope": None, "automatic_regrant": False, "window_id_after": WINDOW_A2})
     yield case("grant_revoked_on_session_close", "Owner loss closes the window; process death expires it", [
         *open_window(), *grant(1), harness(2, "session_stdin_eof"), pipe(2, {"window_close": lease_of(WINDOW_A)}),
@@ -172,7 +164,6 @@ def cases():
     yield case("close_drops_state", "W3: close releases the scope grant", [
         *open_window(), *grant(1),
         pipe(2, {"window_close": lease_of(WINDOW_A)}), answer(2, {"status": "window_closed"}),
-        read(3), answer(3, failure("window_unknown")),
     ], {"windows_open": 0})
     yield case("cross_window_refused", "Another window cannot present a lease or resume a cursor", [
         *open_window(), *open_window(1, WINDOW_B, "workspace B"),

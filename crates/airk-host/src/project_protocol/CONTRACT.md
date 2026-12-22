@@ -47,7 +47,6 @@ explicit-subset requests without a real aggregate allocation remain unallocated
 ordinary reads. No local per-index view manufactures singleton authority.
 
 Focused selectors additionally include
-`test(service_runtime::tools_call::singleton_focus::tests::)`,
 `test(actual_singleton_focus_worker_)`,
 `test(malformed_focus_allowances_never_fall_back_to_context_or_unallocated_search)`
 and `test(singleton_focus_actual_outer_write_)`. These are native Host/worker

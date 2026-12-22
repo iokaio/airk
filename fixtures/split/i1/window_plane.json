@@ -96,8 +96,6 @@
     {"at_ms": 1, "channel": "pipe", "reply": {"status": "window_scope_granted", "scope_identity": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c", "catalog_revision": 12, "expires_at_ms": 30001}},
     {"at_ms": 1, "channel": "session", "reply": {"id": "02020202020202020202020202020202", "outcome": {"status": "scope", "scope_identity": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c", "catalog_revision": 12}}},
     {"at_ms": 2, "channel": "session", "send": {"id": "03030303030303030303030303030303", "request": {"invoke": {"argv": ["search", "--query", "fixture"], "deadline_ms": 60000}}}},
-    {"at_ms": 2, "channel": "pipe", "send": {"protocol": 3, "expected_instance": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1", "method": {"tools_call": {"tool": "search", "arguments": {"query": "fixture"}, "selection": {"window": {"window_id": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0", "lease": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"}}, "read_budget": "elided", "usage_client": "elided"}}}},
-    {"at_ms": 2, "channel": "pipe", "reply": {"status": "tool_result", "result": "elided"}},
     {"at_ms": 2, "channel": "session", "reply": {"id": "03030303030303030303030303030303", "outcome": {"status": "invoked", "exit_code": 0, "class": "success", "stdout": "elided", "stderr": ""}}},
     {"at_ms": 3, "channel": "pipe", "send": {"protocol": 3, "expected_instance": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1", "method": {"window_scope_grant": {"window_id": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0", "lease": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "selection": {"namespace": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a", "expected_catalog_revision": 12, "index_ids": ["idx_0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"], "project_ids": ["prj_02020202020202020202020202020202"]}}}}},
     {"at_ms": 3, "channel": "pipe", "reply": {"status": "failure", "code": "scoped_read_unavailable"}}
@@ -139,9 +137,7 @@
     {"at_ms": 2, "channel": "pipe", "reply": {"status": "window_scope_released"}},
     {"at_ms": 2, "channel": "session", "reply": {"id": "02020202020202020202020202020202", "outcome": {"status": "scope_released"}}},
     {"at_ms": 3, "channel": "pipe", "send": {"protocol": 3, "expected_instance": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1", "method": {"window_scope_release": {"window_id": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0", "lease": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"}}}},
-    {"at_ms": 3, "channel": "pipe", "reply": {"status": "window_scope_released"}},
-    {"at_ms": 4, "channel": "pipe", "send": {"protocol": 3, "expected_instance": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1", "method": {"tools_call": {"tool": "search", "arguments": {"query": "fixture"}, "selection": {"window": {"window_id": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0", "lease": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"}}, "read_budget": "elided", "usage_client": "elided"}}}},
-    {"at_ms": 4, "channel": "pipe", "reply": {"status": "failure", "code": "window_scope_not_granted"}}
+    {"at_ms": 3, "channel": "pipe", "reply": {"status": "window_scope_released"}}
    ],
    "expected": {
     "active_scope": null
@@ -157,8 +153,6 @@
     {"at_ms": 1, "channel": "pipe", "reply": {"status": "window_scope_granted", "scope_identity": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c", "catalog_revision": 12, "expires_at_ms": 30001}},
     {"at_ms": 2, "channel": "session", "send": {"id": "02020202020202020202020202020202", "request": {"invoke": {"argv": ["search", "--query", "fixture"], "deadline_ms": 60000}}}},
     {"at_ms": 2, "harness": "service_restarts", "service_instance": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2"},
-    {"at_ms": 2, "channel": "pipe", "send": {"protocol": 3, "expected_instance": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1", "method": {"tools_call": {"tool": "search", "arguments": {"query": "fixture"}, "selection": {"window": {"window_id": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0", "lease": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"}}, "read_budget": "elided", "usage_client": "elided"}}}},
-    {"at_ms": 2, "channel": "pipe", "reply": {"status": "failure", "code": "service_instance_changed"}},
     {"at_ms": 2, "channel": "session", "reply": {"id": "02020202020202020202020202020202", "outcome": {"status": "failed", "code": "service_restarted", "retryable": true}}},
     {"at_ms": 2, "channel": "session", "event": {"kind": "resync", "reason": "service_restarted"}},
     {"at_ms": 3, "channel": "pipe", "send": {"protocol": 3, "expected_instance": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2", "method": {"window_renew": {"window_id": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0", "lease": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"}}}},
@@ -166,8 +160,6 @@
     {"at_ms": 3, "channel": "pipe", "send": {"protocol": 3, "expected_instance": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2", "method": {"window_open": {"label": "workspace A", "owner_pid": 4242}}}},
     {"at_ms": 3, "channel": "pipe", "reply": {"status": "window_opened", "window_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2", "lease": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a", "ttl_ms": 30000, "service_instance": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2"}},
     {"at_ms": 4, "channel": "session", "send": {"id": "03030303030303030303030303030303", "request": {"invoke": {"argv": ["search", "--query", "fixture"], "deadline_ms": 60000}}}},
-    {"at_ms": 4, "channel": "pipe", "send": {"protocol": 3, "expected_instance": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2", "method": {"tools_call": {"tool": "search", "arguments": {"query": "fixture"}, "selection": {"window": {"window_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2", "lease": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a"}}, "read_budget": "elided", "usage_client": "elided"}}}},
-    {"at_ms": 4, "channel": "pipe", "reply": {"status": "failure", "code": "window_scope_not_granted"}},
     {"at_ms": 4, "channel": "session", "reply": {"id": "03030303030303030303030303030303", "outcome": {"status": "invoked", "exit_code": 1, "class": "refused", "stdout": "", "stderr": "elided", "error": {"airkctl_error": 1, "class": "refused", "code": "window_scope_not_granted", "retryable": false, "message": "elided"}}}}
    ],
    "expected": {
@@ -209,9 +201,7 @@
     {"at_ms": 1, "channel": "pipe", "send": {"protocol": 3, "expected_instance": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1", "method": {"window_scope_grant": {"window_id": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0", "lease": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "selection": {"namespace": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a", "expected_catalog_revision": 12, "index_ids": ["idx_01010101010101010101010101010101"], "project_ids": ["prj_02020202020202020202020202020202"]}}}}},
     {"at_ms": 1, "channel": "pipe", "reply": {"status": "window_scope_granted", "scope_identity": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c", "catalog_revision": 12, "expires_at_ms": 30001}},
     {"at_ms": 2, "channel": "pipe", "send": {"protocol": 3, "expected_instance": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1", "method": {"window_close": {"window_id": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0", "lease": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"}}}},
-    {"at_ms": 2, "channel": "pipe", "reply": {"status": "window_closed"}},
-    {"at_ms": 3, "channel": "pipe", "send": {"protocol": 3, "expected_instance": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1", "method": {"tools_call": {"tool": "search", "arguments": {"query": "fixture"}, "selection": {"window": {"window_id": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0", "lease": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"}}, "read_budget": "elided", "usage_client": "elided"}}}},
-    {"at_ms": 3, "channel": "pipe", "reply": {"status": "failure", "code": "window_unknown"}}
+    {"at_ms": 2, "channel": "pipe", "reply": {"status": "window_closed"}}
    ],
    "expected": {
     "windows_open": 0

@@ -275,39 +275,38 @@ fn policy_parity(label: &str, left: &Value, right: &Value) -> Result<()> {
     assert_parity(label, &body(left)?, &body(right)?)
 }
 
-/// U110: an MCP read names its indexes per call and no Project. Drop the
-/// window-session selectors so the session's named scope applies.
-fn open_arguments(args: &Value) -> Value {
-    let mut args = args.clone();
-    if let Some(fields) = args.as_object_mut() {
-        fields.remove("project_ids");
-        fields.remove("index_ids");
-    }
-    args
-}
-
-/// U110: one tokenless MCP read of the session's named scope, compared in
-/// full with the same open read through the pipe (one service path).
-async fn open_mcp_parity(
+async fn policy_agent_reply(
     f: &Fixture,
-    label: &str,
-    mcp: &mut McpSession,
+    session: &mut McpSession,
     id: u64,
     tool: &str,
-    args: &Value,
+    arguments: &Value,
 ) -> Result<Value> {
-    let args = open_arguments(args);
-    let wire = mcp.call(id, tool, args.clone())?;
+    let wire = session.call_mcp(id, tool, arguments.clone())?;
     ensure!(
         wire.get("error").is_none(),
-        "{label}: MCP RPC failed: {wire}"
+        "MCP RPC refused {tool}: {wire}"
     );
-    let piped = mcp.pipe(f, tool, &args).await?;
-    forbid_trimmed_bytes(&piped)?;
-    policy_parity(label, &piped, &wire["result"])?;
-    Ok(wire)
+    let piped = session.pipe(f, tool, arguments).await?;
+    let received = agent_parity_body(&wire["result"])?;
+    assert_eq!(agent_parity_body(&piped)?, received, "{tool}");
+    Ok(received)
 }
 
+async fn policy_index_status(f: &Fixture) -> Result<Value> {
+    let method = ControlMethod::IndexStatus {
+        project: f.registrations[2].binding,
+        read_attempt: crate::common::registry::read_attempt(
+            Instant::now() + Duration::from_secs(5),
+        )?,
+    };
+    let ControlResponse::ToolResult { result } =
+        crate::common::registry::request(&f.control, method).await?
+    else {
+        anyhow::bail!("owner status refused the policy folder");
+    };
+    common::native::body(&result)
+}
 async fn wait_policy(f: &Fixture) -> Result<airk_core::catalog_policy::PolicySnapshot> {
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
@@ -358,13 +357,6 @@ async fn wait_policy(f: &Fixture) -> Result<airk_core::catalog_policy::PolicySna
 /// Read the policy Index (Project 2, Index 2) after a policy change. Reads go
 /// through a window granted at the service's current catalog revision, so the
 /// session names only the membership atoms.
-fn select_policy_index(f: &mut Fixture) {
-    f.session = SessionScope {
-        project_ids: vec![f.projects[2]],
-        index_ids: Some(vec![f.indexes[2]]),
-    };
-}
-
 fn trim_selector() -> SourceMutationSelection {
     SourceMutationSelection::TrimPath {
         source_root_id: SourceRootId::from_identity(Incarnation::from_bytes([52; 16])),
@@ -596,9 +588,7 @@ async fn permanent_trim_rejects_actual_pre_policy_store_handlers_after_retiremen
 #[tokio::test]
 async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_results() -> Result<()>
 {
-    let mut f = Fixture::new(true)?;
-    f.session.project_ids = vec![f.projects[2]];
-    f.session.index_ids = Some(vec![f.indexes[2]]);
+    let f = Fixture::new(true)?;
     let registration = f.registrations[2].clone();
     let blocked = Path::new(&registration.root).join("private/hidden.rs");
     let allowed = Path::new(&registration.root).join("api/types.rs");
@@ -615,36 +605,27 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
     )?
     .index()?;
     let service = f.start().await?;
-    let backend = f.resolve(&f.session).await?;
-    let mut old_mcp = McpSession::start(&f)?;
-    let query = json!({"query":"hiddenneedle","mode":"lexical","limit":16,"max_bytes":8192,"verification":"off","response_mode":"full"});
-    let before = native_read(backend.as_ref(), "airk_search", &query).await?;
-    assert!(
-        serde_json::to_string(&before)?.contains("P9_BLOCKED_SENTINEL"),
-        "fixture did not expose pre-trim evidence: {before}"
+    let folder = f.indexes[2].to_string();
+    let mut old_mcp = McpSession::start_scope(&f, http::Scope::indexes([f.indexes[2]]))?;
+    let search = json!({"op":"search","input":{"query":"hiddenneedle","limit":16}});
+    let read_blocked =
+        json!({"op":"read","input":{"path":"private/hidden.rs","lines":{"start":1,"end":3}}});
+    let blocked_agent = json!({"path":"private/hidden.rs","lines":"1:3"});
+    let before =
+        common::native::owner_evidence(&f.control, &folder, read_blocked.clone(), None, None)
+            .await?
+            .map_err(|error| anyhow::anyhow!("pre-trim owner read refused: {error:?}"))?;
+    let before_value = serde_json::to_value(&before)?;
+    assert_eq!(
+        before_value["result"]["output"]["text"],
+        blocked_source.trim_end()
     );
-    let mcp_before = old_mcp.call(10, "airk_search", query.clone())?;
-    assert!(
-        serde_json::to_string(&mcp_before["result"])?.contains("P9_BLOCKED_SENTINEL"),
-        "MCP did not retain a pre-trim evidence connection: {mcp_before}"
-    );
-    let old_info = native_read(
-        backend.as_ref(),
-        "airk_file_info",
-        &json!({"path":"private/hidden.rs","verification":"off","response_mode":"full"}),
-    )
-    .await?;
-    let old_info = body(&old_info)?;
-    let old_info = member_body(&old_info, &old_info["members"][0])?;
-    let old_validator = old_info["read"]["validator"]
+    let old_reference = before_value["result"]["output"]["ref"]
         .as_str()
-        .context("pre-trim representation validator missing")?
-        .to_owned();
-    let old_revision = old_info["read"]["publication"]["token"]
-        .as_str()
-        .context("pre-trim publication missing")?
-        .to_owned();
-
+        .context("pre-trim source reference")?;
+    let mcp_before =
+        policy_agent_reply(&f, &mut old_mcp, 10, "read_source", &blocked_agent).await?;
+    assert_eq!(mcp_before["result"], before_value["result"]);
     let draft = policy_draft(&f, 81, trim_selector()).await?;
     assert!(matches!(
         draft.request.operation,
@@ -677,74 +658,57 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
         "explicit retained removal changed the user's pause setting"
     );
 
-    // native read: retained-grant rejection is a one-shot negative test.
-    if let Ok(reply) = backend
-        .call("airk_search".into(), query.as_object().unwrap().clone())
-        .await
-    {
-        assert_eq!(
-            reply["isError"], true,
-            "old grant survived policy activation: {reply}"
-        );
-        forbid_trimmed_bytes(&reply)?;
-    }
-    // U110: the open MCP session holds no grant; after the trim its next read
-    // of the same index must not deliver the trimmed pre-trim evidence.
-    if let Ok(reply) = old_mcp.call(40, "airk_search", query.clone()) {
-        forbid_trimmed_bytes(&reply)?;
-    }
-    backend.close();
-    backend.shutdown().await?;
-    drop(old_mcp);
-    // A new read takes a new window grant at the current revision (there is
-    // no retained catalog grant to renew).
-    select_policy_index(&mut f);
-    let backend = f.resolve(&f.session).await?;
-    let mut mcp = McpSession::start(&f)?;
-    let allowed_args = json!({"path":"api/types.rs","start_line":1,"end_line":2,"max_bytes":4096,"verification":"off","response_mode":"full"});
-    let native = native_read(backend.as_ref(), "airk_read_file", &allowed_args).await?;
-    ensure!(
-        native["isError"] != true,
-        "allowed retained evidence refused after trim: {native}"
-    );
-    assert!(serde_json::to_string(&native)?.contains("AllowedTrimEvidence"));
-    // The folder is paused, so the check that the change asks for stays due.
-    wait_at_rest(&f, 2, "reconciliation_pending").await?;
-    open_mcp_parity(
+    let stale = common::native::owner_evidence(
+        &f.control,
+        &folder,
+        read_blocked.clone(),
+        Some(&before.context),
+        None,
+    )
+    .await?
+    .err()
+    .context("old policy context answered after trim")?;
+    assert_eq!(stale.code, "read_context_changed", "{stale:?}");
+    assert!(!stale.retryable);
+    forbid_trimmed_bytes(&serde_json::to_value(&*stale)?)?;
+    let old = policy_agent_reply(
         &f,
-        "trim allowed MCP",
+        &mut old_mcp,
+        40,
+        "read_source",
+        &json!({"ref":old_reference}),
+    )
+    .await?;
+    assert_eq!(old["error"]["code"], "scoped_read_unavailable", "{old}");
+    forbid_trimmed_bytes(&old)?;
+    drop(old_mcp);
+
+    let mut mcp = McpSession::start_scope(&f, http::Scope::indexes([f.indexes[2]]))?;
+    wait_at_rest(&f, 2, "reconciliation_pending").await?;
+    let native = common::native::owner_evidence(
+        &f.control,
+        &folder,
+        json!({"op":"read","input":{"path":"api/types.rs","lines":{"start":1,"end":2}}}),
+        None,
+        None,
+    )
+    .await?
+    .map_err(|error| anyhow::anyhow!("allowed evidence refused: {error:?}"))?;
+    let shown = policy_agent_reply(
+        &f,
         &mut mcp,
         50,
-        "airk_read_file",
-        &allowed_args,
+        "read_source",
+        &json!({"path":"api/types.rs","lines":"1:2"}),
     )
     .await?;
-    let report_args = json!({"path":"api/types.rs","start_line":1,"end_line":2,"max_bytes":4096,"verification":"report","response_mode":"full"});
-    let report = native_read(backend.as_ref(), "airk_read_file", &report_args).await?;
-    let report_body = body(&report)?;
-    let verified_member =
-        airk_core::combined_reads::shared_values::materialize_combined_member_result(
-            &report_body,
-            f.indexes[2],
-        )?;
+    assert_eq!(shown["result"], serde_json::to_value(&native.result)?);
+    assert_eq!(shown["result"]["output"]["text"], allowed_source.trim_end());
+    assert_eq!(shown["result"]["output"]["verification"], "matched");
     assert_eq!(
-        verified_member["source_verification"]["status"], "verified",
-        "{verified_member}"
+        shown["result"]["output"]["at"],
+        place(&f, 2, "api/types.rs")
     );
-    assert_eq!(
-        verified_member["source_verification"]["counts"]["matched_sources"],
-        1
-    );
-    open_mcp_parity(
-        &f,
-        "trim verified MCP",
-        &mut mcp,
-        51,
-        "airk_read_file",
-        &report_args,
-    )
-    .await?;
-
     let pin_method = |path: &Path| ControlMethod::NativeRead {
         project: registration.binding,
         request: airk_core::native_reads::NativeRead::PrepareInputFile {
@@ -785,89 +749,40 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
     forbid_trimmed_bytes(&result)?;
 
     let cases = [
-        ("airk_search", query.clone()),
         (
-            "airk_list_files",
-            json!({"prefix":"private/","limit":16,"max_bytes":8192}),
+            "search",
+            json!({"query":"hiddenneedle","kind":"definition"}),
         ),
+        ("read_source", blocked_agent.clone()),
         (
-            "airk_symbols",
-            json!({"name":"HiddenTrimEvidence","limit":16,"max_bytes":8192}),
+            "read_source",
+            json!({"path":"private/hidden.rs","outline":true}),
         ),
+        ("read_source", json!({"ref":old_reference})),
         (
-            "airk_code_facts",
-            json!({"name":"HiddenTrimEvidence","limit":16,"max_bytes":8192}),
+            "related_code",
+            json!({"target":"private/hidden.rs","focus":"dependencies"}),
         ),
-        (
-            "airk_document_facts",
-            json!({"path":"private/policy.md","limit":16,"max_bytes":8192}),
-        ),
-        (
-            "airk_references",
-            json!({"name":"hiddenneedle","limit":16,"max_bytes":8192}),
-        ),
-        ("airk_file_info", json!({"path":"private/hidden.rs"})),
-        (
-            "airk_read_file",
-            json!({"path":"private/hidden.rs","start_line":1,"end_line":3,"max_bytes":4096}),
-        ),
-        (
-            "airk_context",
-            json!({"path":"private/hidden.rs","line":2,"before":1,"after":1,"max_bytes":4096}),
-        ),
-        (
-            "airk_imports",
-            json!({"path":"private/hidden.rs","limit":16,"max_bytes":8192}),
-        ),
-        (
-            "airk_outline",
-            json!({"path":"private/hidden.rs","limit":16,"max_bytes":8192}),
-        ),
-        (
-            "airk_relationships",
-            json!({"symbol":"file:private/hidden.rs","direction":"outgoing","limit":16,"max_bytes":8192}),
-        ),
-        (
-            "airk_file_info",
-            json!({"path":"private/hidden.rs","if_evidence":old_validator}),
-        ),
-        (
-            "airk_read_file",
-            json!({"path":"private/hidden.rs","start_line":1,"end_line":3,"revision":old_revision,"max_bytes":4096}),
-        ),
-        ("airk_status", json!({})),
-        ("airk_diagnostics", json!({})),
+        ("map_change", json!({"target":"private/hidden.rs"})),
+        ("project_overview", json!({"brief":true})),
     ];
-    for (offset, (tool, mut args)) in cases.into_iter().enumerate() {
-        if !matches!(tool, "airk_status" | "airk_diagnostics") {
-            args["verification"] = json!("off");
-        }
-        args["response_mode"] = json!("full");
-        // native read: blocked exact selectors deliberately exercise refusal once.
-        let native = backend
-            .call(tool.into(), args.as_object().unwrap().clone())
-            .await?;
-        if tool == "airk_status" {
-            let status = body(&native)?;
-            let member =
-                airk_core::combined_reads::shared_values::materialize_combined_member_result(
-                    &status,
-                    f.indexes[2],
-                )?;
-            assert_eq!(
-                member["source_policy"]["control_dependencies"],
-                serde_json::to_value(airk_ingest::permanent_policy::control_dependencies())?,
-                "complete native status member: {member}; full reply: {status}"
-            );
-        }
-        forbid_trimmed_bytes(&native)?;
-        let label = format!("trim {tool} open pipe/MCP");
-        let mcp =
-            open_mcp_parity(&f, &label, &mut mcp, 100 + offset as u64 * 8, tool, &args).await?;
-        forbid_trimmed_bytes(&mcp["result"])?;
+    for (offset, (tool, args)) in cases.into_iter().enumerate() {
+        let answer = policy_agent_reply(&f, &mut mcp, 100 + offset as u64, tool, &args).await?;
+        forbid_trimmed_bytes(&answer)?;
     }
-    backend.close();
-    backend.shutdown().await?;
+    let denied = common::native::owner_evidence(&f.control, &folder, read_blocked, None, None)
+        .await?
+        .err()
+        .context("owner read a trimmed source")?;
+    assert_eq!(denied.code, "location_not_found", "{denied:?}");
+    assert!(!denied.retryable);
+    let status = policy_index_status(&f).await?;
+    assert_eq!(
+        status["source_policy"]["control_dependencies"],
+        serde_json::to_value(airk_ingest::permanent_policy::control_dependencies())?
+    );
+    forbid_trimmed_bytes(&status)?;
+    http::assert_open_read_refused(&mcp.call_mcp(190, "airk_status", json!({}))?)?;
     drop(mcp);
     drop(service);
     let kernel = airk_kernel::Kernel::open_service_collection(
@@ -886,16 +801,12 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
     );
     drop(kernel);
     let restarted = f.start().await?;
-    let backend = f.resolve(&f.session).await?;
-    let result = native_read(
-        backend.as_ref(),
-        "airk_list_files",
-        &json!({"prefix":"private/","limit":16,"max_bytes":8192,"verification":"off"}),
-    )
-    .await?;
+    let result = common::native::owner_evidence(&f.control, &folder, search.clone(), None, None)
+        .await?
+        .map_err(|error| anyhow::anyhow!("search after restart refused: {error:?}"))?;
+    let result = serde_json::to_value(&result)?;
     forbid_trimmed_bytes(&result)?;
-    backend.close();
-    backend.shutdown().await?;
+    assert_eq!(result["result"]["output"]["results"], json!([]));
     let unblock = policy_draft(
         &f,
         83,
@@ -908,43 +819,17 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
     let unblocked = wait_policy(&f).await?;
     assert!(unblocked.policy.denies.is_empty());
     assert!(unblocked.policy.epoch > snapshot.policy.epoch);
-    select_policy_index(&mut f);
-    let backend = f.resolve(&f.session).await?;
-    let before_reindex = native_read(
-        backend.as_ref(),
-        "airk_list_files",
-        &json!({"prefix":"private/","limit":16,"max_bytes":8192,"verification":"off"}),
-    )
-    .await?;
+    let before_reindex =
+        common::native::owner_evidence(&f.control, &folder, search.clone(), None, None)
+            .await?
+            .map_err(|error| anyhow::anyhow!("search after unblock refused: {error:?}"))?;
+    let before_reindex = serde_json::to_value(&before_reindex)?;
     forbid_trimmed_bytes(&before_reindex)?;
-    let status_args =
-        json!({"project_ids":[f.projects[2]],"index_ids":[f.indexes[2]],"response_mode":"full"});
-    let status = native_read(backend.as_ref(), "airk_status", &status_args).await?;
-    let status_body = body(&status)?;
-    let member = airk_core::combined_reads::shared_values::materialize_combined_member_result(
-        &status_body,
-        f.indexes[2],
-    )?;
-    assert_eq!(member["source_policy"]["blocked"], false, "{member}");
-    assert_eq!(member["source_policy"]["removal_pending"], false);
+    assert_eq!(before_reindex["result"]["output"]["results"], json!([]));
+    let status = policy_index_status(&f).await?;
+    assert_eq!(status["source_policy"]["blocked"], false, "{status}");
+    assert_eq!(status["source_policy"]["removal_pending"], false);
     wait_at_rest(&f, 2, "reconciliation_pending").await?;
-    let mut status_mcp = McpSession::start(&f)?;
-    let mcp_status = open_mcp_parity(
-        &f,
-        "unblocked status open pipe/MCP",
-        &mut status_mcp,
-        900,
-        "airk_status",
-        &status_args,
-    )
-    .await?;
-    ensure!(
-        mcp_status["result"]["isError"] != true,
-        "unblocked MCP status failed: {mcp_status}"
-    );
-    drop(status_mcp);
-    backend.close();
-    backend.shutdown().await?;
     drop(restarted);
     let kernel = airk_kernel::Kernel::open_service_collection(
         &registration.root,
@@ -962,15 +847,20 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
     );
     drop(kernel);
     let _reopened = f.start().await?;
-    let backend = f.resolve(&f.session).await?;
-    let restored = native_read(backend.as_ref(), "airk_search", &query).await?;
+    let restored = common::native::owner_evidence(&f.control, &folder, search, None, None)
+        .await?
+        .map_err(|error| anyhow::anyhow!("search after reindex refused: {error:?}"))?;
+    let restored = serde_json::to_value(&restored)?;
+    let rows = restored["result"]["output"]["results"]
+        .as_array()
+        .context("restored results")?;
     assert!(
-        serde_json::to_string(&restored)?.contains("P9_BLOCKED_SENTINEL"),
-        "reviewed Unblock did not survive native restart: {restored}; fixture diagnostics: {}",
-        fs::read_to_string(f.owner.path().join("service.log")).unwrap_or_default()
+        rows.iter().any(|row| row["path"] == "private/hidden.rs"
+            && row["text"]
+                .as_str()
+                .is_some_and(|line| line.contains("hiddenneedle"))),
+        "{restored}"
     );
-    backend.close();
-    backend.shutdown().await?;
     let retrim = policy_draft(&f, 85, trim_selector()).await?;
     apply_policy(&f, &retrim).await?;
     let retrimmed = wait_policy(&f).await?;

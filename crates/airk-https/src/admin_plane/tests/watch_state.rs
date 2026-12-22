@@ -82,7 +82,8 @@ fn the_row_is_a_read_with_the_same_admission_as_indexing_progress() {
         .filter(|row| !row.surfaces.contains(&contract::Surface::Admin))
         .map(|row| row.operation.as_str())
         .collect();
-    assert_eq!(outside.len(), 27, "{outside:?}");
+    assert_eq!(outside.len(), 26, "{outside:?}");
+    assert!(!outside.contains(&"search.call"), "{outside:?}");
     for operation in [
         "indexes.resolve",
         "evidence.native_read_scoped",

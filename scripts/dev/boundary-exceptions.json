@@ -260,12 +260,7 @@
         "service_execution"
       ]
     ],
-    "airk-mcp": [
-      [
-        "combined",
-        "unified"
-      ]
-    ],
+    "airk-mcp": [],
     "airk-process": [],
     "airk-retrieval": [],
     "airk-service": [
@@ -302,13 +297,6 @@
     {
       "kind": "path",
       "file": "crates/airk-cli/tests/combined_reads.rs",
-      "value": "combined_reads/open_read_support.rs",
-      "reason_class": "integration-test-root-child",
-      "reason": "Declared by an integration-test, bench or example root; at its canonical location beside the root it would become another Cargo target."
-    },
-    {
-      "kind": "path",
-      "file": "crates/airk-cli/tests/combined_reads.rs",
       "value": "combined_reads/permanent_trim.rs",
       "reason_class": "integration-test-root-child",
       "reason": "Declared by an integration-test, bench or example root; at its canonical location beside the root it would become another Cargo target."
@@ -331,13 +319,6 @@
       "kind": "path",
       "file": "crates/airk-cli/tests/combined_reads.rs",
       "value": "combined_reads/retention.rs",
-      "reason_class": "integration-test-root-child",
-      "reason": "Declared by an integration-test, bench or example root; at its canonical location beside the root it would become another Cargo target."
-    },
-    {
-      "kind": "path",
-      "file": "crates/airk-cli/tests/combined_reads.rs",
-      "value": "combined_reads/single_member_retry.rs",
       "reason_class": "integration-test-root-child",
       "reason": "Declared by an integration-test, bench or example root; at its canonical location beside the root it would become another Cargo target."
     },

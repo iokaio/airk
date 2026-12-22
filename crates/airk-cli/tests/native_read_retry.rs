@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exercise real read rejection without relying on a publication racing a caller.
 mod common;
-use airk_core::service::{ControlMethod, ControlResponse, JobKind};
-use anyhow::{Context, Result, ensure};
-use common::read_retry::{self, ReadRetry};
+use anyhow::{Context, Result};
+use common::read_retry;
 use serde_json::{Map, Value, json};
 use std::{
     fs,
@@ -915,29 +914,6 @@ async fn backend_retries_keep_arguments_and_never_replay_submitted_or_unknown_er
     Ok(())
 }
 
-fn hold_gate(path: &std::path::Path) -> Result<fs::File> {
-    let file = fs::OpenOptions::new().read(true).write(true).open(path)?;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(file),
-            Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(5))
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
-}
-
-fn body(reply: Value) -> Result<Value> {
-    ensure!(reply["isError"] != true, "{reply}");
-    Ok(serde_json::from_str(
-        reply["content"][0]["text"]
-            .as_str()
-            .context("missing evidence")?,
-    )?)
-}
-
 #[test]
 #[cfg_attr(
     all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))),
@@ -947,73 +923,69 @@ fn publication_retries_keep_exact_cursor_revision_and_retained_bytes() -> Result
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     let original = "Original retained northern observation.\n";
-    for name in ["one.txt", "two.txt", "three.txt"] {
+    for name in ["one.txt", "three.txt", "two.txt"] {
         fs::write(root.path().join(name), original)?;
     }
-    let service = common::Service::start(root.path(), data.path(), "read-retry");
-    service.job(JobKind::Index);
-    ensure!(
-        matches!(service.request(ControlMethod::Pause { project: service.project.binding, paused:true }),
-        ControlResponse::Registered { project } if project.paused),
-        "fixture did not pause source work"
-    );
-    let collection = airk_store::service::collection::Collection::existing(
+    let service = common::Service::reviewed(root.path(), data.path(), "read-retry");
+    service.index()?;
+    service.watch_off()?;
+    let search = json!({"op":"search","input":{"query":"northern","order":"path","limit":1}});
+    let first = service
+        .evidence(search.clone(), None, None)?
+        .map_err(|error| anyhow::anyhow!("the first search page refused: {error:?}"))?;
+    let initial = serde_json::to_value(&first.result)?;
+    assert_eq!(initial["output"]["results"][0]["path"], "one.txt");
+    let token = first
+        .continuation
+        .as_deref()
+        .context("fixture must have another page")?;
+    let read = json!({"op":"read","input":{"path":"one.txt","lines":{"start":1,"end":1}}});
+    fs::write(root.path().join("one.txt"), b"LIVE_UNINDEXED_SENTINEL\n")?;
+
+    let store = airk_store::service::collection::Collection::existing(
         data.path(),
         &service.project.root,
         "read-retry",
-    )?;
-    let store = collection.selected_store()?;
-    let directory = store.directory();
-    let gate = directory
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(".current-gates")
-        .join(directory.file_name().unwrap());
-    tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
-        let mut connection = airk_cli::project_client::Connection::connect(&service.control, service.project.binding).await?;
-        let arguments = json!({"limit":1,"response_mode":"full"});
-        let first = body(connection.read_retry("airk_list_files".into(), arguments.as_object().unwrap().clone()).await?)?;
-        let token = first["publication"]["token"].as_str().context("missing publication")?;
-        let cursor = first["cursor"].as_str().context("fixture must have another page")?;
-        let mut next = arguments.clone(); next["cursor"] = json!(cursor);
-        let read = json!({"path":"one.txt","start_line":1,"end_line":1,"revision":token,"response_mode":"full"});
-        fs::write(root.path().join("one.txt"), "LIVE_UNINDEXED_SENTINEL\n")?;
-        for (name, arguments) in [("airk_list_files", next), ("airk_read_file", read)] {
-            let mut held = Some(hold_gate(&gate)?);
-            let mut rejections = 0;
-            let reply = read_retry::direct(&mut connection, name, arguments.as_object().unwrap(),
-                Instant::now() + Duration::from_secs(5), |reply| {
-                    assert!(read_retry::classify(reply).unwrap().publication);
-                    rejections += 1;
-                    // Release only after the actual native reader has observed the locked gate.
-                    drop(held.take());
-                }).await?;
-            assert_eq!(rejections, 1, "fixture did not exercise one actual publication rejection: {name}: {reply}");
-            let result = body(reply)?;
-            assert_eq!(result["publication"]["token"], token);
-            if name == "airk_list_files" {
-                assert_ne!(result["paths"][0], first["paths"][0], "retry discarded the cursor");
-            } else {
-                assert_eq!(result["hits"][0]["text"], original);
-            }
-        }
-        let mut invalid: airk_core::identity::RevisionToken = token.parse()?;
-        invalid.generation += 1;
-        let args = json!({"path":"one.txt","revision":invalid.to_string()});
-        let refused = read_retry::direct(&mut connection, "airk_file_info", args.as_object().unwrap(),
-            Instant::now() + Duration::from_secs(5), |_| panic!("permanent revision rejection was retried")).await?;
-        assert_eq!(refused["isError"], true);
-        Ok::<_, anyhow::Error>(())
-    })?;
+    )?
+    .selected_store()?;
+    let held = store.lock()?;
+    assert!(store.lock().is_err(), "the writer lock was not held");
+    let next = service
+        .evidence(search, Some(&first.context), Some(token))?
+        .map_err(|error| anyhow::anyhow!("the second search page refused: {error:?}"))?;
+    assert_eq!(next.context, first.context);
+    let page = serde_json::to_value(&next.result)?;
+    assert_eq!(page["output"]["results"][0]["path"], "three.txt");
+    assert!(next.continuation.is_some());
+    let repeated = service
+        .evidence(read.clone(), Some(&first.context), None)?
+        .map_err(|error| anyhow::anyhow!("the retained publication refused: {error:?}"))?;
+    assert_eq!(repeated.context, first.context);
+    let opened = serde_json::to_value(&repeated.result)?;
+    assert_eq!(opened["output"]["text"], original.trim_end());
+    assert_eq!(opened["output"]["verification"], "mismatch");
+    drop(held);
+
+    let mut forged = first.context.clone();
+    let revision = forged.publications[0]
+        .revision
+        .as_mut()
+        .context("first publication")?;
+    revision.generation += 1;
+    let refused = service
+        .evidence(read, Some(&forged), None)?
+        .err()
+        .context("a future publication succeeded")?;
+    assert_eq!(refused.code, "read_context_changed", "{refused:?}");
+    assert!(!refused.retryable);
+    assert_eq!(refused.context, Some(first.context));
     assert_eq!(
-        fs::read_to_string(root.path().join("one.txt"))?,
-        "LIVE_UNINDEXED_SENTINEL\n"
+        fs::read(root.path().join("one.txt"))?,
+        b"LIVE_UNINDEXED_SENTINEL\n"
     );
+    service.shutdown_reviewed()?;
     Ok(())
 }
-
 #[test]
 fn publication_observations_require_scope_health_and_complete_snapshots() -> Result<()> {
     let available = json!({"index_state":"available","collection":"fixture","publication":{"collection":"fixture","token":"revision"},"files":1});
@@ -1137,7 +1109,7 @@ fn bounded_cli_unix_fixture() -> Result<()> {
         let mut descendant = unix_leaf_command("holder", &directory).spawn()?;
         let ready_deadline = Instant::now() + Duration::from_secs(5);
         while !directory.join("holder-ready").exists() {
-            ensure!(Instant::now() < ready_deadline, "descendant did not start");
+            anyhow::ensure!(Instant::now() < ready_deadline, "descendant did not start");
             std::thread::sleep(Duration::from_millis(5));
         }
         if mode == "exited-leader" {

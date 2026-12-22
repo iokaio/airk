@@ -29,126 +29,40 @@
       ]
     },
     {
-      "variant": "tools_call",
-      "method": "M3",
+      "variant": "index_status",
       "methods": [
         {
-          "name": "project_selection",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"limit\":5,\"query\":\"recover password\"},\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}",
-          "request_frame_budget": 131072,
-          "response_frame_budget": 4194304
-        },
-        {
-          "name": "non_ascii_arguments_stay_raw",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"query\":\"résumé ✓\"},\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}",
-          "request_frame_budget": 131072,
-          "response_frame_budget": 4194304
-        },
-        {
-          "name": "unselected_help",
-          "bytes": "{\"tools_call\":{\"tool\":\"help\",\"arguments\":{\"topic\":\"workbench\"},\"selection\":\"unselected\",\"response_mode\":\"terse\",\"usage_client\":\"cli\"}}",
+          "name": "owner_status_keeps_the_original_attempt",
+          "bytes": "{\"index_status\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"read_attempt\":{\"schema\":1,\"request_id\":\"91919191919191919191919191919191\",\"clock\":\"windows_performance_counter\",\"expires_monotonic_ns\":10000000000,\"remaining_ns\":10000000000}}}",
           "request_frame_budget": 131072,
           "response_frame_budget": 4194304
         }
       ],
       "rejected_methods": [
         {
-          "name": "removed_admin_selection",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"query\":\"q\"},\"selection\":\"admin\",\"response_mode\":\"terse\",\"usage_client\":\"unknown\"}}"
+          "name": "retired_tool_method",
+          "bytes": "{\"tools_call\":{\"tool\":\"airk_status\",\"arguments\":{},\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
         },
         {
-          "name": "missing_usage_client",
-          "bytes": "{\"tools_call\":{\"tool\":\"x\",\"arguments\":{},\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\"}},\"response_mode\":\"full\"}}"
+          "name": "missing_attempt",
+          "bytes": "{\"index_status\":{\"project\":\"abababababababababababababababababababababababababababababababab\"}}"
         },
         {
-          "name": "arguments_not_object",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":[1],\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
+          "name": "generic_tool_passthrough",
+          "bytes": "{\"index_status\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"read_attempt\":{\"schema\":1,\"request_id\":\"91919191919191919191919191919191\",\"clock\":\"windows_performance_counter\",\"expires_monotonic_ns\":10000000000,\"remaining_ns\":10000000000},\"tool\":\"airk_status\"}}"
         },
         {
-          "name": "unknown_selection",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"limit\":5,\"query\":\"recover password\"},\"selection\":{\"combined\":{\"project_ids\":[]}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
-        },
-        {
-          "name": "uppercase_binding",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"limit\":5,\"query\":\"recover password\"},\"selection\":{\"project\":{\"binding\":\"ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
-        },
-        {
-          "name": "selection_extra_field",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"limit\":5,\"query\":\"recover password\"},\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\",\"root\":\"/x\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
-        },
-        {
-          "name": "catalog_request_extra_field",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"limit\":5,\"query\":\"recover password\"},\"selection\":{\"catalog\":{\"request\":{\"schema\":1,\"context_key\":\"0404040404040404040404040404040404040404040404040404040404040404\",\"namespace\":\"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"expected_catalog_revision\":3,\"grant_id\":\"grt_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"expected_grant_revision\":2,\"index_id\":\"idx_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"project_ids\":[\"prj_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\"],\"extra\":1}}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
-        },
-        {
-          "name": "unknown_response_mode",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"limit\":5,\"query\":\"recover password\"},\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\"}},\"response_mode\":\"verbose\",\"usage_client\":\"cli\"}}"
-        },
-        {
-          "name": "unknown_client",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"limit\":5,\"query\":\"recover password\"},\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\"}},\"response_mode\":\"full\",\"usage_client\":\"robot\"}}"
-        },
-        {
-          "name": "extra_field",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"limit\":5,\"query\":\"recover password\"},\"selection\":{\"project\":{\"binding\":\"abababababababababababababababababababababababababababababababab\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\",\"read_budget\":1}}"
-        },
-        {
-          "name": "unselected_with_fields",
-          "bytes": "{\"tools_call\":{\"tool\":\"help\",\"arguments\":{},\"selection\":{\"unselected\":{}},\"response_mode\":\"terse\",\"usage_client\":\"cli\"}}"
-        },
-        {
-          "name": "combined_unknown_availability",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"query\":\"q\"},\"selection\":{\"combined\":{\"request\":{\"schema\":1,\"context_key\":\"0505050505050505050505050505050505050505050505050505050505050505\",\"namespace\":\"2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_catalog_revision\":4,\"grant_id\":\"grt_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_grant_revision\":3,\"project_ids\":[\"prj_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"]},\"member_availability\":\"all\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
-        },
-        {
-          "name": "combined_null_project_ids",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"query\":\"q\"},\"selection\":{\"combined\":{\"request\":{\"schema\":1,\"context_key\":\"0505050505050505050505050505050505050505050505050505050505050505\",\"namespace\":\"2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_catalog_revision\":4,\"grant_id\":\"grt_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_grant_revision\":3,\"project_ids\":[\"prj_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"]},\"project_ids\":null}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
-        },
-        {
-          "name": "combined_extra_field",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"query\":\"q\"},\"selection\":{\"combined\":{\"request\":{\"schema\":1,\"context_key\":\"0505050505050505050505050505050505050505050505050505050505050505\",\"namespace\":\"2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_catalog_revision\":4,\"grant_id\":\"grt_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_grant_revision\":3,\"project_ids\":[\"prj_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"]},\"explorer\":true}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
-        },
-        {
-          "name": "admin_selection_with_fields",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"query\":\"q\"},\"selection\":{\"admin\":{\"session\":\"x\"}},\"response_mode\":\"terse\",\"usage_client\":\"unknown\"}}"
-        },
-        {
-          "name": "removed_catalog_selection_terse_empty_arguments",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_status\",\"arguments\":{},\"selection\":{\"catalog\":{\"request\":{\"schema\":1,\"context_key\":\"0404040404040404040404040404040404040404040404040404040404040404\",\"namespace\":\"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"expected_catalog_revision\":3,\"grant_id\":\"grt_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"expected_grant_revision\":2,\"index_id\":\"idx_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"project_ids\":[\"prj_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\"]}}},\"response_mode\":\"terse\",\"usage_client\":\"cli\"}}"
-        },
-        {
-          "name": "removed_combined_session_only",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"query\":\"q\"},\"selection\":{\"combined\":{\"request\":{\"schema\":1,\"context_key\":\"0505050505050505050505050505050505050505050505050505050505050505\",\"namespace\":\"2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_catalog_revision\":4,\"grant_id\":\"grt_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_grant_revision\":3,\"project_ids\":[\"prj_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"]}}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
-        },
-        {
-          "name": "removed_combined_with_narrowing_defaults",
-          "bytes": "{\"tools_call\":{\"tool\":\"airk_search\",\"arguments\":{\"query\":\"q\"},\"selection\":{\"combined\":{\"request\":{\"schema\":1,\"context_key\":\"0505050505050505050505050505050505050505050505050505050505050505\",\"namespace\":\"2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_catalog_revision\":4,\"grant_id\":\"grt_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_grant_revision\":3,\"project_ids\":[\"prj_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"]},\"project_ids\":[\"prj_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"],\"index_ids\":[\"idx_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"],\"member_availability\":\"require\"}},\"response_mode\":\"full\",\"usage_client\":\"cli\"}}"
+          "name": "generic_arguments_passthrough",
+          "bytes": "{\"index_status\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"read_attempt\":{\"schema\":1,\"request_id\":\"91919191919191919191919191919191\",\"clock\":\"windows_performance_counter\",\"expires_monotonic_ns\":10000000000,\"remaining_ns\":10000000000},\"arguments\":{}}}"
         }
       ],
       "responses": [
         {
-          "name": "envelope_is_kept",
-          "bytes": "{\"status\":\"tool_result\",\"result\":{\"content\":[{\"text\":\"{}\",\"type\":\"text\"}],\"isError\":false}}"
-        },
-        {
-          "name": "call_failed_keeps_message",
-          "bytes": "{\"status\":\"tool_call_failed\",\"message\":\"project is not registered with this service\"}"
+          "name": "status_envelope",
+          "bytes": "{\"status\":\"tool_result\",\"result\":{\"content\":[],\"isError\":false,\"structuredContent\":{\"schema\":\"airk.index.status/3\"}}}"
         }
       ],
-      "rejected_responses": [
-        {
-          "name": "result_missing",
-          "bytes": "{\"status\":\"tool_result\"}"
-        },
-        {
-          "name": "failed_without_message",
-          "bytes": "{\"status\":\"tool_call_failed\"}"
-        },
-        {
-          "name": "failed_extra_field",
-          "bytes": "{\"status\":\"tool_call_failed\",\"message\":\"x\",\"code\":\"operation_failed\"}"
-        }
-      ]
+      "rejected_responses": []
     },
     {
       "variant": "lifecycle",

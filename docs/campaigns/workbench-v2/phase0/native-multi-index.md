@@ -31,8 +31,8 @@ and the typed unavailable-publication error in A11.
 | Transport and installed behavior | Unavailable in this packet. Evidence from in-process Kernel composition cannot establish equivalent live Workbench, CLI/session, Admin or MCP results. | Native reads and transport owners. |
 
 [Kernel composer](../../../../crates/airk-kernel/src/combined_reads.rs) ·
-[Frontend combined dispatcher](../../../../crates/airk-frontend/src/combined_frontend.rs) ·
-[MCP argument dispatcher](../../../../crates/airk-mcp/src/combined.rs) ·
+Frontend combined dispatcher (`git show 816ca8cba:crates/airk-frontend/src/combined_frontend.rs`) ·
+MCP argument dispatcher (`git show 816ca8cba:crates/airk-mcp/src/combined.rs`) ·
 [Open service reads](../../../../crates/airk-service/src/service_runtime/open_reads.rs) ·
 [Core named scope resolution](../../../../crates/airk-core/src/agent_scope.rs) ·
 [Core folder resolver](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-core/src/agent_assist/locate.rs)
@@ -49,7 +49,7 @@ agent result projections unexercised.
 [Kernel combined unit tests](../../../../crates/airk-kernel/src/combined_reads/tests.rs) ·
 [CLI combined integration tests](../../../../crates/airk-cli/tests/combined_reads.rs) ·
 [CLI MCP tests](../../../../crates/airk-cli/tests/mcp.rs) ·
-[MCP combined tests](../../../../crates/airk-mcp/src/remote/combined_tests.rs)
+MCP combined tests (`git show 816ca8cba:crates/airk-mcp/src/remote/combined_tests.rs`)
 
 ## Proposed Phase 1A contract
 

@@ -813,8 +813,8 @@ export type PublishedPlace = {
 };
 
 /**
- * Worker Query budgets use their existing peer feature-version gate. M3
- * ToolsCall budgets instead require strict refusal by older closed readers,
+ * Worker Query budgets use their existing peer feature-version gate. The
+ * owner IPC reads require strict refusal by older closed readers,
  * with no missing-budget fallback after sending a supplied parent. Existing
  * service/grant identities still fence the same-machine, same-boot connection.
  */

@@ -2,10 +2,8 @@
 //! The service part of the former `airk-cli` crate (docs/history/campaigns/simplify/airk-cli-split.md).
 extern crate self as airk_service;
 pub(crate) use airk_catalog_control::catalog_admission;
-pub(crate) use airk_catalog_control::catalog_authority;
 #[cfg(test)]
 pub(crate) use airk_catalog_control::catalog_coordinator;
-pub(crate) use airk_frontend::project_client;
 pub use airk_ipc as ipc;
 pub(crate) use airk_supervisor::project_supervisor;
 pub use ipc::endpoint as local_ipc;

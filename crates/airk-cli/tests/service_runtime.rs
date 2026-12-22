@@ -17,69 +17,68 @@ use std::{
 struct Children(Vec<Child>);
 
 #[test]
-fn configured_query_capacity_updates_live_worker_and_reads_through_matching_channels() -> Result<()>
-{
+fn configured_query_capacity_updates_live_worker_and_keeps_evidence() -> Result<()> {
     use airk_core::service::{ControlMethod as Method, ControlResponse as Response};
     use airk_core::service_resources::ResourceConfiguration;
-    let owner = tempfile::tempdir()?;
-    let runtime = common::runtime_control(owner.path(), "runtime")?;
-    let source = owner.path().join("source");
-    let data = owner.path().join("data");
-    fs::create_dir(&source)?;
-    fs::create_dir(&data)?;
+
+    let source = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
     let original = "pub struct Copper;\n";
-    fs::write(source.join("fixture.rs"), original)?;
-    bind_fixture_data(&runtime, &data)?;
-    {
-        let kernel =
-            airk_kernel::Kernel::open_service_collection(&source, Some(data.clone()), "capacity")?;
-        kernel.configure_vectors(false)?;
-        kernel.index()?;
-    }
-    let project = airk_kernel::service_projects::registration(&source, &data, "capacity")?;
-    let mut children = Children(vec![start(&runtime)?]);
-    wait_ready(&runtime)?;
-    let result = tokio::runtime::Runtime::new()?.block_on(async {
-        ensure!(matches!(crate::common::registry::request(&runtime, Method::Register { project: project.clone() }).await?, Response::Registered { .. }), "registration failed");
-        let backend = airk_cli::project_client::tools(runtime.clone(), project.binding);
-        // Establish the worker first; later configurations must update this same owner.
-        let first = read_retry::backend(backend.as_ref(), "airk_symbols", serde_json::json!({"name":"Copper"}).as_object().unwrap(), Instant::now()+Duration::from_secs(5), |reply| eprintln!("capacity fixture initial refusal: {reply}")).await?;
-        ensure!(first["isError"] != true, "initial read failed: {first}");
+    fs::write(source.path().join("fixture.rs"), original)?;
+    let service = common::Service::reviewed(source.path(), data.path(), "capacity");
+    service.index()?;
+    let folder = service.folder();
+    let operation =
+        serde_json::json!({"op":"search","input":{"query":"Copper","kind":"definition","limit":1}});
+    let worker = || {
+        let observed = service.request(Method::Worker {
+            project: service.project.binding,
+        });
+        let Response::Worker {
+            identity: Some(identity),
+            ..
+        } = observed
+        else {
+            anyhow::bail!("worker missing: {}", serde_json::to_value(observed)?);
+        };
+        Ok(identity)
+    };
+    let first = service
+        .evidence(operation.clone(), None, None)?
+        .map_err(|error| anyhow::anyhow!("initial evidence refused: {error:?}"))?;
+    let first_worker = worker()?;
+    let expected = serde_json::to_value(&first.result)?;
+    assert_eq!(expected["output"]["results"][0]["path"], "fixture.rs");
+    assert_eq!(
+        expected["output"]["results"][0]["text"],
+        original.trim_end()
+    );
+    tokio::runtime::Runtime::new()?.block_on(async {
         for concurrency in [4,16,64,4] {
             let configuration = ResourceConfiguration { query_concurrency: concurrency, ..Default::default() };
-            let configured = crate::common::registry::request(&runtime, Method::ConfigureResources { configuration }).await?;
+            let configured = crate::common::registry::request(&service.control, Method::ConfigureResources { configuration }).await?;
             ensure!(matches!(configured, Response::Resources { ref observation, configuration_error:false, .. } if observation.configuration.query_concurrency == concurrency), "capacity update was not acknowledged");
-            let mut requests = tokio::task::JoinSet::new();
-            for _ in 0..concurrency {
-                let backend = backend.clone();
-                requests.spawn(async move { read_retry::backend(backend.as_ref(), "airk_symbols", serde_json::json!({"name":"Copper","max_bytes":4000}).as_object().unwrap(), Instant::now()+Duration::from_secs(5), |reply| eprintln!("capacity fixture {concurrency}-channel refusal: {reply}")).await });
-            }
-            while let Some(reply) = requests.join_next().await {
-                let reply = reply??;
-                ensure!(reply["isError"] != true, "{concurrency} channel read failed: {reply}");
-            }
-            let Response::Health { observation } = crate::common::registry::request(&runtime, Method::Health).await? else { anyhow::bail!("health missing") };
-            ensure!(observation.policy.allocated.concurrent_queries == concurrency + 1, "service capacity differs from configured evidence channels plus status");
-            let persisted = crate::common::registry::request(&runtime, Method::Resources).await?;
+            // The concurrent 64-channel admission and drain run uses the
+            // deterministic rendezvous in the EvidenceRead integration fixture.
+            let reply = common::native::owner_evidence(&service.control, &folder, operation.clone(), None, None).await?
+                .map_err(|error| anyhow::anyhow!("configured worker read refused: {error:?}"))?;
+            assert_eq!(reply.context, first.context);
+            assert_eq!(serde_json::to_value(reply.result)?, expected);
+            let Response::Health { observation } = crate::common::registry::request(&service.control, Method::Health).await? else { anyhow::bail!("health missing") };
+            assert_eq!(observation.policy.allocated.concurrent_queries, concurrency + 1);
+            let persisted = crate::common::registry::request(&service.control, Method::Resources).await?;
             ensure!(matches!(persisted, Response::Resources { observation, .. } if observation.configuration.query_concurrency == concurrency), "resource observation lost capacity");
         }
-        backend.close();
-        backend.shutdown().await?;
-        drop(backend);
         Ok::<_,anyhow::Error>(())
-    });
-    let shutdown = control(&runtime, "shutdown");
-    let exited = wait_exit(&mut children.0[0]);
-    result?;
-    shutdown?;
-    ensure!(exited?, "service did not drain");
-    ensure!(
-        fs::read_to_string(source.join("fixture.rs"))? == original,
-        "source changed"
+    })?;
+    assert_eq!(worker()?, first_worker);
+    service.shutdown_reviewed()?;
+    assert_eq!(
+        fs::read_to_string(source.path().join("fixture.rs"))?,
+        original
     );
     Ok(())
 }
-
 // Existing evidence fixtures explicitly bind their storage before pre-populating
 // it. Production workers bind after activation and never adopt unbound 1.4 data.
 fn bind_fixture_data(runtime: &Path, data: &Path) -> Result<()> {
@@ -668,48 +667,37 @@ fn unavailable_source_ancestor_keeps_retained_evidence_and_cancelable_typed_reco
         // Simulate an unavailable volume/ancestor, not a confirmed deleted leaf
         // whose accessible parent authorizes automatic project removal.
         fs::rename(&source_parent, &moved)?;
-        // The first project owner starts after the registered root disappears.
-        let mut connection =
-            airk_cli::project_client::Connection::connect(&runtime, project.binding).await?;
-        let result = connection
-            .read_retry(
-                "airk_search".into(),
-                serde_json::json!({"query":"copper harbor", "mode":"lexical"})
-                    .as_object()
-                    .context("fixture query missing")?
-                    .clone(),
-            )
-            .await?;
-        ensure!(
-            result.get("isError").and_then(Value::as_bool) != Some(true)
-                && result.to_string().contains("memo.md"),
-            "missing source blocked retained evidence: {result}"
-        );
-        let body = |value: Value| -> Result<Value> {
-            Ok(serde_json::from_str(value["content"][0]["text"].as_str().context("missing tool result")?)?)
+        // The raw predecessor registration has a worker but no reviewed folder.
+        // Its private status reports the same publication the current Store reader pins.
+        let retained = || -> Result<()> {
+            let selected = kernel.refresh_service_snapshot()?;
+            let found = selected.search(&airk_core::SearchQuery {
+                text: "copper harbor".into(),path_prefix:None, limit:5,max_bytes:4096,
+            })?;
+            let [hit] = found.hits.as_slice() else { anyhow::bail!("retained memo was lost: {found:?}") };
+            assert_eq!(hit.citation.path, "memo.md");
+            assert_eq!(found.publication.context("retained publication")?.token, token);
+            Ok(())
         };
-        ensure!(body(result)?.get("freshness").is_some(), "first client observation missing");
+        let status = || async {
+            let mut connection = airk_cli::project_client::Connection::connect(
+                &runtime, project.binding,
+            ).await?;
+            common::native::body(&connection.call("airk_status".into(), Default::default()).await?)
+        };
+        retained()?;
         let stable_until = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
-            let sampled = body(connection.read_retry("airk_search".into(), serde_json::json!({"query":"copper harbor","mode":"lexical","include_status":true}).as_object().unwrap().clone()).await?)?;
-            // The index predates the service, whose sample says nobody watches it.
-            if sampled["freshness"]["reason"] == "unwatched" { break }
-            ensure!(tokio::time::Instant::now() < stable_until, "service freshness was not forwarded: {sampled}");
+            let sampled = status().await?;
+            assert_eq!(sampled["schema"], "airk.index.status/3");
+            assert_eq!(sampled["publication"]["token"], token.to_string());
+            if sampled["freshness"]["reason"] == "unwatched" { break; }
+            ensure!(tokio::time::Instant::now() < stable_until, "worker freshness was not forwarded: {sampled}");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let receipt = connection.status_receipt();
-        ensure!(serde_json::to_vec(&receipt)?.len() <= 1024, "unbounded status receipt");
-        drop(connection);
-        let arguments = serde_json::json!({"query":"copper harbor", "mode":"lexical"}).as_object().unwrap().clone();
-        let mut renewed = airk_cli::project_client::Connection::connect(&runtime, project.binding).await?;
-        renewed.restore_status_receipt(receipt);
-        let repeated = body(renewed.read_retry("airk_search".into(), arguments.clone()).await?)?;
-        ensure!(repeated.get("freshness").is_none(), "renewal forgot client observations");
-        let mut independent = airk_cli::project_client::Connection::connect(&runtime, project.binding).await?;
-        let independent = body(independent.read_retry("airk_search".into(), arguments).await?)?;
-        ensure!(independent.get("freshness").is_some(), "another client suppressed initial status");
-        ensure!(repeated["publication"]["token"] == independent["publication"]["token"], "display state changed revision identity");
-        drop(renewed);
+        let independent = status().await?;
+        assert_eq!(independent["freshness"]["reason"], "unwatched");
+        assert_eq!(independent["publication"]["token"], token.to_string());
         let Response::RequestEpoch { namespace, epoch } = request(Method::RequestEpoch).await?
         else {
             anyhow::bail!("request epoch missing")
@@ -740,10 +728,9 @@ fn unavailable_source_ancestor_keeps_retained_evidence_and_cancelable_typed_reco
                 };
                 ensure!(observed.state == airk_core::service::JobState::Pending && observed.outcome.is_none(),
                     "missing source must wait without losing the accepted request");
-                let mut cached = airk_cli::project_client::Connection::connect(&runtime, project.binding).await?;
-                let sampled = body(cached.read_retry("airk_search".into(), serde_json::json!({"query":"copper harbor","mode":"lexical"}).as_object().unwrap().clone()).await?)?;
-                ensure!(sampled["publication"]["token"] == token.to_string() && sampled.to_string().contains("memo.md"),
-                    "waiting recovery lost retained evidence: {sampled}");
+                let sampled = status().await?;
+                assert_eq!(sampled["publication"]["token"], token.to_string());
+                retained()?;
                 break;
             }
             ensure!(tokio::time::Instant::now() < until, "missing-root job did not enter typed recovery");
@@ -964,8 +951,8 @@ fn service_watcher_owns_nested_changes_pause_and_restart_without_editor_events()
         let mut connection = connect_qualified(&root, project.binding, &selection).await?;
         let evidence = connection
             .read_retry(
-                "airk_search".into(),
-                serde_json::json!({"query":"copper lighthouse","mode":"lexical","max_bytes":4096})
+                "search".into(),
+                serde_json::json!({"query":"copper lighthouse","max_bytes":16384})
                     .as_object()
                     .unwrap()
                     .clone(),
@@ -994,10 +981,23 @@ fn service_watcher_owns_nested_changes_pause_and_restart_without_editor_events()
     tokio::runtime::Runtime::new()?.block_on(async {
         let until = tokio::time::Instant::now() + Duration::from_secs(60);
         loop {
-            let mut connection = connect_qualified(&root, project.binding,&selection).await?;
-            let evidence = connection.read_retry("airk_search".into(), serde_json::json!({"query":"lavender signal","mode":"lexical","max_bytes":4096}).as_object().unwrap().clone()).await?;
-            if evidence.to_string().contains("original.txt") { break; }
-            ensure!(tokio::time::Instant::now() < until, "restart did not reconcile changes saved without an editor");
+            let mut connection = connect_qualified(&root, project.binding, &selection).await?;
+            let evidence = connection
+                .read_retry(
+                    "search".into(),
+                    serde_json::json!({"query":"lavender signal","max_bytes":16384})
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                )
+                .await?;
+            if evidence.to_string().contains("original.txt") {
+                break;
+            }
+            ensure!(
+                tokio::time::Instant::now() < until,
+                "restart did not reconcile changes saved without an editor"
+            );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         crate::common::registry::request(&root, Method::Shutdown).await?;
@@ -1060,8 +1060,8 @@ fn over_budget_document_stays_bounded_across_service_restart() -> Result<()> {
                 let mut connection = connect_qualified(root, project.binding, selection).await?;
                 let evidence = connection
                     .read_retry(
-                        "airk_search".into(),
-                        serde_json::json!({"query": term, "mode": "lexical", "max_bytes": 4096})
+                        "search".into(),
+                        serde_json::json!({"query": term, "max_bytes": 16384})
                             .as_object()
                             .unwrap()
                             .clone(),
@@ -1396,7 +1396,7 @@ async fn connect_qualified(
     _project: airk_core::service::ProjectBinding,
     selection: &common::ReviewedScope,
 ) -> Result<std::sync::Arc<common::pipe::PipeTools>> {
-    Ok(common::pipe::PipeTools::open(root, &[selection.index_id]))
+    Ok(common::pipe::PipeTools::open(root, selection.index_id))
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
@@ -2065,20 +2065,6 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
         serde_json::json!({"name":"search_passages","arguments":{"query":"cobalt harbor"}}),
     )?;
     common::http::assert_open_read_refused(&retired)?;
-    // The native read catalog remains complete, independent of its retired
-    // public stdin role. Exercise metadata directly rather than relaunching it.
-    let native = airk_mcp::local::tools();
-    let native_definitions = serde_json::to_value(&native)?;
-    common::assert_native_mcp_catalog_names(
-        native_definitions
-            .as_array()
-            .context("native tool list missing")?,
-    );
-    ensure!(
-        native.iter().all(|tool| serde_json::to_value(tool)
-            .is_ok_and(|tool| tool["annotations"]["readOnlyHint"] == true)),
-        "native catalog exposed management"
-    );
     let query = serde_json::json!({"query":"cobalt harbor"});
     let evidence = session.request(
         3,
@@ -2654,13 +2640,12 @@ fn supervised_jobs_and_direct_queries_preserve_grants_and_stop_on_service_loss()
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         let mut connection = connect_qualified(&root, project.binding, &selection).await?;
-        let arguments =
-            serde_json::json!({"query":"cobalt harbor","mode":"lexical","max_bytes":4096})
-                .as_object()
-                .context("invalid fixture query")?
-                .clone();
+        let arguments = serde_json::json!({"query":"cobalt harbor","max_bytes":16384})
+            .as_object()
+            .context("invalid fixture query")?
+            .clone();
         let result = connection
-            .read_retry("airk_search".into(), arguments.clone())
+            .read_retry("search".into(), arguments.clone())
             .await?;
         ensure!(
             result.get("isError").and_then(Value::as_bool) != Some(true),
@@ -2726,7 +2711,7 @@ fn supervised_jobs_and_direct_queries_preserve_grants_and_stop_on_service_loss()
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         let replaced = connection
-            .read_retry("airk_search".into(), arguments.clone())
+            .read_retry("search".into(), arguments.clone())
             .await?;
         ensure!(
             replaced.get("isError").and_then(Value::as_bool) != Some(true)
@@ -2786,10 +2771,7 @@ fn supervised_jobs_and_direct_queries_preserve_grants_and_stop_on_service_loss()
         children.0[0].wait()?;
         tokio::time::sleep(Duration::from_millis(300)).await;
         ensure!(
-            connection
-                .call("airk_search".into(), arguments)
-                .await
-                .is_err(),
+            connection.call("search".into(), arguments).await.is_err(),
             "worker continued admission after service loss"
         );
         drop(connection);
@@ -3313,19 +3295,27 @@ fn denied_registered_source_keeps_direct_queries_and_fails_new_work_without_data
         );
         let mut connection =
             airk_cli::project_client::Connection::connect(&runtime, project.binding).await?;
-        let result = connection
-            .read_retry(
-                "airk_search".into(),
-                serde_json::json!({"query":"copper", "mode":"lexical"})
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-            )
-            .await?;
-        ensure!(
-            result.get("isError").and_then(Value::as_bool) != Some(true)
-                && result.to_string().contains("memo.txt"),
-            "denied source blocked retained query: {result}"
+        let direct = common::native::body(
+            &connection
+                .call("airk_status".into(), Default::default())
+                .await?,
+        )?;
+        assert_eq!(direct["schema"], "airk.index.status/3");
+        assert_eq!(direct["publication"]["token"], token.to_string());
+        let kernel = kernel.refresh_service_snapshot()?;
+        let found = kernel.search(&airk_core::SearchQuery {
+            text: "copper".into(),
+            path_prefix: None,
+            limit: 5,
+            max_bytes: 4096,
+        })?;
+        let [hit] = found.hits.as_slice() else {
+            anyhow::bail!("denied source lost retained evidence: {found:?}")
+        };
+        assert_eq!(hit.citation.path, "memo.txt");
+        assert_eq!(
+            found.publication.context("retained publication")?.token,
+            token
         );
         let status = kernel.status()?;
         ensure!(
@@ -4237,10 +4227,10 @@ fn identity_bound_project_restart_preserves_other_workers_and_unavailable_source
         // An open read of each Index starts its worker; the service reports
         // the resident worker's identity.
         let mut identities = Vec::new();
-        let started = serde_json::json!({"query":"copper beacon","mode":"lexical"}).as_object().unwrap().clone();
+        let started = serde_json::json!({"query":"copper beacon"}).as_object().unwrap().clone();
         for (project,selection) in projects.iter().zip(&selections) {
             let mut reader = connect_qualified(&runtime,project.binding,selection).await?;
-            let result = reader.read_retry("airk_search".into(),started.clone()).await?;
+            let result = reader.read_retry("search".into(),started.clone()).await?;
             ensure!(result.get("isError").and_then(Value::as_bool)!=Some(true),"worker read failed: {result}");
             let response = request(Method::Worker { project: project.binding }).await?;
             let Response::Worker { identity: Some(identity), .. } = response else { anyhow::bail!("worker not resident: {}", serde_json::to_string(&response)?) };
@@ -4269,40 +4259,48 @@ fn identity_bound_project_restart_preserves_other_workers_and_unavailable_source
         ensure!(replacement.service==old.service && replacement.project==old.project && replacement.fencing_generation>old.fencing_generation,"restart lost service/project fencing");
         ensure!(matches!(request(Method::Worker { project: projects[1].binding }).await?, Response::Worker { identity: Some(identity), .. } if identity==identities[1]),"restart changed unrelated worker");
         ensure!(matches!(request(Method::RestartProject { project: old.project, expected: Some(old) }).await?, Response::Failure { code } if code=="project_worker_changed"),"stale restart stopped a replacement");
-        let mut retained = connect_qualified(&runtime,old.project,&selections[0]).await?;
-        let arguments = serde_json::json!({"query":"copper beacon","mode":"lexical"}).as_object().unwrap().clone();
-        let result = unaffected.read_retry("airk_search".into(),arguments.clone()).await?;
+
+        let arguments = serde_json::json!({"query":"copper beacon"}).as_object().unwrap().clone();
+        let result = unaffected.read_retry("search".into(),arguments.clone()).await?;
         ensure!(result["isError"] == false && result.to_string().contains("memo.txt"),"restart lost an unrelated citation: {result}");
         // The moved folder can no longer be identified. What was reviewed for
         // it (the agent's choice and the group) then waits for a new review, so
         // both refuse although the choice is saved and the worker is ready.
         let scope = &selections[0];
-        let mut grouped = common::pipe::PipeTools::open_window(&runtime,"moved source",vec![scope.index_id],vec![scope.project_id]).await?;
-        for (connection,projects) in [(&mut retained,vec![]),(&mut grouped,vec![scope.project_id])] {
-            let result = connection.read_retry("airk_search".into(),arguments.clone()).await?;
-            ensure!(result["isError"] == true,"a folder without its source was read: {result}");
-            let refused = &result["structuredContent"];
-            assert_eq!(refused["error"],serde_json::json!({"code":"scoped_connection_unavailable","query_submitted":false,"retryable":false}),"{result}");
-            let named = &refused["requested_scope"]["selection"]["window_scope_selection"];
-            assert_eq!((&named["index_ids"],&named["project_ids"]),(&serde_json::json!([scope.index_id]),&serde_json::json!(projects)),"{result}");
-            ensure!(!result.to_string().contains("memo.txt"),"a refusal carried evidence: {result}");
+        let path = serde_json::json!({"path":"memo.txt"}).as_object().unwrap().clone();
+        for base in [scope.index_id.to_string(), scope.project_id.to_string()] {
+            let control = Method::AgentTool {
+                name: "read_source".into(),
+                arguments: path.clone(),
+                scope: Some(base),
+                workspace: None,
+                usage_client: airk_core::usage::ClientFamily::Unknown,
+                read_attempt: crate::common::registry::read_attempt(Instant::now() + Duration::from_secs(5))?,
+            };
+            let Response::ToolResult { result } = request(control).await? else {
+                anyhow::bail!("a moved-source probe was not answered as an agent refusal");
+            };
+            assert_eq!(result["isError"], true, "{result}");
+            assert_eq!(result["structuredContent"], serde_json::json!({"error":{
+                "code":"scoped_read_unavailable","retryable":false,
+                "message":"Nothing that agents may read is there. Check the path, or ask the user to check the default search location and Available to AI agents in Admin."
+            }}), "{result}");
         }
         // The owner still reads the folder's last publication by itself.
-        let mut owned = common::pipe::PipeTools::project(&runtime,old.project);
-        let find = serde_json::json!({"query":"copper beacon"}).as_object().unwrap().clone();
-        let result = owned.read_retry("find_code".into(),find).await?;
-        ensure!(result["isError"] == false,"the owner lost the retained citation: {result}");
-        let body = &result["structuredContent"];
-        assert_eq!((&body["status"]["coverage"],&body["status"]["index_freshness"]),(&serde_json::json!("complete"),&serde_json::json!("unknown")),"{result}");
+        let result = common::native::owner_evidence(&runtime,&scope.index_id.to_string(),
+            serde_json::json!({"op":"search","input":{"query":"copper beacon"}}), None, None).await?
+            .map_err(|error| anyhow::anyhow!("owner lost the retained citation: {error:?}"))?;
+        let body = serde_json::to_value(&result)?;
+        assert_eq!((&body["status"]["coverage"],&body["status"]["index_freshness"]),(&serde_json::json!("complete"),&serde_json::json!("unknown")),"{body}");
         let rows = body["result"]["output"]["results"].as_array().context("find rows")?;
-        let [row] = rows.as_slice() else { anyhow::bail!("one retained row expected: {result}") };
+        let [row] = rows.as_slice() else { anyhow::bail!("one retained row expected: {body}") };
         assert_eq!((&row["at"]["index_id"],&row["path"]),(&serde_json::json!(scope.index_id),&serde_json::json!("memo.txt")),"{row}");
         // The check of the file stands beside the rows.
-        assert_eq!(body["result"]["output"]["verification"],serde_json::json!([{"at":row["at"],"check":"missing"}]),"{result}");
+        assert_eq!(body["result"]["output"]["verification"],serde_json::json!([{"at":row["at"],"check":"missing"}]),"{body}");
         assert_eq!(row["citation"]["location"],serde_json::json!({"Lines":{"start":1,"end":1}}),"{row}");
         assert_eq!(row["text"],"Copper beacon original restart fixture.","{row}");
         ensure!(fs::read(moved.join("memo.txt"))?==b"Copper beacon original restart fixture.\n","restart changed source bytes");
-        drop(retained); drop(unaffected);
+        drop(unaffected);
         request(Method::Shutdown).await?;
         Ok::<_,anyhow::Error>(())
     })?;
@@ -4432,27 +4430,17 @@ fn failed_project_start_circuit_requires_explicit_restart_and_preserves_unknown_
             }
             let direct = airk_frontend::project_client::tools(runtime.clone(), project.binding);
             let reply = direct
-                .call(
-                    "airk_search".into(),
-                    serde_json::Map::from_iter([
-                        ("query".into(), serde_json::json!("Circuit fixture")),
-                        ("mode".into(), serde_json::json!("lexical")),
-                    ]),
-                )
+                .call("airk_status".into(), Default::default())
                 .await?;
-            let refusal = serde_json::json!({"error":{
-                "code":"worker_start_exhausted",
-                "message":"Restore access to the folder and its index storage, then use Restart project to retry. If the worker still fails to start, review its startup log.",
-                "retryable":false,
-                "query_submitted":false
-            }});
-            assert_eq!(reply["isError"], true, "{reply}");
-            assert_eq!(reply["structuredContent"], refusal, "{reply}");
-            let displayed: serde_json::Value = serde_json::from_str(
-                reply["content"][0]["text"].as_str().context("brokered refusal text missing")?,
-            )?;
-            assert_eq!(displayed, refusal);
-
+            let reported = common::native::body(&reply)?;
+            assert_eq!(reported["index_state"], "unavailable", "{reported}");
+            assert_eq!(
+                reported["index_error"]["code"], "index_worker_unavailable",
+                "{reported}"
+            );
+            assert_eq!(reported["publication"], serde_json::Value::Null);
+            assert_eq!(reported["files"], serde_json::Value::Null);
+            assert_eq!(reported["chunks"], serde_json::Value::Null);
             ensure!(
                 fs::read(&foreign)? == b"Preserve unclaimed fixture data.",
                 "failed startup changed unknown data"

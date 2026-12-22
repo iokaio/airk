@@ -111,10 +111,11 @@ def main():
             return fixture.project_setting(name, view)
 
         def search(query, **filters):
-            return fixture.tool(name, "airk_search", {"query": query, "mode": "lexical", "response_mode": "full", **filters})
+            return fixture.agent_read(name, "search", {"query": query, **filters})["result"]["output"]["results"]
 
         def read(path):
-            return fixture.tool(name, "airk_read_file", {"path": path, "start_line": 1, "end_line": 1, "response_mode": "full"})
+            result = fixture.agent_read(name, "read_source", {"path": path, "lines": "1:1"})
+            return result["result"]["output"]
 
         def status():
             return fixture.published_status(name)
@@ -142,11 +143,11 @@ def main():
         configure({"operation": "add_root", "alias": "requirements", "path": str(specs)})
         index()
         indexed_path = "@requirements/requirements.md"
-        hit = search("REQ-81", path_prefix="@requirements/")["hits"][0]
-        assert hit["citation"]["path"] == indexed_path
-        assert hit["citation"]["content_hash"] == hashlib.sha256(original_text.encode()).hexdigest()
+        hit = search("REQ-81", path=["@requirements"])[0]
+        assert hit["path"] == indexed_path
+        assert hit["content_hash"] == hashlib.sha256(original_text.encode()).hexdigest()
         original_read = read(indexed_path)
-        assert original_read["hits"][0]["text"].strip() == original_text.strip()
+        assert original_read["text"].strip() == original_text.strip()
         roots = settings("roots")
         assert "requirements" in roots["configured"], roots
         # Native root changes schedule source work themselves. Check the coherent
@@ -154,10 +155,10 @@ def main():
         configure({"operation": "remove_root", "alias": "requirements"})
         configure({"operation": "add_root", "alias": "requirements", "path": str(replacement)})
         index()
-        assert not search("REQ-81")["hits"]
-        assert search("Replacement")["hits"]
+        assert not search("REQ-81")
+        assert search("Replacement")
         # The previously captured evidence keeps its original citation/hash.
-        assert original_read["hits"][0]["citation"]["content_hash"] == hashlib.sha256(original_text.encode()).hexdigest()
+        assert original_read["citation"]["content_hash"] == hashlib.sha256(original_text.encode()).hexdigest()
 
         original_policy = settings("quota_policy")
         capacity = settings("quota_status")
@@ -194,9 +195,9 @@ def main():
             time.sleep(0.05)
         print("Quota pressure retained the accepted index job in a durable wait.", flush=True)
         retained = read("main.md")
-        assert retained["hits"][0]["text"].strip() == primary_text.strip()
-        assert retained["hits"][0]["citation"]["content_hash"] == hashlib.sha256(primary_text.encode()).hexdigest()
-        assert retained["publication"]["token"] == status()["publication"]["token"]
+        assert retained["text"].strip() == primary_text.strip()
+        assert retained["citation"]["content_hash"] == hashlib.sha256(primary_text.encode()).hexdigest()
+        assert retained["citation"]["revision"] == status()["publication"]["token"]
         policy_file.write_text(json.dumps(original_policy), encoding="utf-8")
         configure({"operation": "quota_policy", "path": str(policy_file)})
         completed = fixture.wait(waiting_index)

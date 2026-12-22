@@ -358,88 +358,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn actual_sdk_eof_during_health_prevents_startup_receipt() -> Result<()> {
-        use airk_mcp::remote::{RemoteFuture, RemoteTools};
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-        struct HealthProbe {
-            root: PathBuf,
-            identity: String,
-            cancel: Arc<SetupCancellation>,
-            began: Arc<tokio::sync::Notify>,
-            release: Arc<tokio::sync::Notify>,
-        }
-        impl RemoteTools for HealthProbe {
-            fn call(
-                &self,
-                _: String,
-                _: serde_json::Map<String, serde_json::Value>,
-            ) -> RemoteFuture<'_> {
-                Box::pin(async move {
-                    let observation = async {
-                        self.began.notify_one();
-                        self.release.notified().await;
-                        anyhow::bail!("inert fixture reports no healthy service")
-                    };
-                    let result: Result<(Option<()>, Option<OperationPermit<'_>>)> =
-                        observe_or_effect(observation, Some(&self.cancel), || {
-                            startup_attempt(&self.root, &self.identity, 10_000)
-                        })
-                        .await;
-                    assert!(result.is_err(), "actual EOF must win startup admission");
-                    Ok(serde_json::json!({"content": []}))
-                })
-            }
-        }
+    async fn close_during_health_observation_prevents_startup_receipt() -> Result<()> {
         let (_owner, root, identity) = super::super::tests::unselected_fixture()?;
         let session = Arc::new(SetupAdmission::default());
-        let began = Arc::new(tokio::sync::Notify::new());
-        let release = Arc::new(tokio::sync::Notify::new());
-        let closed = Arc::new(tokio::sync::Notify::new());
-        let observed = closed.clone();
-        let closing = session.clone();
-        let (client, server) = tokio::io::duplex(65536);
-        let (input, output) = tokio::io::split(server);
-        let task = tokio::spawn(airk_mcp::remote::serve_io_with_input_lifecycle(
-            Arc::new(HealthProbe {
-                root: root.clone(),
-                identity: identity.clone(),
-                cancel: Arc::new(SetupCancellation::for_session(session)),
-                began: began.clone(),
-                release: release.clone(),
-            }),
-            input,
-            output,
-            Arc::new(move || {
-                closing.close();
-                observed.notify_one();
-            }),
-        ));
-        let (input, mut output) = tokio::io::split(client);
-        let mut lines = tokio::io::BufReader::new(input).lines();
-        output.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"fixture\",\"version\":\"1\"}}}\n").await?;
+        let cancel = SetupCancellation::for_session(session.clone());
+        let (started, began) = tokio::sync::oneshot::channel();
+        let (release, released) = tokio::sync::oneshot::channel();
+        let observation = async {
+            started
+                .send(())
+                .map_err(|_| anyhow::anyhow!("fixture observer closed"))?;
+            released.await?;
+            anyhow::bail!("the closed session found no healthy service")
+        };
+        let mut task = Box::pin(observe_or_effect::<()>(observation, Some(&cancel), || {
+            startup_attempt(&root, &identity, 10_000)
+        }));
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-        let initialized = tokio::time::timeout_at(deadline, lines.next_line())
-            .await
-            .context("SDK initialize deadline")??
-            .context("initialize response missing")?;
-        ensure!(
-            serde_json::from_str::<serde_json::Value>(&initialized)?["result"].is_object(),
-            "initialize failed"
-        );
-        output.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"find_code\",\"arguments\":{\"query\":\"fixture\"}}}\n").await?;
-        tokio::time::timeout_at(deadline, began.notified())
-            .await
-            .context("supported tool did not enter the backend health probe")?;
-        output.shutdown().await?;
-        tokio::time::timeout(std::time::Duration::from_secs(1), closed.notified()).await?;
-        assert!(
-            !task.is_finished(),
-            "health is still blocked during SDK drain"
-        );
-        release.notify_one();
-        tokio::time::timeout_at(deadline, task)
-            .await
-            .context("SDK failed to drain the released health probe")???;
+        tokio::select! {
+            result = &mut task => anyhow::bail!("health observation completed early: {}", result.is_ok()),
+            result = tokio::time::timeout_at(deadline, began) => result??,
+        }
+        session.close();
+        release
+            .send(())
+            .map_err(|_| anyhow::anyhow!("health observation dropped"))?;
+        assert!(tokio::time::timeout_at(deadline, task).await?.is_err());
         assert!(!root.join(format!("startup-{identity}.json")).exists());
         assert!(!root.join("bootstrap.json").exists());
         Ok(())

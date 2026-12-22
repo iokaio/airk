@@ -177,25 +177,25 @@ fn help_content_manifest_matches_native_owners() {
             "missing parser command {required}"
         );
     }
-    let tools = crate::unified::tools();
-    for required in [
-        "help",
-        "search_passages",
-        "read_indexed_range",
-        "index_status",
-        "diagnostics",
-        "parse",
-    ] {
-        assert!(
-            tools.iter().any(|tool| tool.name == required),
-            "missing native tool {required}"
-        );
-    }
+    let tools = crate::agent::tools();
+    let names: std::collections::BTreeSet<_> =
+        tools.iter().map(|tool| tool.name.as_ref()).collect();
+    assert_eq!(
+        names,
+        [
+            "airk_help",
+            "map_change",
+            "project_overview",
+            "read_source",
+            "related_code",
+            "search",
+        ]
+        .into_iter()
+        .collect(),
+    );
     let value = json!({"schema":"airk.help.native-content/1","version":env!("CARGO_PKG_VERSION"),
         "topics":topics,"presentation":presentation(),"cliCommands":commands,"helpRequestSchema":rmcp::schemars::schema_for!(HelpArgs),"tools":tools,
-        // Every native operation under its native name: Admin and Workbench read
-        // their schemas here, whatever the public MCP catalog advertises.
-        "nativeTools":crate::local::tools()});
+        "nativeTools":tools});
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/help/content.json");
     if std::env::var_os("AIRK_WRITE_HELP_CONTENT").as_deref() == Some(std::ffi::OsStr::new("1")) {
         std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap() + "\n").unwrap();

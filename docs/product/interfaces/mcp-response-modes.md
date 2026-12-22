@@ -1,4 +1,6 @@
-# MCP response modes
+# Historical MCP response modes
+
+The six current agent tools use their own typed arguments and bounded replies. See the [current MCP tools](mcp.md) for their catalog.
 
 **1.8.8 update:** [Lean/Rich reply detail](reply-detail.md) is an independent
 per-read projection of available evidence. `response_mode` and `include_status`

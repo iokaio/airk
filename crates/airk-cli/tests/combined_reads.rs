@@ -6,14 +6,8 @@ use common::{
     ctl::{Ctl, FixtureDiscovery},
     http, read_retry, set_agent_tool,
 };
-#[path = "combined_reads/single_member_retry.rs"]
-mod single_member_retry;
-
 #[path = "combined_reads/permanent_trim.rs"]
 mod permanent_trim;
-
-#[path = "combined_reads/open_read_support.rs"]
-mod open_read_support;
 
 #[path = "combined_reads/retention.rs"]
 mod retention;
@@ -40,8 +34,6 @@ mod combined_reads {
     pub(super) mod management_evidence;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod management_help;
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    mod management_impact;
     mod management_runtime;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod ui_review;
@@ -222,124 +214,6 @@ struct SessionScope {
     index_ids: Option<Vec<IndexId>>,
 }
 
-/// A catalog session always read through its combined owner: its selectors
-/// were the session's defaults. A window read of one Index that names no
-/// selector is the native singleton, so a session whose window selects one
-/// Index names its own Projects (and its explicit Index subset, when it has
-/// one) on every read that names neither (the window's explicit-selector
-/// combined path).
-fn session_defaults(
-    scope: &SessionScope,
-    window: &pipe::Window,
-) -> Option<serde_json::Map<String, Value>> {
-    if window.selection.index_ids.len() != 1 {
-        return None;
-    }
-    let mut defaults = serde_json::Map::new();
-    defaults.insert("project_ids".into(), json!(scope.project_ids));
-    if let Some(indexes) = &scope.index_ids {
-        defaults.insert("index_ids".into(), json!(indexes));
-    }
-    Some(defaults)
-}
-
-fn with_session_defaults(
-    arguments: &mut serde_json::Map<String, Value>,
-    defaults: &serde_json::Map<String, Value>,
-) {
-    if !arguments.contains_key("project_ids") && !arguments.contains_key("index_ids") {
-        for (key, value) in defaults {
-            arguments.insert(key.clone(), value.clone());
-        }
-    }
-}
-
-/// One read under an earlier session's window after a restrictive catalog
-/// change: the refused envelope, or `None` when the service refused the
-/// window read before any result (`scoped_read_unavailable`). Any other
-/// transport failure is an error.
-async fn old_authority_reply(
-    backend: &dyn airk_mcp::remote::RemoteTools,
-    tool: &str,
-    arguments: &Value,
-) -> Result<Option<Value>> {
-    match backend
-        .call(
-            tool.into(),
-            arguments
-                .as_object()
-                .context("object arguments required")?
-                .clone(),
-        )
-        .await
-    {
-        Ok(reply) => Ok(Some(reply)),
-        Err(error) => {
-            let text = format!("{error:#}");
-            ensure!(
-                text.contains(r#""status":"failure","code":"scoped_read_unavailable""#),
-                "old window read failed unexpectedly instead of a scoped refusal: {text}"
-            );
-            Ok(None)
-        }
-    }
-}
-
-/// A copy without the selection-dependent scope observation fields
-/// (selection authority spec §2.1, §3.6): each window grant reports its own
-/// selection source and scope fingerprint, so a member read through a
-/// one-Index window and the same member inside a wider window's combined
-/// read differ only there. Every other field stays literal.
-fn without_window_scope(mut value: Value) -> Value {
-    fn walk(value: &mut Value) {
-        match value {
-            Value::Object(fields) => {
-                if let Some(observation) = fields
-                    .get_mut("scope_observation")
-                    .and_then(Value::as_object_mut)
-                {
-                    for key in ["fingerprint", "selection"] {
-                        observation.remove(key);
-                    }
-                }
-                fields.values_mut().for_each(walk);
-            }
-            Value::Array(values) => values.iter_mut().for_each(walk),
-            _ => {}
-        }
-    }
-    walk(&mut value);
-    value
-}
-
-/// Pipe reads of one fixture session (see `session_defaults`).
-struct SessionReads {
-    inner: std::sync::Arc<pipe::PipeTools>,
-    defaults: Option<serde_json::Map<String, Value>>,
-}
-
-impl SessionReads {
-    fn arguments(
-        &self,
-        mut arguments: serde_json::Map<String, Value>,
-    ) -> serde_json::Map<String, Value> {
-        if let Some(defaults) = &self.defaults {
-            with_session_defaults(&mut arguments, defaults);
-        }
-        arguments
-    }
-}
-
-impl airk_mcp::remote::RemoteTools for SessionReads {
-    fn call(
-        &self,
-        tool: String,
-        arguments: serde_json::Map<String, Value>,
-    ) -> airk_mcp::remote::RemoteFuture<'_> {
-        self.inner.call(tool, self.arguments(arguments))
-    }
-}
-
 use airk_ipc::test_support::PrivateTempDir as SourceFixtureOwner;
 
 struct Fixture {
@@ -511,17 +385,22 @@ async fn workbench_role_fixture_searches_return_their_native_evidence() -> Resul
             [3, 4],
         ),
     ] {
-        let args = json!({"query":query,"mode":"lexical","limit":24});
-        let indexes = members.map(|index| fixture.indexes[index]);
-        let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes(indexes))?;
-        let native = body(&mcp.pipe(&fixture, "airk_search", &args).await?)?;
-        ensure!(
-            native.to_string().contains(expected),
-            "{role} search missing {expected}: {native}"
-        );
-        // Passage Search has a native route and a public MCP refusal.
-        let excluded = mcp.call_mcp(id, "search_passages", args)?;
-        http::assert_open_read_refused(&excluded)?;
+        let args = json!({"query":query,"limit":24});
+        let mut found = false;
+        for folder in members {
+            let index = fixture.indexes[folder].to_string();
+            let mut mcp = McpSession::start_configured(&fixture, &index)?;
+            let value = body(&mcp.call_mcp(id, "search", args.clone())?["result"])?;
+            assert_eq!(value["status"]["members"][0]["index_id"], index, "{value}");
+            found |= value["result"]["output"]["results"]
+                .as_array()
+                .context("search results")?
+                .iter()
+                .any(|row| row["path"] == expected);
+            let excluded = mcp.call_mcp(id + 100, "search_passages", args.clone())?;
+            http::assert_open_read_refused(&excluded)?;
+        }
+        ensure!(found, "{role} search missing {expected}");
     }
     Ok(())
 }
@@ -531,61 +410,54 @@ async fn native_refusals_and_help_continuations_are_preserved() -> Result<()> {
     let fixture = Fixture::with_indexes(false, 3)?;
     let _service = fixture.start().await?;
     set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
-    let indexes = [fixture.indexes[0], fixture.indexes[2]];
-    let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes(indexes))?;
-    for (id, native, public, args, code) in [
-        (
-            11,
-            "airk_search",
-            None,
-            json!({"query":"boundaryneedle","limit":0}),
-            "invalid_native_arguments",
-        ),
-        (
-            12,
-            "airk_find_code",
-            Some("find_code"),
-            json!({"query":"   ","kind":"definition"}),
-            "invalid_arguments",
-        ),
+    let index = fixture.indexes[0].to_string();
+    let mut mcp = McpSession::start_configured(&fixture, &index)?;
+    let request = json!({"base":{"kind":"named","name":index},
+        "operation":{"op":"search","input":{"query":"boundaryneedle"}},
+        "limits":{"max_bytes":1},
+        "usage_client":"unknown",
+        "read_attempt":crate::common::registry::read_attempt(Instant::now() + Duration::from_secs(60))?});
+    let response = crate::common::registry::request(
+        &fixture.control,
+        ControlMethod::EvidenceRead {
+            request: Box::new(serde_json::from_value(request)?),
+        },
+    )
+    .await?;
+    let ControlResponse::EvidenceReadFailed { error: refusal } = response else {
+        anyhow::bail!(
+            "invalid owner read returned: {}",
+            serde_json::to_value(&response)?
+        );
+    };
+    assert_eq!(refusal.code, "invalid_arguments");
+    for (id, tool, arguments) in [
+        (11, "search", json!({"query":"boundaryneedle","limit":0})),
+        (12, "search", json!({"query":"   ","kind":"definition"})),
         (
             13,
-            "airk_related_code",
-            Some("related_code"),
-            json!({"target":"   ","purpose":"trace"}),
-            "invalid_arguments",
+            "related_code",
+            json!({"target":"   ","focus":"callers"}),
         ),
     ] {
-        let refused = mcp.pipe(&fixture, native, &args).await?;
-        assert_eq!(refused["isError"], true, "{native}: {refused}");
-        let refused =
-            body(&refused).with_context(|| format!("{native} refusal envelope: {refused}"))?;
-        assert_eq!(refused["error"]["code"], code, "{native}: {refused}");
-        assert_eq!(refused["error"]["retryable"], false, "{native}: {refused}");
-        assert_ne!(refused["error"]["query_submitted"], true, "{refused}");
-        if let Some(public) = public {
-            let reply = mcp.call_mcp(id, public, args)?;
-            if public == "related_code" {
-                http::assert_agent_argument_refused(&reply, "index_ids")?;
-            } else {
-                http::assert_open_read_refused(&reply)?;
-            }
-        }
+        let reply = mcp.call_mcp(id, tool, arguments)?;
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert_eq!(
+            body(&reply["result"])?["error"]["code"],
+            "invalid_arguments",
+            "{reply}"
+        );
+        assert_eq!(
+            body(&reply["result"])?["error"]["retryable"],
+            false,
+            "{reply}"
+        );
     }
 
-    // Help on an offered tool gives the definition that the endpoint offers, and
-    // a later start gives its remaining lines. Every definition fits one page
-    // now; the tests of `airk_mcp::help` cover the reads that need several.
-    // The native Help read names no selection: Help needs no folder, and an open
-    // selection without one is refused.
+    // Help is available without a folder. Its page and the endpoint definition
+    // use the same advertised schema, including when the reader resumes.
     let help = async |args: &Value| {
-        read_envelope(
-            &fixture,
-            airk_core::service::ToolSelection::Unselected,
-            "airk_help",
-            args,
-        )
-        .await
+        read_envelope(&fixture, open_selection(&[], &[]), "airk_help", args).await
     };
     let mut help_mcp = McpSession::start_scope(&fixture, http::Scope::none())?;
     let catalog = help_mcp.request(19, "tools/list", json!({}))?;
@@ -632,241 +504,103 @@ async fn native_refusals_and_help_continuations_are_preserved() -> Result<()> {
 #[tokio::test]
 async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_members() -> Result<()>
 {
-    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
-    let _service = fixture.start().await?;
-    set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
     for include_unpublished in [false, true] {
-        let indexes = if include_unpublished {
-            fixture.indexes.clone()
-        } else {
-            vec![fixture.indexes[0], fixture.indexes[2]]
-        };
-        let window = pipe::open_window(
-            &fixture.control,
-            "agent code fixture",
-            indexes.clone(),
-            vec![fixture.projects[0], fixture.projects[2]],
-        )
-        .await?;
-        let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes(indexes.clone()))?;
-        // The folder without a publication stays reported beside both rows.
-        let find = json!({"query":"wb_probe","kind":"definition","reply_detail":"rich"});
-        let arms = [(0, "api"), (2, "")];
-        // The owner window reports why a folder has no publication.
-        let unavailable = |cause| {
-            if include_unpublished {
-                vec![(1, cause)]
-            } else {
-                Vec::new()
-            }
-        };
-        let probe = |folder: usize| {
-            let line = if folder == 0 { 1 } else { 2 };
-            (folder, "api/probe.rs", line, "definition", Some("wb_probe"))
-        };
-        http::assert_open_read_refused(&mcp.call_mcp(9, "find_code", find.clone())?)?;
-        let from_window = window_read(&fixture, &window, "find_code", &find).await?;
-        let from_open = body(&mcp.pipe(&fixture, "find_code", &find).await?)?;
-        assert_found(
-            &fixture,
-            &from_window,
-            &arms,
-            &unavailable(Some("not_indexed")),
-            &[probe(0), probe(2)],
-        )?;
-        // The open read names the folders themselves, each one whole.
-        assert_found(
-            &fixture,
-            &from_open,
-            &[(0, ""), (2, "")],
-            &unavailable(None),
-            &[probe(0), probe(2)],
-        )?;
-        // Two of these folders hold the path, so it names no file by itself.
-        // The owner learns which folders to choose from, and a folder without
-        // an index is none of them. An open read learns only that it was refused.
-        let mut narrow = find.clone();
-        narrow["path"] = json!("api/probe.rs");
-        pipe::renew(&fixture.control, &window).await?;
-        let candidates = [0, 2]
-            .iter()
-            .map(|folder: &usize| format!("folder:{}", fixture.indexes[*folder]))
-            .collect::<Vec<_>>();
-        let named_refusal = json!({"error":{"code":"location_folder_required",
-            "message":"more than one folder could hold this path. Name the folder",
-            "retryable":false,"details":{"kind":"candidates","names":candidates}}});
-        let open_refusal = json!({"error":{"code":"scoped_read_unavailable",
-            "message":"read is outside the installed authority or cannot be safely scoped",
-            "retryable":false}});
-        for (reply, refusal) in [
-            (
-                read_envelope(&fixture, window.tool_selection(), "find_code", &narrow).await?,
-                &named_refusal,
-            ),
-            (
-                mcp.pipe(&fixture, "find_code", &narrow).await?,
-                &open_refusal,
-            ),
-        ] {
-            assert_eq!(reply["isError"], true, "{reply}");
-            assert_eq!(&reply["structuredContent"], refusal, "{reply}");
-        }
-        // With its folder named, the same path is one file.
-        for folder in [0, 2] {
-            let mut named = narrow.clone();
-            named["project_ids"] = json!([fixture.projects[folder]]);
-            named["index_ids"] = json!([fixture.indexes[folder]]);
-            let from_window = window_read(&fixture, &window, "find_code", &named).await?;
-            let from_open = owner_read(
-                &fixture,
-                open_selection(&[&fixture.indexes[folder].to_string()], &[]),
-                "find_code",
-                &narrow,
-            )
-            .await?;
-            for found in [&from_window, &from_open] {
-                assert_found(
-                    &fixture,
-                    found,
-                    &[(folder, "api/probe.rs")],
-                    &[],
-                    &[probe(folder)],
+        let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+        let group = fixture.projects[0].to_string();
+        {
+            let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
+            common::group_fixture::add_subtree(&db, fixture.projects[0], fixture.indexes[2], "")?;
+            if !include_unpublished {
+                db.execute(
+                    "DELETE FROM group_rules WHERE project_id=?1 AND index_id=?2",
+                    params![group, fixture.indexes[1].to_string()],
                 )?;
             }
         }
-        // A change gets the map; a trace gets the steps of the call path.
-        for (id, purpose) in [(10, "change"), (11, "trace")] {
-            let args = json!({"target":"wb_trace_entry","purpose":purpose,"max_bytes":16384});
-            let mut full = args.clone();
-            full["response_mode"] = json!("full");
-            pipe::renew(&fixture.control, &window).await?;
-            let from_window = window_read(&fixture, &window, "related_code", &full).await?;
-            assert_parity(
-                "a window with and without an explicit response mode",
-                &from_window,
-                &window_read(&fixture, &window, "related_code", &args).await?,
-            )?;
-            let related = mcp.call_mcp(id, "related_code", full.clone())?;
-            http::assert_agent_argument_refused(&related, "index_ids")?;
-            assert_traced(
-                &fixture,
-                &from_window,
-                purpose,
-                &arms,
-                &unavailable(Some("not_indexed")),
-            )?;
-            let from_open = mcp.pipe(&fixture, "airk_related_code", &full).await?;
-            if include_unpublished {
-                // Open reads use agent authority. A target might be a file in
-                // the unpublished folder, so the reply cannot disclose a map.
-                assert_eq!(from_open["isError"], true, "{from_open}");
-                assert_eq!(body(&from_open)?, open_refusal, "{from_open}");
-                let mut absent = full.clone();
-                absent["target"] = json!("wb_no_such_trace_entry");
-                let absent = mcp.pipe(&fixture, "airk_related_code", &absent).await?;
-                assert_eq!(absent, from_open, "{absent}");
-            } else {
-                assert_ne!(from_open["isError"], true, "{from_open}");
-                let from_open = body(&from_open)?;
-                assert_eq!(
-                    from_open["result"]["output"]["relationships"],
-                    from_window["result"]["output"]["relationships"]
-                );
-                assert_traced(&fixture, &from_open, purpose, &[(0, ""), (2, "")], &[])?;
-            }
+        let _service = fixture.start().await?;
+        at_rest(&fixture, &[0, 2]).await?;
+        let arguments = json!({"query":"wb_probe","kind":"definition"});
+        let owner = common::native::owner_evidence(
+            &fixture.control,
+            &group,
+            json!({"op":"search","input":arguments}),
+            None,
+            None,
+        )
+        .await?
+        .map_err(|error| anyhow::anyhow!("group search refused: {error:?}"))?;
+        let mut mcp = McpSession::start_configured(&fixture, &group)?;
+        let network = mcp.call_mcp(2, "search", arguments.clone())?;
+        let agent = agent_parity_body(&network["result"])?;
+        assert_eq!(
+            agent,
+            agent_parity_body(&mcp.pipe(&fixture, "search", &arguments).await?)?
+        );
+        assert_eq!(agent["result"], serde_json::to_value(&owner.result)?);
+        let rows = agent["result"]["output"]["results"]
+            .as_array()
+            .context("definitions")?;
+        assert_eq!(rows.len(), 2);
+        for (folder, line) in [(0, 1), (2, 2)] {
+            let at = place(&fixture, folder, "api/probe.rs");
+            let row = rows
+                .iter()
+                .find(|row| row["at"] == at)
+                .context("definition lost its origin")?;
+            assert_eq!(row["citation"]["at"], at);
+            assert_eq!(
+                row["citation"]["location"],
+                json!({"Lines":{"start":line,"end":line}})
+            );
         }
+        let owner_status = serde_json::to_value(&owner.status)?;
+        let coverage = if include_unpublished {
+            "partial"
+        } else {
+            "complete"
+        };
+        assert_eq!(agent["status"]["coverage"], coverage);
+        assert_eq!(owner_status["coverage"], coverage);
+        if include_unpublished {
+            assert_eq!(
+                agent["status"]["coverage_gaps"],
+                json!([{"index_id":fixture.indexes[1],"reason":"member_unavailable"}])
+            );
+            assert_eq!(
+                owner_status["coverage_gaps"],
+                json!([{"index_id":fixture.indexes[1],"reason":"member_unavailable","cause":"not_indexed"}])
+            );
+        }
+        let ambiguous = common::native::owner_evidence(
+            &fixture.control,
+            &group,
+            json!({"op":"read","input":{"path":"api/probe.rs","lines":{"start":1,"end":1}}}),
+            None,
+            None,
+        )
+        .await?
+        .err()
+        .context("the owner read guessed a folder")?;
+        assert_eq!(ambiguous.code, "location_folder_required");
+        assert_eq!(
+            serde_json::to_value(ambiguous.details)?,
+            json!({"kind":"candidates","names":[
+                format!("folder:{}",fixture.indexes[0]),format!("folder:{}",fixture.indexes[2])
+            ]})
+        );
+        for (id, folder) in [(4, 0), (5, 2)] {
+            let picked = fixture.indexes[folder].to_string();
+            let open = json!({"path":format!("{picked}:api/probe.rs"),"lines":"1:1"});
+            let answer = agent_parity_body(&mcp.call_mcp(id, "read_source", open)?["result"])?;
+            assert_eq!(
+                answer["result"]["output"]["at"],
+                place(&fixture, folder, "api/probe.rs")
+            );
+        }
+        fixture.assert_sources_unchanged()?;
     }
     Ok(())
 }
-
-/// The map of `wb_trace_entry`. Folders 0 and 2 hold the same `api/trace.rs`:
-/// line 1 defines the entry, which calls what lines 3 and 2 define. Each folder
-/// has its own entry, and neither is evidence for the other.
-fn assert_traced(
-    f: &Fixture,
-    body: &Value,
-    purpose: &str,
-    selected: &[(usize, &str)],
-    unavailable: &[(usize, Option<&str>)],
-) -> Result<()> {
-    assert_answered(f, body, "airk.agent.related/2", selected, unavailable)?;
-    assert_eq!(body["result"]["op"], "map", "{body}");
-    let output = &body["result"]["output"];
-    let entry = |folder: usize| {
-        json!({
-            "kind": "symbol", "name": "wb_trace_entry", "at": place(f, folder, "api/trace.rs"),
-            "location": {"Lines": {"start": 1, "end": 1}}
-        })
-    };
-    assert_eq!(output["targets"], json!([entry(0), entry(2)]), "{body}");
-    let ambiguous = json!({
-        "gap": "ambiguous", "evidence": "unique_definition", "check": "qualify_target"
-    });
-    let missing = output["missing"].as_array().context("missing evidence")?;
-    assert!(missing.contains(&ambiguous), "{body}");
-    let rows = output["relationships"].as_array().context("a map")?;
-    if purpose == "trace" {
-        // A path has one start, and two folders offer one.
-        assert!(rows.is_empty(), "{body}");
-        assert_eq!(output["total"], json!({"kind": "unknown"}), "{body}");
-        assert!(body.get("continuation").is_none(), "{body}");
-        return Ok(());
-    }
-    let mut seen = Vec::new();
-    for row in rows {
-        // The entry is the subject of every row, and line 1 is cited for it.
-        let folder = [0, 2]
-            .into_iter()
-            .find(|folder| row["subject"] == entry(*folder))
-            .with_context(|| format!("another subject: {row}"))?;
-        for (end, line) in [("citations", Some(1)), ("target_citations", None)] {
-            let cited = row[end].as_array().context("citations")?;
-            assert_eq!(cited.len(), 1, "{row}");
-            assert_eq!(cited[0]["at"], place(f, folder, "api/trace.rs"), "{row}");
-            let lines = &cited[0]["location"]["Lines"];
-            assert_eq!(lines["start"], lines["end"], "{row}");
-            assert!(line.is_none_or(|line| lines["start"] == line), "{row}");
-        }
-        assert_eq!(row["role"], "edit_site", "{row}");
-        assert_eq!(row["basis"], "observed", "{row}");
-        assert!(row["condition"].is_null(), "{row}");
-        seen.push((
-            folder,
-            row["relation"].as_str().context("a relation")?,
-            row["target_citations"][0]["location"]["Lines"]["start"]
-                .as_u64()
-                .context("a line")?,
-        ));
-    }
-    // The first page of six: both definitions, then the calls of folder 0.
-    assert_eq!(
-        seen,
-        [
-            (0, "declares", 1),
-            (2, "declares", 1),
-            (0, "calls", 2),
-            (0, "calls", 3),
-        ],
-        "{body}"
-    );
-    // A folder that says nothing may hold more.
-    let kind = if unavailable.is_empty() {
-        "exact"
-    } else {
-        "at_least"
-    };
-    assert_eq!(output["total"], json!({"kind": kind, "count": 6}), "{body}");
-    assert_eq!(
-        output["verification"],
-        json!([
-            {"at": place(f, 0, "api/trace.rs"), "check": "matched"},
-            {"at": place(f, 2, "api/trace.rs"), "check": "matched"},
-        ]),
-        "{body}"
-    );
-    Ok(())
-}
-
 /// Isolated fresh installation: the empty-registry Genesis has no predecessor.
 fn settle_genesis(control: &Path, installer: Sha256Digest) -> Result<()> {
     use airk_store::service::{
@@ -1308,12 +1042,12 @@ impl Fixture {
                 if readers > 0 {
                     // Cover the startup inference reservation, query working
                     // space, and the test's required residents.
-                    const FIXTURE_MEMORY_BYTES: u64 = 10 << 30;
+                    let fixture_memory_bytes = (if readers > 16 { 20_u64 } else { 10_u64 }) << 30;
                     let response = crate::common::registry::request(
                         &self.control,
                         ControlMethod::ConfigureResources {
                             configuration: airk_core::service_resources::ResourceConfiguration {
-                                memory_bytes: Some(FIXTURE_MEMORY_BYTES),
+                                memory_bytes: Some(fixture_memory_bytes),
                                 ..Default::default()
                             },
                         },
@@ -1332,7 +1066,7 @@ impl Fixture {
                     };
                     ensure!(
                         !configuration_error
-                            && observation.configuration.memory_bytes == Some(FIXTURE_MEMORY_BYTES)
+                            && observation.configuration.memory_bytes == Some(fixture_memory_bytes)
                             && observation.resident_limit >= readers,
                         "fixture lacks capacity for {readers} readers: {}",
                         serde_json::to_string(&observation)?
@@ -1453,25 +1187,6 @@ impl Fixture {
         Ok(ordered)
     }
 
-    /// The in-process reader of `scope`: pipe reads under a window over its
-    /// atoms. The fixture's current session keeps one window, so its reads
-    /// report one selection observation, as the catalog session's single grant
-    /// did.
-    async fn resolve(
-        &self,
-        scope: &SessionScope,
-    ) -> Result<std::sync::Arc<dyn airk_mcp::remote::RemoteTools>> {
-        let window = if *scope == self.session {
-            self.session_window().await?
-        } else {
-            self.window_for(scope).await?
-        };
-        Ok(std::sync::Arc::new(SessionReads {
-            defaults: session_defaults(scope, &window),
-            inner: pipe::PipeTools::window(&self.control, window),
-        }))
-    }
-
     /// The window the current session reads through: the cached one while
     /// the service still knows it and the session and the Indexes it selects
     /// are unchanged (renewed and granted again at the current revision; a
@@ -1493,31 +1208,6 @@ impl Fixture {
         let window = self.window_for(&self.session).await?;
         *self.session_lease.lock().unwrap() = Some((self.session.clone(), window.clone()));
         Ok(window)
-    }
-
-    fn session_arguments(&self, window: &pipe::Window, arguments: &Value) -> Value {
-        let mut arguments = arguments.clone();
-        if let (Some(defaults), Some(fields)) = (
-            session_defaults(&self.session, window),
-            arguments.as_object_mut(),
-        ) {
-            with_session_defaults(fields, &defaults);
-        }
-        arguments
-    }
-
-    /// One read through the current session's window: the complete envelope,
-    /// whether or not it is an error. The window lease is kept for the whole
-    /// read.
-    async fn session_read(&self, tool: &str, arguments: &Value) -> Result<Value> {
-        let window = self.session_window().await?;
-        let args = self.session_arguments(&window, arguments);
-        pipe::while_owned(
-            &self.control,
-            &window,
-            read_envelope(self, window.tool_selection(), tool, &args),
-        )
-        .await
     }
 
     fn assert_sources_unchanged(&self) -> Result<()> {
@@ -1542,86 +1232,6 @@ fn body(envelope: &Value) -> Result<Value> {
         airk_core::MAX_RESPONSE_BYTES,
         3 * airk_core::MAX_RESPONSE_BYTES + 4096,
     )
-}
-
-/// Plans own their declared output allocation; ordinary native read bodies
-/// continue to use body()'s unchanged 64 KiB contract.
-fn parse_body(envelope: &Value, declared_output_bytes: usize) -> Result<Value> {
-    ensure!((1024..=524288).contains(&declared_output_bytes));
-    let transport_budget = (3 * declared_output_bytes + 4096).min(1024 * 1024 - 2048);
-    let value = body_with_budgets(envelope, declared_output_bytes, transport_budget)?;
-    ensure!(
-        value["plan"]["output"]["max_bytes"] == json!(declared_output_bytes),
-        "parse reply changed the declared output allocation"
-    );
-    Ok(value)
-}
-
-/// The parity adapter must use the operation's original allocation. Plans
-/// already have a larger native output contract; applying an ordinary read
-/// frame here rejects a valid complete native reply before its plan check.
-fn tool_body(envelope: &Value, tool: &str, arguments: &Value) -> Result<Value> {
-    if !matches!(tool, "parse" | "airk_parse") {
-        return body(envelope);
-    }
-    // Decode through the same native MCP/Core request owners rather than
-    // reading an allowance from the response or mirroring its defaults.
-    let public: airk_mcp::ParseArgs = serde_json::from_value(arguments.clone())?;
-    let request = airk_core::workbench::decode_request(serde_json::to_value(public)?)?;
-    let output = request
-        .output
-        .or_else(|| request.plan.map(|plan| plan.output))
-        .unwrap_or_default();
-    parse_body(envelope, output.max_bytes)
-}
-
-#[test]
-fn parity_plan_budget_preserves_native_precedence_and_refuses_ordinary_read_overflow() -> Result<()>
-{
-    let request = json!({"schema":"airk.parse.request/1","mode":"execute","verification":"off",
-        "response_mode":"full", "plan":{"steps":[{"id":"one","tool":"capabilities","args":{}}],
-            "output":{"view":"raw","max_bytes":262144}},
-        "output":{"view":"raw","max_bytes":131072}});
-    let value = json!({"schema":"airk.workbench.result/1","plan":{"output":{"max_bytes":131072}},
-        "payload":"x".repeat(125000)});
-    let envelope = airk_mcp::unified::success(value.clone());
-    let original = envelope.clone();
-    // Literal old read framing refuses this complete plan. The native declared
-    // 128-KiB canonical allocation and its existing transport wrapper accept it.
-    assert!(serde_json::to_vec(&envelope)?.len() > 200704);
-    assert!(serde_json::to_vec(&value)?.len() < 131072);
-    assert_eq!(tool_body(&envelope, "parse", &request)?, value);
-    assert_eq!(tool_body(&envelope, "airk_parse", &request)?, value);
-    assert_eq!(envelope, original);
-    assert!(tool_body(&envelope, "capabilities", &request).is_err());
-    let mut narrower = request.clone();
-    narrower["output"]["max_bytes"] = 65536.into();
-    let mut narrow_value = value.clone();
-    narrow_value["plan"]["output"]["max_bytes"] = 65536.into();
-    assert!(
-        tool_body(
-            &airk_mcp::unified::success(narrow_value),
-            "parse",
-            &narrower
-        )
-        .is_err()
-    );
-    let mut wrong_reply = value.clone();
-    wrong_reply["plan"]["output"]["max_bytes"] = 262144.into();
-    assert!(tool_body(&airk_mcp::unified::success(wrong_reply), "parse", &request).is_err());
-    let default_request =
-        json!({"schema":"airk.parse.request/1","mode":"prepare","text":"/capabilities"});
-    let mut default_value = value;
-    default_value["plan"]["output"]["max_bytes"] = 262144.into();
-    assert_eq!(
-        tool_body(
-            &airk_mcp::unified::success(default_value.clone()),
-            "parse",
-            &default_request
-        )?,
-        default_value
-    );
-    Ok(())
 }
 
 fn body_with_budgets(
@@ -1719,15 +1329,6 @@ fn body_with_budgets(
         }
     }
     Ok(value)
-}
-
-fn member_body(combined: &Value, member: &Value) -> Result<Value> {
-    let index: IndexId = serde_json::from_value(member["index_id"].clone())?;
-    let value = airk_core::combined_reads::shared_values::materialize_combined_member_result(
-        combined, index,
-    )
-    .with_context(|| format!("materialize native member {index}"))?;
-    body(&value).with_context(|| format!("inspect expanded native member {index}"))
 }
 
 fn logical_comparison_copy(raw: &Value) -> Result<Value> {
@@ -1963,29 +1564,6 @@ fn current_combined_remaining_clocks_preserve_all_fixed_caps_and_unknown_fields(
     Ok(())
 }
 
-async fn native_read(
-    backend: &dyn airk_mcp::remote::RemoteTools,
-    tool: &str,
-    arguments: &Value,
-) -> Result<Value> {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let reply = airk_mcp::remote::call_observed(
-            backend,
-            tool.into(),
-            arguments
-                .as_object()
-                .context("object arguments required")?
-                .clone(),
-        )
-        .await?;
-        let Some(retry) = read_retry::within(&reply, deadline) else {
-            return Ok(reply);
-        };
-        tokio::time::sleep(retry.delay).await;
-    }
-}
-
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct ParityCursor {
@@ -2160,450 +1738,9 @@ fn first_difference(left: &Value, right: &Value, path: &str) -> Option<String> {
     ))
 }
 
-fn workbench_step_payload_bytes(result: &Value) -> Result<usize> {
-    result["steps"]
-        .as_array()
-        .context("missing Workbench step receipts")?
-        .iter()
-        .filter_map(|step| step.get("result").filter(|body| !body.is_null()))
-        .try_fold(0, |sum, body| Ok(sum + serde_json::to_vec(body)?.len()))
-}
-
-// Workbench owns each step's MCP result envelope. Decode only that explicit
-// duplicate, after authenticating every original body; source text stays literal.
-fn workbench_comparison_copy(raw: &Value) -> Result<Value> {
-    ensure!(raw["schema"] == airk_core::workbench::RESULT_SCHEMA);
-    let maximum = usize::try_from(
-        raw.pointer("/plan/output/max_bytes")
-            .and_then(Value::as_u64)
-            .context("Workbench output allocation missing")?,
-    )?;
-    // Original request precedence/bounds were checked by tool_body(). This
-    // second check authenticates the unchanged original receipt before copying.
-    parse_body(raw, maximum)?;
-    ensure!(
-        raw["payload_bytes"] == json!(workbench_step_payload_bytes(raw)?),
-        "Workbench payload accounting changed"
-    );
-    let mut result = raw.clone();
-    if let Some(receipt) = result
-        .get_mut("delivery_observation")
-        .and_then(|observation| observation.get_mut("receipt"))
-    {
-        receipt["result_digest"] = json!("<authenticated-raw-observation-digest>");
-    }
-    let steps = raw["steps"].as_array().context("Workbench steps missing")?;
-    ensure!(steps.len() <= airk_core::workbench::MAX_STEP_REPORTS);
-    for (offset, step) in steps.iter().enumerate() {
-        let mut logical = current_observations(step, &["/elapsed_ms"], false)?;
-        if let Some(envelope) = step.get("result").filter(|value| !value.is_null()) {
-            let tool = step["tool"]
-                .as_str()
-                .context("Workbench step tool missing")?;
-            let native = tool_body(envelope, tool, &step["arguments"])?;
-            if native["schema"] == airk_core::workbench::RESULT_SCHEMA {
-                // Parse is not an executable plan step. Fail closed if a future
-                // nested plan changes that contract rather than ignore its proof.
-                anyhow::bail!("unreviewed nested Workbench plan result");
-            }
-            let status = matches!(tool, "status" | "airk_status");
-            logical["result"] = if envelope.get("structuredContent").is_some() {
-                current_envelope_copy(envelope, status)?
-            } else if envelope.pointer("/content/0/type").and_then(Value::as_str) == Some("text") {
-                // Text-only MCP still has one explicit canonical JSON slot.
-                // Preserve other blocks and wrapper fields, including evidence.
-                let mut copy = envelope.clone();
-                copy["content"][0]["text"] = current_body_copy(&native, status)?;
-                copy
-            } else {
-                // A single selected index returns its primitive body directly.
-                // Normalize only that native root's typed observations.
-                current_body_copy(&native, status)?
-            };
-        }
-        result["steps"][offset] = logical;
-    }
-    // Only the authenticated timing and identity fields above can change
-    // byte lengths. Compare the size of the normalized payload as well.
-    result["payload_bytes"] = json!(workbench_step_payload_bytes(&result)?);
-    Ok(result)
-}
-
 fn parity_comparison_copy(raw: &Value) -> Result<Value> {
-    if raw["schema"] == airk_core::workbench::RESULT_SCHEMA {
-        return workbench_comparison_copy(raw);
-    }
     stable(logical_comparison_copy(raw)?)
 }
-
-// Independent small native-shaped bodies, with real delivery framing. These
-// pure regressions do not depend on retained private transport captures.
-fn signed_workbench_parity_fixture(mut body: Value) -> Result<Value> {
-    if body["schema"] == airk_core::workbench::RESULT_SCHEMA {
-        let mut expected_bytes = 0;
-        for step in body["steps"].as_array().context("fixture steps")? {
-            if !step["result"].is_null() {
-                expected_bytes += serde_json::to_string(&step["result"])?.len();
-            }
-        }
-        body["payload_bytes"] = json!(expected_bytes);
-    }
-    authenticate_workbench_parity_fixture(body)
-}
-
-fn authenticate_workbench_parity_fixture(mut body: Value) -> Result<Value> {
-    body.as_object_mut()
-        .context("fixture body")?
-        .remove("delivery_observation");
-    let mut covered = body.clone();
-    if covered
-        .pointer("/read_scope/source")
-        .is_some_and(Value::is_string)
-    {
-        covered.as_object_mut().unwrap().remove("read_scope");
-    }
-    let digest = framed_digest(
-        b"airk/combined-delivery-result/1",
-        &[&serde_json::to_vec(&covered)?],
-    );
-    let scope = body
-        .pointer("/publication_vector/authority")
-        .or_else(|| body.get("scope_identity"))
-        .cloned()
-        .unwrap_or_else(|| json!(Sha256Digest::from_bytes([11; 32])));
-    body["delivery_observation"] = json!({"digest_basis":"canonical_body_without_delivery_observation",
-        "receipt":{"schema":1,"service_instance":Incarnation::from_bytes([12;16]),
-        "namespace":Incarnation::from_bytes([13;16]),"catalog_revision":2,
-        "scope_identity":scope,"result_digest":digest}});
-    Ok(body)
-}
-
-fn workbench_parity_fixture(child: Option<Value>) -> Result<Value> {
-    let indexes = [
-        IndexId::from_identity(Incarnation::from_bytes([81; 16])),
-        IndexId::from_identity(Incarnation::from_bytes([82; 16])),
-    ];
-    let member = |offset: usize| {
-        json!({"index_id":indexes[offset],"index_name":format!("fixture{offset}"),
-        "is_error":false,"outcome":"complete","elapsed_ms":47+offset,
-        "allocation":{"index_id":indexes[offset],"limit":4,"max_bytes":4096,
-        "deadline_ms":14977-offset,"verification_max_sources":0,"verification_max_bytes":0,
-        "verification_deadline_ms":0},"result":{"request_id":Incarnation::from_bytes([21+offset as u8;16]),
-        "content_hash":Sha256Digest::from_bytes([31;32]),"source_path":"fixture.rs",
-        "future":{"request_id":"source-identity","elapsed_ms":7},
-        "hits":[{"text":"{\"request_id\":\"literal source\",\"elapsed_ms\":19}"}]}})
-    };
-    let child = child.unwrap_or_else(|| {
-        json!({"schema":"airk.combined-read/1",
-        "publication_vector":{"authority":Sha256Digest::from_bytes([11;32]),
-        "observed_from_unix_ms":10,"observed_to_unix_ms":20,
-        "members":indexes.map(|index|json!({"index_id":index,"publication":null}))},
-        "members":[member(0),member(1)],"ranking":[],
-        "read_scope":{"source":"explicit","index_ids":indexes}})
-    });
-    let child = signed_workbench_parity_fixture(child)?;
-    signed_workbench_parity_fixture(json!({"schema":"airk.workbench.result/1",
-        "scope_identity":Sha256Digest::from_bytes([11;32]),
-        "plan":{"output":{"max_bytes":262144},"budgets":{"seconds":30}},
-        "future":{"request_id":"plan-evidence","elapsed_ms":9},
-        "steps":[{"id":"one","tool":"capabilities","arguments":{"max_bytes":8192},
-        "elapsed_ms":242,"status":"complete","error":null,
-        "result":{"isError":false,"structuredContent":child,
-        "content":[{"type":"text","text":child.to_string()},
-        {"type":"text","text":"{\"request_id\":\"second evidence block\",\"elapsed_ms\":11}"}]}}]}))
-}
-
-#[test]
-fn workbench_nested_native_observations_compare_without_mutating_originals() -> Result<()> {
-    let original = workbench_parity_fixture(None)?;
-    let before = original.clone();
-    let mut child = original["steps"][0]["result"]["structuredContent"].clone();
-    child["publication_vector"]["observed_from_unix_ms"] = json!(30);
-    child["publication_vector"]["observed_to_unix_ms"] = json!(40);
-    for (offset, member) in child["members"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .enumerate()
-    {
-        member["allocation"]["deadline_ms"] = json!(14976);
-        member["elapsed_ms"] = json!(152 + offset);
-        member["result"]["request_id"] = json!(Incarnation::from_bytes([41 + offset as u8; 16]));
-    }
-    let mut later = workbench_parity_fixture(Some(child))?;
-    later["steps"][0]["elapsed_ms"] = json!(248);
-    later = signed_workbench_parity_fixture(later)?;
-    assert_ne!(original["payload_bytes"], later["payload_bytes"]);
-    assert_eq!(
-        parity_comparison_copy(&original)?,
-        parity_comparison_copy(&later)?
-    );
-    assert_eq!(
-        original, before,
-        "comparison changed authenticated original bytes"
-    );
-    let mut wrong_count = original;
-    wrong_count["payload_bytes"] = json!(1);
-    let wrong_count = authenticate_workbench_parity_fixture(wrong_count)?;
-    assert_eq!(
-        parity_comparison_copy(&wrong_count)
-            .unwrap_err()
-            .to_string(),
-        "Workbench payload accounting changed"
-    );
-    Ok(())
-}
-
-#[test]
-fn workbench_nested_native_comparison_retains_semantics_and_refuses_drift() -> Result<()> {
-    let original = workbench_parity_fixture(None)?;
-    let expected = parity_comparison_copy(&original)?;
-    let child = original["steps"][0]["result"]["structuredContent"].clone();
-    for (pointer, value) in [
-        ("/members/0/allocation/max_bytes", json!(4095)),
-        ("/members/0/allocation/verification_max_sources", json!(1)),
-        (
-            "/members/0/result/content_hash",
-            json!(Sha256Digest::from_bytes([32; 32])),
-        ),
-        ("/members/0/result/source_path", json!("other.rs")),
-        (
-            "/members/0/result/future/request_id",
-            json!("different-source-identity"),
-        ),
-        ("/members/0/result/future/elapsed_ms", json!(8)),
-        (
-            "/members/0/result/hits/0/text",
-            json!("{\"request_id\":\"changed source\",\"elapsed_ms\":19}"),
-        ),
-        ("/read_scope/source", json!("different-scope-source")),
-        (
-            "/publication_vector/authority",
-            json!(Sha256Digest::from_bytes([14; 32])),
-        ),
-    ] {
-        let mut changed = child.clone();
-        *changed.pointer_mut(pointer).unwrap() = value;
-        assert_ne!(
-            parity_comparison_copy(&workbench_parity_fixture(Some(changed))?)?,
-            expected,
-            "masked semantic field {pointer}"
-        );
-    }
-    for (pointer, value) in [
-        ("/plan/budgets/seconds", json!(29)),
-        ("/plan/output/max_bytes", json!(131072)),
-        ("/scope_identity", json!(Sha256Digest::from_bytes([16; 32]))),
-        ("/future/elapsed_ms", json!(10)),
-        ("/steps/0/arguments/max_bytes", json!(8191)),
-        ("/future/request_id", json!("different-plan-evidence")),
-        (
-            "/steps/0/result/content/1/text",
-            json!("{\"request_id\":\"different second evidence block\",\"elapsed_ms\":11}"),
-        ),
-        (
-            "/steps/0/result/structuredContent/delivery_observation/receipt/service_instance",
-            json!(Incarnation::from_bytes([15; 16])),
-        ),
-    ] {
-        let mut changed = original.clone();
-        *changed.pointer_mut(pointer).unwrap() = value;
-        if pointer.contains("structuredContent") {
-            changed["steps"][0]["result"]["content"][0]["text"] =
-                json!(changed["steps"][0]["result"]["structuredContent"].to_string());
-        }
-        let changed = signed_workbench_parity_fixture(changed)?;
-        assert_ne!(
-            parity_comparison_copy(&changed)?,
-            expected,
-            "masked semantic field {pointer}"
-        );
-    }
-    for pointer in [
-        "/delivery_observation/receipt/result_digest",
-        "/steps/0/result/structuredContent/delivery_observation/receipt/result_digest",
-        "/steps/0/result/content/0/text",
-    ] {
-        let mut invalid = original.clone();
-        *invalid.pointer_mut(pointer).unwrap() = json!("invalid-original-proof");
-        if pointer != "/delivery_observation/receipt/result_digest" {
-            invalid = signed_workbench_parity_fixture(invalid)?;
-        }
-        assert!(
-            parity_comparison_copy(&invalid).is_err(),
-            "accepted {pointer}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn workbench_step_shape_matrix_covers_single_combined_and_mixed_results() -> Result<()> {
-    let template = workbench_parity_fixture(None)?;
-    let combined = template["steps"][0]["result"]["structuredContent"].clone();
-    let primitive = json!({"request_id":Incarnation::from_bytes([61;16]),
-        "content_hash":Sha256Digest::from_bytes([62;32]),"scope_identity":Sha256Digest::from_bytes([63;32]),
-        "future":{"request_id":"retained-source-ID","elapsed_ms":19},
-        "hits":[{"text":"{\"request_id\":\"literal evidence\",\"elapsed_ms\":23}"}]});
-    let wrap = |body: &Value, shape| match shape {
-        0 => body.clone(),
-        1 => json!({"isError":false,"structuredContent":body,
-            "content":[{"type":"text","text":body.to_string()},
-            {"type":"text","text":"{\"request_id\":\"second source\"}"}],
-            "future":{"request_id":"wrapper-evidence"}}),
-        2 => json!({"isError":false,
-            "content":[{"type":"text","text":body.to_string()},
-            {"type":"text","text":"{\"request_id\":\"second source\"}"}],
-            "future":{"request_id":"wrapper-evidence"}}),
-        _ => unreachable!(),
-    };
-    let plan = |result: Value| -> Result<Value> {
-        let mut plan = template.clone();
-        plan["steps"][0]["result"] = result;
-        signed_workbench_parity_fixture(plan)
-    };
-    let mut original_steps = Vec::new();
-    let mut later_steps = Vec::new();
-    for (kind, original) in [("single", primitive), ("combined", combined)] {
-        let mut later = original.clone();
-        if kind == "single" {
-            later["request_id"] = json!(Incarnation::from_bytes([64; 16]));
-        } else {
-            later["publication_vector"]["observed_from_unix_ms"] = json!(30);
-            later["publication_vector"]["observed_to_unix_ms"] = json!(40);
-            for (offset, member) in later["members"]
-                .as_array_mut()
-                .unwrap()
-                .iter_mut()
-                .enumerate()
-            {
-                member["allocation"]["deadline_ms"] = json!(14976);
-                member["elapsed_ms"] = json!(51 + offset);
-                member["result"]["request_id"] =
-                    json!(Incarnation::from_bytes([65 + offset as u8; 16]));
-            }
-            later = signed_workbench_parity_fixture(later)?;
-        }
-        for shape in 0..3 {
-            let first_plan = plan(wrap(&original, shape))?;
-            let second_plan = plan(wrap(&later, shape))?;
-            let expected = parity_comparison_copy(&first_plan)?;
-            assert_eq!(
-                expected,
-                parity_comparison_copy(&second_plan)?,
-                "{kind} shape {shape}"
-            );
-            let mut first_step = first_plan["steps"][0].clone();
-            let mut later_step = second_plan["steps"][0].clone();
-            first_step["id"] = json!(format!("{kind}-{shape}"));
-            later_step["id"] = first_step["id"].clone();
-            original_steps.push(first_step);
-            later_steps.push(later_step);
-            let prefix = if kind == "single" {
-                ""
-            } else {
-                "/members/0/result"
-            };
-            for (suffix, replacement) in [
-                ("/content_hash", json!(Sha256Digest::from_bytes([67; 32]))),
-                ("/future/request_id", json!("changed-source-ID")),
-                ("/future/elapsed_ms", json!(20)),
-                (
-                    "/hits/0/text",
-                    json!("{\"request_id\":\"different literal evidence\",\"elapsed_ms\":23}"),
-                ),
-            ] {
-                let mut changed = original.clone();
-                let pointer = format!("{prefix}{suffix}");
-                *changed.pointer_mut(&pointer).unwrap() = replacement;
-                if kind == "combined" {
-                    changed = signed_workbench_parity_fixture(changed)?;
-                }
-                assert_ne!(
-                    expected,
-                    parity_comparison_copy(&plan(wrap(&changed, shape))?)?,
-                    "masked {kind} shape {shape} field {pointer}"
-                );
-            }
-            let scoped_fields = if kind == "single" {
-                vec![("/scope_identity", json!(Sha256Digest::from_bytes([69; 32])))]
-            } else {
-                vec![
-                    (
-                        "/publication_vector/authority",
-                        json!(Sha256Digest::from_bytes([69; 32])),
-                    ),
-                    ("/read_scope/source", json!("different-scope-source")),
-                    ("/members/0/allocation/max_bytes", json!(4095)),
-                ]
-            };
-            for (pointer, replacement) in scoped_fields {
-                let mut changed = original.clone();
-                *changed.pointer_mut(pointer).unwrap() = replacement;
-                if kind == "combined" {
-                    changed = signed_workbench_parity_fixture(changed)?;
-                }
-                assert_ne!(
-                    expected,
-                    parity_comparison_copy(&plan(wrap(&changed, shape))?)?,
-                    "masked {kind} shape {shape} scope/budget field {pointer}"
-                );
-            }
-            let mut invalid = original.clone();
-            invalid
-                .pointer_mut(&format!("{prefix}/request_id"))
-                .unwrap()
-                .clone_from(&json!("not-a-native-transport-identity"));
-            if kind == "combined" {
-                invalid = signed_workbench_parity_fixture(invalid)?;
-            }
-            assert!(
-                parity_comparison_copy(&plan(wrap(&invalid, shape))?).is_err(),
-                "invalid typed request ID {kind} shape {shape}"
-            );
-            if kind == "combined" {
-                let mut invalid = original.clone();
-                invalid["delivery_observation"]["receipt"]["result_digest"] =
-                    json!(Sha256Digest::from_bytes([68; 32]));
-                assert!(
-                    parity_comparison_copy(&plan(wrap(&invalid, shape))?).is_err(),
-                    "invalid original combined proof shape {shape}"
-                );
-            }
-            if shape == 1 {
-                let mut invalid = wrap(&original, shape);
-                invalid["content"][0]["text"] = json!("{\"mismatched\":true}");
-                assert!(
-                    parity_comparison_copy(&plan(invalid)?).is_err(),
-                    "text/structured drift {kind}"
-                );
-            }
-            if shape > 0 {
-                let mut changed = wrap(&original, shape);
-                changed["content"][1]["text"] = json!("{\"request_id\":\"changed second source\"}");
-                assert_ne!(
-                    expected,
-                    parity_comparison_copy(&plan(changed)?)?,
-                    "masked second evidence block {kind} shape {shape}"
-                );
-            }
-        }
-    }
-    assert_eq!(original_steps.len(), 6);
-    let mut first = template.clone();
-    first["steps"] = json!(original_steps);
-    let mut later = template;
-    later["steps"] = json!(later_steps);
-    let first = signed_workbench_parity_fixture(first)?;
-    let later = signed_workbench_parity_fixture(later)?;
-    assert_eq!(
-        parity_comparison_copy(&first)?,
-        parity_comparison_copy(&later)?,
-        "mixed plan did not normalize every supported native result representation"
-    );
-    Ok(())
-}
-
 fn parity_difference(label: &str, left: &Value, right: &Value) -> Result<Option<String>> {
     let a = parity_comparison_copy(left)
         .with_context(|| format!("{label}: left logical reconstruction"))?;
@@ -2643,8 +1780,6 @@ fn assert_parity(label: &str, left: &Value, right: &Value) -> Result<()> {
 struct McpSession {
     transport: http::HttpMcpSession,
     negotiated_protocol: String,
-    /// The fixture service's control folder, for the CLI fallback.
-    control: std::path::PathBuf,
 }
 /// The indexes a session scope reaches: its explicit `index_ids`, else every
 /// index a selected project has a membership in (the fixture's memberships:
@@ -2681,25 +1816,25 @@ impl McpSession {
         Self::start_scope(f, http::Scope::indexes(indexes_of(f, selected)))
     }
     fn start_scope(f: &Fixture, scope: http::Scope) -> Result<Self> {
-        Self::start_transport(f, http::HttpMcpSession::start(&f.control, scope)?)
+        Self::start_transport(http::HttpMcpSession::start(&f.control, scope)?)
     }
     /// An agent connection configured with `agents connect --scope`: every
     /// request carries `X-AIRK-Scope`, and no read names indexes itself.
     fn start_configured(f: &Fixture, configured_scope: &str) -> Result<Self> {
-        Self::start_transport(
-            f,
-            http::HttpMcpSession::start_configured(&f.control, configured_scope)?,
-        )
+        Self::start_transport(http::HttpMcpSession::start_configured(
+            &f.control,
+            configured_scope,
+        )?)
     }
-    fn start_transport(f: &Fixture, transport: http::HttpMcpSession) -> Result<Self> {
-        Self::start_as(f, transport, "airk-combined-fixture")
+    fn start_transport(transport: http::HttpMcpSession) -> Result<Self> {
+        Self::start_as(transport, "airk-combined-fixture")
     }
+
     /// `client` is what the program calls itself.
-    fn start_as(f: &Fixture, transport: http::HttpMcpSession, client: &str) -> Result<Self> {
+    fn start_as(transport: http::HttpMcpSession, client: &str) -> Result<Self> {
         let mut session = Self {
             transport,
             negotiated_protocol: String::new(),
-            control: f.control.clone(),
         };
         let initialized = session.request(1, "initialize", json!({"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":client,"version":"1"}}))?;
         ensure!(
@@ -2718,59 +1853,10 @@ impl McpSession {
     fn request(&mut self, id: u64, method: &str, params: Value) -> Result<Value> {
         self.transport.request(id.try_into()?, method, params)
     }
-    /// The open read of this session's scope through the pipe (M3
-    /// `ToolSelection::Open`): the same service path the MCP read takes,
-    /// so the two complete results compare directly. A refusal is an error.
+    /// Submit the same agent input over the protected pipe under the configured scope.
     async fn pipe(&self, f: &Fixture, tool: &str, arguments: &Value) -> Result<Value> {
-        pipe_read(f, self.transport.scope.open_selection(), tool, arguments)
-            .await?
-            .map_err(|refused| anyhow::anyhow!("open pipe read of {tool} refused: {refused}"))
-    }
-    fn call(&mut self, id: u64, name: &str, arguments: Value) -> Result<Value> {
-        let reply = self.call_mcp(id, name, arguments.clone())?;
-        if airk_core::tool_names::on_mcp(name) {
-            return Ok(reply);
-        }
-        // MCP offers only the core retrieval tools (27 November 2026). It
-        // refuses this operation, which the service keeps: the same open read
-        // through the pipe stands in for the MCP reply.
-        ensure!(
-            reply["result"]["structuredContent"]["error"]["code"] == "unknown_tool",
-            "MCP must refuse {name}: {reply}"
-        );
-        let native = if name.starts_with("airk_") {
-            name.to_owned()
-        } else {
-            airk_core::tool_names::native_name_of_public(name)
-                .with_context(|| format!("no native operation for {name}"))?
-        };
-        let mut arguments = arguments;
-        let fields = arguments.as_object_mut().context("object arguments")?;
-        let mut named = |key| -> Result<Vec<String>> {
-            fields.remove(key).map_or_else(
-                || Ok(Vec::new()),
-                |names| serde_json::from_value(names).context("scope names"),
-            )
-        };
-        let (index_ids, index_set_ids) = (named("index_ids")?, named("index_set_ids")?);
-        let workspace = fields
-            .remove("workspace")
-            .map(serde_json::from_value::<String>)
-            .transpose()?;
-        let selection = if index_ids.is_empty() && index_set_ids.is_empty() && workspace.is_none() {
-            self.transport.scope.open_selection()
-        } else {
-            airk_core::service::ToolSelection::Open {
-                index_ids,
-                index_set_ids,
-                workspace,
-            }
-        };
-        let envelope = common::block_on(async {
-            pipe_read_at(&self.control, selection, &native, &arguments).await
-        })?
-        .map_err(|refused| anyhow::anyhow!("open read of {native} refused: {refused}"))?;
-        Ok(json!({"jsonrpc":"2.0","id":id,"result":envelope}))
+        let selected: Vec<_> = self.transport.configured_scope().into_iter().collect();
+        read_envelope(f, open_selection(&selected, &[]), tool, arguments).await
     }
     fn call_mcp(&mut self, mut id: u64, name: &str, arguments: Value) -> Result<Value> {
         let deadline = Instant::now() + Duration::from_secs(60);
@@ -2784,358 +1870,149 @@ impl McpSession {
             id += 100;
         }
     }
-    /// U110: one read through tokenless HTTPS MCP and the same open read
-    /// through the pipe, with their complete results compared. A session
-    /// read's `index_ids` argument becomes the call's named scope (read
-    /// whole); `project_ids`/`member_availability` belong to membership
-    /// (window) sessions and are not sent. Returns (MCP JSON-RPC reply, pipe result).
-    async fn open_parity(
-        &mut self,
-        f: &Fixture,
-        id: u64,
-        tool: &str,
-        arguments: &Value,
-        label: &str,
-    ) -> Result<(Value, Value)> {
-        let (stripped, scope) = open_read_arguments(arguments, &self.transport.scope)?;
-        let mut named = stripped.clone();
-        named["index_ids"] = json!(scope.index_ids);
-        let public = airk_core::tool_names::public_name_of_native(tool).unwrap_or(tool);
-        let name = if airk_core::tool_names::on_mcp(public) && tool.starts_with("airk_") {
-            tool
-        } else {
-            public
-        };
-        let wire = self.call(id, name, named)?;
-        ensure!(wire.get("error").is_none(), "{label}: MCP failed: {wire}");
-
-        let piped = pipe_read(f, scope.open_selection(), tool, &stripped)
-            .await?
-            .map_err(|refused| anyhow::anyhow!("{label}: open pipe read refused: {refused}"))?;
-        ensure!(
-            wire["result"]["isError"] == piped["isError"],
-            "{label}: MCP and pipe error states differ; MCP reply {}; complete replies: {}",
-            wire["result"]
-                .to_string()
-                .chars()
-                .take(2048)
-                .collect::<String>(),
-            save_replies(label, &json!({"mcp":wire,"pipe":piped}))?.display()
-        );
-        assert_parity(
-            label,
-            &tool_body(&piped, tool, &stripped)?,
-            &tool_body(&wire["result"], tool, &stripped)?,
-        )?;
-        Ok((wire, piped))
-    }
-}
-
-/// U110: the open-read form of combined-session read arguments: the
-/// arguments without session selectors, and the named scope (`index_ids`
-/// when given, else `default`).
-fn open_read_arguments(arguments: &Value, default: &http::Scope) -> Result<(Value, http::Scope)> {
-    let mut stripped = arguments.clone();
-    let object = stripped
-        .as_object_mut()
-        .context("object arguments required")?;
-    object.remove("project_ids");
-    object.remove("member_availability");
-    let scope = match object.remove("index_ids") {
-        Some(ids) => http::Scope::indexes(
-            ids.as_array()
-                .context("index_ids must be an array")?
-                .iter()
-                .map(|id| id.as_str().map(str::to_owned))
-                .collect::<Option<Vec<_>>>()
-                .context("index_ids must be strings")?,
-        ),
-        None => default.clone(),
-    };
-    Ok((stripped, scope))
 }
 
 #[tokio::test]
 async fn native_and_mcp_reads_preserve_shared_index_scope_and_complete_results() -> Result<()> {
+    use airk_core::evidence_read::EvidenceReadReply;
+    use sha2::{Digest, Sha256};
+
     let f = Fixture::new(true)?;
+    // Folder 0 is shared by two groups. The test group includes api and impl
+    // as distinct rules of folder 0 and api alone from folder 1.
+    let db = Connection::open(f.control.join("service-1.4.sqlite3"))?;
+    common::group_fixture::add_subtree(&db, f.projects[0], f.indexes[0], "impl")?;
+    drop(db);
     let _service = f.start().await?;
     at_rest(&f, &[0, 1]).await?;
-    let backend = f.resolve(&f.session).await?;
-    let arguments = json!({"query":"boundaryneedle","mode":"lexical","limit":12,"max_bytes":8192,"verification":"off","response_mode":"full"});
-    let native = native_read(backend.as_ref(), "airk_search", &arguments).await?;
-    ensure!(
-        native["isError"] != true,
-        "native combined search failed: {native}"
+    let arguments = json!({"query":"boundaryneedle","limit":12,"max_bytes":16384});
+    let group = f.projects[0].to_string();
+    let operation = json!({"op":"search","input":{"query":"boundaryneedle","limit":12}});
+    let native = common::native::owner_evidence(&f.control, &group, operation.clone(), None, None)
+        .await?
+        .map_err(|error| anyhow::anyhow!("scoped search failed: {error:?}"))?;
+    let result = serde_json::to_value(&native)?;
+    let mut mcp = McpSession::start_scope(&f, http::Scope::sets([f.projects[0]]))?;
+    let wire = mcp.call_mcp(2, "search", arguments.clone())?;
+    let agent = agent_parity_body(&wire["result"])?;
+    assert_eq!(
+        agent_parity_body(&mcp.pipe(&f, "search", &arguments).await?)?,
+        agent
     );
-    let result = body(&native)?;
-    let members = result["members"]
+    let selected = [(0, "api"), (0, "impl"), (1, "api")];
+    assert_eq!(
+        agent["status"]["selection"],
+        json!({"include":selected.iter()
+        .map(|(folder, path)| json!({"at":place(&f, *folder, path),"mode":"subtree"}))
+        .collect::<Vec<_>>()})
+    );
+    assert_eq!(agent["status"]["coverage"], "complete");
+    assert_eq!(agent["result"], result["result"]);
+    assert_eq!(agent["status"]["selection"], result["status"]["selection"]);
+    assert_eq!(agent["status"]["members"], result["status"]["members"]);
+    assert_eq!(
+        native
+            .context
+            .publications
+            .iter()
+            .map(|member| member.index_id)
+            .collect::<Vec<_>>(),
+        f.indexes[..2]
+    );
+    assert!(serde_json::to_vec(&wire["result"])?.len() <= 16384);
+    assert_eq!(native.continuation, None);
+
+    let rows = result["result"]["output"]["results"]
         .as_array()
-        .context("member results absent")?;
+        .context("search results")?;
+    assert_eq!(rows.len(), selected.len());
+    let sources = &result["result"]["output"]["verification"];
     assert_eq!(
-        members.len(),
-        2,
-        "shared index executed more than once: {result}"
+        sources.as_array().context("verified sources")?.len(),
+        selected.len()
     );
-    let ranking = result["ranking"]
-        .as_array()
-        .context("qualified ranking absent")?;
-    assert!(!ranking.is_empty(), "no native evidence: {result}");
-    let mut allocated_count = 0;
-    let mut allocated_bytes = 0;
-    let mut returned_count = 0;
-    let mut returned_bytes = 0;
-    for member in members {
-        allocated_count += member["allocation"]["limit"]
-            .as_u64()
-            .context("count allocation missing")?;
-        allocated_bytes += member["allocation"]["max_bytes"]
-            .as_u64()
-            .context("byte allocation missing")?;
-        let member_result = member_body(&result, member)?;
-        for hit in member_result["hits"]
-            .as_array()
-            .with_context(|| format!("native search hits absent for member {member}"))?
-        {
-            returned_count += 1;
-            returned_bytes += hit["text"]
-                .as_str()
-                .context("native hit text missing")?
-                .len();
-        }
-    }
-    assert_eq!(
-        allocated_count, 12,
-        "count budget multiplied by selected members"
-    );
-    assert_eq!(
-        allocated_bytes, 8192,
-        "text budget multiplied by selected members"
-    );
-    assert!(returned_count <= 12 && returned_bytes <= 8192);
-    for ranked in ranking {
-        let origin = serde_json::to_value(airk_core::combined_reads::materialize_ranked_origin(
-            &result, ranked,
-        )?)?;
-        let relative = origin["source_relative_path"]
-            .as_str()
-            .context("source path missing")?;
-        let index = &origin["index_id"];
-        let expected = if relative.starts_with("api/") {
-            &f.projects[0]
-        } else {
-            assert!(
-                relative.starts_with("impl/"),
-                "ungranted sibling/private source escaped: {ranked}"
-            );
-            &f.projects[1]
-        };
-        assert_eq!(origin["project_ids"], json!([expected]));
-        assert!(index == &json!(f.indexes[0]) || index == &json!(f.indexes[1]));
-        let pointer = ranked["result_pointer"]
-            .as_str()
-            .context("rank pointer absent")?;
+    for (folder, prefix) in selected {
+        let path = format!("{prefix}/policy.md");
+        let expected_at = place(&f, folder, &path);
+        let expected_source =
+            format!("# boundaryneedle {folder} {prefix}\nOriginal isolated source.\n");
+        let row = rows
+            .iter()
+            .find(|row| row["at"] == expected_at)
+            .context("selected evidence absent")?;
+        assert_eq!(row["path"], path);
+        assert_eq!(
+            row["content_hash"],
+            Sha256Digest::from_bytes(Sha256::digest(expected_source.as_bytes()).into()).to_string()
+        );
+        assert_eq!(row["revision"], row["citation"]["revision"]);
         assert!(
-            result.pointer(pointer).is_some(),
-            "dangling qualified result pointer: {ranked}"
+            sources
+                .as_array()
+                .unwrap()
+                .contains(&json!({"at":expected_at,"check":"matched"}))
         );
     }
-    let mut wrong_origin = result.clone();
-    let ranked = &wrong_origin["ranking"][0];
-    let vector = wrong_origin["publication_vector"]["members"]
-        .as_array()
-        .context("origin vector absent")?;
-    let origin_member = vector
-        .iter()
-        .position(|entry| entry["index_id"] == ranked["index_id"])
-        .context("origin member missing")?;
-    let other_member = (origin_member + 1) % vector.len();
-    wrong_origin["ranking"][0]["origin"]["publication_ref"]["member"] = json!(other_member);
-    assert!(
-        body(&wrong_origin).is_err(),
-        "raw delivery digest accepted a changed origin reference"
-    );
-    assert!(
-        airk_core::combined_reads::materialize_ranked_origin(
-            &wrong_origin,
-            &wrong_origin["ranking"][0]
-        )
-        .is_err(),
-        "logical origin lookup accepted another index's publication"
-    );
-    if let Some(definitions) = result
-        .pointer("/shared_values/values")
-        .and_then(Value::as_object)
-        && let Some(id) = definitions.keys().next()
-    {
-        let mut corrupt = result.clone();
-        corrupt["shared_values"]["values"][id]["unrecognized_fixture_field"] = json!(true);
-        assert!(
-            body(&corrupt).is_err(),
-            "raw delivery digest accepted a changed header definition"
-        );
-        assert!(
-            logical_comparison_copy(&corrupt).is_err(),
-            "logical comparison ignored an invalid template/hash before reconstructing fields"
-        );
-    }
-    // Acquiring this native ownership pin proves the excluded member has no
-    // live worker; querying selected members cannot inspect or start it.
+
+    let mut forged = result.clone();
+    forged["result"]["output"]["results"][0]["ref"] =
+        result["result"]["output"]["results"][2]["ref"].clone();
+    assert!(serde_json::from_value::<EvidenceReadReply>(forged).is_err());
     let untouched = ProjectLease::acquire(&f.control, f.registrations[2].binding)?;
     assert_eq!(untouched.identity().0, f.registrations[2].binding);
     drop(untouched);
-
-    // U110: tokenless HTTPS MCP names the session's indexes per call (read
-    // whole); it takes the open read path, so it compares with the same open
-    // read through the pipe.
-    let mut mcp = McpSession::start(&f)?;
-    let reply = mcp.call(2, "search_passages", arguments.clone())?;
-    ensure!(reply.get("error").is_none(), "MCP failed: {reply}");
-    let open = mcp.pipe(&f, "search_passages", &arguments).await?;
-    assert_parity(
-        "complete open result for the MCP-refused search",
-        &body(&open)?,
-        &body(&reply["result"])?,
-    )?;
-    let mut agent = McpSession::start_scope(&f, http::Scope::indexes([f.indexes[0]]))?;
-    let find = json!({"query":"boundaryneedle"});
-    http::assert_open_read_refused(&agent.call_mcp(4, "find_code", find.clone())?)?;
-    let agent_body = body(&agent.pipe(&f, "find_code", &find).await?)?;
-    ensure!(agent_body["schema"] == "airk.agent.find/2", "{agent_body}");
-    let checked = native_read(
-        backend.as_ref(),
-        "airk_search",
-        &json!({
-            "query":"boundaryneedle","mode":"lexical","limit":2,"max_bytes":1024,
-            "verification":"require","verification_max_sources":4,
-            "verification_max_bytes":4096,"verification_deadline_ms":2000,"response_mode":"full"
-        }),
-    )
-    .await?;
-    assert_ne!(
-        checked["isError"], true,
-        "combined source verification failed: {checked}"
-    );
-    let checked = body(&checked)?;
-    airk_core::verification::validate_projection(&checked)?;
-    let mut checked_sources = 0;
-    let mut checked_bytes = 0;
-    for member in checked["members"]
-        .as_array()
-        .context("checked members absent")?
-    {
-        let materialized = member_body(&checked, member)?;
-        let receipt = &materialized["source_verification"];
-        assert_eq!(
-            receipt["requirements_satisfied"], true,
-            "member check incomplete: {receipt}"
-        );
-        checked_sources += receipt["counts"]["checked_sources"]
-            .as_u64()
-            .context("source count absent")?;
-        checked_bytes += receipt["counts"]["bytes_read"]
-            .as_u64()
-            .context("source byte count absent")?;
-        for origin in receipt["origins"]
-            .as_array()
-            .context("verification origins absent")?
-        {
-            assert_eq!(
-                origin["index_id"], member["index_id"],
-                "receipt lost its native member identity"
-            );
-        }
-        for source in receipt["sources"]
-            .as_array()
-            .context("verification sources absent")?
-        {
-            assert!(
-                source["source_root_id"].as_str().is_some(),
-                "source identity absent: {source}"
-            );
-            assert_eq!(
-                source["project_ids"]
-                    .as_array()
-                    .context("source attribution absent")?
-                    .len(),
-                1,
-                "shared membership over-attribution: {source}"
-            );
-        }
-    }
-    assert!(checked_sources > 0 && checked_sources <= 4 && checked_bytes <= 4096);
-    backend.close();
-    backend.shutdown().await?;
-    f.assert_sources_unchanged()?;
-    Ok(())
+    f.assert_sources_unchanged()
 }
-
 #[tokio::test]
 async fn combined_subset_refuses_ambiguous_followup_and_routes_one_index() -> Result<()> {
     let f = Fixture::new(true)?;
     let _service = f.start().await?;
-    let backend = f.resolve(&f.session).await?;
-    // native read: deliberate ambiguity and invalid selectors run exactly once.
-    for arguments in [
-        json!({"path":"api/policy.md"}),
-        json!({"path":"api/policy.md","index_ids":[f.indexes[0],f.indexes[1]]}),
-    ] {
-        let response = backend
-            .call(
-                "airk_file_info".into(),
-                arguments.as_object().unwrap().clone(),
-            )
-            .await?;
-        assert_eq!(
-            response["isError"], true,
-            "ambiguous origin was guessed: {response}"
-        );
-    }
-    let narrowed = json!({"query":"boundaryneedle","mode":"lexical","project_ids":[f.projects[0]],"index_ids":[f.indexes[0]],"limit":4,"max_bytes":4096,"verification":"off","response_mode":"full"});
-    let response = native_read(backend.as_ref(), "airk_search", &narrowed).await?;
-    assert_ne!(
-        response["isError"], true,
-        "explicit narrow selection failed: {response}"
-    );
-    let value = body(&response)?;
+    let group = f.projects[0].to_string();
+    let control = &f.control;
+    let call = |base: String, operation| async move {
+        common::native::owner_evidence(control, &base, operation, None, None).await
+    };
+    let ambiguous = call(
+        group.clone(),
+        json!({"op":"read","input":{
+            "path":"api/policy.md","lines":{"start":1,"end":2}
+        }}),
+    )
+    .await?
+    .err()
+    .context("the group guessed the originating folder")?;
+    assert_eq!(ambiguous.code, "location_folder_required", "{ambiguous:?}");
+    assert!(!ambiguous.retryable);
+    let folder = f.indexes[0].to_string();
+    let narrowed = call(
+        group,
+        json!({"op":"read","input":{
+            "folder":folder,"path":"api/policy.md","lines":{"start":1,"end":2}
+        }}),
+    )
+    .await?
+    .map_err(|error| anyhow::anyhow!("explicit folder refused: {error:?}"))?;
+    let direct = call(
+        folder,
+        json!({"op":"read","input":{
+            "path":"api/policy.md","lines":{"start":1,"end":2}
+        }}),
+    )
+    .await?
+    .map_err(|error| anyhow::anyhow!("direct folder refused: {error:?}"))?;
+    let rows = serde_json::to_value(&narrowed.result)?;
+    assert_eq!(rows, serde_json::to_value(&direct.result)?);
+    assert_eq!(rows["output"]["at"], place(&f, 0, "api/policy.md"));
     assert_eq!(
-        value["members"].as_array().context("members absent")?.len(),
-        1
+        rows["output"]["text"],
+        "# boundaryneedle 0 api\nOriginal isolated source."
     );
-    // The one-index window over the same membership atoms is the singleton
-    // native read of that member.
-    let direct: std::sync::Arc<dyn airk_mcp::remote::RemoteTools> = pipe::PipeTools::window(
-        &f.control,
-        f.window_for(&SessionScope {
-            project_ids: vec![f.projects[0]],
-            index_ids: Some(vec![f.indexes[0]]),
-        })
-        .await?,
-    );
-    let mut direct_arguments = narrowed.clone();
-    direct_arguments
-        .as_object_mut()
-        .unwrap()
-        .remove("project_ids");
-    direct_arguments
-        .as_object_mut()
-        .unwrap()
-        .remove("index_ids");
-    let direct_result = native_read(direct.as_ref(), "airk_search", &direct_arguments).await?;
-    assert_parity(
-        "one-index routing",
-        &without_window_scope(member_body(&value, &value["members"][0])?),
-        &without_window_scope(body(&direct_result)?),
-    )?;
-    direct.close();
-    direct.shutdown().await?;
-    let untouched = ProjectLease::acquire(&f.control, f.registrations[1].binding)?;
+    assert_eq!(rows["output"]["verification"], "matched");
+    assert_eq!(narrowed.context.publications, direct.context.publications);
+    let untouched = ProjectLease::acquire(&f.control, f.registrations[2].binding)?;
     drop(untouched);
-    backend.close();
-    backend.shutdown().await?;
-    f.assert_sources_unchanged()?;
-    Ok(())
+    f.assert_sources_unchanged()
 }
-
 #[tokio::test(start_paused = true)]
 async fn fixed_window_owner_settles_an_outstanding_renewal_and_surfaces_its_first_refusal()
 -> Result<()> {
@@ -3205,22 +2082,24 @@ async fn partial_corpus_refusals_match_after_the_session_window_is_replaced() ->
         "{invalid}"
     );
     pipe::close_window(&f.control, &old).await?;
-    let args = json!({"project_ids":f.projects[..2],"index_ids":[f.indexes[0]],"member_availability":"require","response_mode":"full"});
-    let closed = pipe_read(&f, old.tool_selection(), "airk_status", &args).await?;
-    let refused = json!({"status":"failure","code":"window_unknown"});
-    assert_eq!(closed.unwrap_err(), refused);
-    for tool in ["airk_status", "airk_diagnostics"] {
-        let native = f.session_read(tool, &args).await?;
-        let current = f.session_window().await?;
-        assert_ne!(current.window_id, old.window_id);
-        let expected = json!({
-            "error":{"code":"scoped_read_unavailable","retryable":false,"query_submitted":false,"query_replay_safe":false},
-            "requested_scope":{"confirmed":false,"selection":{"scope_identity":current.scope_identity,
-                "window_scope_selection":current.selection}}
-        });
-        assert_eq!(body(&native)?, expected, "{tool}");
-    }
-
+    let closed = crate::common::registry::request_for_instance(
+        &f.control,
+        ControlMethod::WindowRenew {
+            connection_class: None,
+            window_id: old.window_id,
+            lease: old.lease.clone(),
+        },
+        old.service_instance,
+    )
+    .await?;
+    assert_eq!(
+        serde_json::to_value(&closed)?,
+        json!({"status":"failure","code":"window_unknown"})
+    );
+    let current = f.session_window().await?;
+    assert_ne!(current.window_id, old.window_id);
+    assert_eq!(current.selection, old.selection);
+    assert_eq!(current.scope_identity, old.scope_identity);
     let missing = f.control.join("missing-renewal-endpoint");
     assert!(pipe::renew_if_known(&missing, &old).await.is_err());
     let mut reasons = Vec::new();
@@ -3282,931 +2161,150 @@ async fn partial_corpus_refusals_match_after_the_session_window_is_replaced() ->
 }
 
 #[tokio::test]
-async fn all_native_read_families_keep_complete_results_through_native_and_mcp() -> Result<()> {
-    let mut f = Fixture::new(true)?;
-    f.session.project_ids = f.projects.clone();
-    let rust = "// SPDX-License-Identifier: Apache-2.0\nuse std::fmt;\npub struct BoundarySession;\npub fn boundaryneedle() -> usize { std::mem::size_of::<BoundarySession>() }\n";
-    for registration in f.registrations.iter().take(2) {
-        fs::write(Path::new(&registration.root).join("api/types.rs"), rust)?;
-        airk_kernel::Kernel::open_service_collection(
-            &registration.root,
-            Some(registration.data_root.clone().into()),
-            &registration.collection,
-        )?
-        .index()?;
-    }
-    let _service = f.start().await?;
-    at_rest(&f, &[0, 1, 2]).await?;
-    let mut mcp = McpSession::start(&f)?;
-    let cases = [
-        (
-            "airk_symbols",
-            json!({"name":"BoundarySession","limit":4,"max_bytes":4096}),
-            false,
-        ),
-        (
-            "airk_code_facts",
-            json!({"name":"BoundarySession","kind":"definition","limit":4,"max_bytes":4096}),
-            false,
-        ),
-        (
-            "airk_document_facts",
-            json!({"kind":"section","limit":4,"max_bytes":4096}),
-            false,
-        ),
-        (
-            "airk_symbols",
-            json!({"language":"klingon","limit":4,"max_bytes":4096}),
-            false,
-        ),
-        (
-            "airk_code_facts",
-            json!({"kind":"bogus_kind","limit":4,"max_bytes":4096}),
-            false,
-        ),
-        (
-            "airk_document_facts",
-            json!({"kind":"bogus_kind","limit":4,"max_bytes":4096}),
-            false,
-        ),
-        (
-            "airk_references",
-            json!({"name":"boundaryneedle","limit":4,"max_bytes":4096}),
-            false,
-        ),
-        (
-            "airk_list_files",
-            json!({"prefix":"api/","limit":4,"max_bytes":4096}),
-            false,
-        ),
-        ("airk_status", json!({}), false),
-        ("airk_diagnostics", json!({}), false),
-        (
-            "airk_capabilities",
-            json!({"adapter":"markdown","rich":false}),
-            false,
-        ),
-        ("airk_file_info", json!({"path":"api/types.rs"}), true),
-        (
-            "airk_read_file",
-            json!({"path":"api/types.rs","start_line":1,"end_line":4,"max_bytes":1024}),
-            true,
-        ),
-        (
-            "airk_context",
-            json!({"path":"api/types.rs","line":3,"before":1,"after":1,"max_bytes":1024}),
-            true,
-        ),
-        (
-            "airk_imports",
-            json!({"path":"api/types.rs","limit":4,"max_bytes":4096}),
-            true,
-        ),
-        (
-            "airk_outline",
-            json!({"path":"api/types.rs","limit":4,"max_bytes":4096}),
-            true,
-        ),
-        (
-            "airk_relationships",
-            json!({"symbol":"file:api/types.rs","direction":"outgoing","limit":4,"max_bytes":4096}),
-            true,
-        ),
-        (
-            "airk_relationships",
-            json!({"symbol":"file:api/types.rs","direction":"outgoing","limit":1,"max_bytes":4096}),
-            true,
-        ),
-    ];
-    let mut observations = Vec::new();
-    let mut failures = Vec::new();
-    for (offset, (tool, mut arguments, single)) in cases.into_iter().enumerate() {
-        arguments["response_mode"] = json!("full");
-        if !matches!(
-            tool,
-            "airk_status" | "airk_diagnostics" | "airk_capabilities"
-        ) {
-            arguments["verification"] = json!("off");
-        }
-        let expected_indexes = if matches!(tool, "airk_status" | "airk_diagnostics") {
-            arguments["project_ids"] = json!([f.projects[2]]);
-            arguments["index_ids"] = json!([f.indexes[2]]);
-            vec![f.indexes[2]]
-        } else if single {
-            arguments["project_ids"] = json!([f.projects[0]]);
-            arguments["index_ids"] = json!([f.indexes[0]]);
-            vec![f.indexes[0]]
-        } else {
-            arguments["project_ids"] = json!(f.projects[..2]);
-            arguments["index_ids"] = json!(f.indexes[..2]);
-            f.indexes[..2].to_vec()
-        };
-        // Collect every family result before reporting a shared contract or
-        // framing failure; no symptom is hidden by abandoning later families.
-        let native = f.session_read(tool, &arguments).await?;
-        // U110: MCP names the same indexes per call and reads them whole on
-        // the open path; it compares with the same open read through the pipe.
-        let wire = match mcp
-            .open_parity(
-                &f,
-                10 + offset as u64,
-                tool,
-                &arguments,
-                &format!("{tool} MCP open"),
-            )
-            .await
-        {
-            Ok((wire, _)) => wire,
-            Err(error) => {
-                failures.push(format!("{tool}: MCP open read: {error:#}"));
-                Value::Null
-            }
-        };
-        let native_body =
-            body(&native).with_context(|| format!("{tool}: native observed result"))?;
-        let mcp_body = if wire.is_null() {
-            Value::Null
-        } else {
-            body(&wire["result"]).with_context(|| format!("{tool}: MCP result"))?
-        };
-        // Equivalent error envelopes prove parity but cannot qualify this
-        // positive read matrix. Every selected member must actually serve the
-        // canonical handler; intentional member failures have separate tests.
-        'complete: {
-            let Some(members) = native_body["members"].as_array() else {
-                let path = save_replies(tool, &json!({"raw_result":native_body}))?;
-                failures.push(format!(
-                    "{tool}: member results absent; complete reply: {}",
-                    path.display()
-                ));
-                break 'complete;
-            };
-            let actual_ids = members
-                .iter()
-                .map(|member| member["index_id"].as_str())
-                .collect::<Option<std::collections::BTreeSet<_>>>();
-            let expected_ids = expected_indexes
-                .iter()
-                .map(ToString::to_string)
-                .collect::<std::collections::BTreeSet<_>>();
-            if members.len() != expected_ids.len()
-                || actual_ids.as_ref().map(|ids| {
-                    ids.iter()
-                        .map(|id| (*id).to_string())
-                        .collect::<std::collections::BTreeSet<_>>()
-                }) != Some(expected_ids)
-            {
-                let path = save_replies(tool, &json!({"raw_result":native_body}))?;
-                failures.push(format!(
-                    "{tool}: selected member identities differ; complete reply: {}",
-                    path.display()
-                ));
-            }
-            for member in members {
-                if member["outcome"] != "complete" || member["is_error"] != false {
-                    let path =
-                        save_replies(tool, &json!({"member":member,"raw_result":native_body}))?;
-                    failures.push(format!(
-                        "{tool}: positive member {} did not complete: outcome={}, is_error={}; complete reply: {}",
-                        member["index_id"], member["outcome"], member["is_error"], path.display()
-                    ));
-                }
-            }
-        }
-        if tool == "airk_capabilities" && native["isError"] != true {
-            let public_bytes = airk_core::index_catalog::encoded_size(
-                &native,
-                3 * airk_core::MAX_RESPONSE_BYTES + 4096,
-            )?;
-            assert!(
-                public_bytes > airk_core::MAX_RESPONSE_BYTES,
-                "the actual capabilities fixture must exercise its public wrapper above the native canonical limit"
-            );
-            airk_core::index_catalog::encoded_size(&native_body, airk_core::MAX_RESPONSE_BYTES)?;
-            // body() already authenticated the original canonical delivery
-            // digest. The larger public wrapper must not trigger truncation or
-            // change the complete materialized native capability fields.
-            for member in 0..2 {
-                let materialized =
-                    airk_core::combined_reads::shared_values::materialize_combined_member_result(
-                        &native_body,
-                        f.indexes[member],
-                    )
-                    .with_context(|| format!("capabilities: materialize member {member}"))?;
-                let direct: std::sync::Arc<dyn airk_mcp::remote::RemoteTools> =
-                    pipe::PipeTools::window(
-                        &f.control,
-                        f.window_for(&SessionScope {
-                            project_ids: if member == 0 {
-                                f.projects[..2].to_vec()
-                            } else {
-                                vec![f.projects[0]]
-                            },
-                            index_ids: Some(vec![f.indexes[member]]),
-                        })
-                        .await
-                        .with_context(|| format!("capabilities: one-index window {member}"))?,
-                    );
-                let canonical = native_read(
-                    direct.as_ref(),
-                    tool,
-                    &json!({"adapter":"markdown","rich":false,"response_mode":"full"}),
-                )
-                .await?;
-                if let Some(difference) = parity_difference(
-                    &format!("materialized capabilities member {member}"),
-                    &without_window_scope(materialized),
-                    &without_window_scope(body(&canonical).with_context(|| {
-                        format!("capabilities member {member}: one-index window observation")
-                    })?),
-                )? {
-                    failures.push(difference);
-                }
-                direct.close();
-                direct.shutdown().await?;
-            }
-        }
-        if native["isError"] == true || wire["result"]["isError"] == true {
-            let path = save_replies(tool, &json!({"native":native_body,"mcp":mcp_body}))?;
-            failures.push(format!(
-                "{tool}: native or MCP error receipt; complete replies: {}",
-                path.display()
-            ));
-        }
-        if native_body["members"].as_array().map(Vec::len) != Some(expected_indexes.len()) {
-            let path = save_replies(tool, &native_body)?;
-            failures.push(format!(
-                "{tool}: selected member outcomes missing; complete reply: {}",
-                path.display()
-            ));
-        }
-        observations.push((tool, native_body));
-    }
-    // Whole-index observations remain unavailable through partial A/B scopes.
-    // Exercise those refusals separately from the full-root positive matrix.
-    // (U110: an MCP read names whole indexes, so it has no partial scope.)
-    for tool in ["airk_status", "airk_diagnostics"] {
-        let arguments = json!({"project_ids":f.projects[..2],"index_ids":[f.indexes[0]],"member_availability":"require","response_mode":"full"});
-        let native = f.session_read(tool, &arguments).await?;
-        let observed = body(&native)?;
-        if native["isError"] != true
-            || observed["error"]
-                != json!({
-                    "code": "scoped_read_unavailable",
-                    "query_replay_safe": false,
-                    "query_submitted": false,
-                    "retryable": false,
-                })
-            || observed["requested_scope"]["confirmed"] != false
-            || observed.get("members").is_some()
-        {
-            let path = save_replies(tool, &native)?;
-            failures.push(format!(
-                "{tool}: partial scope did not preserve whole-index refusal; complete reply: {}",
-                path.display()
-            ));
-        }
-    }
-    for tool in [
-        "airk_symbols",
-        "airk_code_facts",
-        "airk_document_facts",
-        "airk_references",
-        "airk_list_files",
-    ] {
-        let result = &observations
-            .iter()
-            .find(|(name, _)| *name == tool)
-            .context("family observation missing")?
-            .1;
-        if result["ranking"].as_array().is_none_or(Vec::is_empty) {
-            let path = save_replies(tool, result)?;
-            failures.push(format!(
-                "{tool}: original fixture produced no qualified evidence; complete reply: {}",
-                path.display()
-            ));
-        }
-    }
-    f.assert_sources_unchanged()?;
-    for registration in f.registrations.iter().take(2) {
-        assert_eq!(
-            fs::read_to_string(Path::new(&registration.root).join("api/types.rs"))?,
-            rust
-        );
-    }
-    ensure!(
-        failures.is_empty(),
-        "complete native family results failed:\n{}",
-        failures.join("\n")
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn capabilities_plans_keep_complete_native_and_mcp_results_above_read_frame() -> Result<()> {
-    const OUTPUT_BYTES: usize = 262144;
-    let f = Fixture::new(true)?;
-    let _service = f.start().await?;
-    let mut mcp = McpSession::start(&f)?;
-    for count in [1usize, 2] {
-        let selection = json!({
-            "project_ids":f.projects[..2],
-            "index_ids":f.indexes[..count],
-            "member_availability":"require"
-        });
-        let mut arguments = selection.clone();
-        arguments["response_mode"] = json!("full");
-        eprintln!(
-            "actual {count}-member capabilities/parse transport iteration: direct native read"
-        );
-        let direct = native_read(
-            f.resolve(&f.session).await?.as_ref(),
-            "airk_capabilities",
-            &arguments,
-        )
-        .await?;
-        ensure!(
-            direct["isError"] != true,
-            "{count}-member direct capabilities failed: {direct}"
-        );
-        let expected =
-            body(&direct).with_context(|| format!("{count}-member direct capability body"))?;
-        eprintln!(
-            "actual {count}-member direct capabilities with native delivery: {} bytes",
-            serde_json::to_vec(&expected)?.len()
-        );
-        assert_eq!(
-            expected["workbench"],
-            airk_kernel::workbench::combined::operation_catalog(),
-            "the full combined operation schemas must survive composition"
-        );
-        let request = json!({
-            "schema":"airk.parse.request/1", "mode":"execute", "verification":"off",
-            "project_ids":selection["project_ids"], "index_ids":selection["index_ids"],
-            "member_availability":"require",
-            "plan":{"steps":[{"id":"form","tool":"capabilities","args":{}}],
-                    "output":{"view":"raw","max_bytes":OUTPUT_BYTES}}
-        });
-        let native = f.session_read("airk_parse", &request).await?;
-        // U110: MCP names the same indexes per call (read whole) on the open
-        // path. Use the actual MCP alias used by client hosts, retaining its
-        // JSON-RPC envelope when checking the existing one-MiB transport bound,
-        // and compare its complete plan with the same open read through the pipe.
-        let (wire, _) = mcp
-            .open_parity(
-                &f,
-                9000 + count as u64,
-                "parse",
-                &request,
-                &format!("{count}-member capabilities plan MCP open"),
-            )
-            .await?;
-        airk_core::index_catalog::encoded_size(&wire, 1024 * 1024)?;
-        let envelope = &wire["result"];
-        ensure!(
-            envelope["isError"] != true,
-            "MCP open capabilities plan failed: {envelope}"
-        );
-        let parsed = parse_body(envelope, OUTPUT_BYTES)
-            .with_context(|| format!("MCP: {count}-member open capabilities plan"))?;
-        let text: Value = serde_json::from_str(
-            envelope["content"][0]["text"]
-                .as_str()
-                .context("parse text mirror missing")?,
-        )?;
-        assert_eq!(
-            text, parsed,
-            "MCP: complete text and structured replies differ"
-        );
-        assert_eq!(parsed["status"], "complete", "MCP: {parsed}");
-        assert_eq!(parsed["executed"], true);
-        assert_eq!(parsed["truncated"], false);
-        ensure!(
-            native["isError"] != true,
-            "capabilities plan failed: {native}"
-        );
-        let parsed = parse_body(&native, OUTPUT_BYTES)
-            .with_context(|| format!("native: {count}-member capabilities plan"))?;
-        let text: Value = serde_json::from_str(
-            native["content"][0]["text"]
-                .as_str()
-                .context("parse text mirror missing")?,
-        )?;
-        assert_eq!(
-            text, parsed,
-            "native: complete text and structured replies differ"
-        );
-        let bytes = airk_core::index_catalog::encoded_size(&parsed, OUTPUT_BYTES)?;
-        ensure!(
-            bytes > airk_core::MAX_RESPONSE_BYTES,
-            "fixture did not exercise a plan larger than a native read frame"
-        );
-        assert_eq!(parsed["status"], "complete", "native: {parsed}");
-        assert_eq!(parsed["schema"], airk_core::workbench::RESULT_SCHEMA);
-        assert_eq!(parsed["executed"], true);
-        assert_eq!(parsed["truncated"], false);
-        assert_eq!(parsed["calls"], 1);
-        assert_eq!(parsed["requires_input"], json!([]));
-        assert_eq!(parsed["completeness"], json!([]));
-        let steps = parsed["steps"].as_array().context("parse steps missing")?;
-        assert_eq!(steps.len(), 1);
-        assert_eq!(steps[0]["status"], "complete");
-        assert_eq!(steps[0]["error"], Value::Null);
-        let combined = body(&steps[0]["result"])?;
-        assert_parity(
-            &format!("native: {count}-member capabilities plan"),
-            &expected,
-            &combined,
-        )?;
-        assert_eq!(combined["truncated"], false);
-        assert_eq!(combined["partial"], false);
-        assert_eq!(combined["workbench"], expected["workbench"]);
-        let members = combined["members"]
-            .as_array()
-            .context("capability members missing")?;
-        assert_eq!(members.len(), count);
-        for (position, member) in members.iter().enumerate() {
-            assert_eq!(member["outcome"], "complete");
-            assert_eq!(member["is_error"], false);
-            let actual = member_body(&combined, member)?;
-            let expected_member = member_body(&expected, &expected["members"][position])?;
-            assert_parity(
-                &format!("native: complete capability member {position}"),
-                &expected_member,
-                &actual,
-            )?;
-        }
-    }
-    f.assert_sources_unchanged()?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn actual_query_scope_discovery_keeps_three_views_and_continuations_in_parity() -> Result<()>
-{
-    let f = Fixture::new(true)?;
-    let _service = f.start().await?;
-    let mut mcp = McpSession::start(&f)?;
-    let mut id = 1000;
-    for (view, mut arguments, expected_total) in [
-        (
-            "projects",
-            json!({"view":"projects","limit":1,"max_bytes":16384}),
-            2,
-        ),
-        (
-            "indexes",
-            json!({"view":"indexes","project_id":f.projects[0],"limit":1,"max_bytes":16384}),
-            2,
-        ),
-        (
-            "sources",
-            json!({"view":"sources","project_id":f.projects[0],"index_id":f.indexes[0],"limit":1,"max_bytes":16384}),
-            1,
-        ),
-    ] {
-        // U110: MCP names whole indexes per call on the open path; each of
-        // its pages (its own continuation) compares with the same open read
-        // through the pipe.
-        let mut open_arguments = arguments.clone();
-        for page in 0..4 {
-            let (wire, _) = mcp
-                .open_parity(
-                    &f,
-                    id,
-                    "query_scope",
-                    &open_arguments,
-                    &format!("query_scope {view} MCP open page {page}"),
-                )
-                .await?;
-            id += 1;
-            match body(&wire["result"])?["cursor"].as_str() {
-                Some(cursor) => open_arguments["cursor"] = json!(cursor),
-                None => break,
-            }
-        }
-        let mut items = Vec::new();
-        let mut cursors = std::collections::BTreeSet::new();
-        loop {
-            let native = f.session_read("airk_query_scope", &arguments).await?;
-            ensure!(
-                native["isError"] != true,
-                "{view}: scoped discovery returned an error; complete reply: {}",
-                save_replies(view, &native)?.display()
-            );
-            let result = body(&native)?;
-            assert_eq!(result["schema"], "airk.query-scope/1");
-            assert_eq!(result["count"], expected_total);
-            assert_eq!(result["count_precision"], "exact_selected_scope");
-            assert!(
-                !result.to_string().contains(&f.projects[2].to_string()),
-                "discovery exposed an unselected Project"
-            );
-            assert!(
-                !result.to_string().contains(&f.indexes[2].to_string()),
-                "discovery exposed an unselected index"
-            );
-            let page = result["items"]
-                .as_array()
-                .context("discovery items absent")?;
-            assert_eq!(page.len(), 1, "discovery page limit was not preserved");
-            items.extend(page.iter().cloned());
-            match result["cursor"].as_str() {
-                Some(cursor) => {
-                    assert_eq!(result["truncated"], true);
-                    ensure!(
-                        cursors.insert(cursor.to_owned()) && cursors.len() <= 2,
-                        "discovery cursor did not make bounded progress"
-                    );
-                    arguments["cursor"] = json!(cursor);
-                }
-                None => {
-                    assert_eq!(result["truncated"], false);
-                    break;
-                }
-            }
-        }
-        assert_eq!(items.len(), expected_total as usize);
-        assert_eq!(
-            items
-                .iter()
-                .map(Value::to_string)
-                .collect::<std::collections::BTreeSet<_>>()
-                .len(),
-            items.len(),
-            "discovery repeated a previous page item"
-        );
-    }
-    // native read: deliberate out-of-session discovery is dispatched once.
-    let denied = f
-        .resolve(&f.session)
-        .await?
-        .call(
-            "airk_query_scope".into(),
-            json!({"view":"indexes","project_id":f.projects[2]})
-                .as_object()
-                .unwrap()
-                .clone(),
-        )
-        .await?;
-    assert_eq!(
-        denied["isError"], true,
-        "discovery widened the frozen connection selection"
-    );
-    for registration in &f.registrations {
-        let untouched = ProjectLease::acquire(&f.control, registration.binding)?;
-        drop(untouched);
-    }
-    f.assert_sources_unchanged()?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn recommendations_keep_native_mcp_parity_and_execute_copied_examples() -> Result<()> {
-    let f = Fixture::new(true)?;
-    let _service = f.start().await?;
-    let mut mcp = McpSession::start(&f)?;
-    let mut id = 4000;
-    let mut subset_observations = Vec::new();
-    for selection in [
-        None,
-        Some(
-            json!({"project_ids":f.session.project_ids,"index_ids":[f.indexes[1]],"member_availability":"require"}),
-        ),
-    ] {
-        let mut args =
-            json!({"view":"recommendations","situation":"focused_task","max_bytes":65536});
-        if let Some(selection) = selection {
-            args["selection"] = selection;
-        }
-        let native = f.session_read("airk_query_scope", &args).await?;
-        ensure!(native["isError"] != true, "advice failed: {native}");
-        // U110: MCP names whole indexes per call on the open path; its advice
-        // compares with the same open read through the pipe.
-        mcp.open_parity(&f, id, "query_scope", &args, "recommendations MCP open")
-            .await?;
-        id += 1;
-        let result = body(&native)?;
-        assert_eq!(result["schema"], "airk.recommendations/1");
-        let instructions = result["instructions"]["text"]
-            .as_str()
-            .context("scope instructions absent")?;
-        ensure!(
-            instructions.contains("separate native management review"),
-            "missing reviewed management guidance: {instructions}"
-        );
-        ensure!(
-            !instructions.contains("pending P9/P10"),
-            "obsolete management guidance: {instructions}"
-        );
-        let plan = json!({"schema":"airk.parse.request/1","mode":"execute","verification":"off","plan":{"schema":"airk.parse.plan/1","steps":[{"id":"advice","tool":"query_scope","args":args}]}});
-        // The catalog session's Workbench plan runs through its window; MCP's
-        // open plan compares with the open pipe.
-        mcp.open_parity(
-            &f,
-            id,
-            "parse",
-            &plan,
-            "recommendations Workbench plan MCP open",
-        )
-        .await?;
-        id += 1;
-        let parsed = f.session_read("airk_parse", &plan).await?;
-        ensure!(
-            parsed["isError"] != true,
-            "Workbench advisory plan failed: {parsed}"
-        );
-        let parsed_body = body(&parsed)?;
-        assert_parity(
-            "recommendations Workbench plan",
-            &result,
-            &body(&parsed_body["steps"][0]["result"])?,
-        )?;
-        if let Some(choice) = args.get("selection") {
-            let slash = json!({"schema":"airk.parse.request/1","mode":"execute","verification":"off","text":format!("/query_scope recommendations --selection '{choice}' --situation focused_task --bytes 65536")});
-            let native = f.session_read("airk_parse", &slash).await?;
-            mcp.open_parity(&f, id, "parse", &slash, "recommendations slash MCP open")
-                .await?;
-            id += 1;
-            ensure!(native["isError"] != true, "slash advice failed: {native}");
-            let plan = body(&native)?;
-            assert_parity(
-                "recommendations slash",
-                &result,
-                &body(&plan["steps"][0]["result"])?,
-            )?;
-        }
-        assert_eq!(result["limits"]["evidence_queries"], 0);
-        assert_eq!(
-            result["instructions"]["examples"][1]["arguments"]["member_availability"],
-            result["selected"]["member_availability"]
-        );
-        assert!(!result.to_string().contains(&f.indexes[2].to_string()));
-        // Metadata-only advice must not acquire project worker leases.
-        if id == 4002 {
-            for registration in &f.registrations {
-                drop(ProjectLease::acquire(&f.control, registration.binding)?);
-            }
-        }
-        for example in result["instructions"]["examples"]
-            .as_array()
-            .context("scope examples absent")?
-        {
-            let name = example["name"]
-                .as_str()
-                .context("scope example tool absent")?;
-            // U110: the copied examples name the catalog session's selectors;
-            // they execute through the catalog session's window.
-            let reply = f.session_read(name, &example["arguments"]).await?;
-            ensure!(
-                reply["isError"] != true,
-                "copied example rejected by actual transport: {reply}"
-            );
-        }
-        // Original fixture judgments predate candidate output: this literal
-        // matches permitted policy evidence, including in the one-index subset.
-        let mut task = result["instructions"]["examples"][1]["arguments"].clone();
-        task["query"] = json!("boundaryneedle");
-        let reply = f.session_read("airk_search", &task).await?;
-        ensure!(
-            reply["isError"] != true,
-            "recommended task scope failed: {reply}"
-        );
-        let evidence = body(&reply)?;
-        assert_eq!(
-            evidence["selection"], result["selected"],
-            "advisory and retrieval scopes diverged"
-        );
-        let members = evidence["members"]
-            .as_array()
-            .context("selected members absent")?;
-        let ranking = evidence["ranking"]
-            .as_array()
-            .context("selected evidence absent")?;
-        ensure!(
-            !ranking.is_empty(),
-            "useful fixture evidence absent from recommended scope: {evidence}"
-        );
-        assert_eq!(
-            members.len(),
-            result["selected"]["index_ids"].as_array().unwrap().len()
-        );
-        subset_observations.push(json!({"selected":result["selected"],"omitted_index_ids":result["omitted_index_ids"],"unique_members_read":members.len(),"returned_evidence_records":ranking.len(),"canonical_response_bytes":serde_json::to_vec(&evidence)?.len(),"mode":"lexical","verification":"off"}));
-    }
-    save_replies(
-        "P8 useful subset observations",
-        &json!({"scope":"Original fictional positive lexical fixture; selected and all available scope, not a general recall/latency/physical-I/O claim","cases":subset_observations}),
-    )?;
-    // Lifecycle/removal advice uses the same complete canonical body in all
-    // transports. It offers a separate review and never prepares a mutation.
-    for (situation, action) in [
-        ("different_lifecycles", "use_query_scope"),
-        ("never_index_path", "removal_pending"),
-    ] {
-        let args = json!({"view":"recommendations","situation":situation,"max_bytes":65536});
-        let native = f.session_read("airk_query_scope", &args).await?;
-        ensure!(
-            native["isError"] != true,
-            "management advice failed: {native}"
-        );
-        mcp.open_parity(
-            &f,
-            id,
-            "query_scope",
-            &args,
-            "management recommendations MCP open",
-        )
-        .await?;
-        id += 1;
-        let result = body(&native)?;
-        assert_eq!(result["cards"][0]["action"], action);
-        let tradeoff = result["cards"][0]["tradeoff"]
-            .as_str()
-            .context("management tradeoff absent")?;
-        ensure!(
-            if action == "removal_pending" {
-                tradeoff.contains("separate native review")
-                    && tradeoff.contains("Advice does not prepare or apply")
-            } else {
-                tradeoff.contains("advice does not set one up")
-            },
-            "management review boundaries absent: {tradeoff}"
-        );
-        let plan = json!({"schema":"airk.parse.request/1","mode":"execute","verification":"off","plan":{"schema":"airk.parse.plan/1","steps":[{"id":"advice","tool":"query_scope","args":args}]}});
-        mcp.open_parity(
-            &f,
-            id,
-            "parse",
-            &plan,
-            "management recommendations Workbench plan MCP open",
-        )
-        .await?;
-        id += 1;
-        let parsed = f.session_read("airk_parse", &plan).await?;
-        ensure!(
-            parsed["isError"] != true,
-            "management advisory plan failed: {parsed}"
-        );
-        let parsed_body = body(&parsed)?;
-        assert_parity(
-            "management recommendations Workbench plan",
-            &result,
-            &body(&parsed_body["steps"][0]["result"])?,
-        )?;
-        assert_eq!(result["limits"]["evidence_queries"], 0);
-        assert_eq!(result["limits"]["source_scans"], 0);
-        assert_eq!(result["limits"]["worker_probes"], 0);
-    }
-    for args in [
-        json!({"view":"recommendations","selection":{"project_ids":[f.projects[2]],"index_ids":[f.indexes[2]]}}),
-        json!({"view":"recommendations","max_bytes":1}),
-        json!({"view":"recommendations","cursor":"stale"}),
-    ] {
-        // native read: deliberate invalid/budget calls must be observed once.
-        let reply = f
-            .resolve(&f.session)
-            .await?
-            .call("airk_query_scope".into(), args.as_object().unwrap().clone())
-            .await?;
-        ensure!(
-            reply["isError"] == true,
-            "invalid advice was accepted: {reply}"
-        );
-    }
-    f.assert_sources_unchanged()?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn report_keeps_successful_members_and_require_preserves_complete_failure() -> Result<()> {
+async fn partial_evidence_keeps_successful_members_and_refuses_the_retired_require_argument()
+-> Result<()> {
     let f = Fixture::new(false)?;
     let _service = f.start().await?;
-    let backend = f.resolve(&f.session).await?;
-    let arguments = json!({"query":"boundaryneedle","mode":"lexical","project_ids":f.session.project_ids,"limit":8,"max_bytes":4096,"verification":"off","response_mode":"full","member_availability":"report"});
-    let report = native_read(backend.as_ref(), "airk_search", &arguments).await?;
-    let report_body = body(&report)?;
-    assert_ne!(
-        report["isError"], true,
-        "report discarded a usable member: {report}"
+    let set = "Fictional Project 0";
+    let reply = common::native::owner_evidence(
+        &f.control,
+        set,
+        json!({"op":"search","input":{"query":"boundaryneedle","limit":8}}),
+        None,
+        None,
+    )
+    .await?
+    .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let body = serde_json::to_value(&reply)?;
+    assert_eq!(body["status"]["coverage"], "partial", "{body}");
+    assert_eq!(
+        body["status"]["members"]
+            .as_array()
+            .context("members")?
+            .len(),
+        1
     );
     assert_eq!(
-        report_body["members"]
-            .as_array()
-            .context("members absent")?
-            .len(),
-        2
+        body["status"]["members"][0]["index_id"],
+        json!(f.indexes[0])
     );
+    assert_eq!(
+        body["status"]["coverage_gaps"],
+        json!([
+            {"index_id": f.indexes[1], "reason":"member_unavailable", "cause":"not_indexed"}
+        ])
+    );
+    assert_eq!(reply.context.publications.len(), 2);
+    let missing = reply
+        .context
+        .publications
+        .iter()
+        .find(|member| member.index_id == f.indexes[1])
+        .context("unpublished member lost from the binding")?;
+    assert_eq!(missing.revision, None);
+    let paths = body["result"]["output"]["results"]
+        .as_array()
+        .context("usable evidence")?;
     assert!(
-        !report_body["ranking"]
-            .as_array()
-            .context("ranking absent")?
-            .is_empty(),
-        "usable evidence absent: {report}"
+        paths
+            .iter()
+            .any(|row| row["at"] == place(&f, 0, "api/policy.md")),
+        "{body}"
     );
-    let mut required = arguments;
-    required["member_availability"] = json!("require");
-    let require = native_read(backend.as_ref(), "airk_search", &required).await?;
-    assert_eq!(
-        require["isError"], true,
-        "require hid member failure: {require}"
-    );
-    let require_body = body(&require)?;
-    assert_eq!(
-        require_body["members"]
-            .as_array()
-            .context("require dropped member outcomes")?
-            .len(),
-        2
-    );
-    backend.close();
-    backend.shutdown().await?;
+    let mut mcp = McpSession::start_configured(&f, set)?;
+    let refused = mcp.call_mcp(
+        2,
+        "search",
+        json!({"query":"boundaryneedle","member_availability":"require"}),
+    )?;
+    http::assert_agent_argument_refused(&refused, "member_availability")?;
     f.assert_sources_unchanged()?;
     Ok(())
 }
 
 #[tokio::test]
 async fn one_two_four_and_thirty_two_member_scopes_share_one_count_budget() -> Result<()> {
-    let mut f = Fixture::with_indexes(true, 32)?;
-    f.session.project_ids = f.projects.clone();
-    let _service = f.start().await?;
-    let backend = f.resolve(&f.session).await?;
-    // Warm the one actually admitted worker through the same supported route.
-    // The larger selections then measure budget/scope correctness, not a claim
-    // of successful execution or latency for thirty-two dispatched children.
+    let f = Fixture::with_indexes(true, 32)?;
+    {
+        let db = Connection::open(f.control.join("service-1.4.sqlite3"))?;
+        common::group_fixture::add_subtree(&db, f.projects[0], f.indexes[2], "api")?;
+    }
+    let _service = f.start_with_resources(&[], 32).await?;
     for count in [1, 2, 4, 32] {
-        let arguments = json!({
-            "query":"boundaryneedle","mode":"lexical","project_ids":f.projects,
-            "index_ids":f.indexes[..count],"limit":1,"max_bytes":1024,
-            "verification":"off","response_mode":"full"
+        let includes = f.indexes[..count]
+            .iter()
+            .map(|index| json!({"at":{"folder":index,"path":"api"},"mode":"subtree"}))
+            .collect::<Vec<_>>();
+        let request = json!({
+            "base":{"kind":"named","name":f.projects[0]},
+            "locations":{"include":includes},
+            "operation":{"op":"search","input":{"query":"boundaryneedle","limit":1,"order":"path"}},
+            "limits":{"max_bytes":65536},
+            "usage_client":"cli",
+            "read_attempt":crate::common::registry::read_attempt(Instant::now()+Duration::from_secs(60))?,
         });
-        let response = native_read(backend.as_ref(), "airk_search", &arguments).await?;
-        assert_ne!(
-            response["isError"], true,
-            "bounded {count}-member read failed: {response}"
+        let response = crate::common::registry::request(
+            &f.control,
+            ControlMethod::EvidenceRead {
+                request: Box::new(serde_json::from_value(request)?),
+            },
+        )
+        .await?;
+        let ControlResponse::EvidenceRead { reply } = response else {
+            anyhow::bail!(
+                "bounded {count}-member read failed: {}",
+                serde_json::to_value(response)?
+            );
+        };
+        let expected = f.indexes[..count]
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            reply
+                .context
+                .publications
+                .iter()
+                .map(|member| member.index_id)
+                .collect::<std::collections::BTreeSet<_>>(),
+            expected
         );
-        let value = body(&response)?;
-        let members = value["members"]
+        let wire = serde_json::to_value(&reply)?;
+        assert!(serde_json::to_vec(&reply)?.len() <= 65536);
+        let completed = wire["status"]["members"]
             .as_array()
-            .context("member outcomes absent")?;
-        assert_eq!(
-            members.len(),
-            count,
-            "member omitted from explicit subset: {value}"
-        );
-        assert_eq!(
-            members
-                .iter()
-                .filter(|member| member["outcome"] == "complete")
-                .count(),
-            1,
-            "count budget was multiplied or readable member failed: {value}"
-        );
-        assert_eq!(
-            members
-                .iter()
-                .filter(|member| member["outcome"] == "unqueried")
-                .count(),
-            count - 1,
-            "zero count allocation was hidden: {value}"
-        );
-        assert_eq!(
-            members
-                .iter()
-                .map(|member| member["allocation"]["limit"].as_u64().unwrap_or(u64::MAX))
-                .sum::<u64>(),
-            1
-        );
-        assert_eq!(
-            members
-                .iter()
-                .map(|member| member["allocation"]["max_bytes"]
-                    .as_u64()
-                    .unwrap_or(u64::MAX))
-                .sum::<u64>(),
-            1024
-        );
-        assert_eq!(
-            value["ranking"].as_array().context("ranking absent")?.len(),
-            1
-        );
-        assert_eq!(
-            value["publication_vector"]["members"]
-                .as_array()
-                .context("publication vector absent")?
-                .len(),
-            count
-        );
+            .context("member status")?;
+        let omitted = wire["status"]["coverage_gaps"]
+            .as_array()
+            .map_or(0, |gaps| {
+                assert!(
+                    gaps.iter().all(|gap| gap["reason"] == "member_unavailable"),
+                    "{gaps:?}"
+                );
+                gaps.len()
+            });
+        assert_eq!(completed.len() + omitted, count, "{wire}");
         assert!(
-            value.get("publication").is_none(),
-            "combined read invented a scalar publication"
+            wire.get("publication").is_none(),
+            "group read reported a scalar publication"
         );
+        let airk_core::evidence_read::EvidenceResult::Search(search) = reply.result else {
+            anyhow::bail!("the search returned another operation");
+        };
+        assert_eq!(
+            search.results.len(),
+            1,
+            "result budget was multiplied for {count} folders"
+        );
+        assert!(expected.contains(&search.results[0].at.index_id));
+        assert_eq!(search.results[0].path, "api/policy.md");
+        if count > 1 {
+            assert!(
+                reply.continuation.is_some(),
+                "other members disappeared from the search"
+            );
+        }
     }
-    for registration in f.registrations.iter().skip(1) {
-        let untouched = ProjectLease::acquire(&f.control, registration.binding)?;
-        drop(untouched);
-    }
-    backend.close();
-    backend.shutdown().await?;
     f.assert_sources_unchanged()?;
     Ok(())
 }
@@ -4434,47 +2532,6 @@ fn comparison_normalizes_only_validated_member_verification_elapsed_windows() ->
 mod profile_families;
 
 #[tokio::test]
-async fn installed_single_index_scope_disclosure_matches_native_mcp_and_plans() -> Result<()> {
-    let f = Fixture::new(true)?;
-    let _service = f.start().await?;
-    let selected = SessionScope {
-        project_ids: vec![f.projects[0]],
-        index_ids: Some(vec![f.indexes[0]]),
-    };
-    let window = f.window_for(&selected).await?;
-    let backend = pipe::PipeTools::window(&f.control, window.clone());
-    let mut mcp = McpSession::start_scope(&f, http::Scope::indexes([f.indexes[0]]))?;
-    for (id, args) in (2200..).zip([
-        json!({"view":"projects"}),
-        json!({"view":"indexes","project_id":f.projects[0]}),
-        json!({"view":"sources","project_id":f.projects[0],"index_id":f.indexes[0]}),
-        json!({"view":"recommendations"}),
-    ]) {
-        let direct = native_read(backend.as_ref(), "airk_query_scope", &args).await?;
-        let canonical = body(&direct)?;
-        assert_eq!(canonical["mode"], "frozen_single_index");
-        assert_eq!(
-            canonical["observed_selection"],
-            json!({"project_ids":selected.project_ids,"index_ids":[f.indexes[0]]})
-        );
-        // U110: MCP names the one index per call on the open path (no grant
-        // to disclose); it compares with the same open read through the pipe.
-        mcp.open_parity(&f, id, "query_scope", &args, "installed scope MCP open")
-            .await?;
-        let plan = json!({"schema":"airk.parse.request/1",
-            "mode":"execute","verification":"off","plan":{"steps":[{"id":"scope","tool":"query_scope","args":args}]}});
-        let planned = body(&native_read(backend.as_ref(), "airk_parse", &plan).await?)?;
-        assert_parity(
-            "installed scope plan",
-            &canonical,
-            &planned["steps"][0]["result"],
-        )?;
-    }
-    f.assert_sources_unchanged()?;
-    Ok(())
-}
-
-#[tokio::test]
 async fn exposed_code_facts_preserve_retained_producer_kind_and_language_labels() -> Result<()> {
     let owner = tempfile::tempdir()?;
     let root = owner.path().join("source");
@@ -4548,30 +2605,34 @@ async fn exposed_code_facts_preserve_retained_producer_kind_and_language_labels(
     ))])?;
     drop(writer);
     drop(reservation);
-    let args = json!({"kind":"producer_marker","language":"producer_language","compact":false,
-        "verification":"off","response_mode":"full","limit":10,"max_bytes":16384});
-    let mut tools = airk_mcp::local::LocalTools::new(kernel.clone()).await?;
-    let reply = tools
-        .call("airk_code_facts".into(), args.as_object().unwrap().clone())
-        .await?;
-    let actual: Value =
-        serde_json::from_str(&reply.content[0].as_text().context("MCP JSON body")?.text)?;
-    assert_ne!(reply.is_error, Some(true), "{actual}");
+    let facts = kernel.code_facts_page(
+        &airk_kernel::FactQuery {
+            path_exact: false,
+            path_prefix: String::new(),
+            name: None,
+            kind: Some("producer_marker".into()),
+            language: Some("producer_language".into()),
+            exact_name: true,
+            limit: 10,
+            max_bytes: 16384,
+            document_only: false,
+        },
+        &airk_core::discovery::DiscoveryOptions {
+            minimal: false,
+            cursor: None,
+            compact: false,
+        },
+    )?;
+    let actual = serde_json::to_value(&facts)?;
+    assert!(!facts.facts.is_empty(), "{actual}");
     assert!(
-        actual["items"]
-            .as_array()
-            .is_some_and(|rows| !rows.is_empty()),
+        facts
+            .facts
+            .iter()
+            .all(|row| { row.kind == "producer_marker" && row.language == "producer_language" }),
         "{actual}"
     );
-    assert!(
-        actual["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|row| row["kind"] == "producer_marker")
-    );
     assert!(actual.get("filter_observations").is_none());
-    tools.close().await?;
     assert_eq!(fs::read_to_string(root.join("producer.rs"))?, source);
     Ok(())
 }
@@ -4828,90 +2889,6 @@ fn current_observations_preserve_future_fields_and_stable_identities() -> Result
     Ok(())
 }
 
-/// A window over two folders lists files from both, while an exact file read
-/// asks for its originating folder and a whole-folder status is refused.
-#[tokio::test]
-async fn window_reads_ask_for_an_originating_folder_and_refuse_a_null_cursor() -> Result<()> {
-    let f = Fixture::new(true)?;
-    let _service = f.start().await?;
-    let window = f.window_for(&f.session).await?;
-    let read = async |tool: &str, arguments: Value| -> Result<(bool, Value)> {
-        let envelope = read_envelope(&f, window.tool_selection(), tool, &arguments).await?;
-        Ok((envelope["isError"] == true, body(&envelope)?))
-    };
-    let page = json!({"prefix":"","limit":10,"max_bytes":8192});
-    let (refused, listing) = read("airk_list_files", page.clone()).await?;
-    assert!(
-        !refused,
-        "the first page can list both admitted folders: {listing}"
-    );
-    assert_eq!(
-        listing["selection"]["index_ids"],
-        json!([f.indexes[0], f.indexes[1]])
-    );
-    // Both groups grant `api` or `impl` of the first folder, and one grants
-    // `api` of the second. Nothing else is listed.
-    let listed: Vec<_> = listing["members"]
-        .as_array()
-        .context("listed members")?
-        .iter()
-        .map(|member| (&member["index_id"], &member["result"]["paths"]))
-        .collect();
-    assert_eq!(
-        listed,
-        [
-            (
-                &json!(f.indexes[0]),
-                &json!(["api/policy.md", "impl/policy.md"])
-            ),
-            (&json!(f.indexes[1]), &json!(["api/policy.md"])),
-        ]
-    );
-    let (refused, found) = read(
-        "airk_search",
-        json!({"query":"boundaryneedle","mode":"lexical","limit":4,"max_bytes":4096,"verification":"off"}),
-    )
-    .await?;
-    assert!(!refused, "{found}");
-    assert_eq!(
-        found["ranking"].as_array().map(Vec::len),
-        Some(3),
-        "{found}"
-    );
-    // A refusal here never ran the query, and the same call would be refused
-    // again.
-    let unrun = |code: &str| json!({"code":code,"query_submitted":false,"query_replay_safe":false,"retryable":false});
-    let (refused, info) = read("airk_file_info", json!({"path":"api/policy.md"})).await?;
-    assert!(refused, "{info}");
-    assert_eq!(info["error"], unrun("originating_index_required"));
-    assert_eq!(info["requires_input"]["field"], "index_ids", "{info}");
-    assert_eq!(
-        info["requires_input"]["choices"],
-        json!([f.indexes[0], f.indexes[1]])
-    );
-    // The asked-for folder answers the same request.
-    let (refused, info) = read(
-        "airk_file_info",
-        json!({"path":"api/policy.md","project_ids":[f.projects[0]],"index_ids":[f.indexes[1]]}),
-    )
-    .await?;
-    assert!(!refused, "{info}");
-    assert_eq!(
-        info["selection"]["index_ids"],
-        json!([f.indexes[1]]),
-        "{info}"
-    );
-    let (refused, status) = read("airk_status", json!({})).await?;
-    assert!(refused, "{status}");
-    assert_eq!(status["error"], unrun("scoped_read_unavailable"));
-    let mut null_cursor = page;
-    null_cursor["cursor"] = Value::Null;
-    let (refused, invalid) = read("airk_list_files", null_cursor).await?;
-    assert!(refused, "{invalid}");
-    assert_eq!(invalid["error"], unrun("invalid_combined_cursor"));
-    f.assert_sources_unchanged()
-}
-
 /// One M3 read on the service pipe, retried only as the shared typed retry
 /// classifier allows; a refusal is returned as its failure frame.
 async fn pipe_read(
@@ -4952,13 +2929,21 @@ async fn at_rest(f: &Fixture, folders: &[usize]) -> Result<()> {
 async fn wait_at_rest(f: &Fixture, folder: usize, reason: &str) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        let listed = owner_read(
-            f,
-            http::Scope::indexes([f.indexes[folder]]).open_selection(),
-            "airk_list_files",
-            &json!({"prefix":"","limit":1,"max_bytes":4096}),
+        let response = crate::common::registry::request(
+            &f.control,
+            ControlMethod::IndexStatus {
+                project: f.registrations[folder].binding,
+                read_attempt: crate::common::registry::read_attempt(deadline)?,
+            },
         )
         .await?;
+        let ControlResponse::ToolResult { result } = response else {
+            anyhow::bail!(
+                "owner index status refused: {}",
+                serde_json::to_value(&response)?
+            );
+        };
+        let listed = common::native::body(&result)?;
         let freshness = &listed["freshness"];
         if freshness["describes"] == "folder"
             && freshness["state"] == "unknown"
@@ -4999,10 +2984,6 @@ async fn owner_read(
     body(&envelope)
 }
 
-/// One row that `find_code` must return, written from the fixture's files:
-/// the folder, the path, the line, what matched, and the enclosing definition.
-type FoundRow<'a> = (usize, &'a str, usize, &'a str, Option<&'a str>);
-
 /// `path` of one fixture folder, whose one source root holds its files.
 fn place(f: &Fixture, folder: usize, path: &str) -> Value {
     json!({
@@ -5013,341 +2994,119 @@ fn place(f: &Fixture, folder: usize, path: &str) -> Value {
     })
 }
 
-/// The reply of an agent code tool in its complete typed form: what it
-/// selected, the folders that answered and those that could not.
-fn assert_answered(
-    f: &Fixture,
-    body: &Value,
-    schema: &str,
-    selected: &[(usize, &str)],
-    unavailable: &[(usize, Option<&str>)],
-) -> Result<()> {
-    let mut wire = body.clone();
-    let named = wire
-        .as_object_mut()
-        .context("agent answer")?
-        .remove("schema");
-    assert_eq!(named, Some(json!(schema)), "{body}");
-    // The typed reply refuses an unknown or a missing field.
-    let _: airk_core::evidence_read::EvidenceReadReply =
-        serde_json::from_value(wire).with_context(|| format!("agent answer: {body}"))?;
-    let at = |folder: usize, path: &str| place(f, folder, path);
-    let status = &body["status"];
-    assert_eq!(
-        status["selection"],
-        json!({"include": selected
-            .iter()
-            .map(|(folder, path)| json!({"at": at(*folder, path), "mode": "subtree"}))
-            .collect::<Vec<_>>()}),
-        "{body}"
-    );
-    let mut members = selected.iter().map(|arm| arm.0).collect::<Vec<_>>();
-    members.sort_unstable();
-    members.dedup();
-    let listed = |value: &Value| -> Result<Vec<Value>> {
-        Ok(value
-            .as_array()
-            .context("one entry for each folder")?
-            .iter()
-            .map(|entry| entry["index_id"].clone())
-            .collect())
-    };
-    let expected = members
-        .iter()
-        .map(|folder| json!(f.indexes[*folder]))
-        .collect::<Vec<_>>();
-    assert_eq!(listed(&status["members"])?, expected, "{body}");
-    assert_eq!(listed(&status["folders"])?, expected, "{body}");
-    if unavailable.is_empty() {
-        assert_eq!(status["coverage"], "complete", "{body}");
-        assert!(status.get("coverage_gaps").is_none(), "{body}");
-    } else {
-        assert_eq!(status["coverage"], "partial", "{body}");
-        assert_eq!(
-            status["coverage_gaps"],
-            json!(
-                unavailable
-                    .iter()
-                    .map(|(folder, cause)| {
-                        let mut gap = json!({
-                            "reason": "member_unavailable", "index_id": f.indexes[*folder]
-                        });
-                        if let Some(cause) = cause {
-                            gap["cause"] = json!(cause);
-                        }
-                        gap
-                    })
-                    .collect::<Vec<_>>()
-            ),
-            "{body}"
-        );
-    }
-    Ok(())
-}
-
-/// Check one whole `airk.agent.find/2` answer against the fixture: the
-/// locations selected in the folders that answered, the folders that could not
-/// answer, and every row in order with its citation. The expected hashes come from the saved files.
-/// A folder that could not answer comes with the cause that the reply may
-/// name: the owner learns it, an agent does not.
-fn assert_found(
-    f: &Fixture,
-    body: &Value,
-    selected: &[(usize, &str)],
-    unavailable: &[(usize, Option<&str>)],
-    rows: &[FoundRow<'_>],
-) -> Result<()> {
-    assert_answered(f, body, "airk.agent.find/2", selected, unavailable)?;
-    assert_eq!(body["result"]["op"], "search", "{body}");
-    let at = |folder: usize, path: &str| place(f, folder, path);
-    let status = &body["status"];
-    let output = &body["result"]["output"];
-    let found = output["results"].as_array().context("find rows")?;
-    let order = found
-        .iter()
-        .map(|row| {
-            Ok((
-                f.indexes
-                    .iter()
-                    .position(|index| row["at"]["index_id"] == json!(index))
-                    .context("a row names an unknown folder")?,
-                row["path"].as_str().context("row path")?,
-                row["citation"]["location"]["Lines"]["start"]
-                    .as_u64()
-                    .context("cited line")? as usize,
-                row["hit"].as_str().context("row hit")?,
-                row["definition"]["name"].as_str(),
-            ))
-        })
-        .collect::<Result<Vec<FoundRow<'_>>>>()?;
-    assert_eq!(order, rows, "{body}");
-    assert_eq!(
-        output["total"],
-        json!({
-            // A folder that did not answer may hold more.
-            "kind": if unavailable.is_empty() { "exact" } else { "at_least" },
-            "count": rows.len()
-        }),
-        "{body}"
-    );
-    for (row, (folder, path, line, ..)) in found.iter().zip(rows) {
-        let source = fs::read(Path::new(&f.registrations[*folder].root).join(path))?;
-        let text = std::str::from_utf8(&source)?;
-        let hash = Sha256Digest::from_bytes(<sha2::Sha256 as sha2::Digest>::digest(&source).into());
-        let member = status["members"]
-            .as_array()
-            .context("members")?
-            .iter()
-            .find(|member| member["index_id"] == json!(f.indexes[*folder]))
-            .context("a row belongs to no reported folder")?;
-        assert_eq!(row["at"], at(*folder, path), "{row}");
-        assert_eq!(row["revision"], member["revision"], "{row}");
-        assert_eq!(row["content_hash"], json!(hash), "{row}");
-        assert_eq!(
-            row["text"].as_str(),
-            text.lines().nth(line - 1),
-            "the row does not show the cited line: {row}"
-        );
-        assert_eq!(
-            row["citation"],
-            json!({"at": row["at"], "revision": row["revision"], "content_hash": hash,
-                "location": {"Lines": {"start": line, "end": line}}}),
-            "{row}"
-        );
-    }
-    Ok(())
-}
-
-/// The same answer reached from two bases. The scope digest of the read context
-/// covers the base (a named group, or a folder inside its group), so it differs
-/// between them; everything else is equal.
-fn assert_same_answer_from_two_bases(label: &str, left: &Value, right: &Value) -> Result<()> {
-    let mut answers = [left.clone(), right.clone()];
-    for answer in &mut answers {
-        let scope = answer
-            .pointer_mut("/context/scope")
-            .context("scope digest")?;
-        let _: Sha256Digest = serde_json::from_value(scope.take())?;
-    }
-    assert_parity(label, &answers[0], &answers[1])
-}
-
-/// `owner_read` under `window`, whose lease is renewed first.
-async fn window_read(
-    f: &Fixture,
-    window: &pipe::Window,
-    tool: &str,
-    arguments: &Value,
-) -> Result<Value> {
-    pipe::renew(&f.control, window).await?;
-    owner_read(f, window.tool_selection(), tool, arguments).await
-}
-
 async fn pipe_read_at(
     control: &Path,
     selection: airk_core::service::ToolSelection,
     tool: &str,
     arguments: &Value,
 ) -> Result<std::result::Result<Value, Value>> {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let response = crate::common::registry::request_until(
-            control,
-            None,
-            ControlMethod::ToolsCall {
-                tool: tool.into(),
-                arguments: arguments
-                    .as_object()
-                    .context("object arguments required")?
-                    .clone(),
-                selection: selection.clone(),
-                response_mode: airk_core::service::ToolResponseMode::Full,
-                usage_client: airk_core::usage::ClientFamily::Unknown,
-                read_attempt: None,
-            },
-            deadline.into(),
-        )
-        .await?;
-        let ControlResponse::ToolResult { result } = response else {
-            return Ok(Err(serde_json::to_value(&response)?));
-        };
-        let Some(retry) = read_retry::within_tool(tool, &result, deadline) else {
-            return Ok(Ok(result));
-        };
-        tokio::time::sleep(retry.delay).await;
+    let deadline = Instant::now() + airk_core::read_attempt::read_budget_for_tool(tool);
+    read_agent_at(control, selection, tool, arguments, deadline).await
+}
+
+async fn read_agent_at(
+    control: &Path,
+    selection: airk_core::service::ToolSelection,
+    tool: &str,
+    arguments: &Value,
+    deadline: Instant,
+) -> Result<std::result::Result<Value, Value>> {
+    use airk_core::service::ToolSelection;
+    let ToolSelection::Open {
+        index_ids,
+        index_set_ids,
+        workspace,
+    } = selection
+    else {
+        anyhow::bail!("Owner reads use EvidenceRead or IndexStatus");
+    };
+    let mut selections = index_ids.into_iter().chain(index_set_ids);
+    let scope = selections.next();
+    ensure!(
+        selections.next().is_none(),
+        "An agent request takes one folder or group"
+    );
+    let method = ControlMethod::AgentTool {
+        name: tool.into(),
+        arguments: serde_json::from_value(arguments.clone())?,
+        scope,
+        workspace,
+        usage_client: airk_core::usage::ClientFamily::Unknown,
+        read_attempt: crate::common::registry::read_attempt(deadline)?,
+    };
+    let response = crate::common::registry::request(control, method).await?;
+    match response {
+        ControlResponse::ToolResult { result } => Ok(Ok(result)),
+        other => Ok(Err(serde_json::to_value(other)?)),
     }
 }
 
-/// T07 B6: `find_code` reads the grant its adapter holds, on the one
-/// executor. A legacy `project_ids`/`index_ids` subset narrows that grant
-/// before anything resolves; a folder or group outside it, `index_ids`
-/// without `project_ids`, and `member_availability: require` are refused,
-/// never widened or ignored; a released window reads nothing. Expectations
-/// come from the fixture's memberships: group 0 holds folders 0 and 1 (`api`),
-/// group 2 holds folder 2 whole, and `wb_probe` is defined in folders 0 and 2.
 #[tokio::test]
-async fn find_reads_its_held_grant_narrowed_by_an_explicit_subset() -> Result<()> {
+async fn configured_group_search_narrows_paths_and_refuses_retired_selectors() -> Result<()> {
     let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
     let _service = fixture.start().await?;
-    let (folders, groups) = (&fixture.indexes, &fixture.projects);
-    let find = |extra: Value| {
-        let mut arguments = json!({"query":"wb_probe","kind":"definition"});
-        for (key, value) in extra.as_object().into_iter().flatten() {
-            arguments[key] = value.clone();
-        }
-        arguments
-    };
-    let members = |reply: &Value| -> Result<Vec<Value>> {
-        ensure!(reply["isError"] == false, "find refused: {reply}");
-        let body = &reply["structuredContent"];
-        ensure!(body["schema"] == "airk.agent.find/2", "{body}");
-        Ok(body["status"]["members"]
-            .as_array()
-            .context("status members")?
-            .iter()
-            .map(|member| member["index_id"].clone())
-            .collect())
-    };
-    let code = |reply: &Value| reply["structuredContent"]["error"]["code"].clone();
-
-    // Window: folders 0 and 2 through groups 0 and 2.
+    let group = fixture.projects[0].to_string();
+    let mut mcp = McpSession::start_configured(&fixture, &group)?;
+    let arguments = json!({"query":"wb_probe","kind":"definition","path":["combined0:api"]});
+    let result = agent_parity_body(&mcp.call_mcp(2, "search", arguments.clone())?["result"])?;
+    assert_eq!(result["status"]["coverage"], "complete");
+    assert_eq!(
+        result["status"]["selection"],
+        json!({"include":[{"at":place(&fixture,0,"api"),"mode":"subtree"}]})
+    );
+    let rows = result["result"]["output"]["results"]
+        .as_array()
+        .context("definition results")?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["at"], place(&fixture, 0, "api/probe.rs"));
+    let denied = mcp.call_mcp(
+        3,
+        "search",
+        json!({"query":"wb_probe","kind":"definition","path":["combined2:api"]}),
+    )?;
+    assert_eq!(
+        body(&denied["result"])?["error"]["code"],
+        "scoped_read_unavailable"
+    );
+    for (i, (field, value)) in [
+        ("project_ids", json!([fixture.projects[0]])),
+        ("index_ids", json!([fixture.indexes[0]])),
+        ("member_availability", json!("require")),
+        ("origin_publication", json!("p")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut refused = arguments.clone();
+        refused[field] = value;
+        http::assert_agent_argument_refused(
+            &mcp.call_mcp(4 + i as u64, "search", refused)?,
+            field,
+        )?;
+    }
     let window = pipe::open_window(
         &fixture.control,
-        "find subset",
-        vec![folders[0], folders[2]],
-        vec![groups[0], groups[2]],
+        "scope release",
+        vec![fixture.indexes[0], fixture.indexes[2]],
+        vec![fixture.projects[0], fixture.projects[2]],
     )
     .await?;
-    let whole = find_via(&fixture, window.tool_selection(), find(json!({})))
-        .await?
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-    assert_eq!(members(&whole)?, vec![json!(folders[0]), json!(folders[2])]);
-    let narrowed = find_via(
-        &fixture,
-        window.tool_selection(),
-        find(json!({"project_ids":[groups[0]],"index_ids":[folders[0]]})),
-    )
-    .await?
-    .map_err(|e| anyhow::anyhow!("{e}"))?;
-    assert_eq!(members(&narrowed)?, vec![json!(folders[0])]);
-    let group = find_via(
-        &fixture,
-        window.tool_selection(),
-        find(json!({"project_ids":[groups[2]],"member_availability":"report"})),
-    )
-    .await?
-    .map_err(|e| anyhow::anyhow!("{e}"))?;
-    assert_eq!(members(&group)?, vec![json!(folders[2])]);
-    for refused in [
-        // Folder 1 is in group 0 but outside the window's folders.
-        json!({"project_ids":[groups[0]],"index_ids":[folders[1]]}),
-        // Group 1 is not the window's.
-        json!({"project_ids":[groups[1]]}),
-        json!({"index_ids":[folders[0]]}),
-        json!({"project_ids":[groups[0]],"member_availability":"require"}),
-        json!({"project_ids":[groups[0]],"origin_publication":"p"}),
-    ] {
-        let reply = find_via(&fixture, window.tool_selection(), find(refused.clone()))
-            .await?
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        assert_eq!(code(&reply), "invalid_arguments", "{refused}: {reply}");
-    }
     assert!(matches!(
         crate::common::registry::request_for_instance(
             &fixture.control,
             ControlMethod::WindowScopeRelease {
                 window_id: window.window_id,
-                lease: window.lease.clone(),
+                lease: window.lease.clone()
             },
-            window.service_instance,
+            window.service_instance
         )
         .await?,
         ControlResponse::WindowScopeReleased {}
     ));
-    let released = find_via(&fixture, window.tool_selection(), find(json!({}))).await?;
-    let released = match released {
-        Ok(reply) => code(&reply),
-        Err(refused) => refused["code"].clone(),
-    };
-    assert_eq!(released, "window_scope_not_granted", "{released}");
-
-    // Open: the agent's group 0 and direct folder 2, narrowed to group 0.
-    let open = open_selection(&[&folders[2].to_string()], &[&groups[0].to_string()]);
-    let opened = pipe_read(&fixture, open.clone(), "find_code", &find(json!({})))
-        .await?
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-    assert!(members(&opened)?.contains(&json!(folders[2])), "{opened}");
-    let narrowed = pipe_read(
-        &fixture,
-        open.clone(),
-        "find_code",
-        &find(json!({"project_ids":[groups[0]]})),
-    )
-    .await?
-    .map_err(|e| anyhow::anyhow!("{e}"))?;
-    assert_eq!(members(&narrowed)?, vec![json!(folders[0])]);
-    let outside = pipe_read(
-        &fixture,
-        open,
-        "find_code",
-        &find(json!({"project_ids":[groups[2]]})),
-    )
-    .await?
-    .map_err(|e| anyhow::anyhow!("{e}"))?;
-    assert_eq!(code(&outside), "invalid_arguments", "{outside}");
-
+    pipe::close_window(&fixture.control, &window).await?;
+    assert!(!pipe::renew_if_known(&fixture.control, &window).await?);
     Ok(())
 }
-
-/// One `find_code` over the pipe under `selection`.
-async fn find_via(
-    f: &Fixture,
-    selection: airk_core::service::ToolSelection,
-    arguments: Value,
-) -> Result<std::result::Result<Value, Value>> {
-    pipe_read(f, selection, "find_code", &arguments).await
-}
-
 /// One in-process public `airk` command on the fixture's control root.
 async fn public(f: &Fixture, arguments: &[&str]) -> Result<std::process::Output> {
     let mut command = Ctl::new();
@@ -5386,31 +3145,6 @@ async fn removed(f: &Fixture, arguments: &[&str], name: &str) -> Result<(Value, 
     Ok((preview, applied))
 }
 
-/// The body of one read by a window that holds `selection` only for it.
-#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-fn window_body(
-    control: &Path,
-    selection: &airk_core::service::WindowScopeSelection,
-    tool: &str,
-    arguments: &Value,
-) -> Result<Value> {
-    common::block_on(async {
-        let window = pipe::open_window(
-            control,
-            "one scoped read",
-            selection.index_ids.clone(),
-            selection.project_ids.clone(),
-        )
-        .await?;
-        let envelope = pipe_read_at(control, window.tool_selection(), tool, arguments).await;
-        pipe::close_window(control, &window).await?;
-        let envelope =
-            envelope?.map_err(|refused| anyhow::anyhow!("{tool} was refused: {refused}"))?;
-        ensure!(envelope["isError"] != true, "{tool} failed: {envelope}");
-        body(&envelope)
-    })
-}
-
 fn open_selection(indexes: &[&str], sets: &[&str]) -> airk_core::service::ToolSelection {
     airk_core::service::ToolSelection::Open {
         index_ids: indexes.iter().map(|name| (*name).to_owned()).collect(),
@@ -5424,125 +3158,67 @@ fn refusal_code(refused: &Value) -> String {
     refused["code"].as_str().unwrap_or_default().to_owned()
 }
 
-/// U105 (open-agent-access step 5): M3 `ToolSelection::Open` lists the
-/// folders and groups the local owner can name, and a group expands to its
-/// real memberships. (U110 removed the per-connection defaults and agent
-/// choice this test also covered.)
 #[tokio::test]
 async fn open_reads_list_scopes_and_expand_groups() -> Result<()> {
     let f = Fixture::new(true)?;
     let _service = f.start().await?;
-    // The list tool: the local owner may list.
-    let listed = pipe_read(&f, open_selection(&[], &[]), "list_scopes", &json!({}))
-        .await?
-        .map_err(|refused| anyhow::anyhow!("list refused: {refused}"))?;
-    let list = body(&listed)?;
-    let indexes = list["indexes"].as_array().context("indexes absent")?;
-    let sets = list["index_sets"].as_array().context("index sets absent")?;
-    assert_eq!((indexes.len(), sets.len()), (3, 3), "{list}");
-    assert_eq!(indexes[0]["id"], json!(f.indexes[0]));
-    assert_eq!(indexes[0]["readiness"], "ready", "{list}");
+    let owners = common::ctl::data(&public(&f, &["folder", "list", "--json"]).await?)?;
+    let folders = owners["folders"].as_array().context("owner folders")?;
+    assert_eq!(folders.len(), 3);
+    for (member, index) in folders.iter().zip(&f.indexes) {
+        assert_eq!(member["index"]["id"], json!(index), "{member}");
+    }
+    let owners = common::ctl::data(&public(&f, &["group", "list", "--json"]).await?)?;
     assert_eq!(
-        indexes[0]["paths"],
-        json!([f.registrations[0].root]),
-        "{list}"
+        owners["groups"].as_array().context("owner groups")?.len(),
+        3
     );
-    let set = sets
-        .iter()
-        .find(|set| set["id"] == json!(f.projects[0]))
-        .context("first set absent")?;
-    assert_eq!(set["index_ids"], json!([f.indexes[0], f.indexes[1]]));
-    let index_name = indexes[0]["name"]
-        .as_str()
-        .context("index name")?
-        .to_owned();
-    let set_name = set["name"].as_str().context("set name")?.to_owned();
-
-    // One index by exact name.
-    let arguments = json!({"query":"boundaryneedle","mode":"lexical","limit":8,"max_bytes":8192,"verification":"off"});
-    let piped = pipe_read(
+    let group =
+        common::ctl::data(&public(&f, &["group", "show", "Fictional Project 0", "--json"]).await?)?;
+    assert_eq!(group["group"]["id"], json!(f.projects[0]));
+    let arguments = json!({"query":"boundaryneedle","limit":8,"max_bytes":16384});
+    let folder = owner_read(
         &f,
-        open_selection(&[&index_name], &[]),
-        "airk_search",
+        open_selection(&["combined0"], &[]),
+        "search",
         &arguments,
     )
-    .await?
-    .map_err(|refused| anyhow::anyhow!("open read refused: {refused}"))?;
-    ensure!(piped["isError"] != true, "open read failed: {piped}");
-    ensure!(!piped.to_string().contains("grant_nonce"), "N3: {piped}");
-
-    // The selected set admits its two membership scopes.
-    let expanded = pipe_read(
-        &f,
-        open_selection(&[], &[&set_name]),
-        "airk_search",
-        &arguments,
-    )
-    .await?
-    .map_err(|refused| anyhow::anyhow!("set read refused: {refused}"))?;
-    ensure!(expanded["isError"] != true, "set read failed: {expanded}");
-    let expanded = body(&expanded)?;
-    assert_eq!(
-        expanded["members"]
+    .await?;
+    let paths = |reply: &Value| -> Result<Vec<Value>> {
+        Ok(reply["result"]["output"]["results"]
             .as_array()
-            .context("members absent")?
-            .len(),
-        2,
-        "{expanded}"
-    );
-
-    assert_eq!(expanded["selection"]["project_ids"], json!([f.projects[0]]));
-    assert!(!expanded.to_string().contains("boundaryneedle 0 private"));
-    assert!(!expanded.to_string().contains("boundaryneedle 0 impl"));
-    let mixed = pipe_read(
+            .context("group search results")?
+            .iter()
+            .map(|row| row["at"].clone())
+            .collect())
+    };
+    assert_eq!(paths(&folder)?.len(), 4);
+    assert!(!folder.to_string().contains("grant_nonce"));
+    let expanded = owner_read(
         &f,
-        open_selection(&[&index_name], &[&set_name]),
-        "airk_search",
+        open_selection(&[], &["Fictional Project 0"]),
+        "search",
         &arguments,
     )
-    .await?
-    .map_err(|refused| anyhow::anyhow!("mixed scope refused: {refused}"))?;
-    let mixed = body(&mixed)?;
+    .await?;
     assert_eq!(
-        mixed["selection"]["project_ids"],
-        json!([f.projects[0]]),
-        "{mixed}"
+        paths(&expanded)?,
+        [place(&f, 0, "api/policy.md"), place(&f, 1, "api/policy.md")]
     );
-    let first = member_body(&mixed, &mixed["members"][0])?;
-    let second = member_body(&mixed, &mixed["members"][1])?;
-    assert_eq!(mixed["members"][0]["index_id"], json!(f.indexes[0]));
-    assert_eq!(
-        first["scope_observation"]["members"][0]["memberships"],
-        json!([])
-    );
-    assert_eq!(
-        second["scope_observation"]["members"][0]["memberships"][0]["project_id"],
-        json!(f.projects[0])
-    );
-
-    // Refusals before any read: an unknown name, a local call naming nothing.
-    let refused = pipe_read(
-        &f,
-        open_selection(&["no such index"], &[]),
-        "airk_search",
-        &arguments,
-    )
-    .await?
-    .err()
-    .context("refusal expected")?;
-    assert_eq!(refusal_code(&refused), "scope_name_unknown", "{refused}");
-    // U110: a local call naming no scope and no workspace is the tool error
-    // `scope_required`, as over MCP.
-    let unscoped = pipe_read(&f, open_selection(&[], &[]), "airk_search", &arguments)
-        .await?
-        .map_err(|refused| anyhow::anyhow!("unscoped read not a tool error: {refused}"))?;
-    assert_eq!(
-        unscoped["structuredContent"]["error"]["code"], "scope_required",
-        "{unscoped}"
-    );
+    assert_eq!(expanded["status"]["coverage"], "complete");
+    for (selection, code) in [
+        (
+            open_selection(&["no such index"], &[]),
+            "scoped_read_unavailable",
+        ),
+        (open_selection(&[], &[]), "scoped_read_unavailable"),
+    ] {
+        let refused = read_envelope(&f, selection, "search", &arguments).await?;
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert_eq!(body(&refused)?["error"]["code"], code, "{refused}");
+    }
     f.assert_sources_unchanged()
 }
-
 /// Search and Find Code preserve the origins of ranked results in a named set.
 #[tokio::test]
 async fn two_member_open_set_retains_ranked_scope() -> Result<()> {
@@ -5553,16 +3229,8 @@ async fn two_member_open_set_retains_ranked_scope() -> Result<()> {
 }
 
 async fn check_two_member_open_set(additional_sets: bool) -> Result<()> {
-    use airk_core::{
-        combined_reads::materialize_ranked_origin,
-        scoped_reads::{ScopeObservation, SelectionOwnerKind},
-    };
-
     let fixture = Fixture::with_agent_code(true, true)?;
-    let project = fixture.projects[0];
     let index = fixture.indexes[0];
-    // Keep the set under test fixed while the first index moves from
-    // one set to three. The additional sets use different path scopes.
     {
         let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
         if additional_sets {
@@ -5576,95 +3244,58 @@ async fn check_two_member_open_set(additional_sets: bool) -> Result<()> {
     }
     let _service = fixture.start().await?;
     let set = "Fictional Project 0";
-    let search = read_envelope(
-        &fixture,
-        open_selection(&[], &[set]),
-        "airk_search",
-        &json!({"query":"boundaryneedle","mode":"lexical","verification":"off"}),
-    )
-    .await?;
-    let payload = body(&search)?;
-    let expected = [
-        (
-            fixture.indexes[0],
-            SourceRootId::from_identity(Incarnation::from_bytes([50; 16])),
-        ),
-        (
-            fixture.indexes[1],
-            SourceRootId::from_identity(Incarnation::from_bytes([51; 16])),
-        ),
-    ];
-    assert_eq!(payload["selection"]["project_ids"], json!([project]));
-    assert_eq!(
-        payload["selection"]["index_ids"],
-        json!([expected[0].0, expected[1].0]),
-    );
-    assert_eq!(
-        payload["members"]
-            .as_array()
-            .context("Search members")?
-            .len(),
-        2
-    );
-    assert_eq!(
-        payload["ranking"]
-            .as_array()
-            .context("Search ranking")?
-            .len(),
-        2
-    );
-    for (offset, (index, source)) in expected.into_iter().enumerate() {
-        let member = &payload["members"][offset];
-        assert_eq!(member["outcome"], "complete", "{payload}");
-        assert_eq!(member["index_id"], json!(index));
-        let member = member_body(&payload, member)?;
-        let observed: ScopeObservation =
-            serde_json::from_value(member["scope_observation"].clone())?;
-        observed.validate()?;
-        assert_eq!(observed.selection.owner, SelectionOwnerKind::Agent);
-        assert_eq!(observed.members[0].index_id, index);
-        assert_eq!(observed.members[0].source_root_ids, [source]);
-        assert_eq!(
-            serde_json::to_value(&observed.members[0].memberships)?,
-            json!([{"project_id":project, "membership_revision":1}]),
-        );
-        let origin = materialize_ranked_origin(&payload, &payload["ranking"][offset])?;
-        assert_eq!(origin.index_id, index);
-        assert_eq!(origin.source_root_id, source);
-        assert_eq!(origin.project_ids, [project]);
-        assert_eq!(origin.source_relative_path, "api/policy.md");
-    }
-
-    let find = json!({"query":"wb_probe","kind":"definition","response_mode":"full"});
-    let found = read_envelope(
-        &fixture,
-        open_selection(&[], &[set]),
-        "airk_find_code",
-        &find,
-    )
-    .await?;
     let mut mcp = McpSession::start_configured(&fixture, set)?;
-    let wire = mcp.call_mcp(2, "find_code", find)?;
-    http::assert_open_read_refused(&wire)?;
-    // `wb_probe` is defined in the first and the third folder. The set holds
-    // `api` of the first two, so exactly one row belongs to it.
-    assert_found(
-        &fixture,
-        &body(&found)?,
-        &[(0, "api"), (1, "api")],
-        &[],
-        &[(0, "api/probe.rs", 1, "definition", Some("wb_probe"))],
-    )?;
-    for envelope in [&search, &found, &wire["result"]] {
+    for (id, arguments, expected) in [
+        (
+            2,
+            json!({"query":"boundaryneedle"}),
+            vec![
+                place(&fixture, 0, "api/policy.md"),
+                place(&fixture, 1, "api/policy.md"),
+            ],
+        ),
+        (
+            3,
+            json!({"query":"wb_probe","kind":"definition"}),
+            vec![place(&fixture, 0, "api/probe.rs")],
+        ),
+    ] {
+        let network = mcp.call_mcp(id, "search", arguments.clone())?;
+        let piped = mcp.pipe(&fixture, "search", &arguments).await?;
+        let answer = agent_parity_body(&network["result"])?;
+        assert_eq!(agent_parity_body(&piped)?, answer);
+        assert_eq!(answer["status"]["coverage"], "complete");
+        assert_eq!(
+            answer["status"]["selection"],
+            json!({"include":[
+                {"at":place(&fixture,0,"api"),"mode":"subtree"},
+                {"at":place(&fixture,1,"api"),"mode":"subtree"},
+            ]})
+        );
+        let rows = answer["result"]["output"]["results"]
+            .as_array()
+            .context("ranked results")?;
+        assert_eq!(
+            rows.iter().map(|row| row["at"].clone()).collect::<Vec<_>>(),
+            expected
+        );
+        for row in rows {
+            assert_eq!(row["at"], row["citation"]["at"]);
+            assert_eq!(row["revision"], row["citation"]["revision"]);
+            assert!(
+                row["ref"]
+                    .as_str()
+                    .is_some_and(|reference| reference.starts_with("ref_"))
+            );
+        }
         assert!(
-            envelope["_meta"]
+            network["result"]["_meta"]
                 .get("airk.workbench.search-scoring/1")
                 .is_none()
         );
     }
     fixture.assert_sources_unchanged()
 }
-
 #[tokio::test]
 async fn a_refused_group_create_leaves_no_group_and_no_rule() -> Result<()> {
     /// Every stored row of the tables that hold folders, groups and rules.
@@ -5804,236 +3435,6 @@ fn listed_tools(reply: &Value) -> Result<Vec<String>> {
         .collect())
 }
 
-/// U107/U108 (behaviour): `limit_per_index` gives each selected index exactly
-/// that many results under the overall cap, for a window selection and an
-/// open read alike; it binds the continuation; an oversized request is refused;
-/// each read member reports its elapsed time and index name.
-#[tokio::test]
-async fn per_index_counts_apply_to_window_and_open_reads_and_bind_cursors() -> Result<()> {
-    let f = Fixture::new(true)?;
-    let _service = f.start().await?;
-    let window = f.window_for(&f.session).await?.tool_selection();
-    let open = open_selection(&[&f.indexes[0].to_string(), &f.indexes[1].to_string()], &[]);
-    // A cursor tool: the scoped members hold more than one file each.
-    let arguments = json!({"limit_per_index":1,"max_bytes":8192,"verification":"off"});
-    for (label, selection) in [("window", window.clone()), ("open", open.clone())] {
-        let read = pipe_read(&f, selection.clone(), "airk_list_files", &arguments)
-            .await?
-            .map_err(|refused| anyhow::anyhow!("{label} read refused: {refused}"))?;
-        ensure!(read["isError"] != true, "{label}: {read}");
-        let value = body(&read)?;
-        let members = value["members"].as_array().context("members absent")?;
-        assert_eq!(members.len(), 2, "{label}: {value}");
-        for member in members {
-            assert_eq!(member["allocation"]["limit"], 1, "{label}: {member}");
-            ensure!(member["elapsed_ms"].is_u64(), "{label}: {member}");
-            ensure!(member["index_name"].is_string(), "{label}: {member}");
-        }
-        // The continuation binds limit_per_index.
-        let cursor = value["cursor"]
-            .as_str()
-            .context("cursor absent")?
-            .to_owned();
-        let mut resumed = arguments.clone();
-        resumed["cursor"] = json!(cursor);
-        let next = pipe_read(&f, selection.clone(), "airk_list_files", &resumed)
-            .await?
-            .map_err(|refused| anyhow::anyhow!("{label} resume refused: {refused}"))?;
-        ensure!(next["isError"] != true, "{label}: {next}");
-        resumed["limit_per_index"] = json!(2);
-        let changed = pipe_read(&f, selection.clone(), "airk_list_files", &resumed)
-            .await?
-            .map_err(|refused| anyhow::anyhow!("{label} changed refused: {refused}"))?;
-        assert_eq!(
-            body(&changed)?["error"]["code"],
-            "combined_cursor_expired",
-            "{label}: {changed}"
-        );
-        // Two indexes x 60 exceeds the per-call maximum of 100.
-        let mut oversized = arguments.clone();
-        oversized["limit_per_index"] = json!(60);
-        let refused = pipe_read(&f, selection, "airk_list_files", &oversized)
-            .await?
-            .map_err(|refused| anyhow::anyhow!("{label} oversized refused: {refused}"))?;
-        assert_eq!(
-            body(&refused)?["error"]["code"],
-            "combined_limit_per_index_too_large",
-            "{label}: {refused}"
-        );
-    }
-    f.assert_sources_unchanged()
-}
-
-/// The valid two-part Answer /3 reply of the Core semantic cases, under the
-/// cases' default budget.
-#[tokio::test]
-async fn one_index_window_and_open_explicit_source_selectors_use_original_authorized_combined_owner()
--> Result<()> {
-    let f = Fixture::with_runtime_topology(true, 3, None, false, true, false)?;
-    let _service = f.start().await?;
-    let ControlResponse::Health { observation } =
-        crate::common::registry::request(&f.control, ControlMethod::Health).await?
-    else {
-        anyhow::bail!("health missing");
-    };
-    let clock = observation.catalog_clock.context("catalog clock")?;
-    let ControlResponse::WindowOpened {
-        window_id, lease, ..
-    } = crate::common::registry::request(
-        &f.control,
-        ControlMethod::WindowOpen {
-            label: "one-index alias source navigation".into(),
-            owner_pid: std::process::id(),
-        },
-    )
-    .await?
-    else {
-        anyhow::bail!("window missing");
-    };
-    let granted = crate::common::registry::request(
-        &f.control,
-        ControlMethod::WindowScopeGrant {
-            window_id,
-            lease: lease.clone(),
-            selection: airk_core::service::WindowScopeSelection {
-                namespace: clock.namespace,
-                expected_catalog_revision: clock.revision,
-                index_ids: vec![f.indexes[0]],
-                project_ids: f.projects[..2].to_vec(),
-            },
-        },
-    )
-    .await?;
-    ensure!(
-        matches!(granted, ControlResponse::WindowScopeGranted { .. }),
-        "grant refused: {}",
-        serde_json::to_string(&granted)?
-    );
-    async fn once(
-        f: &Fixture,
-        selection: airk_core::service::ToolSelection,
-        tool: &str,
-        args: Value,
-    ) -> Result<Value> {
-        let response = crate::common::registry::request(
-            &f.control,
-            ControlMethod::ToolsCall {
-                tool: tool.into(),
-                arguments: args.as_object().context("arguments")?.clone(),
-                selection,
-                response_mode: airk_core::service::ToolResponseMode::Full,
-                usage_client: airk_core::usage::ClientFamily::Unknown,
-                read_attempt: None,
-            },
-        )
-        .await?;
-        let ControlResponse::ToolResult { result } = response else {
-            anyhow::bail!("read refused: {}", serde_json::to_string(&response)?);
-        };
-        Ok(result)
-    }
-    let window = airk_core::service::ToolSelection::Window { window_id, lease };
-    let ordinary=once(&f,window.clone(),"airk_search",json!({"query":"boundaryneedle","mode":"lexical","path_prefix":"api/","verification":"report","response_mode":"full"})).await?;
-    ensure!(
-        ordinary["isError"] != true,
-        "ordinary search refused: {ordinary}"
-    );
-    let original = body(&ordinary)?;
-    assert_ne!(
-        original["schema"], "airk.combined-read/1",
-        "no-selector one-index route must remain the native singleton"
-    );
-    let hit = original["hits"][0].clone();
-    let proof = &original["source_verification"];
-    let source = proof["sources"]
-        .as_array()
-        .context("source proof")?
-        .iter()
-        .find(|source| source["path"] == hit["citation"]["path"])
-        .context("exact source")?;
-    let origin = proof["origins"]
-        .as_array()
-        .context("origins")?
-        .iter()
-        .find(|origin| origin["id"] == source["origin_id"])
-        .context("exact origin")?;
-    assert_eq!(
-        origin["project_ids"]
-            .as_array()
-            .context("project aliases")?
-            .len(),
-        2
-    );
-    let arguments = json!({"path":hit["citation"]["path"],"project_ids":origin["project_ids"],"index_ids":[f.indexes[0]],"revision":origin["publication"],"known_hash":hit["citation"]["content_hash"],"response_mode":"full"});
-    let index = f.indexes[0].to_string();
-    for selection in [window, open_selection(&[&index], &[])] {
-        let mut arguments = arguments.clone();
-        if matches!(selection, airk_core::service::ToolSelection::Open { .. }) {
-            let ordinary_open=once(&f,selection.clone(),"airk_search",json!({"query":"boundaryneedle","mode":"lexical","path_prefix":"api/","verification":"report","response_mode":"full"})).await?;
-            let open_body = body(&ordinary_open)?;
-            let open_origins = open_body["source_verification"]["origins"]
-                .as_array()
-                .context("Open origins")?;
-            assert_eq!(open_origins.len(), 1);
-            assert_eq!(
-                open_origins[0]["project_ids"],
-                json!([]),
-                "explicit Open must not invent Project attribution"
-            );
-            arguments["project_ids"] = open_origins[0]["project_ids"].clone();
-        }
-        let reply = once(&f, selection.clone(), "airk_file_info", arguments.clone()).await?;
-        ensure!(
-            reply["isError"] != true,
-            "source narrowing refused: {reply}"
-        );
-        let combined = body(&reply)?;
-        assert_eq!(combined["schema"], "airk.combined-read/1");
-        let members = combined["members"].as_array().context("members")?;
-        assert_eq!(members.len(), 1);
-        assert_eq!(members[0]["index_id"], json!(f.indexes[0]));
-        assert_eq!(members[0]["outcome"], "complete");
-        let member = body(&members[0]["result"])?;
-        let info = member
-            .get("content")
-            .filter(|value| value.is_object())
-            .unwrap_or(&member);
-        assert_eq!(info["content_hash"], hit["citation"]["content_hash"]);
-        for foreign in [
-            json!({"index_ids":[f.indexes[2]]}),
-            json!({"project_ids":[f.projects[2]]}),
-        ] {
-            let mut changed = arguments.clone();
-            for (key, value) in foreign.as_object().unwrap() {
-                changed[key] = value.clone();
-            }
-            let rejected = once(&f, selection.clone(), "airk_file_info", changed).await?;
-            assert_eq!(
-                rejected["isError"], true,
-                "foreign narrowing must refuse: {rejected}"
-            );
-        }
-    }
-    let legacy = once(
-        &f,
-        airk_core::service::ToolSelection::Project {
-            binding: f.registrations[0].binding,
-        },
-        "airk_file_info",
-        arguments,
-    )
-    .await?;
-    assert_eq!(
-        legacy["isError"], true,
-        "legacy Project must not gain combined scope authority"
-    );
-    assert_eq!(
-        body(&legacy)?["error"]["code"],
-        "QUERY_SCOPE_CONFIGURATION_REQUIRED"
-    );
-    Ok(())
-}
-
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 #[test]
 fn combined_foreground_requires_an_explicit_private_client() {
@@ -6044,124 +3445,114 @@ fn combined_foreground_requires_an_explicit_private_client() {
 }
 
 #[tokio::test]
-async fn workbench_tools_require_their_own_settings_across_native_and_mcp() -> Result<()> {
+async fn workbench_settings_do_not_change_the_agent_catalog_or_relationship_read() -> Result<()> {
     let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
     let _service = fixture.start().await?;
     assert!(!fixture.control.join("agent-settings.json").exists());
-
-    let indexes = [fixture.indexes[0], fixture.indexes[2]];
-    let index = indexes[0].to_string();
-    let window = pipe::open_window(
-        &fixture.control,
-        "tool settings fixture",
-        vec![indexes[0]],
-        vec![fixture.projects[0]],
-    )
-    .await?;
-    let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes(indexes))?;
-    let tools = [
-        (
-            "covering_tests",
-            "tools.coveringTests.enabled",
-            json!({"path":"api/probe.rs","symbol":"wb_probe"}),
-        ),
-        (
-            "related_code",
-            "tools.related.enabled",
-            json!({"target":"wb_probe"}),
-        ),
-    ];
-    let mut mcp_request = 22;
-    for enabled in [None, Some(0), Some(1), None] {
-        if let Some(position) = enabled {
-            set_agent_tool(&fixture.control, tools[position].1, true).await?;
+    at_rest(&fixture, &[0]).await?;
+    let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes([fixture.indexes[0]]))?;
+    let arguments = json!({"target":"wb_trace_leaf","focus":"callers"});
+    let mut first = None;
+    for (i, enabled) in [
+        None,
+        Some("tools.coveringTests.enabled"),
+        Some("tools.related.enabled"),
+        None,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if let Some(key) = enabled {
+            set_agent_tool(&fixture.control, key, true).await?;
         }
-        let listed = mcp.request(mcp_request, "tools/list", json!({}))?;
-        mcp_request += 1;
-        let mut public_names = listed_tools(&listed)?;
+        let id = 22 + i as u64 * 3;
+        let mut public_names = listed_tools(&mcp.request(id, "tools/list", json!({}))?)?;
         public_names.sort_unstable();
         assert_eq!(public_names, http::AGENT_TOOLS);
-        for (position, (operation, key, args)) in tools.iter().enumerate() {
-            let available = Some(position) == enabled;
-            let mut args = args.clone();
-            args["response_mode"] = json!("full");
-            let native = format!("airk_{operation}");
-            pipe::renew(&fixture.control, &window).await?;
-            let envelopes = [
-                read_envelope(&fixture, open_selection(&[&index], &[]), &native, &args).await?,
-                read_envelope(&fixture, window.tool_selection(), operation, &args).await?,
-            ];
-            if *operation == "related_code" {
-                let wire = mcp.call_mcp(mcp_request, operation, args)?;
-                mcp_request += 1;
-                http::assert_agent_argument_refused(&wire, "index_ids")?;
-            }
-            for envelope in envelopes {
-                let result = body(&envelope)?;
-                assert_eq!(envelope["isError"] == true, !available, "{result}");
-                if available {
-                    assert!(result["error"].is_null(), "{result}");
-                    assert!(
-                        result["schema"].is_string() || result["members"].is_array(),
-                        "{result}"
-                    );
-                } else {
-                    assert_eq!(result["error"]["code"], "tool_disabled", "{result}");
-                    assert_eq!(result["error"]["retryable"], false, "{result}");
-                    assert!(result["error"]["message"].as_str().unwrap().contains(key));
-                }
-            }
+        let answer =
+            agent_parity_body(&mcp.call_mcp(id + 1, "related_code", arguments.clone())?["result"])?;
+        assert_eq!(
+            answer,
+            agent_parity_body(&mcp.pipe(&fixture, "related_code", &arguments).await?)?
+        );
+        assert_eq!(answer["status"]["coverage"], "complete");
+        assert_eq!(
+            answer["status"]["members"][0]["index_id"],
+            json!(fixture.indexes[0])
+        );
+        let content = answer["result"].to_string();
+        assert!(
+            content.contains("wb_trace_entry") && content.contains("api/trace.rs"),
+            "{answer}"
+        );
+        if let Some(previous) = &first {
+            assert_eq!(previous, &answer);
+        } else {
+            first = Some(answer);
         }
-        if let Some(position) = enabled {
-            set_agent_tool(&fixture.control, tools[position].1, false).await?;
+        http::assert_open_read_refused(&mcp.call_mcp(
+            id + 2,
+            "covering_tests",
+            json!({"path":"api/probe.rs","symbol":"wb_probe"}),
+        )?)?;
+        if let Some(key) = enabled {
+            set_agent_tool(&fixture.control, key, false).await?;
         }
     }
     Ok(())
 }
-
 #[tokio::test]
 async fn reads_and_controls_stay_inside_the_catalog_scope() -> Result<()> {
     let fixture = Fixture::new(true)?;
     let _service = fixture.start().await?;
-    let window = pipe::open_window(
-        &fixture.control,
-        "scope cutover",
-        fixture.indexes[..2].to_vec(),
-        vec![fixture.projects[0]],
-    )
-    .await?;
-    let group = json!([fixture.projects[0]]);
-    let read = async |tool: &str, arguments: Value| {
-        pipe_read(&fixture, window.tool_selection(), tool, &arguments).await
+    let control = &fixture.control;
+    let read = |folder, path: &str| {
+        let base = json!({"kind":"named","name":fixture.projects[0]});
+        let request = json!({"base":base,"operation":{"op":"search","input":{"query":"boundaryneedle"}},
+            "locations":{"include":[{"mode":"subtree","at":{"folder":fixture.indexes[folder],"path":path}}]},
+            "usage_client":"unknown"});
+        async move {
+            let mut request = request;
+            request["read_attempt"] = json!(crate::common::registry::read_attempt(
+                Instant::now() + Duration::from_secs(60)
+            )?);
+            crate::common::registry::request(
+                control,
+                ControlMethod::EvidenceRead {
+                    request: Box::new(serde_json::from_value(request)?),
+                },
+            )
+            .await
+        }
     };
-
-    // Group 0 only admits the api subtree. The status read requires the whole
-    // folder, while lexical search can use the admitted subset. A folder
-    // outside the window is refused.
-    for index in [fixture.indexes[0], fixture.indexes[2]] {
-        let refused = match read(
-            "airk_status",
-            json!({"index_ids":[index],"project_ids":group}),
-        )
-        .await?
-        {
-            Ok(envelope) => body(&envelope)?["error"].clone(),
-            Err(refused) => refused,
+    for (folder, path, expected) in [
+        (0, "impl", "location_not_found"),
+        (2, "api", "scope_name_unknown"),
+    ] {
+        let ControlResponse::EvidenceReadFailed { error } = read(folder, path).await? else {
+            anyhow::bail!("a path outside the group was read");
         };
-        assert_eq!(refused["code"], "scoped_read_unavailable", "{refused}");
+        assert_eq!(error.code, expected, "{error:?}");
+        assert!(!error.retryable);
     }
-    let narrowed = read(
-        "airk_search",
-        json!({"query":"boundaryneedle","mode":"lexical","verification":"off",
-            "index_ids":[fixture.indexes[0]],"project_ids":group}),
-    )
-    .await?
-    .map_err(|refused| anyhow::anyhow!("narrowed search refused: {refused}"))?;
-    let narrowed = body(&narrowed)?;
-    let members = narrowed["members"].as_array().context("narrowed members")?;
-    assert_eq!(members.len(), 1, "{narrowed}");
-    assert_eq!(members[0]["index_id"], json!(fixture.indexes[0]));
-
+    let ControlResponse::EvidenceRead { reply: narrowed } = read(0, "api").await? else {
+        anyhow::bail!("the allowed member refused its api subtree");
+    };
+    assert_eq!(
+        narrowed
+            .context
+            .publications
+            .iter()
+            .map(|member| member.index_id)
+            .collect::<Vec<_>>(),
+        [fixture.indexes[0]]
+    );
+    let result = serde_json::to_value(narrowed.result)?;
+    let rows = result["output"]["results"]
+        .as_array()
+        .context("narrowed rows")?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["at"], place(&fixture, 0, "api/policy.md"));
     // A control never widens a group that covers part of a folder.
     let partial = fixture.projects[0].to_string();
     let refused = public(&fixture, &["index", "resume", "--in", &partial, "--json"]).await?;
@@ -6200,148 +3591,6 @@ async fn reads_and_controls_stay_inside_the_catalog_scope() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn workbench_terminal_observes_the_live_window_scope_for_each_member_count() -> Result<()> {
-    use airk_core::{
-        combined_reads::SelectedScopeObservation,
-        scoped_reads::SelectionOwnerKind,
-        service::{ToolResponseMode, ToolSelection, WindowScopeSelection},
-    };
-    let fixture = Fixture::new(true)?;
-    let _service = fixture.start().await?;
-    let clock = pipe::clock(&fixture.control).await?;
-    let opened = crate::common::registry::request(
-        &fixture.control,
-        ControlMethod::WindowOpen {
-            label: "Terminal scope parity".into(),
-            owner_pid: std::process::id(),
-        },
-    )
-    .await?;
-    let ControlResponse::WindowOpened {
-        window_id, lease, ..
-    } = opened
-    else {
-        anyhow::bail!(
-            "terminal window did not open: {}",
-            serde_json::to_string(&opened)?
-        );
-    };
-    for (project, indexes) in [
-        (fixture.projects[2], vec![fixture.indexes[2]]),
-        (
-            fixture.projects[0],
-            vec![fixture.indexes[0], fixture.indexes[1]],
-        ),
-    ] {
-        let selected = crate::common::registry::request(
-            &fixture.control,
-            ControlMethod::WindowScopeGrant {
-                window_id,
-                lease: lease.clone(),
-                selection: WindowScopeSelection {
-                    namespace: clock.namespace,
-                    expected_catalog_revision: clock.revision,
-                    project_ids: vec![project],
-                    index_ids: indexes.clone(),
-                },
-            },
-        )
-        .await?;
-        let ControlResponse::WindowScopeGranted {
-            scope_identity,
-            catalog_revision,
-            ..
-        } = selected
-        else {
-            anyhow::bail!(
-                "terminal selection refused: {}",
-                serde_json::to_string(&selected)?
-            );
-        };
-        let selection = ToolSelection::Window {
-            window_id,
-            lease: lease.clone(),
-        };
-        let mut scope_args = json!({
-            "project_ids": [project],
-            "index_ids": indexes,
-            "member_availability": "report",
-        });
-        let read = |tool: &str, arguments: &Value| {
-            crate::common::registry::request(
-                &fixture.control,
-                ControlMethod::ToolsCall {
-                    tool: tool.into(),
-                    arguments: arguments.as_object().expect("fixture arguments").clone(),
-                    selection: selection.clone(),
-                    response_mode: ToolResponseMode::Full,
-                    usage_client: airk_core::usage::ClientFamily::Cli,
-                    read_attempt: None,
-                },
-            )
-        };
-        let tool = if project == fixture.projects[0] {
-            // Decision 38 refuses whole-corpus Status before a partial read.
-            let status = read("airk_status", &scope_args).await?;
-            let ControlResponse::ToolResult { result } = status else {
-                anyhow::bail!(
-                    "partial Status returned {}",
-                    serde_json::to_string(&status)?
-                );
-            };
-            assert_eq!(result["isError"], true, "{result}");
-            let refusal = body(&result)?;
-            assert_eq!(refusal["error"]["code"], "scoped_read_unavailable");
-            assert_eq!(refusal["error"]["query_submitted"], false);
-            assert_eq!(refusal["requested_scope"]["confirmed"], false);
-            scope_args["query"] = json!("boundaryneedle");
-            scope_args["mode"] = json!("lexical");
-            "airk_search"
-        } else {
-            "airk_status"
-        };
-        let mut observations = Vec::new();
-        for _ in 0..2 {
-            let reply = read(tool, &scope_args).await?;
-            let ControlResponse::ToolResult { result } = reply else {
-                anyhow::bail!(
-                    "terminal scope observation refused: {}",
-                    serde_json::to_string(&reply)?
-                );
-            };
-            assert_ne!(result["isError"], true, "{result}");
-            let result = body(&result)?;
-            // Every selected member can complete a scope-aware Search, even
-            // when the same window cannot observe whole-corpus Status.
-            assert_eq!(result["partial"], false, "{result}");
-            let members = result["members"].as_array().context("selected members")?;
-            assert_eq!(members.len(), indexes.len());
-            for (member, index) in members.iter().zip(&indexes) {
-                assert_eq!(member["index_id"], json!(index));
-                assert_eq!(member["outcome"], "complete");
-            }
-            let observed: SelectedScopeObservation =
-                serde_json::from_value(result["selection"].clone())?;
-            assert_eq!(observed.selection.owner, SelectionOwnerKind::Window);
-            assert_eq!(observed.selection.scope_identity, scope_identity);
-            assert_eq!(observed.selection.catalog_revision, catalog_revision);
-            assert_eq!(observed.project_ids, [project]);
-            assert_eq!(observed.index_ids, indexes);
-            observations.push(observed);
-        }
-        assert_eq!(observations[0], observations[1]);
-    }
-    assert!(matches!(
-        crate::common::registry::request(
-            &fixture.control,
-            ControlMethod::WindowClose { window_id, lease }
-        )
-        .await?,
-        ControlResponse::WindowClosed {}
-    ));
-    Ok(())
-}
 #[cfg(unix)]
 #[test]
 fn retained_scoring_seed_is_private_under_unix_umask_022() -> Result<()> {
@@ -6458,7 +3707,7 @@ async fn management_scope_switches_through_session_and_window() -> Result<()> {
     let first_root = &f.registrations[0];
     let first_source = Path::new(&first_root.root);
     let continued = first_source.join("api/second.md");
-    let continued_text = "# Second published file for the scope cursor\n";
+    let continued_text = "# boundaryneedle second published file for the scope cursor\n";
     fs::write(&continued, continued_text)?;
     let indexing = airk_kernel::Kernel::open_service_collection(
         first_source,
@@ -6500,65 +3749,88 @@ async fn management_scope_switches_through_session_and_window() -> Result<()> {
         assert_eq!(json!(window.scope_identity), grant["scope_identity"]);
         assert_eq!(json!(window.catalog_revision), grant["catalog_revision"]);
 
-        let arguments = json!({"index_ids":indexes,"project_ids":[project],
-            "limit_per_index":8,"max_bytes":8192,"verification":"off","member_availability":"report"});
-        let window_result = window_read(&f, &window, "airk_list_files", &arguments).await?;
-        let window_binding = &window_result["selection"]["selection"];
-        assert_eq!(window_binding["scope_identity"], grant["scope_identity"]);
+        // Session/window scope is reported by the surviving typed grant.
+        assert_eq!(window.selection.index_ids, indexes);
+        assert_eq!(window.selection.project_ids, [project]);
+        let read = |limit, continuation| {
+            let request = json!({
+                "base":{"kind":"named","name":project},
+                "locations":{"include":indexes.iter().map(|id|
+                    json!({"mode":"subtree","at":{"folder":id,"path":"api"}})).collect::<Vec<_>>()},
+                "operation":{"op":"search","input":{"query":"boundaryneedle","order":"path","limit":limit}},
+                "usage_client":"unknown","continuation":continuation,
+            });
+            let control = &f.control;
+            async move {
+                let mut request = request;
+                request["read_attempt"] = json!(crate::common::registry::read_attempt(
+                    Instant::now() + Duration::from_secs(60)
+                )?);
+                crate::common::registry::request(
+                    control,
+                    ControlMethod::EvidenceRead {
+                        request: Box::new(serde_json::from_value(request)?),
+                    },
+                )
+                .await
+            }
+        };
+        if let Some(cursor) = previous.take() {
+            let ControlResponse::EvidenceReadFailed { error } = read(1, Some(cursor)).await? else {
+                anyhow::bail!("a continuation crossed the selected members");
+            };
+            assert_eq!(error.code, "continuation_mismatch", "{error:?}");
+            assert!(!error.retryable);
+        }
+        let ControlResponse::EvidenceRead { reply } = read(8, None).await? else {
+            anyhow::bail!("selected group evidence refused");
+        };
         assert_eq!(
-            window_binding["catalog_revision"],
-            grant["catalog_revision"]
-        );
-
-        assert_eq!(
-            window_result["members"]
-                .as_array()
-                .context("member observations")?
-                .len(),
-            indexes.len()
+            reply
+                .context
+                .publications
+                .iter()
+                .map(|member| member.index_id)
+                .collect::<Vec<_>>(),
+            indexes
         );
         if indexes.len() > 1 {
-            let missing = window_result["members"]
-                .as_array()
-                .unwrap()
+            let missing = reply
+                .context
+                .publications
                 .iter()
-                .find(|member| member["index_id"] == json!(f.indexes[1]))
+                .find(|member| member.index_id == f.indexes[1])
                 .context("unpublished index was erased")?;
-            assert_ne!(missing["outcome"], "complete");
-        }
-        if let Some(cursor) = previous.take() {
-            let mut foreign = arguments.clone();
-            foreign["cursor"] = cursor;
-            let refused =
-                read_envelope(&f, window.tool_selection(), "airk_list_files", &foreign).await?;
-            assert_eq!(
-                refused.pointer("/structuredContent/error/code"),
-                Some(&json!("combined_cursor_expired")),
-                "{refused}",
-            );
+            assert!(missing.revision.is_none());
+            let status = serde_json::to_value(&reply.status)?;
+            assert_eq!(status["coverage"], "partial");
+            assert_eq!(status["coverage_gaps"][0]["index_id"], json!(f.indexes[1]));
         }
         if indexes.as_slice() == [f.indexes[0]] {
-            let mut first_page = arguments.clone();
-            first_page["limit_per_index"] = json!(1);
-            let held = window_read(&f, &window, "airk_list_files", &first_page).await?;
-            let cursor = held["cursor"]
-                .as_str()
-                .context("published member did not produce a continuation")?;
-            stable_cursor(cursor)?;
+            let ControlResponse::EvidenceRead { reply: page } = read(1, None).await? else {
+                anyhow::bail!("first page refused");
+            };
+            let cursor = page
+                .continuation
+                .context("published folder did not produce a continuation")?;
+            let first = serde_json::to_value(page.result)?;
             assert_eq!(
-                held["members"][0]["result"]["paths"],
-                json!(["api/policy.md"]),
-                "{held}"
+                first["output"]["results"][0]["at"],
+                place(&f, 0, "api/policy.md")
             );
-            first_page["cursor"] = json!(cursor);
-            let next = window_read(&f, &window, "airk_list_files", &first_page).await?;
+            let ControlResponse::EvidenceRead { reply: next } =
+                read(1, Some(cursor.clone())).await?
+            else {
+                anyhow::bail!("second page refused");
+            };
+            let second = serde_json::to_value(next.result)?;
             assert_eq!(
-                next["members"][0]["result"]["paths"],
-                json!(["api/second.md"]),
-                "{next}"
+                second["output"]["results"][0]["at"],
+                place(&f, 0, "api/second.md")
             );
-            assert_eq!(next["cursor"], Value::Null);
-            previous = Some(json!(cursor));
+            assert_eq!(next.continuation, None);
+            assert_eq!(next.context, page.context);
+            previous = Some(cursor);
         }
         if indexes.len() > 1 {
             let mut stale = selection.clone();
@@ -6769,37 +4041,40 @@ async fn management_workspace_defaults_cross_browser_cookie_native_and_cli() -> 
     assert_eq!(serde_json::to_value(native)?, *result);
     // The browser-stored default remains usable by the local owner's reads.
     let mut mcp = McpSession::start_scope(&f, http::Scope::none())?;
-    let tool_args = json!({"query":"boundaryneedle","limit":32,"max_bytes":32768,"detail":true});
+    let tool_args = json!({"query":"boundaryneedle","limit":32,"max_bytes":32768});
     let nested = format!("{folder}/nested");
     let mut agent_args = tool_args.clone();
     agent_args["workspace"] = json!(nested);
-    http::assert_open_read_refused(&mcp.call_mcp(2, "find_code", agent_args)?)?;
+    http::assert_agent_argument_refused(&mcp.call_mcp(2, "search", agent_args)?, "workspace")?;
     let workspace = airk_core::service::ToolSelection::Open {
         index_ids: Vec::new(),
         index_set_ids: Vec::new(),
         workspace: Some(nested.clone()),
     };
-    let owner_body = owner_read(&f, workspace.clone(), "find_code", &tool_args).await?;
-    // The default names folders 0 and 2 and the groups that hold them. The
-    // first group also holds folder 1, which has no publication: it stays
-    // reported and is not silently dropped.
-    assert_found(
-        &f,
-        &owner_body,
-        &[(0, ""), (0, "api"), (2, "")],
-        &[(1, None)],
-        &[
-            (0, "api-other/policy.md", 1, "reference", None),
-            (2, "api-other/policy.md", 1, "reference", None),
-            (0, "api/policy.md", 1, "reference", None),
-            (2, "api/policy.md", 1, "reference", None),
-            (0, "impl/policy.md", 1, "reference", None),
-            (2, "impl/policy.md", 1, "reference", None),
-            (0, "private/policy.md", 1, "reference", None),
-            (2, "private/policy.md", 1, "reference", None),
-        ],
-    )?;
-
+    let answer = owner_read(&f, workspace.clone(), "search", &tool_args).await?;
+    assert_eq!(answer["status"]["coverage"], "partial");
+    assert_eq!(
+        answer["status"]["coverage_gaps"],
+        json!([{"index_id":f.indexes[1],"reason":"member_unavailable"}])
+    );
+    let rows = answer["result"]["output"]["results"]
+        .as_array()
+        .context("retained rows")?;
+    let actual: std::collections::BTreeSet<_> =
+        rows.iter().map(|row| row["at"].to_string()).collect();
+    let mut expected = std::collections::BTreeSet::new();
+    for index in [0, 2] {
+        for path in [
+            "api-other/policy.md",
+            "api/policy.md",
+            "impl/policy.md",
+            "private/policy.md",
+        ] {
+            expected.insert(place(&f, index, path).to_string());
+        }
+    }
+    assert_eq!(actual, expected);
+    assert_eq!(rows.len(), expected.len());
     // The public command saves one name and replaces the browser's entry.
     let group = sets[1].to_string();
     let arguments = [
@@ -6856,15 +4131,14 @@ async fn management_workspace_defaults_cross_browser_cookie_native_and_cli() -> 
         crate::common::registry::request(&f.control, ControlMethod::WorkspaceScopeDefaults {})
             .await?;
     assert_eq!(serde_json::to_value(native)?["entries"], json!([]));
-    let no_default = mcp.call_mcp(
-        3,
-        "find_code",
-        json!({"query":"boundaryneedle","workspace":nested}),
-    )?;
-    http::assert_open_read_refused(&no_default)?;
-    let refusal = read_envelope(&f, workspace, "find_code", &tool_args).await?;
+    let no_default = mcp.call_mcp(3, "search", tool_args.clone())?;
     assert_eq!(
-        refusal["structuredContent"]["error"]["code"], "scope_required",
+        body(&no_default["result"])?["error"]["code"],
+        "scoped_read_unavailable"
+    );
+    let refusal = read_envelope(&f, workspace, "search", &tool_args).await?;
+    assert_eq!(
+        refusal["structuredContent"]["error"]["code"], "scoped_read_unavailable",
         "{refusal}"
     );
     drop(reopened);
@@ -6979,20 +4253,37 @@ async fn management_scope_window_owner_exit_releases_native_window() -> Result<(
     Ok(())
 }
 
-fn workbench_mcp(session: &mut McpSession, id: u64, tool: &str, args: &Value) -> Result<Value> {
-    let response = session.request(id, "tools/call", json!({"name":tool,"arguments":args}))?;
-    ensure!(
-        response["result"]["isError"] == false,
-        "MCP refused: {response}"
+/// Compare public agent replies after authenticating both copies. The clock
+/// can differ between independent observations of the same folder.
+fn agent_parity_body(envelope: &Value) -> Result<Value> {
+    let text = envelope["content"][0]["text"]
+        .as_str()
+        .context("tool text")?;
+    let mut body: Value = serde_json::from_str(text)?;
+    assert_eq!(
+        body, envelope["structuredContent"],
+        "agent text and structured reply differ"
     );
-    let structured = response["result"]["structuredContent"].clone();
-    let text: Value = serde_json::from_str(
-        response["result"]["content"][0]["text"]
-            .as_str()
-            .context("MCP text missing")?,
-    )?;
-    assert_eq!(structured, text);
-    Ok(structured)
+    assert_eq!(body.get("error").is_some(), envelope["isError"] == true);
+    assert!(
+        body.get("context").is_none() && body["error"].get("context").is_none(),
+        "{body}"
+    );
+    if let Some(folders) = body
+        .pointer_mut("/status/folders")
+        .and_then(Value::as_array_mut)
+    {
+        for folder in folders {
+            let checked = folder
+                .as_object_mut()
+                .and_then(|fields| fields.remove("checked_unix_ms"));
+            ensure!(
+                checked.is_some_and(|time| time.is_u64()),
+                "folder check time missing"
+            );
+        }
+    }
+    Ok(body)
 }
 
 mod surface_closure {
@@ -7046,36 +4337,6 @@ mod surface_closure {
         Ok((status, envelope))
     }
 
-    pub(super) async fn selected_window(
-        fixture: &Fixture,
-        selection: &Value,
-    ) -> Result<pipe::Window> {
-        let selection: airk_core::service::WindowScopeSelection =
-            serde_json::from_value(selection.clone())?;
-        pipe::open_window_for(&fixture.control, "scoped evidence fixture", selection).await
-    }
-
-    async fn scoped_tool(
-        fixture: &Fixture,
-        selection: &Value,
-        tool: &str,
-        arguments: &Value,
-    ) -> Result<Value> {
-        let window = selected_window(fixture, selection).await?;
-        let result = read_envelope(fixture, window.tool_selection(), tool, arguments).await;
-        pipe::close_window(&fixture.control, &window).await?;
-        result
-    }
-
-    pub(super) async fn scoped_read(
-        fixture: &Fixture,
-        selection: &Value,
-        tool: &str,
-        arguments: &Value,
-    ) -> Result<Value> {
-        body(&scoped_tool(fixture, selection, tool, arguments).await?)
-    }
-
     fn set_scope_fixture(agent_code: bool) -> Result<Fixture> {
         let fixture = Fixture::with_agent_code(true, agent_code)?;
         let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
@@ -7087,48 +4348,43 @@ mod surface_closure {
         Ok(fixture)
     }
 
-    fn assert_set_scope_members(fixture: &Fixture, result: &Value) {
-        assert_eq!(
-            result["selection"]["index_ids"],
-            json!(fixture.indexes[..2]),
-            "{result}"
-        );
-        assert_eq!(
-            result["selection"]["project_ids"],
-            json!([fixture.projects[0]])
-        );
-        let members = result["members"]
-            .as_array()
-            .expect("combined scope members");
-        assert_eq!(members.len(), 2);
-        for (member, index) in members.iter().zip(&fixture.indexes[..2]) {
-            assert_eq!(member["index_id"], json!(index));
-            assert_eq!(
-                member["outcome"], "complete",
-                "scope member {index}: {member}"
-            );
-        }
-    }
-
     #[tokio::test]
     async fn mcp_set_only_reads_its_exact_members() -> Result<()> {
         let fixture = set_scope_fixture(true)?;
         let _service = fixture.start().await?;
         let mut mcp = McpSession::start_scope(&fixture, http::Scope::sets([fixture.projects[0]]))?;
-        let response = mcp.call_mcp(2, "find_code", json!({"query":"boundaryneedle","limit":2}))?;
-        http::assert_open_read_refused(&response)?;
-        let set = fixture.projects[0].to_string();
-        let status = owner_read(
-            &fixture,
-            open_selection(&[], &[&set]),
-            "airk_status",
-            &json!({}),
-        )
-        .await?;
-        assert_set_scope_members(&fixture, &status);
+        let answer = agent_parity_body(
+            &mcp.call_mcp(
+                2,
+                "search",
+                json!({"query":"wb_probe","kind":"definition","limit":2}),
+            )?["result"],
+        )?;
+        assert_eq!(answer["status"]["coverage"], "complete");
+        assert_eq!(
+            answer["status"]["selection"],
+            json!({"include":[
+                {"at":place(&fixture,0,""),"mode":"subtree"},
+                {"at":place(&fixture,1,""),"mode":"subtree"},
+            ]})
+        );
+        let members = answer["status"]["members"]
+            .as_array()
+            .context("agent members")?;
+        assert_eq!(
+            members
+                .iter()
+                .map(|member| member["index_id"].clone())
+                .collect::<Vec<_>>(),
+            [json!(fixture.indexes[0]), json!(fixture.indexes[1])]
+        );
+        let rows = answer["result"]["output"]["results"]
+            .as_array()
+            .context("definitions")?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["at"], place(&fixture, 0, "api/probe.rs"));
         fixture.assert_sources_unchanged()
     }
-
     fn page_request(revision: CatalogRevision, project: QueryProjectId) -> ControlMethod {
         ControlMethod::CatalogPage {
             request: airk_core::catalog_management::CatalogPageRequest {
@@ -7160,12 +4416,10 @@ mod surface_closure {
             vec![fixture.projects[0]],
         )
         .await?;
-        let first = window_read(&fixture, &window, "airk_status", &json!({})).await?;
-        assert_set_scope_members(&fixture, &first);
-        assert_eq!(
-            first["selection"]["selection"]["catalog_revision"],
-            json!(clock.revision)
-        );
+        assert_eq!(window.selection.index_ids, fixture.indexes[..2]);
+        assert_eq!(window.selection.project_ids, [fixture.projects[0]]);
+        assert_eq!(window.catalog_revision, clock.revision);
+        let previous = window.clone();
 
         let ControlResponse::RequestEpoch { namespace, epoch } =
             request(&fixture.control, ControlMethod::RequestEpoch).await?
@@ -7210,15 +4464,24 @@ mod surface_closure {
         let fresh = pipe::clock(&fixture.control).await?.revision;
         assert!(fresh > clock.revision);
         pipe::regrant(&fixture.control, &mut window).await?;
-        for _ in 0..2 {
-            let result = window_read(&fixture, &window, "airk_status", &json!({})).await?;
-            assert_set_scope_members(&fixture, &result);
-            assert_eq!(
-                result["selection"]["selection"]["catalog_revision"],
-                json!(fresh)
-            );
-        }
-
+        assert_eq!(window.catalog_revision, fresh);
+        assert_eq!(window.window_id, previous.window_id);
+        assert_eq!(window.selection.index_ids, previous.selection.index_ids);
+        assert_eq!(window.selection.project_ids, previous.selection.project_ids);
+        let stale = crate::common::registry::request_for_instance(
+            &fixture.control,
+            ControlMethod::WindowScopeGrant {
+                window_id: previous.window_id,
+                lease: previous.lease.clone(),
+                selection: previous.selection.clone(),
+            },
+            previous.service_instance,
+        )
+        .await?;
+        assert_eq!(
+            serde_json::to_value(stale)?,
+            json!({"status":"failure","code":"scoped_read_unavailable"})
+        );
         let mut other = window.clone();
         other.selection.index_ids = vec![fixture.indexes[2]];
         other.selection.project_ids = vec![fixture.projects[2]];
@@ -7236,12 +4499,9 @@ mod surface_closure {
             anyhow::bail!("replacement scope: {}", serde_json::to_string(&granted)?);
         };
         assert_ne!(scope_identity, window.scope_identity);
-        let replaced = window_read(&fixture, &window, "airk_status", &json!({})).await?;
-        assert_eq!(
-            replaced["scope_observation"]["members"][0]["index_id"],
-            json!(fixture.indexes[2]),
-            "{replaced}"
-        );
+        pipe::renew(&fixture.control, &window).await?;
+        pipe::close_window(&fixture.control, &window).await?;
+        assert!(!pipe::renew_if_known(&fixture.control, &window).await?);
         fixture.assert_sources_unchanged()
     }
 
@@ -7277,35 +4537,38 @@ mod surface_closure {
         )
         .await?;
         assert_eq!(catalog["page"], serde_json::to_value(&page)?);
-        let ids = &fixture.indexes[..2];
-        let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
-            "index_ids":ids,"project_ids":[project]});
-        let result = scoped_read(&fixture, &selection, "airk_status", &json!({})).await?;
-        if result["error"]["code"] == "combined_status_timeout" {
-            match airk_host::service_logs::export_raw(&fixture.control) {
-                Ok(raw) => {
-                    for line in String::from_utf8_lossy(&raw).lines() {
-                        if let Ok(record) = serde_json::from_str::<Value>(line)
-                            && record["operation"] == "combined_status_timing"
-                        {
-                            eprintln!(
-                                "{}",
-                                record["failure"]["detail"]["chain"]
-                                    .as_str()
-                                    .unwrap_or(line)
-                            );
-                        }
-                    }
-                }
-                Err(error) => eprintln!("combined status timing unavailable: {error:#}"),
-            }
-        }
-        assert_set_scope_members(&fixture, &result);
+        let evidence = common::native::owner_evidence(
+            &fixture.control,
+            &project.to_string(),
+            json!({"op":"search","input":{"query":"boundaryneedle"}}),
+            None,
+            None,
+        )
+        .await?
+        .map_err(|error| anyhow::anyhow!("fresh group evidence refused: {error:?}"))?;
+        assert_eq!(
+            evidence
+                .context
+                .publications
+                .iter()
+                .map(|member| member.index_id)
+                .collect::<Vec<_>>(),
+            fixture.indexes[..2]
+        );
+        let status = serde_json::to_value(&evidence.status)?;
+        assert_eq!(status["coverage"], "complete");
+        assert_eq!(
+            status["selection"],
+            json!({"include":[
+                {"at":place(&fixture,0,""),"mode":"subtree"},
+                {"at":place(&fixture,1,""),"mode":"subtree"},
+            ]})
+        );
         fixture.assert_sources_unchanged()
     }
 
     #[tokio::test]
-    async fn index_status_reads_a_whole_folder_with_no_group_and_with_several() -> Result<()> {
+    async fn cli_index_status_matches_admin_for_a_whole_folder() -> Result<()> {
         use airk_core::scoped_reads::{ScopeObservation, SelectionOwnerKind};
         let fixture = Fixture::new(true)?;
         let index = fixture.indexes[2];
@@ -7336,20 +4599,23 @@ mod surface_closure {
             .await?;
             assert_eq!(reply["status"], "tool_result", "{reply}");
             let mut admin = body(&reply["result"])?;
-            let mut owner = owner_read(
+            let output = public(
                 &fixture,
-                open_selection(&[&index_text], &[]),
-                "airk_status",
-                &json!({}),
+                &["index", "status", "--in", &index_text, "--json"],
             )
             .await?;
-            assert_eq!(
-                owner.as_object_mut().unwrap().remove("read_scope"),
-                Some(json!({
-                    "source":"named", "index_ids":[index]
-                }))
-            );
+            let document = common::ctl::data(&output)?;
+            let [folder] = document["folders"]
+                .as_array()
+                .context("CLI status folders")?
+                .as_slice()
+            else {
+                anyhow::bail!("CLI returned more than the selected folder: {document}");
+            };
+            assert_eq!(folder["index_id"], json!(index));
+            let mut owner = folder["index_status"].clone();
             for payload in [&mut admin, &mut owner] {
+                assert_eq!(payload["schema"], "airk.index.status/3", "{payload}");
                 assert_eq!(payload["files"], 4, "{payload}");
                 assert_eq!(payload["index_state"], "available", "{payload}");
                 let observation: ScopeObservation =
@@ -7372,7 +4638,7 @@ mod surface_closure {
                     .remove("fingerprint");
             }
             assert_parity(
-                "whole-index status through the pipe and Admin",
+                "whole-index status through the CLI and Admin",
                 &owner,
                 &admin,
             )?;
@@ -7450,389 +4716,145 @@ mod surface_closure {
             }
         }
         let _service = fixture.start().await?;
-        let expected = json!({
-            "code":"worker_start_exhausted",
-            "message":"Restore access to the folder and its index storage, then use Restart project to retry. If the worker still fails to start, review its startup log.",
-            "retryable":false,
-            "query_submitted":false
-        });
-        let check = |surface: &str, envelope: &Value| -> Result<()> {
-            let result = body(envelope)?;
-            let error = result
-                .pointer("/members/0/result/error")
-                .or_else(|| result.get("error"));
-            assert_eq!(error, Some(&expected), "{surface}: {result}");
-            Ok(())
-        };
+        let folder = index.to_string();
+        let owner = common::native::owner_evidence(
+            &fixture.control,
+            &project.to_string(),
+            json!({"op":"search","input":{"query":"boundaryneedle","limit":1}}),
+            None,
+            None,
+        )
+        .await?
+        .err()
+        .context("exhausted worker answered its owner")?;
+        assert_eq!(owner.code, "worker_start_exhausted", "{owner:?}");
+        assert!(!owner.retryable);
+
+        let mut mcp = McpSession::start_configured(&fixture, &folder)?;
         let query = json!({"query":"boundaryneedle","limit":1});
-        let index_text = index.to_string();
-        let open = open_selection(&[&index_text], &[]);
-        let search = body(&read_envelope(&fixture, open, "airk_find_code", &query).await?)?;
-        let coverage = json!([{"index_id":index,"reason":"member_unavailable"}]);
-        assert_eq!(search["status"]["coverage"], "partial", "{search}");
-        assert_eq!(search["status"]["coverage_gaps"], coverage, "{search}");
-        assert_eq!(search["result"]["output"]["results"], json!([]), "{search}");
-
-        let mut mcp = McpSession::start_configured(&fixture, &index_text)?;
         let reply = mcp.call_mcp(2, "search", query.clone())?;
-        let answer = body(&reply["result"])?;
-        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        let answer = agent_parity_body(&reply["result"])?;
+        assert_eq!(
+            answer,
+            agent_parity_body(&mcp.pipe(&fixture, "search", &query).await?)?
+        );
         assert_eq!(answer["status"]["coverage"], "partial", "{answer}");
-        assert_eq!(answer["status"]["coverage_gaps"], coverage, "{answer}");
+        assert_eq!(
+            answer["status"]["coverage_gaps"],
+            json!([{"index_id":index,"reason":"member_unavailable"}])
+        );
         assert_eq!(answer["result"]["output"]["results"], json!([]), "{answer}");
-
-        let clock = pipe::clock(&fixture.control).await?;
-        let mut scope_arguments = query;
-        scope_arguments["index_ids"] = json!([index]);
-        scope_arguments["project_ids"] = json!([project]);
-        scope_arguments["member_availability"] = json!("report");
-        let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
-            "index_ids":[index],"project_ids":[project]});
-        let response =
-            scoped_tool(&fixture, &selection, "airk_find_code", &scope_arguments).await?;
-        check("scoped window", &response)?;
         fixture.assert_sources_unchanged()
     }
 
     #[tokio::test]
-    async fn window_and_open_find_code_keep_the_same_group_membership() -> Result<()> {
+    async fn owner_and_agent_search_keep_the_same_group_membership() -> Result<()> {
         let fixture = Fixture::with_agent_code(true, true)?;
         let _service = fixture.start().await?;
         at_rest(&fixture, &[2]).await?;
-        let index = fixture.indexes[2];
-        let project = fixture.projects[2];
-        let set = project.to_string();
-        let clock = pipe::clock(&fixture.control).await?;
-        let mut mcp = McpSession::start_configured(&fixture, &set)?;
-        let arguments = json!({"query":"wb_probe","kind":"definition","response_mode":"full"});
-        let owner = read_envelope(
-            &fixture,
-            open_selection(&[], &[&set]),
-            "airk_find_code",
-            &arguments,
+        let group = fixture.projects[2].to_string();
+        let arguments = json!({"query":"wb_probe","kind":"definition"});
+        let owner = common::native::owner_evidence(
+            &fixture.control,
+            &group,
+            json!({"op":"search","input":arguments}),
+            None,
+            None,
         )
-        .await?;
-        http::assert_open_read_refused(&mcp.call_mcp(2, "find_code", arguments.clone())?)?;
-        let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
-            "index_ids":[index],"project_ids":[project]});
-        // The window selects the folder and its group, while the owner names the group.
-        let scoped = scoped_read(&fixture, &selection, "airk_find_code", &arguments).await?;
-        let owner = body(&owner)?;
-        for found in [&scoped, &owner] {
-            assert_found(
-                &fixture,
-                found,
-                &[(2, "")],
-                &[],
-                &[(2, "api/probe.rs", 2, "definition", Some("wb_probe"))],
-            )?;
-        }
-        assert_same_answer_from_two_bases("Window and open Find Code", &scoped, &owner)?;
+        .await?
+        .map_err(|error| anyhow::anyhow!("group read refused: {error:?}"))?;
+        let mut mcp = McpSession::start_configured(&fixture, &group)?;
+        let reply = mcp.call_mcp(2, "search", arguments.clone())?;
+        let agent = agent_parity_body(&reply["result"])?;
+        assert_eq!(
+            agent,
+            agent_parity_body(&mcp.pipe(&fixture, "search", &arguments).await?)?
+        );
+        assert_eq!(agent["status"]["coverage"], "complete");
+        assert_eq!(
+            agent["status"]["selection"],
+            json!({"include":[
+                {"at":place(&fixture,2,""),"mode":"subtree"}
+            ]})
+        );
+        assert_eq!(agent["result"], serde_json::to_value(&owner.result)?);
+        let rows = agent["result"]["output"]["results"]
+            .as_array()
+            .context("definition results")?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["at"], place(&fixture, 2, "api/probe.rs"));
+        assert_eq!(
+            rows[0]["citation"]["location"],
+            json!({"Lines":{"start":2,"end":2}})
+        );
         fixture.assert_sources_unchanged()
     }
-
     #[tokio::test]
     async fn a_dated_source_read_keeps_its_native_witness() -> Result<()> {
         use sha2::{Digest, Sha256};
         let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
         let _service = fixture.start().await?;
-        let index_name = fixture.indexes[2].to_string();
+        at_rest(&fixture, &[2]).await?;
+        let folder = fixture.indexes[2].to_string();
         let path = "api/probe.rs";
         let source = Path::new(&fixture.registrations[2].root).join(path);
         let saved = fs::read(&source)?;
         let hash = Sha256Digest::from_bytes(Sha256::digest(&saved).into()).to_string();
-        let open = open_selection(&[&index_name], &[]);
-        let unwrap = |raw: Value| -> Result<Value> {
-            if raw["schema"] == "airk.combined-read/1" {
-                member_body(&raw, &raw["members"][0])
-            } else {
-                Ok(raw)
-            }
+        let read = |operation, context| {
+            common::native::owner_evidence(&fixture.control, &folder, operation, context, None)
         };
-        let read = async |tool: &str, arguments: Value| -> Result<Value> {
-            unwrap(owner_read(&fixture, open.clone(), tool, &arguments).await?)
-        };
-        let info = read("airk_file_info", json!({"path":path})).await?;
-        let revision = info["read"]["publication"]["token"]
-            .as_str()
-            .context("native source publication")?;
-        let dated = |verification: &str, hash: &str| {
-            json!({"path":path,"revision":revision,"known_hash":hash,
-                "follow_moves":false,"verification":verification})
-        };
-        let verified = read("airk_file_info", dated("report", &hash)).await?;
-        assert_eq!(verified["content_hash"], hash);
-        assert_eq!(verified["line_basis"], info["line_basis"]);
-        assert_eq!(verified["source"], info["source"]);
-        assert_eq!(verified["read"]["publication"], info["read"]["publication"]);
+        let baseline = read(
+            json!({"op":"read","input":{"path":path,
+            "lines":{"start":1,"end":1}}}),
+            None,
+        )
+        .await?
+        .map_err(|error| anyhow::anyhow!("indexed line refused: {error:?}"))?;
+        let opened = serde_json::to_value(&baseline.result)?;
+        let line = &opened["output"];
+        assert_eq!(line["text"], "// Nested definition.");
+        assert_eq!(line["at"], place(&fixture, 2, path));
         assert_eq!(
-            verified["source_verification"]["sources"][0]["state"],
-            "matched"
+            line["citation"]["location"],
+            json!({"Lines":{"start":1,"end":1}})
         );
-
-        let mut lines = dated("report", &hash);
-        lines["start_line"] = json!(1);
-        lines["end_line"] = json!(1);
-        let opened = read("airk_read_file", lines).await?;
-        assert_eq!(opened["read"]["resolved_path"], path);
-        assert_eq!(opened["hits"][0]["citation"]["start_line"], 1);
-        assert_eq!(opened["hits"][0]["citation"]["content_hash"], hash);
-        assert_eq!(
-            opened["source_verification"]["sources"][0]["state"],
-            "matched"
-        );
-
-        let refused = async |arguments: Value| -> Result<String> {
-            match pipe_read(&fixture, open.clone(), "airk_file_info", &arguments).await? {
-                Err(refused) => Ok(refused.to_string()),
-                Ok(envelope) => {
-                    ensure!(envelope["isError"] == true, "not refused: {envelope}");
-                    Ok(envelope.to_string())
-                }
-            }
-        };
-        refused(dated("report", &"ff".repeat(32))).await?;
+        assert_eq!(line["citation"]["content_hash"], hash);
+        assert_eq!(line["verification"], "matched");
+        let reference = line["ref"].as_str().context("indexed reference")?;
+        let follow = json!({"op":"read","input":{"ref":reference}});
+        let mut wrong = baseline.context.clone();
+        wrong.publications[0]
+            .revision
+            .as_mut()
+            .context("published folder")?
+            .revision = Sha256Digest::from_bytes([0xff; 32]);
+        let refused = read(follow.clone(), Some(&wrong))
+            .await?
+            .err()
+            .context("the wrong publication was read")?;
+        assert_eq!(refused.code, "read_context_changed", "{refused:?}");
+        assert!(!refused.retryable);
 
         fs::write(&source, b"// Saved bytes changed after indexing.\n")?;
-        let changed = read("airk_file_info", dated("report", &hash)).await?;
+        let after = read(follow, Some(&baseline.context))
+            .await?
+            .map_err(|error| anyhow::anyhow!("the retained line refused: {error:?}"))?;
+        assert_eq!(after.context, baseline.context);
+        let later = serde_json::to_value(&after.result)?;
+        assert_eq!(later["output"]["verification"], "mismatch");
+        let mut expected = opened;
+        expected["output"]["verification"] = json!("mismatch");
+        assert_eq!(later, expected);
         assert_eq!(
-            changed["source_verification"]["sources"][0]["state"],
-            "mismatch"
+            fs::read(source)?,
+            b"// Saved bytes changed after indexing.\n"
         );
-        assert_eq!(
-            changed["source_verification"]["sources"][0]["expected_hash"],
-            hash
-        );
-        let unmet = refused(dated("require", &hash)).await?;
-        assert!(unmet.contains("verification_required_unmet"), "{unmet}");
         Ok(())
     }
-
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    #[test]
-    fn isolated_i4_guides_keep_window_scope_and_publication() -> Result<()> {
-        let owner = source_fixture_owner()?;
-        let mut i4 =
-            common::i4_fixture::I4Fixture::prepare(owner.path(), &std::env::current_exe()?)?;
-        i4.set_source_git_owner(owner.path());
-        let fixture = Fixture::seed_catalog(
-            FixtureSeed {
-                owner,
-                candidate: i4.airk.clone(),
-                control: i4.control.clone(),
-                evidence_sources: false,
-                isolated_i4: None,
-            },
-            FixtureTopology {
-                dedicated_is_indexed: true,
-                count: 3,
-                removed_last_parent: None,
-                shared: false,
-                same_source_aliases: false,
-                agent_code: true,
-                whole_first_project: true,
-            },
-        )?;
-        let service = i4.start()?;
-        let result = common::block_on(compare_guide_routes(&fixture));
-        let cleanup = service.shutdown();
-        result.and(cleanup)
-    }
-
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    async fn compare_guide_routes(fixture: &Fixture) -> Result<()> {
-        let index = fixture.indexes[2];
-        let project = fixture.projects[2];
-        let clock = pipe::clock(&fixture.control).await?;
-        let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
-            "index_ids":[index],"project_ids":[project]});
-        let window = selected_window(fixture, &selection).await?;
-        let mut crossed = window.selection.clone();
-        crossed.index_ids = vec![fixture.indexes[0]];
-        let refused = crate::common::registry::request(
-            &fixture.control,
-            ControlMethod::WindowScopeGrant {
-                window_id: window.window_id,
-                lease: window.lease.clone(),
-                selection: crossed,
-            },
-        )
-        .await?;
-        assert!(
-            matches!(refused, ControlResponse::Failure { code } if code == "scoped_read_unavailable")
-        );
-
-        use airk_core::scoped_reads::{ScopeObservation, SelectionOwnerKind};
-        let compare_plan = |raw: &Value, owner| -> Result<Value> {
-            let admitted_index = |value: &mut Value| -> Result<()> {
-                let Some(observation) = value.get_mut("scope_observation") else {
-                    return Ok(());
-                };
-                let scope: ScopeObservation = serde_json::from_value(observation.clone())?;
-                scope.validate()?;
-                ensure!(
-                    scope.selection.owner == owner
-                        && scope.selection.catalog_revision == clock.revision
-                        && scope.members.len() == 1
-                        && scope.members[0].index_id == index
-                        && scope.members[0].source_root_ids
-                            == [SourceRootId::from_identity(Incarnation::from_bytes(
-                                [52; 16]
-                            ))]
-                        && scope.members[0].memberships.len() == 1
-                        && scope.members[0].memberships[0].project_id == project,
-                    "guide observation crossed its admitted Project"
-                );
-                let authority = json!(window.scope_identity);
-                ensure!(
-                    observation["selection"]["scope_identity"] == authority,
-                    "guide result did not match the live source grant"
-                );
-                observation["fingerprint"] = json!("<scoped-delivery>");
-                observation["selection"]["scope_identity"] = json!("<scoped-delivery>");
-                observation["selection"]["owner"] = json!("<scoped-delivery>");
-                Ok(())
-            };
-            let mut body = workbench_comparison_copy(raw)
-                .with_context(|| format!("complete native guide receipt for {owner:?}"))?;
-            let raw_bytes = workbench_step_payload_bytes(raw)?;
-            ensure!(
-                raw["payload_bytes"] == json!(raw_bytes)
-                    && raw["plan"]["budgets"]["max_bytes"]
-                        .as_u64()
-                        .is_some_and(|cap| raw_bytes as u64 <= cap),
-                "native guide payload accounting changed"
-            );
-            admitted_index(&mut body)?;
-            for step in body["steps"]
-                .as_array_mut()
-                .context("missing guide step receipts")?
-            {
-                if let Some(result) = step.get_mut("result") {
-                    admitted_index(result)?;
-                    if let Some(native) = result.get_mut("structuredContent") {
-                        admitted_index(native)?;
-                    }
-                    if let Some(native) = result
-                        .pointer_mut("/content/0/text")
-                        .filter(|value| value.is_object())
-                    {
-                        admitted_index(native)?;
-                    }
-                }
-            }
-            // Length changes only with the independently validated native
-            // observations above. Compare the normalized length as well.
-            body["payload_bytes"] = json!(workbench_step_payload_bytes(&body)?);
-            Ok(body)
-        };
-        let compare_guides = |guide: &str, scoped: &Value, owner: &Value| -> Result<()> {
-            let scoped = compare_plan(scoped, SelectionOwnerKind::Window)?;
-            let owner = compare_plan(owner, SelectionOwnerKind::Window)?;
-            ensure!(
-                scoped == owner,
-                "{guide}: {:?}",
-                first_difference(&scoped, &owner, "")
-            );
-            Ok(())
-        };
-
-        let mut explained = None;
-        for (guide, parameters) in [
-            (
-                "airk.core/bug",
-                json!({"query":"wb_probe","symbol":"wb_probe"}),
-            ),
-            (
-                "airk.core/api",
-                json!({"query":"probe","symbol":"wb_probe"}),
-            ),
-            ("airk.core/explain", json!({})),
-        ] {
-            let request = json!({"schema":"airk.parse.request/1","mode":"prepare","verification":"off",
-                "recipe":{"id":guide,"parameters":parameters},"path_prefix":"api/"});
-            let preview = scoped_read(fixture, &selection, "airk_parse", &request).await?;
-            ensure!(
-                preview["status"] == "prepared",
-                "{guide} preview: {preview}"
-            );
-            assert_eq!(preview["executed"], false);
-            assert_eq!(preview["steps"], json!([]));
-            assert!(preview["plan"]["publication"].is_string());
-            assert_eq!(preview["plan"]["path_prefix"], "api/");
-            let selected = window_read(fixture, &window, "airk_parse", &request).await?;
-            compare_guides(guide, &preview, &selected)?;
-
-            let execute = json!({"schema":"airk.parse.request/1","mode":"execute","plan":preview["plan"],
-                "expected_digest":preview["plan"]["digest"]});
-            let scoped = scoped_read(fixture, &selection, "airk_parse", &execute).await?;
-            assert_eq!(scoped["executed"], true, "{scoped}");
-            assert_eq!(scoped["plan"], preview["plan"]);
-            assert_eq!(scoped["steps"][0]["tool"], "status");
-            let selected = window_read(fixture, &window, "airk_parse", &execute).await?;
-            compare_guides(guide, &scoped, &selected)?;
-            eprintln!("complete {guide} preview and execution compared across window leases");
-            if guide == "airk.core/explain" {
-                explained = Some((preview, execute));
-            }
-        }
-
-        let (preview, execute) = explained.context("Explain receipt missing")?;
-        let mut inputs = preview["plan"].as_object().context("Explain plan")?.clone();
-        for nonportable in [
-            "schema",
-            "collection",
-            "publication",
-            "catalog",
-            "digest",
-            "query_scope",
-            "scope_identity",
-        ] {
-            inputs.remove(nonportable);
-        }
-        {
-            let path = Path::new(&fixture.registrations[2].root).join("api/probe.rs");
-            let mut edited = fs::read(&path)?;
-            edited.extend_from_slice(b"\n// New indexed publication for reusable guide.\n");
-            fs::write(&path, edited)?;
-            fixture_pause(fixture, 2, false).await?;
-            fixture_job(fixture, 2, airk_core::service::JobKind::Index).await?;
-            fixture_pause(fixture, 2, true).await?;
-            let latest = pipe::clock(&fixture.control).await?;
-            let refreshed = json!({"namespace":latest.namespace,"expected_catalog_revision":latest.revision,
-                "index_ids":[index],"project_ids":[project]});
-            let old = scoped_read(fixture, &refreshed, "airk_parse", &execute).await?;
-            assert_eq!(old["status"], "publication_changed", "{old}");
-            assert_eq!(old["executed"], false);
-            let mut plan = inputs.clone();
-            plan.insert("schema".into(), json!("airk.parse.plan/1"));
-            let reprepare = json!({"schema":"airk.parse.request/1","mode":"prepare","plan":plan});
-            let prepared = scoped_read(fixture, &refreshed, "airk_parse", &reprepare).await?;
-            assert_eq!(prepared["status"], "prepared", "{prepared}");
-            assert_ne!(
-                prepared["plan"]["publication"],
-                preview["plan"]["publication"]
-            );
-            assert_eq!(prepared["plan"]["steps"], inputs["steps"]);
-            assert_eq!(prepared["plan"]["budgets"], inputs["budgets"]);
-            let execute_new = json!({"schema":"airk.parse.request/1","mode":"execute",
-                "plan":prepared["plan"],"expected_digest":prepared["plan"]["digest"]});
-            let replay = scoped_read(fixture, &refreshed, "airk_parse", &execute_new).await?;
-            assert_eq!(replay["executed"], true, "{replay}");
-            assert_eq!(
-                replay["plan"]["publication"],
-                prepared["plan"]["publication"]
-            );
-            eprintln!("portable plan re-prepared and executed after fixture publication changed");
-        }
-        Ok(())
-    }
-
     #[tokio::test]
     async fn model_free_full_reads_preserve_native_order_and_scope() -> Result<()> {
-        use airk_core::{
-            agent_assist::settings::{MAX_FILE_BYTES, SETTINGS_FILE, SettingChange, SettingsApply},
-            scoped_reads::{ScopeObservation, SelectionOwnerKind},
+        use airk_core::agent_assist::settings::{
+            MAX_FILE_BYTES, SETTINGS_FILE, SettingChange, SettingsApply,
         };
 
         let fixture = Fixture::with_agent_code(true, true)?;
@@ -7850,12 +4872,7 @@ mod surface_closure {
         assert!(cache.read_dir()?.next().is_none());
         let _service = fixture.start().await?;
         at_rest(&fixture, &[2]).await?;
-        let index = fixture.indexes[2];
-        let project = fixture.projects[2];
-        let set = project.to_string();
-        let clock = pipe::clock(&fixture.control).await?;
-        let selection = json!({"namespace":clock.namespace,
-            "expected_catalog_revision":clock.revision,"index_ids":[index],"project_ids":[project]});
+        let set = fixture.projects[2].to_string();
         let mut mcp = McpSession::start_configured(&fixture, &set)?;
         let endpoint = mcp.transport.endpoint.clone();
         let settings = crate::common::registry::request(
@@ -7900,124 +4917,52 @@ mod surface_closure {
             (404, &json!("admin_operation_unknown"))
         );
 
-        for (id, tool, input) in [
-            (
-                2,
-                "find_code",
-                json!({"query":"wb_probe","kind":"definition","response_mode":"full"}),
-            ),
-            (
-                3,
-                "search",
-                json!({"query":"wb_probe","mode":"lexical","verification":"off",
-                "index_ids":[index],"project_ids":[project]}),
-            ),
-        ] {
-            let name = format!("airk_{tool}");
-            let native = pipe_read(&fixture, open_selection(&[], &[&set]), &name, &input)
-                .await?
-                .map_err(|refusal| anyhow::anyhow!("native {tool} refused: {refusal}"))?;
-            let public_tool = if tool == "search" {
-                "search_passages"
-            } else {
-                "find_code"
-            };
-            let public = mcp.call_mcp(id, public_tool, input.clone())?["result"].clone();
-            let selected = scoped_tool(&fixture, &selection, &name, &input).await?;
-            let replies = [
-                (&native, SelectionOwnerKind::Agent),
-                (&selected, SelectionOwnerKind::Window),
-            ];
-            http::assert_open_read_refused(&json!({ "result": public }))?;
-            let mut expected = None;
-            for (envelope, owner) in replies {
-                assert_eq!(envelope["isError"], false, "{tool} {owner:?}: {envelope}");
-                assert!(
-                    envelope["_meta"]
-                        .get("airk.workbench.search-scoring/1")
-                        .is_none()
-                );
-                if tool == "find_code" {
-                    let found = body(envelope)?;
-                    assert_found(
-                        &fixture,
-                        &found,
-                        &[(2, "")],
-                        &[],
-                        &[(2, "api/probe.rs", 2, "definition", Some("wb_probe"))],
-                    )?;
-                    if let Some(expected) = &expected {
-                        assert_same_answer_from_two_bases(
-                            "Find Code across owner windows",
-                            &found,
-                            expected,
-                        )?;
-                    } else {
-                        expected = Some(found);
-                    }
-                    continue;
-                }
-                let mut normalized = current_envelope_copy(envelope, false)?;
-                let payload = &mut normalized["structuredContent"];
-                assert_eq!(payload["read_scope"], Value::Null, "{tool} {owner:?}");
-                let scope_pointer = {
-                    assert_eq!(payload["selection"]["index_ids"], json!([index]));
-                    assert_eq!(payload["selection"]["project_ids"], json!([project]));
-                    assert!(
-                        payload["ranking"]
-                            .as_array()
-                            .is_some_and(|rows| !rows.is_empty())
-                    );
-                    let origin = airk_core::combined_reads::materialize_ranked_origin(
-                        payload,
-                        &payload["ranking"][0],
-                    )?;
-                    assert_eq!(origin.source_relative_path, "api/probe.rs");
-                    let delivered = &payload["delivery_observation"]["receipt"]["scope_identity"];
-                    assert_eq!(&payload["publication_vector"]["authority"], delivered);
-                    let selection =
-                        &payload["members"][0]["result"]["scope_observation"]["selection"];
-                    assert_eq!(&payload["selection"]["selection"], selection);
-                    payload["selection"]["selection"]["owner"] = json!("<delivery-owner>");
-                    payload["selection"]["selection"]["scope_identity"] = json!("<delivery-scope>");
-                    // These authenticated digests bind each owner grant. All
-                    // membership, provenance and publication fields compare.
-                    for pointer in [
-                        "/selection/identity",
-                        "/publication_vector/authority",
-                        "/delivery_observation/receipt/scope_identity",
-                        "/members/0/result/source_verification/scope_digest",
-                        "/members/0/result/source_verification/selection_digest",
-                    ] {
-                        if let Some(binding) = payload.pointer_mut(pointer) {
-                            let _: Sha256Digest = serde_json::from_value(binding.take())?;
-                        }
-                    }
-                    "/members/0/result/scope_observation"
-                };
-                let observed = payload
-                    .pointer_mut(scope_pointer)
-                    .context("scope observation")?;
-                let scope: ScopeObservation = serde_json::from_value(observed.clone())?;
-                scope.validate()?;
-                assert_eq!(scope.selection.owner, owner);
-                assert_eq!(scope.selection.catalog_revision, clock.revision);
-                assert_eq!(scope.members.len(), 1);
-                assert_eq!(scope.members[0].index_id, index);
-                assert_eq!(scope.members[0].memberships.len(), 1);
-                assert_eq!(scope.members[0].memberships[0].project_id, project);
-                observed["selection"]["owner"] = json!("<delivery-owner>");
-                observed["selection"]["scope_identity"] = json!("<delivery-scope>");
-                observed["fingerprint"] = json!("<delivery-fingerprint>");
-                normalized["content"][0]["text"] = normalized["structuredContent"].clone();
-                if let Some(expected) = &expected {
-                    if let Some(difference) = first_difference(&normalized, expected, "") {
-                        anyhow::bail!("{tool} {owner:?}: {difference}");
-                    }
-                } else {
-                    expected = Some(normalized);
-                }
+        for (id, kind) in [(2, json!("definition")), (3, Value::Null)] {
+            let mut input = json!({"query":"wb_probe","sort":"path"});
+            let mut native_input = json!({"query":"wb_probe","order":"path"});
+            if !kind.is_null() {
+                input["kind"] = kind.clone();
+                native_input["kind"] = kind;
             }
+            let owner = common::native::owner_evidence(
+                &fixture.control,
+                &set,
+                json!({"op":"search","input":native_input}),
+                None,
+                None,
+            )
+            .await?
+            .map_err(|error| anyhow::anyhow!("native evidence refused: {error:?}"))?;
+            let network = mcp.call_mcp(id, "search", input.clone())?;
+            assert!(
+                network["result"]["_meta"]
+                    .get("airk.workbench.search-scoring/1")
+                    .is_none()
+            );
+            let answer = agent_parity_body(&network["result"])?;
+            assert_eq!(
+                agent_parity_body(&mcp.pipe(&fixture, "search", &input).await?)?,
+                answer
+            );
+            assert_eq!(answer["result"], serde_json::to_value(&owner.result)?);
+            assert_eq!(answer["status"]["coverage"], "complete");
+            assert_eq!(
+                answer["status"]["selection"],
+                json!({"include":[
+                    {"at":place(&fixture,2,""),"mode":"subtree"},
+                ]})
+            );
+            let rows = answer["result"]["output"]["results"]
+                .as_array()
+                .context("same ranked results")?;
+            let [row] = rows.as_slice() else {
+                anyhow::bail!("search evidence broadened: {rows:?}")
+            };
+            assert_eq!(row["at"], place(&fixture, 2, "api/probe.rs"));
+            assert_eq!(
+                row["citation"]["location"],
+                json!({"Lines":{"start":2,"end":2}})
+            );
         }
         // This fresh fixture has no indexing work or recording activity.
         // The documented ordinary reservations account for every charged byte.
@@ -8040,7 +4985,7 @@ mod surface_closure {
     }
 
     #[tokio::test]
-    async fn agent_catalog_and_window_reads_preserve_evidence() -> Result<()> {
+    async fn agent_catalog_and_owner_reads_preserve_evidence() -> Result<()> {
         let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
         let _service = fixture.start().await?;
         at_rest(&fixture, &[2]).await?;
@@ -8048,17 +4993,6 @@ mod surface_closure {
         let project = fixture.projects[2];
         let index = fixture.indexes[2];
         let project_id = project.to_string();
-        let clock = pipe::clock(&fixture.control).await?;
-        let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
-        "index_ids":[index],"project_ids":[project]});
-        let window = pipe::open_window(
-            &fixture.control,
-            "surface closure fixture",
-            vec![index],
-            vec![project],
-        )
-        .await?;
-
         let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes([index]))?;
         let mut advertised = listed_tools(&mcp.request(2, "tools/list", json!({}))?)?;
         advertised.sort_unstable();
@@ -8071,64 +5005,41 @@ mod surface_closure {
             QueryProjectId::from_identity(Incarnation::from_bytes([0xfa; 16])).to_string();
         common::ctl::error(&public(&fixture, &["group", "show", &missing, "--json"]).await?)?;
 
-        for (id, advertised, native, input) in [
-            (
-                10,
-                "find_code",
-                "airk_find_code",
-                json!({"query":"wb_probe","kind":"definition"}),
-            ),
-            (
-                20,
-                "related_code",
-                "airk_related_code",
-                json!({"target":"wb_probe"}),
-            ),
+        let arguments = json!({"query":"wb_probe","kind":"definition"});
+        let search = mcp.call_mcp(10, "search", arguments.clone())?;
+        let answer = agent_parity_body(&search["result"])?;
+        let owner = common::native::owner_evidence(
+            &fixture.control,
+            &index.to_string(),
+            json!({"op":"search","input":arguments}),
+            None,
+            None,
+        )
+        .await?
+        .map_err(|error| anyhow::anyhow!("owner read refused: {error:?}"))?;
+        assert_eq!(answer["result"], serde_json::to_value(&owner.result)?);
+        assert_eq!(
+            answer["result"]["output"]["results"][0]["at"],
+            place(&fixture, 2, "api/probe.rs")
+        );
+        assert_eq!(
+            answer["result"]["output"]["results"][0]["citation"]["location"],
+            json!({"Lines":{"start":2,"end":2}})
+        );
+        for (id, name) in [
+            (11, "find_code"),
+            (12, "airk_find_code"),
+            (13, "airk_related_code"),
         ] {
-            let wire = mcp.call_mcp(id, advertised, input.clone())?;
-            if advertised == "related_code" {
-                http::assert_agent_argument_refused(&wire, "index_ids")?;
-            } else {
-                http::assert_open_read_refused(&wire)?;
-            }
-            let refused = mcp.call_mcp(id + 1, native, input.clone())?;
-            http::assert_open_read_refused(&refused)?;
-            if matches!(advertised, "find_code" | "related_code") {
-                let scoped = scoped_read(&fixture, &selection, native, &input).await?;
-                let selected = window_read(&fixture, &window, native, &input).await?;
-                if advertised == "find_code" {
-                    for found in [&scoped, &selected] {
-                        assert_found(
-                            &fixture,
-                            found,
-                            &[(2, "")],
-                            &[],
-                            &[(2, "api/probe.rs", 2, "definition", Some("wb_probe"))],
-                        )?;
-                    }
-                }
-                assert_parity(&format!("{native} across windows"), &scoped, &selected)?;
-            }
+            http::assert_open_read_refused(&mcp.call_mcp(id, name, json!({}))?)?;
         }
         let help = json!({"topic":"searching"});
         let scoped_help = mcp.call_mcp(50, "airk_help", help.clone())?;
-        // A folder is no argument of Help.
-        assert_eq!(
-            scoped_help["result"]["structuredContent"]["error"]["code"], "invalid_arguments",
-            "{scoped_help}"
-        );
+        assert_eq!(body(&scoped_help["result"])?["topic"], "searching");
         let mut release_help = McpSession::start_scope(&fixture, http::Scope::none())?;
-        let guide = workbench_mcp(&mut release_help, 50, "airk_help", &help)?;
-        assert_eq!(guide["topic"], "searching");
         assert_eq!(
-            guide,
-            owner_read(
-                &fixture,
-                airk_core::service::ToolSelection::Unselected {},
-                "airk_help",
-                &help
-            )
-            .await?
+            body(&release_help.call_mcp(50, "airk_help", help.clone())?["result"])?,
+            body(&scoped_help["result"])?
         );
         let unadvertised =
             mcp.request(51, "tools/call", json!({"name":"help","arguments":help}))?;

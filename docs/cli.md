@@ -12,7 +12,7 @@ complete/selected exports retain applicable reasons without additional reads.
 
 Since split Phase 4, `airksvc` is the service only and `airk` is the command-line client. `airksvc` with no arguments starts the installed service in the background (through the `airk` installed beside it) or says it is already running; with any other arguments it says that `airksvc` takes no commands and reports whether the service is running. This guide explains how the `airk` commands fit together. The [CLI reference](cli-reference.md) documents every public command and option exactly as `airk <command> --help` prints them; it is generated from the parser, and a test keeps it current. [Running AIRK headless](headless-cli.md) maps each VS Code feature to its command.
 
-`airk tools list` shows the wider native catalog. Standalone MCP clients use six read tools over loopback HTTP: `find_code`, `related_code`, `read_document`, `trail_query`, `read_work` and `airk_help`. Both interfaces respect the selected scope. The 1.8.14 client used HTTPS and historical `airk_<operation>` aliases. [CLI developer guide](product/interfaces/cli-developer-guide.md) · [MCP developer guide](product/interfaces/mcp-developer-guide.md)
+`airk mcp tools` lists the six agent tools over loopback HTTP. `airk mcp call` uses the same catalog under the named scope. Owner commands such as `airk search` and `airk index status` use native reads. [CLI developer guide](product/interfaces/cli-developer-guide.md) · [MCP developer guide](product/interfaces/mcp-developer-guide.md)
 
 ## Run commands with rk
 

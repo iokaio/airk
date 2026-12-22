@@ -2,9 +2,8 @@
 //! Retiring one registration drains its owner without deleting source or derived state.
 mod common;
 use airk_core::service::{ControlMethod as Method, ControlResponse as Response, JobKind};
-use anyhow::{Context, Result, ensure};
-use common::read_retry::ReadRetry;
-use serde_json::{Value, json};
+use anyhow::{Result, ensure};
+use serde_json::json;
 use std::{
     fs,
     time::{Duration, Instant},
@@ -81,35 +80,22 @@ fn paused_removal_drains_clients_deletes_project_state_preserves_other_projects_
         executor.block_on(async {
             let mut connection =
                 airk_cli::project_client::Connection::connect(&service.control, project).await?;
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-            loop {
-                let reply = tokio::time::timeout_at(
-                    deadline.into(),
-                    connection.read_retry(
-                        "airk_diagnostics".into(),
-                        json!({"response_mode":"full"}).as_object().unwrap().clone(),
-                    ),
-                )
-                .await??;
-                ensure!(reply["isError"] != true, "status read rejected");
-                let value: Value = serde_json::from_str(
-                    reply["content"][0]["text"]
+            let value = common::native::body(
+                &connection
+                    .call("airk_status".into(), Default::default())
+                    .await?,
+            )?;
+            ensure!(
+                value["schema"] == "airk.index.status/3"
+                    && value["index_state"] == "available"
+                    && value["collection"] == collection
+                    && value["publication"]["token"]
                         .as_str()
-                        .context("missing status")?,
-                )?;
-                ensure!(
-                    std::time::Instant::now() < deadline,
-                    "status observation deadline exhausted"
-                );
-                if !common::read_retry::publication_pending(
-                    &value,
-                    collection,
-                    &project.to_string(),
-                )? {
-                    return Ok::<Value, anyhow::Error>(value);
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-            }
+                        .is_some_and(|token| token.starts_with("airk-r1:"))
+                    && value["files"] == 1,
+                "wrong private worker status: {value}"
+            );
+            Ok::<_, anyhow::Error>(value)
         })
     };
     read(service.project.binding, &service.project.collection)?;

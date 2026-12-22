@@ -136,7 +136,7 @@ class RetrievalQualityTests(unittest.TestCase):
             page = {"namespace": "native", "revision": 7, "continuation": None, "items": [{"kind": "source", "value": {
                 "index_id": "idx_one", "id": "src_one", "canonical_path": str(root), "enabled": True}}]}
             service = SimpleNamespace(single_image=True, catalog_authority=True, scopes={"fixture": selected}, rpc=Mock(side_effect=[
-                {"descriptor": {"namespace": "native", "catalog_revision": 7}}, {"page": page}]))
+                {"observation": {"catalog_clock": {"namespace": "native", "revision": 7}}}, {"page": page}]))
             oracle = QUALITY.freeze_source_oracle(service, "fixture", [(root, "")])
             self.assertEqual(oracle["virtual"]["same.rs"], ("idx_one", "src_one", "same.rs"))
             self.assertEqual(oracle["sources"][("idx_one", "src_one", "same.rs")], {
@@ -146,7 +146,7 @@ class RetrievalQualityTests(unittest.TestCase):
             self.assertEqual(oracle["native_catalog"], {"page": page})
             self.assertEqual(service.rpc.call_args_list[1].args[0]["catalog_page"]["request"]["expected_catalog_revision"], 7)
             page["items"][0]["value"]["index_id"] = "foreign"
-            service.rpc.side_effect = [{"descriptor": {"namespace": "native", "catalog_revision": 7}}, {"page": page}]
+            service.rpc.side_effect = [{"observation": {"catalog_clock": {"namespace": "native", "revision": 7}}}, {"page": page}]
             with self.assertRaises(AssertionError): QUALITY.freeze_source_oracle(service, "fixture", [(root, "")])
 
     def test_static_sibling_retains_all_planned_slots_and_native_refusal_without_replay(self):
@@ -278,17 +278,25 @@ class RetrievalQualityTests(unittest.TestCase):
         network.connection = SimpleNamespace(timeout=None, sock=Mock())
         network.session = "actual-session"
         def receive(identifier):
-            return {"jsonrpc": "2.0", "id": identifier, "result": {"content": [{"text": json.dumps({"publication": {"token": "fixed"}, "hits": [self.hit("wanted.txt")]})}]}}
+            wanted = self.hit("wanted.txt")
+            body = {"status": {"members": [{"index_id": "one", "revision": "airk-r1:fixed"}]},
+                    "result": {"op": "search", "output": {"results": [
+                        {"path": "wanted.txt", "text": wanted["text"], "content_hash": wanted["citation"]["content_hash"]}]}}}
+            return {"jsonrpc": "2.0", "id": identifier, "result": {
+                "isError": False, "structuredContent": body, "content": [{"type": "text", "text": json.dumps(body)}]}}
         network.receive.side_effect = receive
         with patch.object(QUALITY.http_fixture, "McpClient", return_value=network) as constructor, patch.object(QUALITY.http_fixture, "validate_native_identity") as validate, patch.object(QUALITY.subprocess, "Popen", side_effect=AssertionError("no stdio child")):
             session = QUALITY.open_session(service, "fixture")
+            session.source_oracle = None
             self.assertEqual(session.search(self.case())["recall_at_5"], 1)
             session.close(); session.close()
-        constructor.assert_called_once_with(endpoint, service.control, scope={"index_ids": ["one"]})
+        constructor.assert_called_once_with(endpoint, service.control, configured="one")
         service.enroll_http.assert_not_called()
         validate.assert_called_once()
         network.close.assert_called_once()
-        self.assertTrue(all(call.args[0].get("params", {}).get("arguments", {}).get("response_mode", "full") == "full" for call in network.send.call_args_list))
+        self.assertEqual(network.send.call_args_list[-1].args[0]["params"],
+                         {"name": "search", "arguments": {"query": self.case()["query"],
+                                                          "limit": 5, "max_bytes": 65536}})
 
     def test_http_endpoint_cannot_cross_the_owned_service(self):
         service = SimpleNamespace(scopes={"fixture": {"index_id": "one"}},

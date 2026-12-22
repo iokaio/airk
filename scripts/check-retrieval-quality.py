@@ -123,13 +123,20 @@ def freeze_source_oracle(service, name, roots):
     if not service.catalog_authority:
         return None
     selected = deepcopy(service.scopes[name])
-    descriptor = service.rpc({"catalog_host_context": {"key": selected["context_key"], "expected_catalog_revision": None}})["descriptor"]
-    assert descriptor["namespace"] == selected["namespace"], "source oracle namespace differs"
-    response = service.rpc({"catalog_page": {"request": {"kind": "sources", "index_id": selected["index_id"],
-        "project_id": None, "after": None, "expected_catalog_revision": descriptor["catalog_revision"],
+    index = selected["index_id"]
+    if service.single_image:
+        clock = service.rpc("health")["observation"]["catalog_clock"]
+        namespace, revision = clock["namespace"], clock["revision"]
+    else:
+        descriptor = service.rpc({"catalog_host_context": {
+            "key": selected["context_key"], "expected_catalog_revision": None}})["descriptor"]
+        namespace, revision = descriptor["namespace"], descriptor["catalog_revision"]
+        assert namespace == selected["namespace"], "source oracle namespace differs"
+    response = service.rpc({"catalog_page": {"request": {"kind": "sources", "index_id": index,
+        "project_id": None, "after": None, "expected_catalog_revision": revision,
         "limit": 32, "max_bytes": 48000}}})
     page = response["page"]
-    assert (page["namespace"] == selected["namespace"] and page["revision"] == descriptor["catalog_revision"]
+    assert (page["namespace"] == namespace and page["revision"] == revision
             and page["continuation"] is None), "source oracle catalog page incomplete or changed"
     # Current HTTPS is an explicit open IndexSet: Core resolve_open carries
     # no Project membership. Its management grant must not be borrowed here.
@@ -372,6 +379,16 @@ class Session:
             return {"case": case["name"], "latency_ms": elapsed, "admission_retries": attempt,
                     "recall_at_5": 1, "reciprocal_rank_at_5": 1 / rank, "publication": publication,
                     "input": deepcopy(case), "native_result": deepcopy(value), "native_attempt": deepcopy(self.last_attempt)}
+        if "result" in value:
+            hits = value["result"]["output"]["results"]
+            ranked = next(((offset, hit) for offset, hit in enumerate(hits, 1)
+                           if hit["path"] == case["expected"] and case.get("expected_text", "") in hit.get("text", "")), None)
+            assert ranked is not None, f"fixed retrieval judgment failed: {case['name']}; returned {[hit['path'] for hit in hits]}"
+            rank, hit = ranked
+            assert hit["content_hash"] == case["source_sha256"], f"fixture citation hash differs: {case['name']}"
+            return {"case": case["name"], "latency_ms": elapsed, "admission_retries": attempt, "recall_at_5": 1,
+                    "reciprocal_rank_at_5": 1 / rank, "publication": publication,
+                    "input": deepcopy(case), "native_result": deepcopy(value), "native_attempt": deepcopy(self.last_attempt)}
         paths = [hit["citation"]["path"] for hit in value["hits"]]
         rank = next((index + 1 for index, hit in enumerate(value["hits"])
                      if hit["citation"]["path"] == case["expected"]
@@ -392,6 +409,16 @@ class Session:
                     "response_json_bytes": len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode()),
                     "native_result": deepcopy(value), **judge_combined(value, sources, grades,
                         expected_members={key[0] for key in oracle["sources"]})}
+        if "result" in value:
+            hits = value["result"]["output"]["results"]
+            paths = [hit["path"] for hit in hits]
+            for hit in hits:
+                path = hit["path"]
+                assert path.startswith(case.get("path_prefix", "")) and source_hashes.get(path) == hit["content_hash"], hit
+            return {"status": "ok", "latency_ms": elapsed, "admission_retries": attempt,
+                    "response_json_bytes": len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode()),
+                    "truncated": bool(value.get("continuation")), "partial": bool(value["status"].get("gaps")),
+                    "native_result": deepcopy(value), **judgments.score(paths, case["grades"])}
         paths = []
         for hit in value["hits"]:
             citation = hit["citation"]
@@ -458,7 +485,7 @@ class Session:
 
 
 class HttpSession(Session):
-    """Reuse ranking assertions over the canonical authenticated HTTPS fixture."""
+    """Measure the public agent's configured folder over the loopback endpoint."""
     def __init__(self, service, name):
         self.service, self.sequence, self.publication = service, 0, None
         self.closed = False
@@ -466,8 +493,8 @@ class HttpSession(Session):
         health = service.rpc("health")["observation"]
         http_fixture.validate_native_identity(endpoint, health)
         assert health["instance"] == service.managed_health["instance"], "Retrieval service owner changed"
-        self.network = http_fixture.McpClient(endpoint, service.control,
-            scope={"index_ids": [service.scopes[name]["index_id"]]})
+        self.index_id = service.scopes[name]["index_id"]
+        self.network = http_fixture.McpClient(endpoint, service.control, configured=self.index_id)
         try:
             self.request("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                                        "clientInfo": {"name": "airk-qualification", "version": "1"}})
@@ -507,6 +534,52 @@ class HttpSession(Session):
         finally:
             timer.cancel()
             timer.join()
+
+    def query(self, case, limit):
+        assert case.get("mode", "lexical") == "lexical", case
+        assert all(key not in case for key in ("project_ids", "index_ids", "member_availability")), case
+        arguments = {"query": case["query"], "limit": limit, "max_bytes": 65536}
+        if case.get("path_prefix"):
+            arguments["path"] = [case["path_prefix"].rstrip("/")]
+        params = {"name": "search", "arguments": arguments}
+        self.last_attempt = {"request": deepcopy(params), "configured_index": self.index_id,
+                             "budget": deepcopy(native_read_budget()), "responses": []}
+        def observe(until):
+            response = self.request("tools/call", params, until)
+            self.last_attempt["responses"].append(deepcopy(response))
+            return response
+        started = time.perf_counter_ns()
+        reply, attempts = clients.read_envelope(observe, time.monotonic() + read_seconds(), 601)
+        elapsed = (time.perf_counter_ns() - started) / 1_000_000
+        value = http_fixture.agent_reply(reply)
+        clients.assert_agent_evidence(value, self.index_id)
+        assert value["result"]["op"] == "search", value
+        member, = value["status"]["members"]
+        publication = member["revision"]
+        if self.publication is not None:
+            assert self.publication == publication, "fixed fixture publication changed during session"
+        self.publication = publication
+        self.last_attempt["native_result"] = deepcopy(value)
+        if self.source_oracle is not None:
+            for row in value["result"]["output"]["results"]:
+                source = self.source_oracle["virtual"].get(row["path"])
+                assert source and (row["at"]["index_id"], row["at"]["source_root_id"], row["at"]["path"]) == source, row
+                assert row["content_hash"] == self.source_oracle["sources"][source]["sha256"]
+                assert row["revision"] == publication, row
+        return value, elapsed, attempts
+
+    def compact_plan_probe(self, probe):
+        """The current service has a bounded evidence call in place of plan execution."""
+        compact, rich = [], []
+        for detail, observations in ((False, compact), (True, rich)):
+            request = {"query": probe["name"], "path": [probe["path"]], "kind": "definition", "detail": detail}
+            reply, _ = clients.read_envelope(
+                lambda until: self.request("tools/call", {"name": "search", "arguments": request}, until),
+                time.monotonic() + 15, 601)
+            value = http_fixture.agent_reply(reply)
+            clients.assert_agent_evidence(value, self.index_id)
+            observations.append({"request": request, "reply": value})
+        return {"operation": "search", "concise": compact[0], "detailed": rich[0]}
 
     def counters(self, metrics_module, binary):
         health = self.service.rpc("health")["observation"]

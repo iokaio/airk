@@ -37,8 +37,6 @@ pub(in crate::service_runtime) fn enable_for_admitted_i4() {
 /// Where a test can hold a read before its delivery.
 #[derive(Clone, Copy)]
 pub(in crate::service_runtime) enum Step {
-    /// A window's call, before its grant is resolved.
-    Window,
     /// A directory question in an agent availability look is outstanding.
     AvailabilityLook,
     /// The scope is resolved, and no folder was asked.
@@ -58,7 +56,6 @@ pub(in crate::service_runtime) enum Step {
 impl Step {
     fn name(self) -> &'static str {
         match self {
-            Self::Window => "window",
             Self::AvailabilityLook => "availability-look",
             Self::Setup => "setup",
             Self::Members => "members",
@@ -98,6 +95,16 @@ pub(super) async fn hold_member(
     Ok(())
 }
 
+/// A Members hold containing a port uses a private loopback rendezvous.
+/// One connection identifies one admitted read, and EOF releases that read.
+fn member_rendezvous(directory: &std::path::Path) -> Option<u16> {
+    std::fs::read_to_string(directory.join("hold-members"))
+        .ok()?
+        .strip_prefix("rendezvous:")?
+        .parse()
+        .ok()
+}
+
 /// Hold this read at `step` while the test's hold file exists.
 pub(in crate::service_runtime) async fn hold(
     step: Step,
@@ -106,6 +113,22 @@ pub(in crate::service_runtime) async fn hold(
     let Some(directory) = GATE.get() else {
         return Ok(());
     };
+    if matches!(step, Step::Members)
+        && let Some(port) = member_rendezvous(directory)
+    {
+        return bounded(context, async {
+            use tokio::io::AsyncReadExt;
+
+            let unavailable =
+                |_| super::stop(airk_core::evidence_read::EvidenceRefused::ScopedReadUnavailable);
+            let mut signal = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
+                .await
+                .map_err(unavailable)?;
+            let _ = signal.read(&mut [0]).await.map_err(unavailable)?;
+            Ok(())
+        })
+        .await;
+    }
     let hold = directory.join(format!("hold-{}", step.name()));
     if !hold.exists() {
         return Ok(());
@@ -131,6 +154,9 @@ pub(super) async fn park(context: &ReadAttemptContext) -> Result<(), Stopped> {
     let Some(directory) = GATE.get() else {
         return Ok(());
     };
+    if member_rendezvous(directory).is_some() {
+        return Ok(());
+    }
     let (parked, release) = (directory.join("parked"), directory.join("release"));
     if std::fs::write(&parked, b"parked").is_err() {
         return Err(super::stop(

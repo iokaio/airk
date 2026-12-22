@@ -82,6 +82,20 @@ class InvestigationBenchmarkTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "explicit_https_indexes_required"):
                 BENCH.modern_configuration(workspace, combined=True)
 
+    def test_historical_http_session_refuses_trim_before_any_old_tool_call(self):
+        session = BENCH.Session({"transport": "https", "expected_version": "1.9.201"}, 5)
+        session.request = mock.Mock(side_effect=[
+            ({"serverInfo": {"version": "1.9.201"}}, {}),
+            ({"tools": [{"name": "project_overview"}, {"name": "read_source"}]},
+             {"response_bytes": 120}),
+        ])
+        session.send = mock.Mock()
+        with mock.patch.object(BENCH, "discover_https"), mock.patch.object(session, "new_network"):
+            with self.assertRaisesRegex(ValueError, "historical_replay_requires_pre_trim_tools"):
+                session.__enter__()
+        self.assertEqual([request.args[0] for request in session.request.call_args_list],
+                         ["initialize", "tools/list"])
+
     def test_https_raw_request_charges_and_sends_its_per_call_scope(self):
         session = BENCH.Session({"transport": "https", "scope": {"index_ids": ["idx_fixture"]}}, 5)
         network = mock.Mock()
@@ -106,6 +120,50 @@ class InvestigationBenchmarkTests(unittest.TestCase):
         self.assertFalse(session.__exit__(type(primary), primary, None))
         self.assertEqual(session.cleanup["errors"][0]["http_response"], secondary.evidence())
         self.assertTrue(any("cleanup also failed" in note for note in primary.__notes__))
+
+    def test_configured_agent_uses_current_tools_without_legacy_scope_arguments(self):
+        folder = "idx_" + "a2" * 16
+        session = BENCH.Session({"transport": "https", "control": "fixture",
+                                 "agent_scope": folder, "scope": {"index_ids": [folder]}}, 5)
+        session.connection = "endpoint"
+        with mock.patch.object(BENCH.http_fixture, "McpClient") as network:
+            session.new_network(3)
+        network.assert_called_once_with("endpoint", "fixture", 3, configured=folder)
+        expected = ["search", "search", "search", "search", "project_overview",
+                    "read_source", "read_source", "project_overview", "search"]
+        tasks = BENCH.task_workload(agent=True)
+        self.assertEqual([task[0] for _, task in tasks], expected)
+        reply = {"content": [], "isError": False}
+        session.request = mock.Mock(return_value=(reply, {"response_bytes": 0}))
+        for _, (name, arguments) in tasks:
+            if name == "search":
+                self.assertLessEqual(arguments["limit"], 32)
+            session.tool((name, arguments))
+            sent = session.request.call_args.args[1]
+            self.assertEqual(sent, {"name": name, "arguments": arguments})
+            self.assertFalse({"index_ids", "mode", "verification", "response_mode"} & set(arguments))
+        with self.assertRaisesRegex(ValueError, "non_read_tool_refused"):
+            session.tool(("status", {}))
+
+    def test_current_coverage_checks_original_citations_and_hashes(self):
+        folder = "idx_" + "21" * 16
+        source = "src/unit.rs"
+        at = {"index_id": folder, "source_root_id": "src_" + "22" * 16, "path": source}
+        row = {"at": at, "content_hash": "abc",
+               "citation": {"at": at, "content_hash": "abc", "location": {"Lines": {"start": 3, "end": 3}}}}
+        body = {"result": {"op": "search", "output": {"results": [row]}}, "status": {"coverage": "complete"}}
+        def envelope():
+            return {"content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body, "isError": False}
+        oracle = {"definition_paths": [source], "matching_lines": [[source, 3]]}
+        def coverage():
+            return BENCH.agent_coverage({"references": (envelope(), {}), "definitions": (envelope(), {})}, oracle, {source: "abc"})
+        self.assertTrue(coverage()["complete"])
+        body["continuation"] = "p_has_more"
+        self.assertFalse(coverage()["complete"])
+        del body["continuation"]
+        row["citation"]["content_hash"] = "foreign"
+        self.assertFalse(coverage()["complete"])
+        self.assertGreater(coverage()["source_hash_mismatches"], 0)
 
     def test_modern_tool_hint_is_observed_once_without_harness_retry(self):
         session = BENCH.Session({"transport": "https"}, 5)

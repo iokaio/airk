@@ -10,6 +10,13 @@ use anyhow::{Context, Result};
 use std::{future::Future, path::Path, pin::Pin, time::Duration};
 use tokio::time::{Instant, sleep_until, timeout_at};
 
+pub fn read_attempt(
+    deadline: std::time::Instant,
+) -> Result<airk_core::read_attempt::ReadAttemptBudget> {
+    let context = airk_mcp::read_attempt::ReadAttemptContext::new(deadline, Default::default());
+    airk_host::read_attempt::encode(&context, airk_kernel::service_broker::new_instance_id()?)
+}
+
 pub const UNKNOWN: &str = "registry_response_unknown_retry_with_key";
 
 pub fn unknown(response: &Response) -> bool {
@@ -74,7 +81,7 @@ fn settlement(method: &Method) -> Settlement {
         | Method::SourceStatus
         | Method::Resources
         | Method::AgentTool { .. }
-        | Method::ToolsCall { .. }
+        | Method::IndexStatus { .. }
         | Method::LifecycleStatus
         | Method::AgentEndpoint {}
         | Method::WorkspaceScopeDefaults {}

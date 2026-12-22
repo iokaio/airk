@@ -50,24 +50,8 @@ pub fn catalog_name(mcp: &str) -> &str {
         .map_or(mcp, |(catalog, _)| catalog)
 }
 
-/// The public agent tools in catalog order. Old native spellings keep their
-/// native handlers and are not aliases on this surface.
-pub const MCP_TOOLS: [&str; 6] = [
-    AGENT_PROJECT_OVERVIEW,
-    AGENT_SEARCH,
-    AGENT_READ_SOURCE,
-    AGENT_MAP_CHANGE,
-    AGENT_RELATED_CODE,
-    AGENT_HELP,
-];
-
 /// Exact indexed document read, with the same public and operation spelling.
 pub const READ_DOCUMENT: &str = "read_document";
-
-/// Whether this exact name is available on the agent surface.
-pub fn on_mcp(name: &str) -> bool {
-    MCP_TOOLS.contains(&name)
-}
 
 /// Native tools whose CLI evidence shorthands may infer a catalog grant.
 pub fn allows_implicit_cli_catalog(name: &str) -> bool {
@@ -159,8 +143,8 @@ mod tests {
             "decision": "completion plan decision 12, 26 November 2026: clean rename at 1.9",
             "owner": "airk-core::tool_names::RENAMED_PUBLIC_TOOLS",
             "renamed": renamed,
-            "mcp_tools": MCP_TOOLS,
-            "mcp_decision": "Trim T15 scopes the agent catalog to Project Overview, Search, Read Source and Help. T03c retires saved-work reads.",
+            "mcp_tools": crate::agent_tools::names().collect::<Vec<_>>(),
+            "mcp_decision": "Trim T15 serves only the six tools in the agent catalog.",
         });
         let text = serde_json::to_string_pretty(&value).unwrap() + "\n";
         if std::env::var_os("AIRK_WRITE_PUBLIC_TOOL_NAMES").as_deref()
@@ -186,19 +170,6 @@ mod tests {
         assert_eq!(mcp_name("find_code"), "find_code");
         assert_eq!(catalog_name("find_code"), "find_code");
         assert_eq!(operation("airk_help"), "help");
-        assert!(on_mcp("airk_help"));
-        assert!(!on_mcp("help"), "the bare spelling selects nothing on MCP");
-        assert_eq!(
-            MCP_TOOLS,
-            [
-                "project_overview",
-                "search",
-                "read_source",
-                "map_change",
-                "related_code",
-                "airk_help",
-            ]
-        );
     }
 
     #[test]
@@ -244,18 +215,19 @@ mod tests {
 
     #[test]
     fn mcp_offers_exactly_the_agent_tools_and_help_under_their_spellings() {
-        for public in [
-            "project_overview",
-            "search",
-            "read_source",
-            "map_change",
-            "related_code",
-            "airk_help",
-        ] {
-            assert!(on_mcp(public), "{public}");
-        }
+        assert_eq!(
+            crate::agent_tools::names().collect::<Vec<_>>(),
+            [
+                "project_overview",
+                "search",
+                "read_source",
+                "map_change",
+                "related_code",
+                "airk_help"
+            ]
+        );
         for native in ["airk_find_code", "airk_read_document", "airk_related_code"] {
-            assert!(!on_mcp(native), "{native}");
+            assert!(crate::agent_tools::definition(native).is_err(), "{native}");
             assert_eq!(mcp_name(native), native);
         }
         for gone in [
@@ -320,7 +292,7 @@ mod tests {
             "covering_tests",
             "airk_covering_tests",
         ] {
-            assert!(!on_mcp(gone), "{gone}");
+            assert!(crate::agent_tools::definition(gone).is_err(), "{gone}");
         }
     }
 }

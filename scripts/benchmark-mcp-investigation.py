@@ -5,9 +5,10 @@ The run command never registers/indexes projects or installs/stops a shared
 service. The owned command prepares and drains only disposable original fixtures
 with an exact staged pair. Use two configurations
 for approved baseline/candidate launchers, bound to the same frozen source bytes.
-Current HTTPS configuration schema 3 pins an explicit per-call Index/Index-set
-or workspace scope and the native endpoint; no credential or connection roster
-is used. Historical stdio configurations retain their own versioned semantics.
+For the current service, schema 3 configures one reviewed folder and the named
+scope travels on the connection. The single-folder replay uses the current
+agent tools. Pre-T15 combined measurements retain their per-call scope and
+report contracts. Historical stdio uses its own versioned semantics.
 Reports contain counts, hashes, timings and response classifications, not source
 text, absolute paths, command arguments or arbitrary server error strings.
 Fresh status-first, fresh unprimed and primed reused connections are separate
@@ -50,10 +51,13 @@ MAX_LINE = 2 * 1024 * 1024
 MAX_READ_ATTEMPTS = 64
 TASK_IDS = ("definitions", "references", "literal-search", "code-facts", "outline",
             "excerpt", "context", "batch-status", "identifier-question")
+AGENT_TASK_IDS = ("definitions", "references", "literal-search", "definition-details",
+                  "file-overview", "excerpt", "context", "batch-status", "identifier-question")
 COHORTS = (("fresh-frontend-status-first", True, False),
            ("fresh-frontend-unprimed", False, False),
            ("reused-connection-status-first", True, True))
-ALLOWED = frozenset({"status", "symbols", "references", "search", "code_facts",
+AGENT_TOOLS = frozenset({"search", "read_source", "related_code", "project_overview", "map_change", "airk_help"})
+LEGACY_TOOLS = frozenset({"status", "symbols", "references", "search", "code_facts",
                      "read_file", "context", "outline", "file_info"})
 COMBINED_SCHEMA = "airk.combined-investigation/1"
 LEGACY_COMPARE_ENV = "AIRK_COMBINED_COMPARE_LEGACY"
@@ -218,7 +222,8 @@ def typed_retry(envelope):
 def citations(value):
     if isinstance(value, dict):
         citation = value.get("citation")
-        if isinstance(citation, dict) and isinstance(citation.get("path"), str):
+        if isinstance(citation, dict) and (isinstance(citation.get("path"), str)
+                                          or isinstance(citation.get("at", {}).get("path"), str)):
             yield citation
         for key, child in value.items():
             if key != "citation":
@@ -264,6 +269,17 @@ def observation(envelope):
             "counts": {key: count if type(count) is int and count >= 0 else None
                        for key in ("references", "requested_sources", "checked_sources", "matched_sources", "mismatched_sources", "unchecked_sources", "bytes_read")
                        for count in [counts.get(key)]}}
+    status = value.get("status")
+    if isinstance(status, dict):
+        members = status.get("members", [])
+        if len(members) == 1:
+            publication = {"token": members[0].get("revision")}
+        freshness = status.get("folders", [])
+        typed_freshness = freshness[0] if len(freshness) == 1 else {}
+        return {"is_error": envelope.get("isError") is True, "code": code,
+                "publication_token_sha256": digest_bytes(publication["token"].encode()) if isinstance(publication.get("token"), str) else None,
+                "truncated": bool(value.get("continuation")), "coverage": status.get("coverage"),
+                "freshness_state": typed_freshness.get("state"), "freshness_reason": typed_freshness.get("reason")}
     return {"is_error": envelope.get("isError") is True, "code": code,
             "publication_token_sha256": digest_bytes(publication["token"].encode()) if isinstance(publication.get("token"), str) else None,
             "truncated": bool(evidence.get("truncated", False)) if isinstance(evidence, dict) else None,
@@ -277,7 +293,7 @@ def observation(envelope):
 
 
 def modern_configuration(config, *, combined):
-    allowed = {"schema", "transport", "command", "args", "launcher_sha256", "route", "expected_version", "control", "scope", "cwd", "source_root", "verification_override"}
+    allowed = {"schema", "transport", "command", "args", "launcher_sha256", "route", "expected_version", "control", "scope", "cwd", "source_root", "verification_override", "agent_scope"}
     if (set(config) - allowed or type(config.get("schema")) is not int or config["schema"] != 3
             or config.get("transport") != "https" or config.get("args") != []
             or config.get("route") != "isolated-approved-runtime"):
@@ -294,6 +310,11 @@ def modern_configuration(config, *, combined):
         raise ValueError("explicit_https_scope_required")
     if combined and (set(checked) != {"index_ids"} or not checked["index_ids"]):
         raise ValueError("explicit_https_indexes_required")
+    scope_name = config.get("agent_scope")
+    if scope_name is not None and (combined or config.get("verification_override") is not None or set(checked) != {"index_ids"}
+            or checked["index_ids"] != [scope_name] or not isinstance(scope_name, str)
+            or not re.fullmatch(r"idx_[0-9a-f]{32}", scope_name)):
+        raise ValueError("explicit_agent_folder_required")
     return config
 
 
@@ -352,6 +373,7 @@ class Session:
         self.uncertain = False
         self.child = None
         self.https = configuration.get("transport") == "https"
+        self.agent_scope = configuration.get("agent_scope")
         self.networks, self.local = [], threading.local()
 
     def __enter__(self):
@@ -360,7 +382,7 @@ class Session:
         configuration = self.configuration
         if self.https:
             self.connection = discover_https(configuration, self.timeout)
-            self.network = http_fixture.McpClient(self.connection, configuration["control"], self.timeout, scope=configuration["scope"])
+            self.network = self.new_network(self.timeout)
             self.networks.append(self.network)
             self.local.network = self.network
         else:
@@ -398,10 +420,14 @@ class Session:
             self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
             self.initialize_ms = (time.perf_counter() - started) * 1000
             catalog, metadata = self.request("tools/list", {})
+            if self.https and not self.agent_scope and any(
+                    tool.get("name") == "read_source" for tool in catalog.get("tools", [])):
+                raise ValueError("historical_replay_requires_pre_trim_tools")
             self.catalog_sha256 = digest_bytes(canonical(catalog))
             self.discovery_bytes = metadata["response_bytes"]
             if self.prime_status:
-                envelope, self.first_status = self.tool(("status", {"response_mode": "full"}))
+                status = ("project_overview", {"brief": True}) if self.agent_scope else ("status", {"response_mode": "full"})
+                envelope, self.first_status = self.tool(status)
                 self.first_status["observation"] = observation(envelope)
                 self.initialize_through_status_ms = (time.perf_counter()-started)*1000
             self.startup_ms = (time.perf_counter()-started)*1000
@@ -475,7 +501,7 @@ class Session:
         if network is None:
             # Each measuring thread owns one TLS connection, while all of them
             # use the exact same initialized MCP session and frozen authority.
-            network = http_fixture.McpClient(self.connection, self.configuration["control"], max(.001, deadline-time.monotonic()), scope=self.configuration["scope"])
+            network = self.new_network(max(.001, deadline-time.monotonic()))
             network.session, network.protocol = self.network.session, self.network.protocol
             self.local.network = network
             with self.lock:
@@ -516,12 +542,17 @@ class Session:
             network.protocol = protocol
         return reply["result"], {"request_bytes":sent,"response_bytes":size,"elapsed_ms":(received-started)*1000,"completed_at":received}
 
+    def new_network(self, timeout):
+        selection = {"configured": self.agent_scope} if self.agent_scope else {"scope": self.configuration["scope"]}
+        return http_fixture.McpClient(self.connection, self.configuration["control"], timeout, **selection)
+
     def tool(self, task):
         name, arguments = task
-        if name not in ALLOWED:
+        allowed = AGENT_TOOLS if self.agent_scope else LEGACY_TOOLS
+        if name not in allowed:
             raise ValueError("non_read_tool_refused")
         override = self.configuration.get("verification_override")
-        if override is not None and name != "status":
+        if override is not None and not self.agent_scope and name != "status":
             arguments = {**arguments, "verification": override}
         started = time.perf_counter()
         deadline = time.monotonic() + self.timeout
@@ -642,10 +673,49 @@ def workload():
     ]
 
 
-def task_workload():
-    tasks = workload()
-    assert len(tasks) == len(TASK_IDS)
-    return tuple(zip(TASK_IDS, tasks))
+def agent_workload():
+    exact = {"query": "Session", "match": "exact", "path": ["src"], "type": ["code"], "limit": 32,
+             "sort": "path", "max_bytes": 65536}
+    return [
+        ("search", {**exact, "kind": "definition"}),
+        ("search", exact),
+        ("search", {"query": "Session", "path": ["src"], "limit": 20}),
+        ("search", {**exact, "kind": "definition", "detail": True}),
+        ("project_overview", {"at": "src/alpha.rs", "focus": "locations", "max_bytes": 65536}),
+        ("read_source", {"path": "src/alpha.rs", "lines": "1:8"}),
+        ("read_source", {"path": "src/beta.rs", "lines": "3:7"}),
+        ("project_overview", {"brief": True}),
+        ("search", {"query": "how the code uses Session", "path": ["src"], "limit": 20}),
+    ]
+
+
+def task_workload(*, agent=False):
+    tasks = agent_workload() if agent else workload()
+    ids = AGENT_TASK_IDS if agent else TASK_IDS
+    assert len(tasks) == len(ids)
+    return tuple(zip(ids, tasks))
+
+
+def agent_coverage(results, oracle, expected_hashes):
+    references = http_fixture.agent_reply(results["references"][0])
+    definitions = http_fixture.agent_reply(results["definitions"][0])
+    rows = references["result"]["output"]["results"]
+    symbols = definitions["result"]["output"]["results"]
+    observed_lines = {(row["at"]["path"], row["citation"]["location"]["Lines"]["start"]) for row in rows}
+    expected_lines = {tuple(line) for line in oracle["matching_lines"]}
+    paths = {row["at"]["path"] for row in symbols}
+    expected_paths = set(oracle["definition_paths"])
+    mismatches = sum(row["content_hash"] != expected_hashes.get(row["at"]["path"])
+                     or row["citation"]["content_hash"] != row["content_hash"]
+                     or row["citation"]["at"] != row["at"] for row in [*rows, *symbols])
+    complete = all(reply["status"]["coverage"] == "complete" and not reply.get("continuation")
+                   for reply in (references, definitions))
+    return {"matching_line_unit": "unique_path_start_line", "expected_matching_lines": len(expected_lines),
+        "returned_matching_lines": len(observed_lines), "missing_matching_lines": len(expected_lines-observed_lines),
+        "unexpected_matching_lines": len(observed_lines-expected_lines), "expected_definition_files": len(expected_paths),
+        "returned_definition_files": len(paths), "missing_definition_files": len(expected_paths-paths),
+        "source_hash_mismatches": mismatches, "references_truncated": bool(references.get("continuation")),
+        "complete": complete and observed_lines == expected_lines and paths == expected_paths and mismatches == 0}
 
 
 def coverage(results, oracle, expected_hashes):
@@ -679,7 +749,8 @@ def coverage(results, oracle, expected_hashes):
 
 def run_trial(session, concurrency, oracle, expected_hashes):
     started = time.perf_counter()
-    tasks = task_workload()
+    agent = bool(getattr(session, "agent_scope", None))
+    tasks = task_workload(agent=agent)
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
         futures = [executor.submit(session.tool, task) for _, task in tasks]
         results = {}
@@ -703,7 +774,8 @@ def run_trial(session, concurrency, oracle, expected_hashes):
     batch_status = results["batch-status"][1]
     outcomes = [{"outcome": metadata.get("outcome", "failed" if envelope.get("isError") else "succeeded"),
                  "code": (metadata.get("refusal") or {}).get("code")} for envelope, metadata in results.values()]
-    observed_coverage = (coverage(results, oracle, expected_hashes)
+    measure_coverage = agent_coverage if agent else coverage
+    observed_coverage = (measure_coverage(results, oracle, expected_hashes)
                          if all(not results[key][0].get("isError") for key in ("references", "definitions"))
                          else {"available": False, "complete": False, "reason": "required_evidence_not_observed"})
     return {"concurrency": concurrency, "calls": [metadata for _, metadata in results.values()],
@@ -721,7 +793,8 @@ def connection_metadata(session, *, opened):
         "initialize_ms": session.initialize_ms, "startup_ms": session.startup_ms,
         "initialize_through_status_ms": session.initialize_through_status_ms,
         "first_status": first,
-        "first_status_available": (not first["observation"]["is_error"] and first["observation"]["index_state"] == "available") if first is not None else None,
+        "first_status_available": (not first["observation"]["is_error"] and (first["observation"].get("index_state") == "available" or
+            (first["observation"].get("coverage") == "complete" and bool(first["observation"]["publication_token_sha256"])))) if first is not None else None,
         "startup_wire": session.startup_wire, "discovery_bytes": session.discovery_bytes,
         "catalog_sha256": session.catalog_sha256}
 
@@ -1380,6 +1453,8 @@ def run(args):
     configuration, config_digest = load_configuration(args.configuration, source)
     override = getattr(args, "verification", None)
     if override is not None:
+        if configuration.get("agent_scope"):
+            raise ValueError("agent_verification_is_always_reported")
         configuration = {**configuration, "verification_override": override}
     output = Path(args.output).resolve()
     if output == source or source in output.parents or output in source.parents:
@@ -1397,7 +1472,7 @@ def run(args):
             "The replay phase installs no runtime and registers/indexes no project; owned setup, when selected, prepares only disposable fixtures."]}
     if args.record:
         report["retained_record_reconciliation"] = reconcile_record(args.record)
-    report["workload_task_ids"] = list(TASK_IDS)
+    report["workload_task_ids"] = list(AGENT_TASK_IDS if configuration.get("agent_scope") else TASK_IDS)
     expected_hashes = {row["path"]:row["sha256"] for row in manifest["inventory"]}
     try:
         for concurrency in args.concurrency:
@@ -1470,7 +1545,7 @@ def owned_configuration(service, name, runtime):
         scope = http_fixture.scope_value(index_ids=[service.scopes[name]["index_id"]])
         config.update({"schema": 3, "transport": "https", "args": [],
                        "control": str(service.control), "source_root": service.projects[name]["root"],
-                       "scope": scope})
+                       "scope": scope, "agent_scope": scope["index_ids"][0]})
         modern_configuration(config, combined=False)
     else:
         config["args"] = [*service.arguments(name), "mcp"]
@@ -1496,6 +1571,14 @@ def owned(args):
         state.mkdir()
         with clients.Fixture(runtime, owner) as service:
             service.register("investigation", root, state)
+            if service.named_index_scope:
+                index = service.scopes["investigation"]["index_id"]
+                access = ("folder", "edit", index, "--mcp", "on")
+                reviewed = service.public(*access, "--preview")
+                request_id = reviewed["request_id"]
+                applied = service.public(*access, "--apply", request_id, "--confirm", "investigation")
+                if applied["request_id"] != request_id:
+                    raise ValueError("fixture_mcp_access_changed")
             service.configure("investigation", {"operation": "detail", "level": "agent_lean"})
             service.job("investigation", "index")
             service.published_status("investigation", time.monotonic() + 90)
@@ -1519,7 +1602,7 @@ def main():
     fixture.add_argument("--destination", type=Path, required=True)
     audit = commands.add_parser("audit-record")
     audit.add_argument("--record", type=Path, required=True)
-    combined_parser = commands.add_parser("combined", help="Read-only selected-index replay on an explicitly prepared original catalog")
+    combined_parser = commands.add_parser("combined", help="Historical, pre-Trim selected-index replay with the original combined-read catalog")
     combined_parser.add_argument("--configuration", type=Path, required=True)
     combined_parser.add_argument("--scenario", type=Path, required=True)
     combined_parser.add_argument("--output", type=Path, required=True)

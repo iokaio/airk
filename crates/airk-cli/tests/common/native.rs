@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Fixture work and native tool reads that do not depend on the CLI.
-//!
-//! A test whose subject is a service operation or a native tool calls it over
-//! the protected pipe. A test whose subject is the command line uses
-//! [`Service::cli`] and the public commands. The native tools stay until T15
-//! replaces them; `EvidenceRead` tests send that request themselves.
-use super::{Method, Response, Service, ctl, pipe, read_retry, registry};
-use airk_core::service::{JobKind, JobOutcome, JobRecord};
+//! Fixture jobs, public commands and owner status.
+use super::{Method, Response, Service, ctl, read_retry, registry};
+use airk_core::{
+    evidence_read::{EvidenceReadError, EvidenceReadReply, ReadContext},
+    service::{JobKind, JobOutcome, JobRecord},
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value};
 use std::{
@@ -16,6 +14,7 @@ use std::{
 
 const READ_ALLOWANCE: Duration = Duration::from_secs(60);
 const INDEX_ALLOWANCE: Duration = Duration::from_secs(60);
+type EvidenceAnswer = Result<EvidenceReadReply, Box<EvidenceReadError>>;
 
 /// The decoded text body of a successful tool envelope.
 pub fn body(envelope: &Value) -> Result<Value> {
@@ -25,6 +24,37 @@ pub fn body(envelope: &Value) -> Result<Value> {
             .as_str()
             .context("tool reply has no text content")?,
     )?)
+}
+
+/// Submit a typed owner evidence exchange for fixtures that need contexts or pages.
+pub async fn owner_evidence(
+    control: &Path,
+    base: &str,
+    operation: Value,
+    context: Option<&ReadContext>,
+    continuation: Option<&str>,
+) -> Result<EvidenceAnswer> {
+    let budget = if operation["op"] == "read" {
+        airk_core::read_attempt::DOCUMENT_READ_BUDGET
+    } else {
+        READ_ALLOWANCE
+    };
+    let request = serde_json::json!({
+        "base": {"kind":"named","name":base},
+        "operation": operation,
+        "context": context,
+        "continuation": continuation,
+        "usage_client": "cli",
+        "read_attempt": registry::read_attempt(Instant::now() + budget)?,
+    });
+    let method = Method::EvidenceRead {
+        request: Box::new(serde_json::from_value(request)?),
+    };
+    match registry::request(control, method).await? {
+        Response::EvidenceRead { reply } => Ok(Ok(*reply)),
+        Response::EvidenceReadFailed { error } => Ok(Err(error)),
+        other => anyhow::bail!("owner evidence returned {}", serde_json::to_value(other)?),
+    }
 }
 
 fn object(arguments: Value) -> Result<Map<String, Value>> {
@@ -128,53 +158,38 @@ impl Service {
         };
         Ok(job)
     }
-    /// One native tool reply as the service sent it. Explicitly retryable
-    /// refusals repeat the unchanged read. A refusal before a tool result is
-    /// an error that carries the complete native response.
-    pub fn tool(&self, name: &str, arguments: Value) -> Result<Value> {
-        self.tool_until(name, arguments, Instant::now() + READ_ALLOWANCE)
+    /// A native owner request with the fixture's registered folder as its base.
+    pub fn evidence(
+        &self,
+        operation: Value,
+        context: Option<&ReadContext>,
+        continuation: Option<&str>,
+    ) -> Result<EvidenceAnswer> {
+        super::block_on(owner_evidence(
+            &self.control,
+            &self.folder(),
+            operation,
+            context,
+            continuation,
+        ))
     }
-    /// The decoded body of a tool reply that must succeed.
-    pub fn read_tool(&self, name: &str, arguments: Value) -> Result<Value> {
-        body(&self.tool(name, arguments)?)
-    }
-    /// The typed `error` of a tool read that must be refused, for the caller to
-    /// compare with literal values. A reply that is no tool result, such as a
-    /// lost pipe or a service failure, is an error here and never a refusal.
-    /// Arguments of the wrong shape are refused in plain text: `{"text": …}`.
-    pub fn refused_tool(&self, name: &str, arguments: Value) -> Result<Value> {
-        let envelope = self.tool(name, arguments)?;
-        ensure!(
-            envelope["isError"] == true,
-            "{name} was not refused: {envelope}"
-        );
-        let text = envelope["content"][0]["text"]
-            .as_str()
-            .context("a refusal has no text")?;
-        let Ok(body) = serde_json::from_str::<Value>(text) else {
-            return Ok(serde_json::json!({ "text": text }));
+
+    pub fn agent_result(&self, name: &str, arguments: Value) -> Result<Value> {
+        let budget = airk_core::read_attempt::read_budget_for_tool(name).min(READ_ALLOWANCE);
+        let method = Method::AgentTool {
+            name: name.into(),
+            arguments: object(arguments)?,
+            scope: Some(self.folder()),
+            workspace: None,
+            usage_client: airk_core::usage::ClientFamily::Cli,
+            read_attempt: registry::read_attempt(Instant::now() + budget)?,
         };
-        ensure!(
-            ["content", "facts", "hits", "items", "results"]
-                .iter()
-                .all(|evidence| body.get(evidence).is_none()),
-            "the refusal of {name} carries evidence: {body}"
-        );
-        ensure!(body["error"].is_object(), "{name} refused untyped: {body}");
-        Ok(body["error"].clone())
+        match super::block_on(registry::request(&self.control, method))? {
+            Response::ToolResult { result } => body(&result),
+            other => anyhow::bail!("agent read returned {}", serde_json::to_value(other)?),
+        }
     }
-    /// One open read that names this fixture's folder, the native route that
-    /// an HTTPS client without a token takes.
-    pub fn open_tool(&self, name: &str, arguments: Value) -> Result<Value> {
-        self.open_tool_until(name, arguments, Instant::now() + READ_ALLOWANCE)
-    }
-    pub fn open_tool_until(&self, name: &str, arguments: Value, until: Instant) -> Result<Value> {
-        let arguments = object(arguments)?;
-        let tools = self.open_tools();
-        super::block_on(async move {
-            read_retry::backend(tools.as_ref(), name, &arguments, until, |_| {}).await
-        })
-    }
+
     /// Turn off background watching, so that a test's own edits and reviewed
     /// changes meet no scheduled job.
     pub fn watch_off(&self) -> Result<()> {
@@ -192,49 +207,89 @@ impl Service {
         );
         Ok(())
     }
-    pub fn tool_until(&self, name: &str, arguments: Value, until: Instant) -> Result<Value> {
-        let arguments = object(arguments)?;
-        if self.reviewed.is_some() {
-            // The reviewed scope is read through this fixture's window
-            // selection over its Index and Project.
-            let window = self.window()?;
-            let tools = pipe::PipeTools::window(&self.control, window.clone());
-            return super::block_on(async move {
-                read_retry::backend_for_selection(
-                    tools.as_ref(),
-                    name,
-                    &arguments,
-                    &window.selection,
-                    &window.source(),
-                    until,
-                    |_| {},
-                )
-                .await
-            });
-        }
-        let tools = pipe::PipeTools::project(&self.control, self.project.binding);
-        super::block_on(async move {
-            read_retry::backend(tools.as_ref(), name, &arguments, until, |_| {}).await
-        })
+    /// One closed owner read under the caller's existing deadline.
+    pub fn owner_status_until(&self, deadline: Instant) -> Result<Value> {
+        let response = super::block_on(registry::request(
+            &self.control,
+            Method::IndexStatus {
+                project: self.project.binding,
+                read_attempt: registry::read_attempt(deadline)?,
+            },
+        ))?;
+        let Response::ToolResult { result } = response else {
+            anyhow::bail!("Index status refused: {}", serde_json::to_value(response)?);
+        };
+        body(&result)
     }
-    /// The complete diagnostic status once the fixture's Index is published.
+
+    /// The complete owner status once the fixture's Index is published.
     pub fn published_status(&self) -> Result<Value> {
-        let project = self.project.binding.to_string();
-        let deadline = Instant::now() + READ_ALLOWANCE;
+        self.published_status_until(Instant::now() + READ_ALLOWANCE)
+    }
+
+    pub fn published_status_until(&self, deadline: Instant) -> Result<Value> {
+        let project = self.project.binding;
         loop {
-            let value =
-                body(&self.tool_until("airk_diagnostics", serde_json::json!({}), deadline)?)?;
+            let value = self.owner_status_until(deadline)?;
             ensure!(
                 Instant::now() < deadline,
                 "publication observation deadline exhausted"
             );
-            if !read_retry::publication_pending(&value, &self.project.collection, &project)? {
+            if value["index_state"] == "available" {
+                ensure!(
+                    value["schema"] == "airk.index.status/3"
+                        && value["collection"] == self.project.collection
+                        && value["publication"]["token"]
+                            .as_str()
+                            .is_some_and(|token| token.starts_with("airk-r1:"))
+                        && value["files"].is_u64(),
+                    "invalid owner status: {value}"
+                );
+                if self.reviewed.is_some() {
+                    ensure!(
+                        value["scope_observation"]["members"][0]["index_id"] == self.folder(),
+                        "foreign owner status: {value}"
+                    );
+                } else {
+                    ensure!(
+                        value["project"] == project.to_string(),
+                        "foreign owner status: {value}"
+                    );
+                }
                 return Ok(value);
             }
             ensure!(
+                matches!(
+                    value["index_state"].as_str(),
+                    Some("unavailable" | "unknown")
+                ) && matches!(
+                    value["index_error"]["code"].as_str(),
+                    Some(
+                        "index_status_unavailable"
+                            | "index_worker_unavailable"
+                            | "service_starting"
+                    )
+                ) && ["publication", "files", "chunks"]
+                    .iter()
+                    .all(|key| value.get(key) == Some(&Value::Null)),
+                "invalid pending owner status: {value}"
+            );
+            let Response::Health { observation } = self.metadata(Method::Health, deadline) else {
+                anyhow::bail!("owner health is unavailable")
+            };
+            let worker = self.metadata(Method::Worker { project }, deadline);
+            ensure!(
+                observation.policy.accepting
+                    && matches!(&worker, Response::Worker {
+                        project: observed, automatic_start_blocked: false, identity, ..
+                    } if *observed == project && identity.is_none_or(|id|
+                        id.project == project && id.service == observation.instance)),
+                "unhealthy or foreign status observation: {}",
+                serde_json::to_value(&worker)?
+            );
+            ensure!(
                 Instant::now() + Duration::from_millis(25) < deadline,
-                "published status unavailable at deadline; cause unknown: {}",
-                read_retry::status_summary(&value)
+                "published status unavailable at deadline: {value}"
             );
             std::thread::sleep(Duration::from_millis(25));
         }

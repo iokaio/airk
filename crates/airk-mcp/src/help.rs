@@ -266,11 +266,8 @@ fn answer_with_catalog(
         if args.topic.is_some() && !matches!(topic.as_str(), "tools" | "mcp") {
             return Err("conflicting_help_selectors");
         }
-        let tools = tools.unwrap_or_else(|| {
-            let mut tools = crate::agent::tools();
-            tools.extend(crate::local::tools());
-            tools
-        });
+        let explicit_catalog = tools.is_some();
+        let tools = tools.unwrap_or_else(crate::agent::tools);
         let tool = tools
             .iter()
             .find(|entry| entry.name == *tool)
@@ -278,6 +275,9 @@ fn answer_with_catalog(
                 // One native/public mapping only; never recursively strip a
                 // malformed or unknown tool name. The old public name of a
                 // renamed tool selects nothing.
+                if !explicit_catalog {
+                    return None;
+                }
                 let other = if tool.starts_with("airk_") {
                     airk_core::tool_names::public_name_of_native(tool).map(str::to_owned)
                 } else {
@@ -560,56 +560,8 @@ mod tests {
         assert_eq!(pages.join("\n"), expected);
     }
     #[test]
-    fn tool_aliases_resolve_known_catalog_entries_with_exact_match_precedence() {
-        let native = crate::local::tools()
-            .into_iter()
-            .find(|t| t.name == "airk_search")
-            .unwrap();
-        let mut public = native.clone();
-        public.name = "search_passages".into();
-        public.description = Some("Explicit public catalog entry".into());
-        for catalog in [vec![native.clone()], vec![public.clone()]] {
-            let exact = catalog[0].name.to_string();
-            let expected = answer_with_catalog(
-                args(json!({"tool":exact,"max_bytes":32768})),
-                Some(catalog.clone()),
-            )
-            .unwrap();
-            for name in ["search_passages", "airk_search"] {
-                assert_eq!(
-                    answer_with_catalog(
-                        args(json!({"tool":name,"max_bytes":32768})),
-                        Some(catalog.clone())
-                    )
-                    .unwrap(),
-                    expected
-                );
-            }
-            // The old public name of a renamed tool is not callable at 1.9.
-            for name in ["search", "airk_airk_search", "unknown", "airk_unknown"] {
-                assert_eq!(
-                    answer_with_catalog(args(json!({"tool":name})), Some(catalog.clone()))
-                        .unwrap_err(),
-                    "unknown_mcp_tool"
-                );
-            }
-        }
-        let catalog = vec![native.clone(), public.clone()];
-        for selected in [native, public] {
-            let result = answer_with_catalog(
-                args(json!({"tool":selected.name,"max_bytes":32768})),
-                Some(catalog.clone()),
-            )
-            .unwrap();
-            assert_eq!(
-                serde_json::from_str::<Value>(result["content"].as_str().unwrap()).unwrap(),
-                serde_json::to_value(selected).unwrap()
-            );
-        }
-    }
-    #[test]
     fn supplied_tool_catalog_remains_request_local_and_unknown_names_still_fail() {
-        let mut supplied = crate::local::tools().remove(0);
+        let mut supplied = crate::agent::tools().remove(0);
         supplied.name = "request_local_fixture".into();
         supplied.description = Some("Original caller-specific description".into());
         std::sync::Arc::make_mut(&mut supplied.input_schema)
@@ -852,17 +804,19 @@ mod tests {
     }
     #[test]
     fn tool_help_uses_live_schema_and_rejects_unknown_or_unsafe_selectors() {
-        let value = answer(args(json!({"tool":"airk_status"}))).unwrap();
+        let value = answer(args(json!({"tool":"search"}))).unwrap();
         assert!(
             value["content"]
                 .as_str()
                 .unwrap()
-                .contains("Returns the index publication, index freshness, discovery readiness")
+                .contains("Find a name, phrase, ID or value in the indexed code and documents")
         );
         for value in [
             json!({"topic":"made-up"}),
             json!({"command":"runtime; whoami"}),
             json!({"tool":"made-up"}),
+            json!({"tool":"airk_status"}),
+            json!({"tool":"search_passages"}),
             json!({"tool":"airk_status","command":"status"}),
             json!({"start_line":0}),
             json!({"max_bytes":32769}),
@@ -874,16 +828,16 @@ mod tests {
 
     #[test]
     fn long_tool_help_continues_without_losing_or_repeating_lines() {
-        let tool = crate::local::tools()
+        let tool = crate::agent::tools()
             .into_iter()
-            .find(|tool| tool.name == "airk_code_facts")
+            .find(|tool| tool.name == "read_source")
             .unwrap();
         let expected = serde_json::to_string_pretty(&tool).unwrap();
         let mut line = 1;
         let mut pages = Vec::new();
         loop {
             let value = answer(args(
-                json!({"tool":"airk_code_facts","max_bytes":4096,"start_line":line}),
+                json!({"tool":"read_source","max_bytes":4096,"start_line":line}),
             ))
             .unwrap();
             assert!(serde_json::to_vec(&value).unwrap().len() <= 4096);

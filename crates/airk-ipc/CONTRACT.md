@@ -484,22 +484,17 @@ does not authorize any effects. The refusal identifies the exact authority
 file to place in a private backup. The disposable Windows debug I4 fixture
 retains its independent ownership and image admission checks.
 
-## Original ToolsCall allowance (A6 correction)
+## Original owner index status allowance
 
-Core owns the optional read_attempt carrier and strict old-reader/None byte
-rules in [its contract](../airk-core/src/read_attempt/CONTRACT.md). A validated
-Some uses its existing same-host absolute expiry and sender ceiling for one
-connect/encode/write/read exchange; validation, clock conversion and expiry
-checks occur before any endpoint/backend work, then again before write and
-read dispatch. Native/Tokio sampling is conservative. Existing shorter
-connect/write caps and all frame/input limits remain unchanged. No timeout,
-unknown response or old closed-reader refusal creates a retry or None fallback.
-Ordinary reads allow up to 125 seconds, including 5 seconds for delivery.
-An exact document read has 5 seconds total. Without a supplied deadline,
-the adapter adds 10 seconds to the tool's response allowance. The service,
-frontend and member reads share the original parent context. Existing
-accepted-work ownership and cleanup/settlement guards remain in force.
-
+The owner-only `IndexStatus` request carries the project binding and the
+required Core `ReadAttemptBudget`. A validated budget uses its same-host
+absolute expiry and sender ceiling across the connect/encode/write/read
+exchange. Validate before endpoint or backend work, then again before write
+and dispatch. Convert native and Tokio clock samples conservatively. The
+existing shorter caps and request/reply frame bounds apply. An unknown
+response, a timeout or a closed-reader refusal never creates a fallback
+request. Service, frontend and private worker status use the original
+parent context and existing accepted-work settlement guards.
 
 ## Final-plan D04 endpoint presentation
 

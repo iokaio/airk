@@ -121,7 +121,7 @@ async fn actual_local_handler_retries_only_selection_preflight() -> anyhow::Resu
         drop(lock);
     });
     let reply = tools
-        .call_with_read_context("airk_status".into(), Default::default(), context.clone())
+        .index_status(Default::default(), Some(context.clone()))
         .await?;
     release.join().unwrap();
     assert_ne!(reply.is_error, Some(true));
@@ -156,7 +156,7 @@ async fn native_worker_proof_is_typed_preflight_only_and_legacy_does_not_mint_it
     )
     .remote_admission();
     let refused = tools
-        .call_with_read_context("airk_status".into(), Default::default(), context.clone())
+        .index_status(Default::default(), Some(context.clone()))
         .await?;
     assert_eq!(refused.is_error, Some(true));
     assert!(context.selection_admission_refused());
@@ -165,7 +165,7 @@ async fn native_worker_proof_is_typed_preflight_only_and_legacy_does_not_mint_it
         "worker must not consume frontend credit"
     );
     drop(lock);
-    let mut server = crate::AirkServer::new(kernel.clone());
+    let mut server = crate::IndexStatusReader::new(kernel.clone());
     let body_context = ReadAttemptContext::new(
         Instant::now() + Duration::from_secs(5),
         CancellationToken::new(),

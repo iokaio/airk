@@ -170,9 +170,10 @@ fn native_read(
     method: &ControlMethod,
 ) -> Option<(&str, Option<airk_core::read_attempt::ReadAttemptBudget>)> {
     match method {
-        ControlMethod::ToolsCall {
-            tool, read_attempt, ..
-        } => Some((tool, *read_attempt)),
+        ControlMethod::IndexStatus { read_attempt, .. } => Some((
+            airk_core::read_attempt::INDEX_STATUS_OPERATION,
+            Some(*read_attempt),
+        )),
         ControlMethod::AgentTool {
             name, read_attempt, ..
         } => Some((name, Some(*read_attempt))),

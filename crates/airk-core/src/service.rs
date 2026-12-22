@@ -317,24 +317,10 @@ pub enum ControlMethod {
     ConfigureResources {
         configuration: crate::service_resources::ResourceConfiguration,
     },
-    /// M3: run one unified tool for a selected project and return its complete
-    /// envelope. The service runs the pre-split CLI call path unchanged.
-    /// Request budget [`MAX_TOOLS_CALL_REQUEST_BYTES`], response budget
-    /// [`MAX_TOOLS_CALL_RESPONSE_BYTES`].
-    ToolsCall {
-        tool: String,
-        /// The caller's JSON object; the client bounds its encoding to
-        /// [`MAX_TOOL_ARGUMENT_BYTES`] as the pre-split CLI did.
-        arguments: serde_json::Map<String, serde_json::Value>,
-        selection: ToolSelection,
-        /// Inserted as `response_mode` for tools that take one, unless the
-        /// arguments already name it (the CLI's `AIRK_MCP_RESPONSE_MODE`).
-        response_mode: ToolResponseMode,
-        usage_client: crate::usage::ClientFamily,
-        /// Original same-host canonical read allowance. Omission retains the
-        /// legacy M3 lifetime; a supplied parent must never be downgraded.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        read_attempt: Option<crate::read_attempt::ReadAttemptBudget>,
+    /// Read one registered index as its owner on protected local IPC.
+    IndexStatus {
+        project: ProjectBinding,
+        read_attempt: crate::read_attempt::ReadAttemptBudget,
     },
     /// One page of the folder tree, for the protected owner only. Its response
     /// budget is [`MAX_LOCATION_TREE_RESPONSE_BYTES`].
@@ -552,7 +538,7 @@ impl ControlMethod {
             | Self::ReleaseUpgradeAdmission { .. } => {
                 return Some("console_private_setup_forbidden");
             }
-            Self::ToolsCall { .. }
+            Self::IndexStatus { .. }
             | Self::AgentTool { .. }
             | Self::LocationTree { .. }
             | Self::EvidenceRead { .. }
@@ -830,7 +816,7 @@ impl ControlMethod {
             Self::AdminNativeCall { .. } | Self::AdminNativeRead { .. } => {
                 crate::native_admin::CHUNK_FRAME_BYTES
             }
-            Self::ToolsCall { .. } | Self::AgentTool { .. } | Self::EvidenceRead { .. } => {
+            Self::IndexStatus { .. } | Self::AgentTool { .. } | Self::EvidenceRead { .. } => {
                 MAX_TOOLS_CALL_RESPONSE_BYTES
             }
             Self::LocationTree { .. } => MAX_LOCATION_TREE_RESPONSE_BYTES,
@@ -845,7 +831,7 @@ impl ControlMethod {
         match self {
             Self::AdminNativeCall { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
             // JSON escaping can grow the 16 KiB input; M3's budget covers it.
-            Self::ToolsCall { .. }
+            Self::IndexStatus { .. }
             | Self::AgentTool { .. }
             | Self::EvidenceRead { .. }
             | Self::RecordClientError { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,

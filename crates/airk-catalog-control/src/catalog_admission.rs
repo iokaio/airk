@@ -147,6 +147,16 @@ impl std::fmt::Display for CatalogAdmissionPending {
 }
 impl std::error::Error for CatalogAdmissionPending {}
 
+/// The valid read needs a slot in the shared agent selection budget.
+#[derive(Debug)]
+pub struct SelectionLeaseFull;
+impl std::fmt::Display for SelectionLeaseFull {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the agent selection lease budget is full")
+    }
+}
+impl std::error::Error for SelectionLeaseFull {}
+
 #[derive(Clone)]
 pub struct NativeCatalogAdmission(Arc<Mutex<State>>);
 
@@ -1559,15 +1569,20 @@ impl NativeCatalogAdmission {
             .count();
         ensure!(
             selection.service_instance == state.service
-                && !state.live_selections.contains_key(&selection.grant_nonce)
-                && same_class
-                    < if agent {
-                        MAX_AGENT_SELECTIONS
-                    } else {
-                        MAX_LIVE_SELECTIONS
-                    },
+                && !state.live_selections.contains_key(&selection.grant_nonce),
             ScopeReadRefused
         );
+        if agent {
+            if same_class >= MAX_AGENT_SELECTIONS {
+                ensure!(
+                    selection.catalog_revision == state.revision && state.pending.is_none(),
+                    ScopeReadRefused
+                );
+                return Err(SelectionLeaseFull.into());
+            }
+        } else {
+            ensure!(same_class < MAX_LIVE_SELECTIONS, ScopeReadRefused);
+        }
         state
             .live_selections
             .insert(selection.grant_nonce, selection.owner);
@@ -1597,11 +1612,18 @@ impl NativeCatalogAdmission {
                 )
                 && reader.service_instance == state.service
                 && owner.service_instance == state.service
+                && reader.catalog_revision == owner.catalog_revision
                 && state.live_selections.get(&owner.grant_nonce) == Some(&owner.owner)
-                && !state.live_selections.contains_key(&reader.grant_nonce)
-                && agents < MAX_AGENT_SELECTIONS,
+                && !state.live_selections.contains_key(&reader.grant_nonce),
             ScopeReadRefused
         );
+        if agents >= MAX_AGENT_SELECTIONS {
+            ensure!(
+                owner.catalog_revision == state.revision && state.pending.is_none(),
+                ScopeReadRefused
+            );
+            return Err(SelectionLeaseFull.into());
+        }
         state
             .live_selections
             .insert(reader.grant_nonce, SelectionOwnerKind::Agent);

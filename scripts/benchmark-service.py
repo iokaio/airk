@@ -290,9 +290,11 @@ def latency(samples):
             "maximum_ms": ordered[-1]} if ordered else {"samples": 0}
 
 
-def search_arguments(project):
-    return {"query": f"projectmarker{project}", "mode": "lexical", "limit": 1,
-            "max_bytes": 4096, "verification": "off", "response_mode": "full"}
+def search_arguments(project, *, predecessor=False):
+    arguments = {"query": f"projectmarker{project}", "limit": 1, "max_bytes": 4096 if predecessor else 16384}
+    if predecessor:
+        arguments.update(mode="lexical", verification="off", response_mode="full")
+    return arguments
 
 
 def campaign(runtime, project_count, client_count, rounds, evidence_path=None):
@@ -368,7 +370,8 @@ def campaign(runtime, project_count, client_count, rounds, evidence_path=None):
         assert connected["resources"]["observation"]["resident_workers"] <= before["resources"]["observation"]["resident_workers"]
         def query(selected):
             session, number = selected
-            attempt = request_attempt(session, "search" if fixture.single_image else "airk_search", search_arguments(number))
+            arguments = search_arguments(number, predecessor=not fixture.single_image)
+            attempt = request_attempt(session, "search" if fixture.single_image else "airk_search", arguments)
             if "rejected_ms" in attempt:
                 return attempt
             envelope, elapsed = attempt["envelope"], attempt["elapsed_ms"]
@@ -381,11 +384,20 @@ def campaign(runtime, project_count, client_count, rounds, evidence_path=None):
                          "params": {"name": "search", "arguments": search_arguments(number)}},
                         "/mcp", failure="tool_error")
                 raise http_fixture.HttpResponseError(200, envelope, failure="tool_error")
-            value = clients.tool_value(envelope)
-            assert value["collection"] == names[number] and value["hits"], value
-            hit = value["hits"][0]
-            source = owner / names[number] / hit["citation"]["path"]
-            assert hit["citation"]["content_hash"] in source_hashes[source]
+            if fixture.single_image:
+                value = http_fixture.agent_reply(envelope)
+                clients.assert_agent_evidence(value, fixture.scopes[names[number]]["index_id"])
+                hits = value["result"]["output"]["results"]
+                assert hits, value
+                hit = hits[0]
+                source = owner / names[number] / hit["path"]
+                assert hit["content_hash"] in source_hashes[source]
+            else:
+                value = clients.tool_value(envelope)
+                assert value["collection"] == names[number] and value["hits"], value
+                hit = value["hits"][0]
+                source = owner / names[number] / hit["citation"]["path"]
+                assert hit["citation"]["content_hash"] in source_hashes[source]
             assert f"projectmarker{number}" in hit["text"]
             return {"success_ms": elapsed}
 
@@ -465,22 +477,19 @@ def campaign(runtime, project_count, client_count, rounds, evidence_path=None):
                     # remains at the canonical boundary, never in this harness.
                     mcp = session.request("tools/call", {"name": "search", "arguments": arguments})
                     api = session.network.api_read("search", arguments)
-                    def cli_read(until):
-                        code, envelope = fixture.open_call(name, "search", arguments, deadline=until)
-                        assert code in (0, 1)
-                        return envelope
-                    cli = cli_read(time.monotonic()+90)
-                    for transport, envelope in (("mcp", mcp), ("json_api", api), ("native_cli", cli)):
+                    cli = fixture.agent_call(name, "search", arguments, time.monotonic()+90)
+                    if not cli["ok"]:
+                        raise http_fixture.HttpResponseError(200, cli, failure="tool_error",
+                            request={"transport": "native_cli", "project": name, "tool": "search"})
+                    for transport, envelope in (("mcp", mcp), ("json_api", api)):
                         if envelope.get("isError"):
-                            if transport == "native_cli":
-                                raise http_fixture.HttpResponseError(200, envelope, failure="tool_error",
-                                    request={"transport": "native_cli", "project": name, "tool": "search"})
                             value = ({"jsonrpc": "2.0", "id": session.sequence, "method": "tools/call",
                                       "params": {"name": "search", "arguments": arguments}}
                                      if transport == "mcp" else arguments)
                             raise session.network.response_error(200, json.dumps(envelope).encode(), [], "POST", value,
                                 "/mcp" if transport == "mcp" else "/api/v1/tools/search", failure="tool_error")
-                    assert http_fixture.parity_envelope(mcp) == http_fixture.parity_envelope(api) == http_fixture.parity_envelope(cli), "Complete read parity differs"
+                    assert http_fixture.parity_envelope(mcp) == http_fixture.parity_envelope(api), "MCP and JSON API envelopes differ"
+                    assert http_fixture.parity_value(http_fixture.agent_reply(mcp)) == http_fixture.parity_value(cli["data"]), "Native CLI changed the agent result"
                     return {"project": name, "mcp": mcp, "json_api": api, "native_cli": cli}
                 result = journal.exchange("parity", compare, accept_refusal=True)
                 if result is not None:

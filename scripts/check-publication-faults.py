@@ -160,17 +160,25 @@ def run_campaign(binary, base, attempts, full_disk, cli=None, *, preserve_pair_m
         fixture.rpc({"configure_watch": {"project": fixture.projects["faults"]["binding"], "enabled": False}})
         fixture.job("faults", "index")
 
-        def tool(name, **arguments):
-            if name == "airk_status":
-                return fixture.published_status("faults")
-            return fixture.tool("faults", name, {"response_mode": "full", **arguments})
+        def read_source():
+            body = fixture.agent_read("faults", "read_source", {"path": "requirement.md", "lines": "1:1"})
+            passage = body["result"]["output"]
+            assert passage["path"] == "requirement.md" and passage["lines"] == {"start": 1, "end": 1}, passage
+            return passage
+
+        def search(marker):
+            body = fixture.agent_read("faults", "search", {"query": marker})
+            return body["result"]["output"]["results"]
+
+        def status():
+            return fixture.published_status("faults")
 
         cases = []
         for ordinal in range(attempts):
-            previous = tool("airk_read_file", path="requirement.md", start_line=1, end_line=1)
-            old = previous["publication"]
-            old_hash = previous["hits"][0]["citation"]["content_hash"]
-            old_line = previous["hits"][0]["text"].rstrip("\r\n")
+            previous = read_source()
+            old = previous["citation"]["revision"]
+            old_hash = previous["citation"]["content_hash"]
+            old_line = previous["text"].rstrip("\r\n")
             marker = f"REQFAULT{ordinal:04}"
             source_file.write_text(f"{marker}: New requirement shall be atomic.\n" +
                                    ("A fictional requirement used only for failure qualification.\n" * 3000), encoding="utf-8")
@@ -187,31 +195,26 @@ def run_campaign(binary, base, attempts, full_disk, cli=None, *, preserve_pair_m
             fixture.start()
             # Native restart drains predecessors and recovers captured work.
             # No numerical worker PID discovered from status authorizes a kill.
-            read = tool("airk_read_file", path="requirement.md", start_line=1, end_line=1)
-            assert len(read["hits"]) == 1, read
-            hit = read["hits"][0]
-            observed_hash = hit["citation"]["content_hash"]
+            read = read_source()
+            observed_hash = read["citation"]["content_hash"]
             assert observed_hash in (old_hash, expected_hash), read
-            if observed_hash == old_hash:
-                assert read["publication"] == old, read
-            else:
-                assert read["publication"]["token"] != old["token"], read
-            assert hit["citation"]["path"] == "requirement.md", hit
+            revision = read["citation"]["revision"]
+            assert (revision == old) == (observed_hash == old_hash), read
             expected_line = old_line if observed_hash == old_hash else f"{marker}: New requirement shall be atomic."
-            assert hit["text"].rstrip("\r\n") == expected_line, hit
+            assert read["text"].rstrip("\r\n") == expected_line, read
             assert digest(source_file) == expected_hash, "Publication changed the original source"
             recovered = fixture.wait(accepted)
             assert recovered["state"] == "succeeded"
             fixture.job("faults", "index")
-            assert tool("airk_file_info", path="requirement.md")["content_hash"] == expected_hash
-            assert tool("airk_search", query=marker, mode="lexical")["hits"], "Recovery lost current evidence"
-            current = tool("airk_status")["publication"]
+            assert read_source()["citation"]["content_hash"] == expected_hash
+            assert search(marker), "Recovery lost current evidence"
+            current = status()["publication"]
             fixture.wait(fixture.enqueue("faults", "maintain"))
-            assert tool("airk_status")["publication"] == current
+            assert status()["publication"] == current
             cases.append({"kind": "owned_service_process_kill", "job": accepted["job"]["id"],
                           "delay_ms": delay * 1000, "elapsed_ms": round((time.monotonic() - started) * 1000),
                           "new_managed_files_observed": len(seen - before),
-                          "retained_old_generation": read["publication"] == old,
+                          "retained_old_generation": revision == old,
                           "process_fault": fault_receipt,
                           "atomic_revision_and_recovery": True})
 
@@ -224,8 +227,8 @@ def run_campaign(binary, base, attempts, full_disk, cli=None, *, preserve_pair_m
             entry = next((line.split() for line in entries if line.split()[1] == str(mount)), None)
             if not entry or entry[2] != "tmpfs":
                 raise ValueError("Refusing to fill anything except the explicitly selected tmpfs mount")
-            old = tool("airk_status")["publication"]
-            old_hash = tool("airk_file_info", path="requirement.md")["content_hash"]
+            old = status()["publication"]
+            old_hash = read_source()["citation"]["content_hash"]
             source_file.write_text("REQDISKFULL: Replacement after isolated disk pressure.\n", encoding="utf-8")
             filler = base / "owned-filler.bin"
             written = 0
@@ -247,10 +250,10 @@ def run_campaign(binary, base, attempts, full_disk, cli=None, *, preserve_pair_m
                 assert "job_id" not in error, "Accepted work must be inspected after pressure clears"
             finally:
                 filler.unlink(missing_ok=True)
-            assert tool("airk_status")["publication"] == old
-            assert tool("airk_file_info", path="requirement.md")["content_hash"] == old_hash
+            assert status()["publication"] == old
+            assert read_source()["citation"]["content_hash"] == old_hash
             fixture.job("faults", "index")
-            assert tool("airk_search", query="REQDISKFULL", mode="lexical")["hits"]
+            assert search("REQDISKFULL")
             cases.append({"kind": "isolated_tmpfs_full_admission", "filler_bytes": written,
                           "scope": "full-volume durable admission rejection and recovery; not mid-publication ENOSPC",
                           "atomic_revision_and_recovery": True})

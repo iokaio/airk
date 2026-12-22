@@ -53,6 +53,12 @@ pub(super) fn validate_request(purpose: SessionPurpose, request: &protocol::Quer
             "member execution requires one scoped evidence request"
         );
     }
+    if request.native.is_none() {
+        ensure!(
+            purpose == SessionPurpose::Evidence && request.tool == "airk_status",
+            "project worker accepts only its private status and typed native reads"
+        );
+    }
     if purpose == SessionPurpose::NativeAdministrativeRead {
         ensure!(
             request.native.is_some() && request.tool.is_empty() && request.arguments.is_empty(),

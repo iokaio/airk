@@ -695,7 +695,7 @@ async fn each_sequence_keeps_its_first_instance() {
         "catalog_page",
         "catalog_page",
         "catalog_page",
-        "tools_call",
+        "index_status",
     ];
     for (arguments, steps, code) in [
         (

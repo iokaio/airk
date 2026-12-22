@@ -1,76 +1,92 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Native reads of a named revision: the current one answers, a replaced one has expired.
-use anyhow::Result;
-mod common;
+//! An owner read pins an indexed publication and refuses a replaced context.
+use airk_core::evidence_read::{EvidenceResult, ReadOutput};
+use anyhow::{Context, Result};
 use serde_json::json;
 use std::fs;
+mod common;
 
 #[test]
 fn a_replaced_revision_expires_and_reads_leave_sources_untouched() -> Result<()> {
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
+    let code = root.path().join("original.py");
+    let notes = root.path().join("notes.md");
+    fs::write(&code, "def original():\n    return 17\n")?;
+    fs::write(&notes, "# Notes\nFirst wording.\n")?;
     let service = common::Service::reviewed(root.path(), data.path(), "default");
-    fs::write(
-        root.path().join("original.py"),
-        "def original():\n    return 17\n",
-    )?;
-    fs::write(root.path().join("notes.md"), "# Notes\nFirst wording.\n")?;
+    service.watch_off()?;
     service.index()?;
-    let first = service.read_tool("airk_file_info", json!({"path":"original.py"}))?;
-    let old = first["read"]["publication"]["token"].as_str().unwrap();
-    fs::write(
-        root.path().join("original.py"),
-        "def original():\n    return 29\n",
-    )?;
-    fs::write(root.path().join("notes.md"), "# Notes\nSecond wording.\n")?;
-    service.index()?;
-    let current = service.read_tool("airk_file_info", json!({"path":"original.py"}))?;
-    let current = current["read"]["publication"]["token"].as_str().unwrap();
-    assert_ne!(current, old);
-    fs::write(root.path().join("original.py"), "LIVE_UNINDEXED_SENTINEL\n")?;
-    // The generic code covers other faults too, so the message is part of what
-    // proves that the named revision expired.
-    let expired = json!({
-        "code": "read_failed",
-        "message": "current revision expired; repeat the request against the current index",
-        "retryable": false,
-    });
-    for (tool, arguments) in [
+    let operations = [
         (
-            "airk_read_file",
-            json!({"path":"original.py","start_line":1,"end_line":2}),
+            json!({"op":"read","input":{"path":"original.py","lines":{"start":1,"end":2}}}),
+            "return 29",
         ),
         (
-            "airk_read_file",
-            json!({"path":"notes.md","start_line":1,"end_line":2}),
+            json!({"op":"read","input":{"path":"notes.md","lines":{"start":1,"end":2}}}),
+            "Second wording.",
         ),
-        ("airk_file_info", json!({"path":"notes.md"})),
-        ("airk_outline", json!({"path":"notes.md"})),
-        ("airk_context", json!({"path":"original.py","line":2})),
-        ("airk_file_info", json!({"path":"original.py"})),
-        ("airk_outline", json!({"path":"original.py"})),
-    ] {
-        let mut exact = arguments.clone();
-        exact["revision"] = json!(old);
-        assert_eq!(service.refused_tool(tool, exact)?, expired, "{arguments}");
-        let mut exact = arguments.clone();
-        exact["revision"] = json!(current);
-        let response = service.read_tool(tool, exact)?;
-        assert_eq!(response["read"]["publication"]["token"], current);
-        assert_eq!(response["read"]["historical"], false);
-        assert!(!response.to_string().contains("LIVE_UNINDEXED"));
-        if tool == "airk_read_file" {
-            let text = response["hits"][0]["text"].as_str().unwrap_or_default();
-            let (now, then) = match arguments["path"].as_str() {
-                Some("notes.md") => ("Second wording.", "First wording."),
-                _ => ("return 29", "return 17"),
-            };
-            assert!(text.contains(now) && !text.contains(then), "{response}");
+        (
+            json!({"op":"read","input":{"path":"original.py","outline":true}}),
+            "original",
+        ),
+        (
+            json!({"op":"read","input":{"path":"notes.md","outline":true}}),
+            "Notes",
+        ),
+    ];
+    let answer = |operation, context| {
+        service
+            .evidence(operation, context, None)?
+            .map_err(|error| anyhow::anyhow!("evidence refused: {error:?}"))
+    };
+    let old = answer(operations[0].0.clone(), None)?.context;
+    fs::write(&code, "def original():\n    return 29\n")?;
+    fs::write(&notes, "# Notes\nSecond wording.\n")?;
+    service.index()?;
+    let current = answer(operations[0].0.clone(), None)?.context;
+    assert_ne!(current.publications, old.publications);
+    fs::write(&code, "LIVE_UNINDEXED_SENTINEL\n")?;
+    for (operation, expected) in operations {
+        let refused = service
+            .evidence(operation.clone(), Some(&old), None)?
+            .err()
+            .context("a replaced context returned evidence")?;
+        assert_eq!(refused.code, "read_context_changed", "{refused:?}");
+        assert_eq!(refused.context.as_ref(), Some(&current));
+        assert!(!refused.retryable);
+        let reply = answer(operation, Some(&current))?;
+        assert_eq!(reply.context, current);
+        let EvidenceResult::Read(result) = reply.result else {
+            anyhow::bail!("a read returned another operation");
+        };
+        match *result {
+            ReadOutput::Code(lines) => {
+                assert!(lines.text.contains(expected), "{lines:?}");
+                assert!(!lines.text.contains("LIVE_UNINDEXED_SENTINEL"));
+                assert!(
+                    !lines.text.contains("return 17") && !lines.text.contains("First wording.")
+                );
+                assert_eq!(
+                    Some(lines.citation.revision),
+                    current.publications[0].revision
+                );
+            }
+            ReadOutput::Outline(outline) => {
+                assert_eq!(outline.entries[0].name, expected);
+                assert_eq!(Some(outline.revision), current.publications[0].revision);
+            }
+            ReadOutput::Document(document) => {
+                let output = serde_json::to_string(&document)?;
+                assert!(
+                    output.contains(expected) && !output.contains("First wording."),
+                    "{output}"
+                );
+            }
         }
     }
-    assert_eq!(
-        fs::read_to_string(root.path().join("original.py"))?,
-        "LIVE_UNINDEXED_SENTINEL\n"
-    );
+    assert_eq!(fs::read_to_string(&code)?, "LIVE_UNINDEXED_SENTINEL\n");
+    assert_eq!(fs::read_to_string(&notes)?, "# Notes\nSecond wording.\n");
+    service.shutdown_reviewed()?;
     Ok(())
 }

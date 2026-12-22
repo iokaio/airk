@@ -29,9 +29,13 @@ def main():
         root.mkdir()
         state.mkdir()
         for number in range(args.files):
+            dependency = (
+                "export function sharedQuery(input: string): string { return input; }\n"
+                if number == 0 else "import { sharedQuery } from './module_0000';\n"
+            )
             (root / f"module_{number:04}.ts").write_text(
-                f"export class Service{number} {{\n  perform{number}(input: string): string {{\n"
-                "    db.query(input);\n    return input;\n  }\n}\n", encoding="utf-8")
+                dependency + f"export class Service{number} {{\n  perform{number}(input: string): string {{\n"
+                "    return sharedQuery(input);\n  }\n}\n", encoding="utf-8")
         fixture = clients.Fixture(binary.parent, base, cli=args.airkctl)
         assert fixture.binary == binary
         def measured(label, operation):
@@ -40,35 +44,50 @@ def main():
             observations.append({"operation": label, "elapsed_us": (time.perf_counter_ns() - started) // 1000,
                                  "response_utf8_bytes": len(json.dumps(value).encode())})
             return value
-        def tool(label, name, arguments=None):
-            return measured(label, lambda: fixture.published_status("benchmark") if name == "airk_status" else fixture.tool("benchmark", name, {"response_mode": "full", **(arguments or {})}))
+        def status(label):
+            return measured(label, lambda: fixture.published_status("benchmark"))
+
+        def direct_query(label):
+            def run():
+                return fixture.agent_read("benchmark", "search", {"query": "perform0", "kind": "definition", "match": "exact"})
+            return measured(label, run)["result"]["output"]["results"]
+
+        def incoming_calls():
+            arguments = {"target": "sharedQuery", "focus": "callers", "limit": 100, "max_bytes": 65536}
+            rows = []
+            while True:
+                reply = fixture.agent_read("benchmark", "related_code", arguments)
+                rows.extend(row for row in reply["result"]["output"]["relationships"] if row["support"] == "call")
+                if len(rows) >= min(args.files, 100) or not reply.get("continuation"):
+                    return rows
+                arguments["continuation"] = reply["continuation"]
         try:
             fixture.start()
             fixture.register("benchmark", root, state)
             fixture.configure("benchmark", {"operation": "vectors", "enabled": False})
             fixture.configure("benchmark", {"operation": "detail", "level": "detailed"})
             measured("index_initial", lambda: fixture.job("benchmark", "index"))
-            initial = tool("status_initial", "airk_status")
+            initial = status("status_initial")
             assert initial["files"] == args.files
             measured("index_unchanged", lambda: fixture.job("benchmark", "index"))
-            assert tool("status_unchanged", "airk_status")["publication"] == initial["publication"]
+            assert status("status_unchanged")["publication"] == initial["publication"]
             for label in ("first_direct_query", "repeated_direct_query"):
-                result = tool(label, "airk_code_facts", {"name": "Service0::perform0", "kind": "definition", "compact": False})
-                assert len(result["items"]) == 1 and result["items"][0]["citation"]["path"] == "module_0000.ts"
-            edges = tool("incoming_call_candidates", "airk_relationships", {"symbol": "db.query", "kind": "call", "limit": 100, "max_bytes": 65536})
-            assert len(edges["items"]) == min(args.files, 100)
-            assert all(edge["resolution"] == "syntax_candidate" for edge in edges["items"])
+                result = direct_query(label)
+                assert len(result) == 1 and result[0]["path"] == "module_0000.ts"
+            edges = measured("incoming_call_candidates", incoming_calls)
+            assert len(edges) == min(args.files, 100)
+            assert all(row["citations"] and row["target_citations"] for row in edges)
             (root / "module_0000.ts").write_text("export function replacement() {}\n", encoding="utf-8")
             measured("index_changed", lambda: fixture.job("benchmark", "index"))
-            assert not tool("stale_definition_check", "airk_code_facts", {"name": "Service0::perform0", "compact": False})["items"]
+            assert not direct_query("stale_definition_check")
             (root / "module_0000.ts").unlink()
             measured("index_deleted", lambda: fixture.job("benchmark", "index"))
-            status = tool("status_final", "airk_status")
-            assert status["files"] == args.files - 1
+            final_status = status("status_final")
+            assert final_status["files"] == args.files - 1
             report = {"schema": "airk-code-benchmark/2", "platform": platform.platform(),
                       "version": json.loads((fixture.runtime / "airk-runtime.json").read_text())["version"],
                       "runtime_manifest_sha256": clients.hashlib.sha256((fixture.runtime / "airk-install.json").read_bytes()).hexdigest(),
-                      "files_initial": args.files, "files_final": status["files"], "index_detail": "detailed",
+                      "files_initial": args.files, "files_final": final_status["files"], "index_detail": "detailed",
                       "derived_logical_disk_bytes": sum(file.stat().st_size for file in state.rglob("*") if file.is_file()),
                       "observations": observations, "correctness_checks_passed": True,
                       "limitations": ["Timings include new CLI brokerage and bounded publication/admission observation waits; the project worker remains shared.",

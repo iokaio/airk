@@ -453,58 +453,59 @@ fn standalone_uninstall_without_confirmation_preserves_the_explicit_installation
 }
 
 #[test]
-fn query_scope_needs_a_reviewed_grant_and_reports_the_canonical_scope() -> Result<()> {
+fn agent_scope_requires_a_configured_location_and_retires_query_scope() -> Result<()> {
+    use airk_core::service::{ControlMethod, ControlResponse};
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     fs::write(source.path().join("original.md"), b"# Reviewed scope\n")?;
     let service = common::Service::reviewed(source.path(), data.path(), "scope-cli");
-    let mut expected = None;
-    for alias in ["query_scope", "airk_query_scope"] {
-        let body = service.read_tool(alias, json!({"view":"projects"}))?;
-        assert_eq!(body["mode"], "frozen_single_index");
-        let observation = serde_json::from_value(body["scope_observation"].clone())
-            .context("canonical scope observation")?;
-        let args = serde_json::from_value(json!({"view":"projects"}))?;
+    service.index()?;
+    let configured = service.agent_result("search", json!({"query":"Reviewed scope"}))?;
+    let members = configured["status"]["members"]
+        .as_array()
+        .context("scope members")?;
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0]["index_id"], service.folder());
+    assert_eq!(
+        configured["result"]["output"]["results"][0]["path"],
+        "original.md"
+    );
+    assert!(configured.get("context").is_none());
+
+    for (name, arguments, reason) in [
+        (
+            "search",
+            json!({"query":"Reviewed scope"}),
+            "scoped_read_unavailable",
+        ),
+        ("query_scope", json!({"view":"projects"}), "unknown_tool"),
+        (
+            "airk_query_scope",
+            json!({"view":"projects"}),
+            "unknown_tool",
+        ),
+    ] {
+        let response = service.request(ControlMethod::AgentTool {
+            name: name.into(),
+            arguments: serde_json::from_value(arguments)?,
+            scope: None,
+            workspace: None,
+            usage_client: airk_core::usage::ClientFamily::Cli,
+            read_attempt: common::registry::read_attempt(Instant::now() + Duration::from_secs(60))?,
+        });
+        let ControlResponse::ToolResult { result } = response else {
+            anyhow::bail!(
+                "agent admission returned {}",
+                serde_json::to_value(response)?
+            );
+        };
+        assert_eq!(result["isError"], true, "{result}");
         assert_eq!(
-            body,
-            airk_core::combined_reads::query_scope::installed_body(&args, &observation)?
+            result["structuredContent"]["error"]["code"], reason,
+            "{result}"
         );
-        // A fresh reviewed grant cannot be inferred from registration alone.
-        let registered =
-            common::pipe::PipeTools::project(&service.control, service.project.binding);
-        let arguments = json!({"view":"projects"})
-            .as_object()
-            .context("arguments")?
-            .clone();
-        let denied = common::block_on(async move {
-            common::read_retry::backend(
-                registered.as_ref(),
-                alias,
-                &arguments,
-                Instant::now() + Duration::from_secs(60),
-                |_| {},
-            )
-            .await
-        })?;
-        assert_eq!(denied["isError"], true, "{denied}");
-        let denied: Value = serde_json::from_str(
-            denied["content"][0]["text"]
-                .as_str()
-                .context("refusal text")?,
-        )?;
-        assert_eq!(denied["error"]["code"], "scoped_read_unavailable");
-        assert_eq!(denied["error"]["retryable"], false);
-        if let Some(expected) = &expected {
-            assert_eq!(&body, expected);
-        }
-        expected = Some(body.clone());
-        let refusal =
-            service.refused_tool(alias, json!({"view":"projects","response_mode":"full"}))?;
-        assert_eq!(
-            refusal,
-            json!({"code":"INVALID_SCHEMA",
-                "message":"Invalid query_scope selectors, cursor or pagination budget."})
-        );
+        assert_eq!(result["structuredContent"]["error"]["retryable"], false);
+        assert!(result["structuredContent"].get("status").is_none());
     }
     service.shutdown_reviewed()?;
     Ok(())
@@ -759,25 +760,25 @@ fn a_folder_kept_from_agents_answers_its_owner_during_an_exclusion() -> Result<(
         "{shown}"
     );
     let agent = || -> Result<Value> {
-        let reply = service.request(airk_core::service::ControlMethod::ToolsCall {
-            tool: "airk_status".into(),
-            arguments: serde_json::Map::new(),
-            selection: serde_json::from_value(
-                json!({"open":{"index_ids":[folder],"index_set_ids":[]}}),
-            )?,
-            response_mode: airk_core::service::ToolResponseMode::Full,
+        let reply = service.request(airk_core::service::ControlMethod::AgentTool {
+            name: "search".into(),
+            arguments: serde_json::from_value(json!({"query":"copper harbor"}))?,
+            scope: Some(folder.clone()),
+            workspace: None,
             usage_client: airk_core::usage::ClientFamily::Unknown,
-            read_attempt: None,
+            read_attempt: common::registry::read_attempt(
+                std::time::Instant::now() + airk_core::read_attempt::MAX_READ_BUDGET,
+            )?,
         });
         let airk_core::service::ControlResponse::ToolResult { result } = reply else {
             anyhow::bail!("an agent's status has no tool result");
         };
         let refused = &result["structuredContent"]["error"];
-        assert_eq!(refused["code"], "scoped_connection_unavailable", "{result}");
+        assert_eq!(refused["code"], "scoped_read_unavailable", "{result}");
         assert_eq!(refused["retryable"], false, "{result}");
         assert!(refused.get("retry_after_ms").is_none(), "{result}");
         assert!(
-            result["structuredContent"].get("files").is_none(),
+            result["structuredContent"].get("result").is_none(),
             "{result}"
         );
         Ok(refused.clone())
@@ -897,32 +898,20 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         read.to_string().contains("copper harbor ledger"),
         "indexed passage missing: {read}"
     );
-    // The native tools answer until T15 replaces them.
-    for (tool, arguments) in [
-        ("airk_list_files", json!({})),
-        (
-            "airk_read_file",
-            json!({"path":"notes.md","start_line":1,"end_line":2}),
-        ),
-        ("airk_file_info", json!({"path":"notes.md"})),
-        ("airk_outline", json!({"path":"lib.rs"})),
-        ("airk_symbols", json!({"name":"Ledger"})),
-        ("airk_imports", json!({})),
-        ("airk_document_facts", json!({})),
-        ("airk_references", json!({"name":"record_tide"})),
-        ("airk_context", json!({"path":"notes.md","line":3})),
-        ("airk_code_facts", json!({})),
-        ("airk_relationships", json!({"symbol":"record_tide"})),
-        (
-            "airk_parse",
-            json!({"schema":"airk.parse.request/1","text":"find copper harbor","mode":"prepare"}),
-        ),
-        ("airk_status", json!({})),
-    ] {
-        service
-            .read_tool(tool, arguments)
-            .with_context(|| tool.to_owned())?;
-    }
+    let outline = service.ask(&["read", "lib.rs", "--outline", "--in", &folder])?;
+    let entries = outline["entries"].as_array().context("outline entries")?;
+    assert!(
+        entries.iter().any(|entry| entry["name"] == "Ledger"),
+        "{outline}"
+    );
+    assert!(
+        entries.iter().any(|entry| entry["name"] == "record_tide"),
+        "{outline}"
+    );
+    let found = service.ask(&["search", "Ledger", "--kind", "definition", "--in", &folder])?;
+    assert_eq!(found["results"][0]["path"], "lib.rs", "{found}");
+    let overview = service.ask(&["overview", "--in", &folder])?;
+    assert_eq!(overview["members"][0]["index_id"], folder, "{overview}");
     let status = service.ask(&["index", "status", "--in", &folder])?;
     assert_eq!(status["folders"][0]["index_id"], folder.as_str());
     ensure!(
@@ -1038,19 +1027,6 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         .context("reviewed native Index retirement")?;
     // The old scope no longer admits a reader, and the refusal carries no
     // evidence.
-    let window = service.window()?.tool_selection();
-    let retired = service.request(airk_core::service::ControlMethod::ToolsCall {
-        tool: "airk_status".into(),
-        arguments: serde_json::Map::new(),
-        selection: window,
-        response_mode: airk_core::service::ToolResponseMode::Full,
-        usage_client: airk_core::usage::ClientFamily::Unknown,
-        read_attempt: None,
-    });
-    assert_eq!(
-        serde_json::to_value(&retired)?,
-        json!({"status":"failure","code":"scoped_read_unavailable"})
-    );
     let output = service
         .cli()
         .args(["search", "copper harbor", "--in", &folder, "--json"])

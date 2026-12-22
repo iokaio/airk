@@ -83,7 +83,6 @@ COPY fixtures/split/i3/launch_exchange.json ./fixtures/split/i3/launch_exchange.
 COPY fixtures/split/i3/native_outcomes.json ./fixtures/split/i3/native_outcomes.json
 COPY fixtures/split/i4/i4_cases.json ./fixtures/split/i4/i4_cases.json
 COPY fixtures/split/i1/control_methods.json ./fixtures/split/i1/control_methods.json
-COPY fixtures/split/i1/tools_call_read_attempt.json ./fixtures/split/i1/tools_call_read_attempt.json
 COPY fixtures/split/i1/window_plane.json ./fixtures/split/i1/window_plane.json
 COPY fixtures/split/i1/admin_launch_code.json ./fixtures/split/i1/admin_launch_code.json
 COPY fixtures/split/agents/covering-tree/src/Notebook/PageCursor.cs ./fixtures/split/agents/covering-tree/src/Notebook/PageCursor.cs
@@ -125,7 +124,6 @@ COPY scripts/test_time.py ./scripts/test_time.py
 COPY scripts/check-macos-direct-runtime.py ./scripts/check-macos-direct-runtime.py
 COPY scripts/check-service-clients.py ./scripts/check-service-clients.py
 COPY scripts/check-service-install.py ./scripts/check-service-install.py
-COPY scripts/check-usage-inputs.py ./scripts/check-usage-inputs.py
 COPY scripts/container-inputs.json ./scripts/container-inputs.json
 COPY scripts/signing-identity.json ./scripts/signing-identity.json
 COPY tools/parser-train/conversational-regression-v4.json ./tools/parser-train/conversational-regression-v4.json
@@ -275,7 +273,6 @@ COPY packages/ui/test/browserProfiles.mjs ./packages/ui/test/browserProfiles.mjs
 COPY packages/ui/test/browserWorkerDiagnostics.mjs ./packages/ui/test/browserWorkerDiagnostics.mjs
 COPY packages/ui/test/windowsBrowserJob.mjs ./packages/ui/test/windowsBrowserJob.mjs
 COPY packages/ui/test/windowsBrowserJob.ps1 ./packages/ui/test/windowsBrowserJob.ps1
-COPY scripts/arbiter-answer-eval/tool_names.py ./scripts/arbiter-answer-eval/tool_names.py
 RUN python3 scripts/build-admin-assets.py --output /build/artifacts/admin/admin-assets.json
 
 FROM source AS test

@@ -52,9 +52,6 @@ fn settled(
         && watch.completed_revision == watch.requested_revision)
 }
 
-pub(super) fn wait(service: &crate::common::Service, state: &str) -> Result<()> {
-    wait_until(service, state, Instant::now() + Duration::from_secs(30))
-}
 fn wait_until(service: &crate::common::Service, state: &str, until: Instant) -> Result<()> {
     ensure!(
         matches!(state, "idle" | "paused"),

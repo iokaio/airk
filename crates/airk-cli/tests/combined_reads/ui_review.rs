@@ -8,37 +8,17 @@ async fn window_code_search_preserves_the_review_fixture_citation() -> Result<()
     let (install, fixture) = review_fixture()?;
     let service = install.start()?;
     let outcome = async {
-        let clock = pipe::clock(&fixture.control).await?;
-        let project = fixture.projects[2];
-        let index = fixture.indexes[2];
-        let selection = json!({
-            "namespace": clock.namespace,
-            "expected_catalog_revision": clock.revision,
-            "index_ids": [index],
-            "project_ids": [project]
-        });
-        let arguments = json!({
-            "query": "wb_probe",
-            "limit": 32,
-            "max_bytes": 65536,
-            "detail": true,
-            "project_ids": [project],
-            "index_ids": [index],
-            "member_availability": "report"
-        });
-        let result =
-            surface_closure::scoped_read(&fixture, &selection, "airk_find_code", &arguments)
-                .await?;
-        // One definition, cited at its own line. The text of the same line is
-        // no second row.
-        assert_found(
-            &fixture,
-            &result,
-            &[(2, "")],
-            &[],
-            &[(2, "api/probe.rs", 2, "definition", Some("wb_probe"))],
-        )?;
-        eprintln!("Code search retained both source citations");
+        let project = fixture.projects[2].to_string();
+        let reply = common::native::owner_evidence(&fixture.control, &project,
+            json!({"op":"search","input":{"query":"wb_probe","kind":"definition","detail":true,"limit":32}}),
+            None,None).await?.map_err(|error| anyhow::anyhow!("review fixture search refused: {error:?}"))?;
+        let value = serde_json::to_value(&reply)?;
+        assert_eq!(value["status"]["coverage"], "complete");
+        let rows = value["result"]["output"]["results"].as_array().context("review fixture results")?;
+        let [row] = rows.as_slice() else { anyhow::bail!("expected one definition: {rows:?}") };
+        assert_eq!(row["at"], place(&fixture,2,"api/probe.rs"));
+        assert_eq!(row["citation"]["location"], json!({"Lines":{"start":2,"end":2}}));
+        assert_eq!(row["text"], "pub fn wb_probe() -> i32 { 20 }");
         Ok::<_, anyhow::Error>(())
     }
     .await;
@@ -74,20 +54,16 @@ fn review_fixture() -> Result<(I4Fixture, Fixture)> {
 
 #[tokio::test]
 async fn clipped_citation_ranges_follow_the_returned_text() -> Result<()> {
-    const QUERY: &str = "citationbudgetmarker";
     let (install, fixture) = review_fixture()?;
     let registration = &fixture.registrations[2];
     let source = Path::new(&registration.root);
-    let mut passages = std::collections::BTreeMap::new();
-    for ordinal in 1..=16 {
-        let name = format!("citation-parity-{ordinal:02}.txt");
-        let text = format!(
-            "{QUERY} reference {ordinal:02}\n{}",
-            "This clause describes a retained source line and a dated observation.\n".repeat(9)
-        );
-        fs::write(source.join(&name), &text)?;
-        passages.insert(name, text);
-    }
+    let lines = (1..=320)
+        .map(|ordinal| {
+            format!("// Retained clause {ordinal:03} requires an independent citation range.\n")
+        })
+        .collect::<String>();
+    let name = "citation-budget.rs";
+    fs::write(source.join(name), &lines)?;
     let kernel = airk_kernel::Kernel::open_service_collection(
         source,
         Some(PathBuf::from(&registration.data_root)),
@@ -99,51 +75,28 @@ async fn clipped_citation_ranges_follow_the_returned_text() -> Result<()> {
 
     let service = install.start()?;
     let outcome = async {
-        let project = fixture.projects[2];
-        let index = fixture.indexes[2];
-        let window = pipe::open_window(
-            &fixture.control,
-            "Clipped citations",
-            vec![index],
-            vec![project],
-        )
-        .await?;
-        let args = json!({
-            "query":QUERY,"mode":"lexical","limit":16,"max_bytes":8192,"response_mode":"full",
-            "index_ids":[index],"project_ids":[project],"member_availability":"report"
-        });
-        let page = window_read(&fixture, &window, "airk_search", &args).await?;
-        pipe::close_window(&fixture.control, &window).await?;
-
-        ensure!(page["schema"] == "airk.combined-read/1", "{page}");
-        let member = member_body(&page, &page["members"][0])?;
-        let hits = member["hits"].as_array().context("Search hits missing")?;
-        let mut clipped = false;
-        for hit in hits {
-            let file = hit["citation"]["path"]
-                .as_str()
-                .context("citation path missing")?;
-            let expected = passages.get(file).context("unexpected Search path")?;
-            let text = hit["text"].as_str().context("passage text missing")?;
-            ensure!(
-                expected.starts_with(text),
-                "Search altered the indexed passage"
-            );
-            assert_eq!(hit["citation"]["start_line"], 1);
-            let end = 1 + text.as_bytes()[..text.len().saturating_sub(1)]
-                .iter()
-                .filter(|&&byte| byte == b'\n')
-                .count();
-            assert_eq!(hit["citation"]["end_line"], end);
-            if hit["truncated"] == true && text.len() < expected.trim_end().len() {
-                assert!(
-                    end < expected.lines().count(),
-                    "Search did not clip a citation"
-                );
-                clipped = true;
-            }
-        }
-        ensure!(clipped, "Search returned no budget-clipped citation");
+        let group = fixture.projects[2].to_string();
+        let method = ControlMethod::EvidenceRead {request:Box::new(serde_json::from_value(json!({
+            "base":{"kind":"named","name":group},
+            "operation":{"op":"read","input":{"path":name,"lines":{"start":1,"end":320}}},
+            "limits":{"max_bytes":16384},
+            "usage_client":"unknown",
+            "read_attempt":crate::common::registry::read_attempt(Instant::now() + airk_core::read_attempt::DOCUMENT_READ_BUDGET)?,
+        }))?)};
+        let ControlResponse::EvidenceRead {reply} = crate::common::registry::request(&fixture.control, method).await? else {
+            anyhow::bail!("bounded lines were refused");
+        };
+        let value = serde_json::to_value(&reply.result)?;
+        let read = &value["output"];
+        let text = read["text"].as_str().context("returned lines")?;
+        assert!(lines.starts_with(text) && text.len() < lines.trim_end().len());
+        assert_eq!(read["truncated"], true);
+        let end = text.lines().count();
+        assert!(end > 1 && end < 320,"reported slice has {end} lines");
+        assert_eq!(read["lines"], json!({"start":1,"end":end}));
+        assert_eq!(read["citation"]["location"], json!({"Lines":{"start":1,"end":end}}));
+        assert_eq!(read["citation"]["at"], place(&fixture,2,name));
+        assert!(serde_json::to_vec(&reply)?.len() <= 16384);
         Ok::<_, anyhow::Error>(())
     }
     .await;

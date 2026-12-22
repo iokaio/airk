@@ -531,16 +531,13 @@ mod tests {
         assert!(reader.file_info("visible.rs").is_ok());
         let session_id = Incarnation::from_bytes([14; 16]);
         scopes.attach(scope, session_id, reader.clone())?;
-        let before = session
-            .call(
-                "airk_file_info".into(),
-                serde_json::json!({"path":"visible.rs"})
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-            )
-            .await?;
-        assert_ne!(before.is_error, Some(true));
+        let request = || airk_core::native_reads::NativeRead::Settings {
+            view: airk_core::native_reads::SettingsView::Roots,
+            cursor: None,
+            max_bytes: 20 << 10,
+        };
+        let before = session.read_native(request(), identity.project).await?;
+        assert!(before.get("scope_observation").is_some(), "{before}");
         // A completed/serialized reply is still fenced at native delivery.
         let serialized = serde_json::to_vec(&before)?;
         scopes.revoke(identity, scope)?;
@@ -561,16 +558,12 @@ mod tests {
             "serialized protected response escaped its delivery fence"
         );
         assert!(reader.file_info("visible.rs").is_err());
-        let after = session
-            .call(
-                "airk_file_info".into(),
-                serde_json::json!({"path":"visible.rs"})
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-            )
-            .await?;
-        assert_eq!(after.is_error, Some(true));
+        assert!(
+            session
+                .read_native(request(), identity.project)
+                .await
+                .is_err()
+        );
         scopes.detach(Some(scope), session_id);
         session.close().await?;
         base.close().await?;

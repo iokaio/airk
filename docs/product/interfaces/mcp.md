@@ -1,8 +1,12 @@
 # MCP tools
 
-The resident loopback HTTP service advertises four tools. Use `project_overview` to see what the scope contains, `search` to find evidence, `read_source` to read cited code or documents, and `airk_help` for guidance. The service resolves each project read against the connection’s configured scope or the workspace default. The native CLI also accepts per-call selectors. [Agent setup and scope](../setup/agent-integration.md#select-scope-and-provision-the-actual-client)
+The resident loopback HTTP service advertises six tools. Use `project_overview` for scope coverage, `search` to find evidence, `read_source` to read indexed code or documents, `map_change` to plan a change, `related_code` to follow code relationships, and `airk_help` for guidance. The service resolves each request against the connection's configured folder or group. [Agent setup and scope](../setup/agent-integration.md#select-scope-and-provision-the-actual-client)
 
-The following sections describe native reads and their earlier transports. The current agent tool schemas are available through `tools/list`.
+The current agent tool schemas are available through `tools/list` and `airk mcp describe`. The owner uses `airk index status` or Admin to inspect the same index status document, including its publication, readiness and retry details.
+
+## Historical native and MCP contracts
+
+The following sections record earlier native readers, MCP catalogs and transports.
 
 P7 adds explicit reviewed combined sessions, unique-index execution, shared
 budgets and complete member-qualified results. [Combined-read contracts](combined-reads.md)
@@ -31,7 +35,7 @@ complete/selected exports retain applicable reasons without additional reads.
 
 The agent MCP catalog offers six tools. Use `read_document` for the indexed text of one exact Word, Excel, PowerPoint or other supported document in the admitted scope. It preserves original locators and the revision, and returns a continuation when its byte or time budget cuts the reply. [Document contract](../../../crates/airk-core/src/agent_assist/CONTRACT.md#workbench-decision-64--the-read_document-reply-airkagentdocument2)
 
-For the purpose, inputs, examples and implementation/tests of every tool, read the [MCP developer guide](mcp-developer-guide.md). Its companion [CLI developer guide](cli-developer-guide.md) maps terminal commands: CLI tools and MCP share the unified public catalog, while native prefixed handlers remain an internal subset and compatibility aliases. This page retains the native transport and evidence contracts.
+The [MCP developer guide](mcp-developer-guide.md) describes the six agent tools and links to their schemas and implementation. The [CLI developer guide](cli-developer-guide.md) maps the owner commands.
 
 AIRK 1.8.7 includes the response preparation work that reduces repeated response preparation without changing tool schemas, returned evidence or byte-budget semantics: status shares scalar metadata within one authorized read, inventory counts exact encoded path sizes, help avoids temporary content copies during complete-reply sizing, and immutable built-in catalogs are reused. Dynamic project authority remains per request. See the [implementation and validation ledger](../../history/optimizations.md).
 

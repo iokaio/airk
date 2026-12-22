@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Model-free startup and the ordinary cited search through the native service.
 mod common;
-use airk_core::service::{ControlMethod, ControlResponse, JobKind, ToolResponseMode};
+use airk_core::service::{ControlMethod, ControlResponse, JobKind};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -49,42 +49,33 @@ fn single_model_free_service_starts_and_serves_default_lexical_evidence() -> Res
         "airk.service.resources/3"
     );
     service.job(JobKind::Index);
-    let body = service.read_tool("airk_search", json!({"query":"offline_split_fixture"}))?;
-    assert_eq!(
-        body["execution"],
-        json!({"version":2,"requested_mode":"default","served_mode":"lexical"})
-    );
-    let hit = &body["hits"][0];
-    assert_eq!(hit["citation"]["path"], "original.rs");
-    assert_eq!(
-        hit["citation"]["location"],
-        json!({"Lines":{"start":1,"end":1}})
-    );
-    assert_eq!(
-        hit["citation"]["content_hash"],
-        format!("{:x}", Sha256::digest(SOURCE))
-    );
+    let folder = service.folder();
+    let found = service.ask(&["search", "offline_split_fixture", "--in", &folder])?;
+    let hit = &found["results"][0];
+    assert_eq!(hit["path"], "original.rs");
+    assert_eq!(hit["content_hash"], format!("{:x}", Sha256::digest(SOURCE)));
     assert!(
-        hit["text"]
+        hit["ref"]
             .as_str()
-            .is_some_and(|text| text.contains("offline_split_fixture"))
+            .is_some_and(|reference| reference.starts_with("ref_"))
     );
     assert_eq!(fs::read_to_string(root.path().join("original.rs"))?, SOURCE);
     assert!(!service.control.join("model-files-1.4").exists());
     assert!(!data.path().join("models/local").exists());
-    let selection = service.window()?.tool_selection();
     for input in [
         json!({"query":"offline_split_fixture","mode":"vector"}),
         json!({"query":"offline_split_fixture","mode":"hybrid"}),
         json!({"query":"offline_split_fixture","semantic":true}),
     ] {
-        let refused = service.request(ControlMethod::ToolsCall {
-            selection: selection.clone(),
-            tool: "airk_search".into(),
+        let refused = service.request(ControlMethod::AgentTool {
+            name: "search".into(),
             arguments: input.as_object().context("search arguments")?.clone(),
-            response_mode: ToolResponseMode::Full,
+            scope: Some(folder.clone()),
+            workspace: None,
             usage_client: airk_core::usage::ClientFamily::Unknown,
-            read_attempt: None,
+            read_attempt: common::registry::read_attempt(
+                std::time::Instant::now() + airk_core::read_attempt::MAX_READ_BUDGET,
+            )?,
         });
         let ControlResponse::ToolResult { result } = refused else {
             anyhow::bail!("search did not return a typed refusal");
@@ -96,10 +87,9 @@ fn single_model_free_service_starts_and_serves_default_lexical_evidence() -> Res
                 .context("search refusal missing")?,
         )
         .with_context(|| format!("search refusal was not a typed JSON result: {result}"))?;
-        assert_eq!(error["error"]["code"], "invalid_native_arguments");
+        assert_eq!(error["error"]["code"], "invalid_arguments");
         assert_eq!(error["error"]["retryable"], false);
-        assert_eq!(error["error"]["query_submitted"], false);
-        assert!(error.get("members").is_none() && error.get("hits").is_none());
+        assert!(error.get("status").is_none() && error.get("result").is_none());
     }
     service.shutdown_reviewed()?;
     Ok(())

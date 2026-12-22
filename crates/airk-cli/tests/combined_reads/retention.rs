@@ -3,52 +3,6 @@
 use super::*;
 use airk_core::retention::RetainedProfile;
 
-// Keep positive transport flags and exact scoped members before unwrapping.
-fn retained_body(reply: &Value, index: IndexId, label: &str) -> Result<Value> {
-    airk_core::index_catalog::encoded_size(reply, 3 * airk_core::MAX_RESPONSE_BYTES + 4096)?;
-    ensure!(
-        reply.is_object()
-            && reply
-                .get("isError")
-                .is_none_or(|flag| flag == &json!(false)),
-        "{label} outer error flag; complete bounded reply: {reply}"
-    );
-    let value = body(reply)?;
-    let members = value["members"]
-        .as_array()
-        .with_context(|| format!("{label} members absent: {reply}"))?;
-    ensure!(
-        members.len() == 1
-            && members[0]["index_id"] == json!(index)
-            && members[0]["outcome"] == "complete"
-            && members[0]["is_error"] == false,
-        "{label} exact positive member changed: {reply}"
-    );
-    Ok(value)
-}
-/// U110: a positive one-index open MCP read has no combined member wrapper:
-/// its body is the index's own result and its `scope` names that index.
-fn retained_mcp_body(wire: &Value, index: IndexId, label: &str) -> Result<Value> {
-    airk_core::index_catalog::encoded_size(wire, 3 * airk_core::MAX_RESPONSE_BYTES + 8192)?;
-    ensure!(wire.get("error").is_none(), "{label} RPC error: {wire}");
-    let reply = wire
-        .get("result")
-        .filter(|value| value.is_object())
-        .with_context(|| format!("{label} RPC result absent: {wire}"))?;
-    ensure!(
-        reply
-            .get("isError")
-            .is_none_or(|flag| flag == &json!(false)),
-        "{label} outer error flag; complete bounded reply: {reply}"
-    );
-    let value = body(reply)?;
-    ensure!(
-        value["read_scope"]["index_ids"] == json!([index]) && value.get("members").is_none(),
-        "{label} one-index open read changed: {reply}"
-    );
-    Ok(value)
-}
-
 async fn configure(f: &Fixture, nonce: u8, draft: Value) -> Result<()> {
     let project = f.registrations[2].binding;
     fixture_job(f, 2, airk_core::service::JobKind::Inspect).await?;
@@ -129,9 +83,7 @@ async fn settings_rebind_reissues_the_same_read() -> Result<()> {
 
 #[tokio::test]
 async fn retention_migration_preserves_scoped_lexical_evidence() -> Result<()> {
-    let mut f = Fixture::new(true)?;
-    f.session.project_ids = vec![f.projects[2]];
-    f.session.index_ids = Some(vec![f.indexes[2]]);
+    let f = Fixture::new(true)?;
     let registration = &f.registrations[2];
     let sources = ["api", "impl", "private", "api-other"]
         .map(|directory| {
@@ -154,104 +106,87 @@ async fn retention_migration_preserves_scoped_lexical_evidence() -> Result<()> {
         fixture_job(&f, 2, airk_core::service::JobKind::Index).await?;
         pause_quiescent_original(&f, 2).await?;
         at_rest(&f, &[2]).await?;
-        let backend = f.resolve(&f.session).await?;
-        let args = json!({"query":"boundaryneedle","mode":"lexical","limit":8,"max_bytes":8192,"verification":"off","response_mode":"full"});
-        let native = native_read(backend.as_ref(), "airk_search", &args).await?;
-        retained_body(&native, f.indexes[2], "retention native lexical")?;
-        // U110: MCP reads the session's index whole as an open read and
-        // compares in full with the same open read through the pipe.
-        let mut mcp = McpSession::start(&f)?;
-        let wire = super::open_read_support::mcp_matches_open_pipe(
-            &f,
-            &mut mcp,
-            10,
-            "airk_search",
-            &args,
-            "retention lexical MCP",
+        let scope = f.indexes[2].to_string();
+        let arguments = json!({"query":"boundaryneedle","limit":8,"sort":"path"});
+        let owner = common::native::owner_evidence(
+            &f.control,
+            &scope,
+            json!({"op":"search","input":{"query":"boundaryneedle","limit":8,"order":"path"}}),
+            None,
+            None,
         )
-        .await?;
-        retained_mcp_body(&wire, f.indexes[2], "retention MCP lexical")?;
-        // The migrated index exposes the new per-file report
-        // through native and actual MCP, with full data.
-        let mut reported: Option<Value> = None;
-        for (call_id, reply_detail) in [(11, "lean"), (12, "rich")] {
-            let info_args = json!({"path":"api/policy.md","reply_detail":reply_detail,"include_profile_families":true,"project_ids":[f.projects[2]],"index_ids":[f.indexes[2]],"member_availability":"require","verification":"off","response_mode":"full"});
-            let info = native_read(backend.as_ref(), "airk_file_info", &info_args).await?;
-            let wire = super::open_read_support::mcp_matches_open_pipe(
-                &f,
-                &mut mcp,
-                call_id,
-                "file_info",
-                &info_args,
-                "selected FileInfo actual MCP",
-            )
-            .await?;
-            // The MCP read carries the same migrated per-file report.
-            let file = retained_mcp_body(&wire, f.indexes[2], "retention MCP FileInfo")?;
-            let report = file
-                .get("profile_families")
-                .with_context(|| format!("MCP FileInfo report absent; complete result: {file}"))?;
-            ensure!(
-                report["applied_file"]["applied_retention"]["profile"] == json!(target)
-                    && report["applied_file"].get("legacy_detail").is_none()
-                    && report["families"]
-                        .as_array()
-                        .is_some_and(|rows| rows.len() == 18)
-                    && report["live_source_checked"] == false
-                    && report["configured_collection_policy"]["revision"]["retained_profile"]
-                        == json!(target)
-                    && report["published_collection_policy"]["revision"]["retained_profile"]
-                        == json!(target),
-                "MCP FileInfo lost the migrated retention report: {report}"
+        .await?
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        let mut mcp = McpSession::start_configured(&f, &scope)?;
+        let agent = agent_parity_body(&mcp.call_mcp(10, "search", arguments.clone())?["result"])?;
+        let agent_rows = agent["result"]["output"]["results"]
+            .as_array()
+            .context("agent search rows")?;
+        let airk_core::evidence_read::EvidenceResult::Search(search) = owner.result else {
+            anyhow::bail!("owner search returned another operation");
+        };
+        assert_eq!(
+            agent_rows,
+            serde_json::to_value(&search.results)?.as_array().unwrap()
+        );
+        assert_eq!(search.results.len(), 4, "{search:?}");
+        let expected = [
+            "api/policy.md",
+            "api-other/policy.md",
+            "impl/policy.md",
+            "private/policy.md",
+        ];
+        let mut paths = search
+            .results
+            .iter()
+            .map(|row| row.path.as_str())
+            .collect::<Vec<_>>();
+        paths.sort_unstable();
+        let mut ordered = expected;
+        ordered.sort_unstable();
+        assert_eq!(paths, ordered);
+        for row in &search.results {
+            assert_eq!(row.at.index_id, f.indexes[2]);
+            let matched = sources
+                .iter()
+                .find(|(path, _)| path.ends_with(Path::new(&row.path)))
+                .context("result is tied to a fixture source")?;
+            assert_eq!(
+                row.content_hash,
+                Sha256Digest::from_bytes(<sha2::Sha256 as sha2::Digest>::digest(&matched.1).into())
             );
-            let complete = retained_body(&info, f.indexes[2], "retention native FileInfo")?;
-            let members = complete["members"]
-                .as_array()
-                .context("selected FileInfo members absent")?;
-            ensure!(
-                members.len() == 1
-                    && members[0]["index_id"] == json!(f.indexes[2])
-                    && members[0]["outcome"] == "complete"
-                    && members[0]["is_error"] == false,
-                "selected FileInfo returned wrong member"
-            );
-            let file = member_body(&complete, &members[0])?;
-            // ConditionalRead flattens the serialized FileInfo payload. Typed
-            // Rust .content remains an Option<T>; this is the actual JSON wire.
-            let report = file.get("profile_families").with_context(|| {
-                format!("flat selected FileInfo report absent; complete member: {file}")
-            })?;
-            ensure!(
-                report["applied_file"]["applied_retention"]["profile"] == json!(target)
-                    && report["applied_file"].get("legacy_detail").is_none(),
-                "new retention was omitted or reinterpreted as legacy: {report}"
-            );
-            ensure!(
-                report["families"]
-                    .as_array()
-                    .is_some_and(|rows| rows.len() == 18)
-                    && report["live_source_checked"] == false,
-                "selected report lost bounded family/saved-source basis"
-            );
-            ensure!(
-                report["configured_collection_policy"]["revision"]["retained_profile"]
-                    == json!(target)
-                    && report["published_collection_policy"]["revision"]["retained_profile"]
-                        == json!(target),
-                "collection and applied selected profiles differ: {report}"
-            );
-            if let Some(previous) = &reported {
-                assert_eq!(
-                    report, previous,
-                    "reply projection changed effective retained profile metadata"
-                );
-            } else {
-                reported = Some(report.clone());
-            }
         }
-        drop(mcp);
-        backend.close();
-        backend.shutdown().await?;
+        assert_eq!(
+            agent["status"]["members"][0]["index_id"],
+            json!(f.indexes[2])
+        );
+        assert_eq!(owner.context.publications.len(), 1);
+        assert_eq!(
+            agent["status"]["members"][0]["revision"],
+            json!(owner.context.publications[0].revision)
+        );
+        let unoffered = mcp.call_mcp(11, "file_info", json!({"path":"api/policy.md"}))?;
+        http::assert_open_read_refused(&unoffered)?;
+
+        // The per-file report remains a kernel metadata read used to qualify the
+        // migration. The retired generic tool no longer projects that report.
+        let kernel = airk_kernel::Kernel::open_service_collection(
+            &registration.root,
+            Some(PathBuf::from(&registration.data_root)),
+            &registration.collection,
+        )?;
+        let file = kernel.file_info_with_profile_families("api/policy.md", true)?;
+        let report = serde_json::to_value(file.profile_families.context("profile family report")?)?;
+        assert_eq!(report["families"].as_array().context("families")?.len(), 18);
+        assert_eq!(report["live_source_checked"], false);
+        assert!(report["applied_file"].get("legacy_detail").is_none());
+        for pointer in [
+            "/applied_file/applied_retention/profile",
+            "/configured_collection_policy/revision/retained_profile",
+            "/published_collection_policy/revision/retained_profile",
+        ] {
+            assert_eq!(report.pointer(pointer), Some(&json!(target)), "{report}");
+        }
     }
     for (path, bytes) in sources {
         ensure!(

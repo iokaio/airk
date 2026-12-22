@@ -996,10 +996,13 @@ fn rows_without_a_control_method_follow_the_reviewed_mapping() {
                 assert!(!is_variant(&row.method), "{}", row.operation);
                 assert!(is_variant(method), "{}", row.operation);
             }
-            // The evidence rows name native methods, but only their own route may call them.
+            // These local rows have native counterparts but still use their own Admin handlers.
             Served::Local => assert_eq!(
                 is_variant(&row.method),
-                row.operation.starts_with("evidence."),
+                matches!(
+                    row.operation.as_str(),
+                    "evidence.read" | "evidence.locations" | "indexes.status"
+                ),
                 "{}",
                 row.operation
             ),

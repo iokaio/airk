@@ -7,7 +7,6 @@ The folder includes their imports and dependencies of the [Bearing study tools](
 The study working set reads the two frozen source snapshots from `sources/` under the campaign directory. Set `AIRK_STUDY_SOURCES` when those snapshots are stored elsewhere.
 
 The other scripts read recorded sessions, tasks and snapshots. None starts AIRK, an agent or a model.
-[tool_names.py](tool_names.py) also names the public tools for `scripts/check-service-clients.py`.
 
 AIRK 1.10 removed the scripts that ran and graded new agent sessions. They
 started an AIRK test image that no longer exists and called retired commands.

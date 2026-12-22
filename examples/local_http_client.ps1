@@ -1,19 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #requires -Version 7.4
 # PowerShell 7.4+ on Windows: read the local JSON API from the native endpoint record.
-# Plain HTTP on 127.0.0.1 with no token (U110); reads need a scope:
-# -Index/-Set (arrays such as -Index a,b when run with &; one value each under
-# pwsh -File) or -Workspace. -ControlDir is the service control directory that
-# holds http-1/endpoint.json.
+# Plain HTTP on 127.0.0.1. Set -Scope to an index or group for agent reads.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$ControlDir,
     [string]$Tool,
     [string]$Arguments = '{}',
     [string]$ArgumentsFile,
-    [string[]]$Index,
-    [string[]]$Set,
-    [string]$Workspace
+    [string]$Scope
 )
 $ErrorActionPreference = 'Stop'
 try {
@@ -44,7 +39,7 @@ public static class AirkLocalHttpExample {
         }
     }
     public sealed class Reply { public int Status; public string Body; }
-    public static Reply Query(int port, string tool, string arguments) {
+    public static Reply Query(int port, string tool, string arguments, string scope) {
         // Plain HTTP straight to the literal loopback address: no proxy, no redirects.
         using(var handler=new HttpClientHandler { UseProxy=false, AllowAutoRedirect=false, AutomaticDecompression=DecompressionMethods.None, MaxResponseHeadersLength=64 }) {
             using(var client=new HttpClient(handler))
@@ -53,8 +48,10 @@ public static class AirkLocalHttpExample {
                 bool readTool=!String.IsNullOrEmpty(tool);
                 string route="/api/v1/tools"+(readTool?"/"+tool:"");
                 using(var request=new HttpRequestMessage(readTool?HttpMethod.Post:HttpMethod.Get,new Uri("http://127.0.0.1:"+port+route))) {
-                    // U110: no Authorization header.
-                    if(readTool) request.Content=new StringContent(arguments,Encoding.UTF8,"application/json");
+                    if(readTool) {
+                        request.Content=new StringContent(arguments,Encoding.UTF8,"application/json");
+                        if(!String.IsNullOrEmpty(scope)) request.Headers.Add("X-AIRK-Scope",scope);
+                    }
                     using(var response=client.Send(request,HttpCompletionOption.ResponseHeadersRead,deadline.Token))
                     using(var stream=response.Content.ReadAsStream(deadline.Token))
                     using(var output=new MemoryStream()) {
@@ -110,32 +107,14 @@ public static class AirkLocalHttpExample {
         if ($PSBoundParameters.ContainsKey('Arguments')) { throw 'Choose one argument input' }
         $Arguments = [Text.Encoding]::UTF8.GetString((Read-NativePrivate $ArgumentsFile 65536))
     }
-    $scoped = $Index.Count -gt 0 -or $Set.Count -gt 0 -or $PSBoundParameters.ContainsKey('Workspace')
-    if ($scoped -and -not $PSBoundParameters.ContainsKey('Tool')) { throw 'Scope options need -Tool' }
+    if ($PSBoundParameters.ContainsKey('Scope') -and -not $PSBoundParameters.ContainsKey('Tool')) { throw '-Scope needs -Tool' }
     if ($PSBoundParameters.ContainsKey('Tool')) {
         $parsed = $Arguments | ConvertFrom-Json -AsHashtable -Depth 100
         if ($Tool -cnotmatch '^[A-Za-z0-9_]{1,64}$' -or $parsed -isnot [Collections.IDictionary]) { throw 'Use an advertised tool and JSON argument object' }
-        if ($scoped) {
-            # U110: merge per-call scope selectors into the tool arguments.
-            foreach ($pair in @(@('index_ids', $Index), @('index_set_ids', $Set))) {
-                $values = @($pair[1] | Where-Object { $null -ne $_ })
-                if ($values.Count -eq 0) { continue }
-                # Assign directly: an if-expression would unroll a one-item list.
-                $existing = @()
-                if ($parsed.Contains($pair[0])) { $existing = $parsed[$pair[0]] }
-                if ($existing -isnot [Array]) { throw ($pair[0] + ' must be a list') }
-                $parsed[$pair[0]] = @($existing) + @($values | Where-Object { $existing -cnotcontains $_ })
-            }
-            if ($PSBoundParameters.ContainsKey('Workspace')) {
-                if (-not [IO.Path]::IsPathFullyQualified($Workspace) -or ($parsed.Contains('workspace') -and $parsed['workspace'] -cne $Workspace)) { throw 'Use one absolute workspace folder' }
-                $parsed['workspace'] = $Workspace
-            }
-            $Arguments = ConvertTo-Json -InputObject $parsed -Depth 100 -Compress
-        }
         if ([Text.Encoding]::UTF8.GetByteCount($Arguments) -gt 65536) { throw 'Request exceeds transport budget' }
         $selectedTool = $Tool
     }
-    $reply = [AirkLocalHttpExample]::Query($port, $selectedTool, $Arguments)
+    $reply = [AirkLocalHttpExample]::Query($port, $selectedTool, $Arguments, $Scope)
     $result = $reply.Body | ConvertFrom-Json -AsHashtable -Depth 100
     [Console]::Out.WriteLine($reply.Body) # Complete raw JSON, including refusals.
     if ($reply.Status -ne 200 -or $result.isError -eq $true) { exit 1 }

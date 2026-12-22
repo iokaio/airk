@@ -21,18 +21,16 @@ use airk_core::{
     read_attempt::ReadAttemptBudget,
     service::{
         ControlMethod, ControlResponse, JobKind, JobRecord, JobState, ManagementRetry, RequestKey,
-        ToolResponseMode, ToolSelection,
     },
     service_maintenance::{
         MaintenancePlan, PlanItem, PlanOutcome, PlanPage, PlanPhase, RepairOperation,
         RepairRequest, RepairSelection,
     },
     service_resources::{WORKER_START_EXHAUSTED, WORKER_START_EXHAUSTED_MESSAGE},
-    usage::ClientFamily,
 };
 use airk_ipc::agent_clients::check::IndexCause;
 use clap::Subcommand;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 #[derive(Subcommand)]
@@ -203,8 +201,7 @@ fn one(library: &Catalog, base: &ReadBase) -> Result<Folder, CliFailure> {
     }
 }
 
-/// The service's index status is served only through its tool dispatcher.
-pub(super) const STATUS_TOOL: &str = "airk_status";
+pub(super) use airk_core::read_attempt::INDEX_STATUS_OPERATION as STATUS_TOOL;
 
 /// The unchanged `airk.index.status/3` document of one folder.
 fn index_status(
@@ -212,17 +209,9 @@ fn index_status(
     folder: &Folder,
     attempt: &ReadAttemptBudget,
 ) -> Result<Value, CliFailure> {
-    let response = native.ask(ControlMethod::ToolsCall {
-        tool: STATUS_TOOL.into(),
-        arguments: Map::new(),
-        // The owner's own read. An open read is an agent's, and is refused for
-        // a folder without MCP access.
-        selection: ToolSelection::Project {
-            binding: folder.binding,
-        },
-        response_mode: ToolResponseMode::Full,
-        usage_client: ClientFamily::Cli,
-        read_attempt: Some(*attempt),
+    let response = native.ask(ControlMethod::IndexStatus {
+        project: folder.binding,
+        read_attempt: *attempt,
     })?;
     let result = match response {
         ControlResponse::ToolResult { result } => result,

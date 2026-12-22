@@ -159,8 +159,8 @@ async fn agent_calls_are_counted_for_the_owner_until_the_index_is_purged() -> Re
     assert_eq!(reply["isError"], false, "{reply}");
     called(&fixture, ONE, "search", &query).await?;
     let transport = || http::HttpMcpSession::start_configured(&fixture.control, ONE);
-    let mut codex = McpSession::start_as(&fixture, transport()?, "codex-mcp-client")?;
-    let mut test = McpSession::start_as(&fixture, transport()?, "airk-connection-test")?;
+    let mut codex = McpSession::start_as(transport()?, "codex-mcp-client")?;
+    let mut test = McpSession::start_as(transport()?, "airk-connection-test")?;
     codex.call_mcp(10, "search", query.clone())?;
     codex.call_mcp(11, "airk_help", json!({}))?;
     test.call_mcp(10, "project_overview", json!({"brief":true}))?;

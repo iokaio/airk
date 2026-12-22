@@ -61,7 +61,7 @@ fn watching(index: &str, enabled: bool) -> Reply {
 fn status_keeps_the_native_documents_of_each_folder() {
     let native = Library::new()
         .script(
-            "tools_call",
+            "index_status",
             [tool(index_document(12)), tool(index_document(3))],
         )
         .script(
@@ -88,13 +88,10 @@ fn status_keeps_the_native_documents_of_each_folder() {
     assert_eq!(row["watch"]["configured_roots"], 1);
     // Exactly one folder is asked per call, as its owner. An open selection
     // would be an agent's read, which a folder without MCP access refuses.
-    let asked = native.changes.borrow()[0]["tools_call"].clone();
-    assert_eq!(asked["tool"], "airk_status");
-    assert_eq!(
-        asked["selection"],
-        json!({"project": {"binding": binding(PAYMENTS)}})
-    );
-    assert_eq!(asked["usage_client"], "cli");
+    let asked = native.changes.borrow()[0]["index_status"].clone();
+    assert_eq!(asked["project"], json!(binding(PAYMENTS)));
+    assert_eq!(asked["read_attempt"]["schema"], 1);
+    assert_eq!(asked.as_object().unwrap().len(), 2);
 }
 
 /// One folder that cannot be read fails the command, which keeps the others.
@@ -105,7 +102,7 @@ fn a_status_failure_keeps_the_rows_before_it() {
             "structuredContent": {"error": {"code": "INDEX_UNAVAILABLE"}}}),
     });
     let native = Library::new()
-        .script("tools_call", [tool(index_document(12)), refused])
+        .script("index_status", [tool(index_document(12)), refused])
         .script("progress", [progress(PAYMENTS, false, 0)])
         .script("watch", [watching(PAYMENTS, true)]);
     let folders = folders_of(&native, "Everything");
@@ -135,7 +132,7 @@ fn a_worker_that_did_not_start_tells_the_owner_to_restore_storage_access() {
             }}}),
         },
     ] {
-        let native = Library::new().script("tools_call", [Ok(refusal)]);
+        let native = Library::new().script("index_status", [Ok(refusal)]);
         let folders = folders_of(&native, "Docs");
         let failure = status(&native, &folders, &attempt()).err().unwrap();
         assert_eq!(failure.class, ExitClass::Refused);
@@ -154,7 +151,7 @@ fn a_busy_index_status_can_be_tried_again() {
         json!({"isError": true, "content": [], "structuredContent": hint}),
     ] {
         let native =
-            Library::new().script("tools_call", [Ok(ControlResponse::ToolResult { result })]);
+            Library::new().script("index_status", [Ok(ControlResponse::ToolResult { result })]);
         let folders = folders_of(&native, "Docs");
         let failure = status(&native, &folders, &attempt()).err().unwrap();
         assert_eq!(failure.class, ExitClass::Refused);
@@ -718,7 +715,7 @@ fn a_status_without_a_file_count_names_it_unknown() {
     let mut document = index_document(1);
     document["files"] = Value::Null;
     let native = Library::new()
-        .script("tools_call", [tool(document)])
+        .script("index_status", [tool(document)])
         .script("progress", [progress(DOCS, false, 0)])
         .script("watch", [watching(DOCS, false)]);
     let shown = status(&native, &folders_of(&native, "Docs"), &attempt()).unwrap();
@@ -834,7 +831,7 @@ fn the_cause_of_missing_evidence_is_a_waiting_job_or_no_index() {
     ] {
         let native = Library::new()
             .script("progress", [progress(PAYMENTS, false, queued)])
-            .script("tools_call", status);
+            .script("index_status", status);
         let library = Catalog::read(&native).unwrap();
         let folder = library.entry(library.by_id(PAYMENTS.parse().unwrap()).unwrap());
         assert_eq!(cause(&native, &folder, &attempt()), expected);

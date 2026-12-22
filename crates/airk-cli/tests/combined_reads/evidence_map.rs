@@ -636,7 +636,7 @@ async fn an_agent_map_waiting_for_a_drive_is_retryable_before_lookup_and_deliver
     let _service = fixture.start_with_env(&[gate.env()?]).await?;
     publish(&fixture, 0, &EXPORTER).await?;
     publish(&fixture, 1, &IMPORTER).await?;
-    set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
+
     apply(
         &fixture,
         1,
@@ -648,27 +648,49 @@ async fn an_agent_map_waiting_for_a_drive_is_retryable_before_lookup_and_deliver
         },
     )
     .await?;
-    let open = open_selection(
-        &[
-            &fixture.indexes[0].to_string(),
-            &fixture.indexes[1].to_string(),
-        ],
-        &[],
-    );
     let call = async |deadline_ms| {
-        pipe_read(
-            &fixture,
-            open.clone(),
-            "related_code",
-            &json!({
-                "target": "Row.settlement_date", "limit": 32, "deadline_ms": deadline_ms,
-            }),
+        use airk_cli::local_ipc;
+        use airk_core::service::{ControlRequest, PROTOCOL_VERSION};
+
+        // Keep the observer open to receive the service's terminal refusal.
+        // The attempt sent to the service still has the original deadline.
+        let mut stream =
+            local_ipc::connect(&local_ipc::endpoint(&fixture.control, "control")?).await?;
+        let method = ControlMethod::AgentTool {
+            name: "map_change".into(),
+            arguments: serde_json::from_value(json!({
+                "target":"Row.settlement_date", "limit":32
+            }))?,
+            scope: Some(fixture.projects[0].to_string()),
+            workspace: None,
+            usage_client: airk_core::usage::ClientFamily::Unknown,
+            read_attempt: common::registry::read_attempt(
+                Instant::now() + Duration::from_millis(deadline_ms),
+            )?,
+        };
+        let observer_timeout = Duration::from_secs(15);
+        local_ipc::write_message(
+            &mut stream,
+            &ControlRequest {
+                protocol: PROTOCOL_VERSION,
+                expected_instance: None,
+                method,
+            },
+            observer_timeout,
         )
-        .await
+        .await?;
+        let response = local_ipc::read_message(&mut stream, observer_timeout)
+            .await?
+            .context("the service closed the pipe without a map reply")?;
+        let ControlResponse::ToolResult { result } = response else {
+            anyhow::bail!(
+                "expected a typed map reply: {}",
+                serde_json::to_string(&response)?
+            );
+        };
+        Ok(result)
     };
-    let retryable = |answer: std::result::Result<Value, Value>| -> Result<()> {
-        let reply =
-            answer.map_err(|error| anyhow::anyhow!("expected a typed tool reply: {error}"))?;
+    let retryable = |reply: Value| {
         assert_eq!(reply["isError"], true);
         let body = &reply["structuredContent"];
         assert!(body.get("result").is_none() && body.get("status").is_none());
@@ -680,12 +702,11 @@ async fn an_agent_map_waiting_for_a_drive_is_retryable_before_lookup_and_deliver
             ) && refused["retryable"] == true,
             "{refused}"
         );
-        Ok(())
     };
     let holding_before = gate.hold("availability-look")?;
     let (before, left) = tokio::try_join!(call(3_000), holding_before.wait())?;
     assert!(left <= Duration::from_secs(3), "{left:?}");
-    retryable(before)?;
+    retryable(before);
     drop(holding_before);
 
     let mut holding_after = None;
@@ -697,24 +718,22 @@ async fn an_agent_map_waiting_for_a_drive_is_retryable_before_lookup_and_deliver
         .await?;
     let holding_after = holding_after.context("map did not reach its delivery check")?;
     holding_after.wait().await?;
-    retryable(after)?;
+    retryable(after);
     drop(holding_after);
 
-    let whole = gate
-        .through(call(10_000))
-        .await?
-        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let whole = gate.through(call(10_000)).await?;
+    assert_eq!(whole["isError"], false, "{whole}");
     assert_eq!(body(&whole)?["result"]["output"]["total"]["kind"], "exact");
     Ok(())
 }
 
-/// The agent's `related_code` is the same map. What the owner keeps from
+/// The agent's `map_change` is the same map. What the owner keeps from
 /// agents changes none of its rows, its total or what is missing, and is not
 /// named: the reply is the one of folders that never held it.
 #[tokio::test]
 async fn an_agent_maps_the_same_change_and_is_told_nothing_of_a_withheld_part() -> Result<()> {
     let (fixture, _service) = payouts().await?;
-    set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
+
     apply(
         &fixture,
         1,
@@ -727,17 +746,11 @@ async fn an_agent_maps_the_same_change_and_is_told_nothing_of_a_withheld_part() 
     )
     .await?;
     let agent = async |target: &str| -> Result<Value> {
-        let open = open_selection(
-            &[
-                &fixture.indexes[0].to_string(),
-                &fixture.indexes[1].to_string(),
-            ],
-            &[],
-        );
+        let open = open_selection(&[], &[&fixture.projects[0].to_string()]);
         let reply = pipe_read(
             &fixture,
             open,
-            "related_code",
+            "map_change",
             &json!({"target": target, "limit": 32}),
         )
         .await?
@@ -746,7 +759,7 @@ async fn an_agent_maps_the_same_change_and_is_told_nothing_of_a_withheld_part() 
     };
     // `Row` of the withheld file would make the name ambiguous.
     let typed = |reply: &Value| -> Result<ChangeMapReply> {
-        assert_eq!(reply["schema"], "airk.agent.related/2", "{reply}");
+        assert_eq!(reply["result"]["op"], "map", "{reply}");
         Ok(serde_json::from_value(reply["result"]["output"].clone())?)
     };
     let kept = agent("Row.settlement_date").await?;

@@ -112,7 +112,6 @@ async fn native_delivery_diagnostics_follow_the_final_admin_chunk() -> Result<()
         super::policy_writer::write_response(
             &mut writer,
             &context,
-            None,
             super::policy_writer::Form::Other,
             &response,
             1024,

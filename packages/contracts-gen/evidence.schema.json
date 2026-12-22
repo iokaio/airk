@@ -2400,7 +2400,7 @@
     },
     "ReadAttemptBudget": {
       "additionalProperties": false,
-      "description": "Worker Query budgets use their existing peer feature-version gate. M3\nToolsCall budgets instead require strict refusal by older closed readers,\nwith no missing-budget fallback after sending a supplied parent. Existing\nservice/grant identities still fence the same-machine, same-boot connection.",
+      "description": "Worker Query budgets use their existing peer feature-version gate. The\nowner IPC reads require strict refusal by older closed readers,\nwith no missing-budget fallback after sending a supplied parent. Existing\nservice/grant identities still fence the same-machine, same-boot connection.",
       "properties": {
         "clock": {
           "$ref": "#/$defs/ReadClock"

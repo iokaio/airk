@@ -4,13 +4,10 @@ Owner: `airk-mcp::help`. Help is read-only documentation. It neither opens a
 collection nor executes examples. The live native owner validates selectors,
 line continuations and the complete serialized response budget. A continuation
 retains the selector and version; it does not silently concatenate a different
-topic. Tool descriptions and input schemas come from the actual native catalog;
-command descriptions come from the CLI parser's generated catalog. The
-project-free owner gives exact public tool names the schema returned by MCP
-discovery. Explicit native tool names still can select native definitions.
-Agent Help uses the four advertised agent schemas. Private native Help can
-still describe its own definitions. Other explicit catalogs remain
-authoritative for their callers.
+topic. Tool descriptions and input schemas come from the six tools advertised
+by MCP. Command descriptions come from the CLI parser's generated catalog.
+Project-free Help uses the exact tool names and schemas returned by MCP
+discovery.
 
 The top-level `airk help` command reads the same generated content from its own
 binary. It needs no service, no network and no scope, and takes no scope
@@ -33,13 +30,10 @@ Workbench Help manifest builder. `content.json` has schema
 - `topics`: native source order, complete `{id,title,text}` objects.
 - `cliCommands`: the complete generated CLI command-path/help map.
 - `helpRequestSchema`: the complete native `HelpArgs` JSON Schema.
-- `tools`: the complete actual unified tool catalog, including input schemas,
-  descriptions, annotations and supported extra fields.
-- `nativeTools`: the complete native catalog (`airk_*` names, every
-  operation), added 27 November 2026 by the user's direction. Admin and
-  Workbench read operation schemas here, because the public catalog is what MCP
-  advertises and no longer holds every operation under its operation name. The
-  shared manifest carries it as `nativeTools`.
+- `tools`: the six agent tools with their input schemas, descriptions,
+  annotations and supported extra fields.
+- `nativeTools`: the same six definitions under the existing generated field
+  used by the shared manifest.
 
 The Rust emitter compares generated values with retained JSON. It emits no
 filesystem paths, credentials, observed live state, clock or inferred release

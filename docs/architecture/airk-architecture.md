@@ -273,7 +273,7 @@ separate bundled encoder. Model files and their manifest are checked against
 the fingerprints compiled into the AIRK build.
 
 Owners: [canonical reads](../../crates/airk-mcp/src/lib.rs),
-[combined reads](../../crates/airk-frontend/src/combined_frontend.rs),
+[combined evidence reads](../../crates/airk-service/src/service_runtime/evidence_read.rs),
 [original read lifetime](../../crates/airk-mcp/src/read_attempt.rs),
 [Workbench scoring](../campaigns/workbench-v2/scoring-contract.md).
 

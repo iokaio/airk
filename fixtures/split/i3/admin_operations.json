@@ -819,28 +819,6 @@
    ]
   },
   {
-   "operation": "search.call",
-   "method": "ToolsCall",
-   "plane": "evidence",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "session"
-   ],
-   "authorization": [
-    "owner_pipe"
-   ],
-   "effect": "read",
-   "idempotency": "read",
-   "conformance": [
-    "P3",
-    "P5",
-    "P6",
-    "P7",
-    "P8"
-   ]
-  },
-  {
    "operation": "evidence.native_read_scoped",
    "method": "NativeReadScoped",
    "plane": "evidence",

@@ -1,59 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Conditional native reads and revision identity. `airk.cli/1` has no
-//! conditional input, so the native tools own this until T15 replaces them.
+//! The current reference and context checks carry exact evidence identity.
 use anyhow::{Context, Result};
-mod common;
 use serde_json::json;
 use std::fs;
+mod common;
 
 #[test]
-fn four_conditional_reads_preserve_exact_identity() -> Result<()> {
+fn references_keep_the_original_span_and_refuse_a_changed_publication() -> Result<()> {
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
-    fs::write(
-        root.path().join("weather.py"),
-        "def aurora_temperature():\n    return 17\n",
-    )?;
+    let path = root.path().join("weather.py");
+    fs::write(&path, "def aurora_temperature():\n    return 17\n")?;
     let service = common::Service::reviewed(root.path(), state.path(), "default");
+    service.watch_off()?;
     service.index()?;
-    let info = service.read_tool("airk_file_info", json!({"path":"weather.py"}))?;
-    let source_hash = info["content_hash"].as_str().context("source hash")?;
-    let source_only = service.read_tool(
-        "airk_file_info",
-        json!({"path":"weather.py","known_hash":source_hash}),
-    )?;
-    assert_eq!(source_only["read"]["status"], "content");
-    let first_line = service.read_tool(
-        "airk_read_file",
-        json!({"path":"weather.py","start_line":1,"end_line":1}),
-    )?;
-    let validator = first_line["read"]["validator"]
-        .as_str()
-        .context("line validator")?;
-    let changed_span = service.read_tool(
-        "airk_read_file",
-        json!({"path":"weather.py","start_line":2,"end_line":2,"if_evidence":validator}),
-    )?;
-    assert_eq!(changed_span["read"]["status"], "content");
-    assert_ne!(changed_span["read"]["validator"], validator);
-    for (tool, arguments) in [
-        ("airk_file_info", json!({"path":"weather.py"})),
-        (
-            "airk_read_file",
-            json!({"path":"weather.py","start_line":1,"end_line":2}),
-        ),
-        ("airk_outline", json!({"path":"weather.py"})),
-        ("airk_context", json!({"path":"weather.py","line":1})),
-    ] {
-        let first = service.read_tool(tool, arguments.clone())?;
-        assert_eq!(first["read"]["status"], "content");
-        let mut conditional = arguments;
-        conditional["if_evidence"] = first["read"]["validator"].clone();
-        let second = service.read_tool(tool, conditional)?;
-        assert_eq!(second["read"]["status"], "not_modified");
-        assert_eq!(second["read"]["publication"], first["read"]["publication"]);
-        assert!(second.get("hits").is_none() && second.get("facts").is_none());
-    }
+    let first = service.agent_result("read_source", json!({"path":"weather.py","lines":"1:1"}))?;
+    let second = service.agent_result("read_source", json!({"path":"weather.py","lines":"2:2"}))?;
+    let first = &first["result"]["output"];
+    let second = &second["result"]["output"];
+    assert_eq!(first["lines"], json!({"start":1,"end":1}), "{first}");
+    assert_eq!(second["lines"], json!({"start":2,"end":2}), "{second}");
+    assert_eq!(
+        first["citation"]["content_hash"],
+        second["citation"]["content_hash"]
+    );
+    assert_eq!(
+        first["citation"]["revision"],
+        second["citation"]["revision"]
+    );
+    assert_ne!(first["ref"], second["ref"]);
+    let reference = first["ref"].as_str().context("first-line reference")?;
+    let from_ref = service.agent_result("read_source", json!({"ref":reference}))?;
+    assert_eq!(&from_ref["result"]["output"], first);
+    fs::write(&path, "def aurora_temperature():\n    return 29\n")?;
+    service.index()?;
+    let operation = json!({"op":"read","input":{"ref":reference}});
+    let refused = service
+        .evidence(operation, None, None)?
+        .err()
+        .context("an old reference answered")?;
+    assert_eq!(refused.code, "reference_changed", "{refused:?}");
+    assert!(!refused.retryable);
+    service.shutdown_reviewed()?;
     Ok(())
 }
 
@@ -66,50 +54,61 @@ fn equal_generation_foreign_and_forked_revisions_are_rejected() -> Result<()> {
         root.path().join("identity.txt"),
         "Independent original polar evidence.\n",
     )?;
-    let first_service = common::Service::reviewed(root.path(), first_state.path(), "default");
-    let second_service = common::Service::reviewed(root.path(), second_state.path(), "default");
+    let first_service = common::Service::reviewed(root.path(), first_state.path(), "first");
+    let second_service = common::Service::reviewed(root.path(), second_state.path(), "second");
     first_service.index()?;
     second_service.index()?;
-    let first = first_service.read_tool("airk_file_info", json!({"path":"identity.txt"}))?;
-    let second = second_service.read_tool("airk_file_info", json!({"path":"identity.txt"}))?;
-    let (first, second) = (
-        &first["read"]["publication"],
-        &second["read"]["publication"],
-    );
-    assert_eq!(first["generation"], second["generation"]);
-    assert_ne!(first["incarnation"], second["incarnation"]);
-    let token = first["token"].as_str().context("token")?;
-    for (service, candidate) in [
-        (&second_service, token.to_owned()),
-        (&first_service, {
-            let mut t: airk_core::identity::RevisionToken = token.parse()?;
-            t.revision = airk_core::identity::Sha256Digest::from_bytes([0x5a; 32]);
-            t.to_string()
-        }),
-        (&first_service, {
-            let mut t: airk_core::identity::RevisionToken = token.parse()?;
-            t.generation += 1;
-            t.to_string()
-        }),
+    let read = json!({"op":"read","input":{"path":"identity.txt","lines":{"start":1,"end":1}}});
+    let first = first_service
+        .evidence(read.clone(), None, None)?
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?
+        .context;
+    let second = second_service
+        .evidence(read.clone(), None, None)?
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?
+        .context;
+    let first_token = first.publications[0]
+        .revision
+        .context("first publication")?;
+    let second_token = second.publications[0]
+        .revision
+        .context("second publication")?;
+    assert_eq!(first_token.generation, second_token.generation);
+    assert_ne!(first_token.incarnation, second_token.incarnation);
+    for (service, current, candidate) in [
+        (&second_service, &second, first_token),
+        (
+            &first_service,
+            &first,
+            airk_core::identity::RevisionToken {
+                revision: airk_core::identity::Sha256Digest::from_bytes([0x5a; 32]),
+                ..first_token
+            },
+        ),
+        (
+            &first_service,
+            &first,
+            airk_core::identity::RevisionToken {
+                generation: first_token.generation + 1,
+                ..first_token
+            },
+        ),
     ] {
-        let refused = service.refused_tool(
-            "airk_file_info",
-            json!({"path":"identity.txt","revision":candidate}),
-        )?;
-        assert_eq!(
-            refused,
-            json!({
-                "code": "read_failed",
-                "message": "current revision expired; repeat the request against the current index",
-                "retryable": false,
-            })
-        );
+        let mut requested = current.clone();
+        requested.publications[0].revision = Some(candidate);
+        let refused = service
+            .evidence(read.clone(), Some(&requested), None)?
+            .err()
+            .context("a foreign publication returned evidence")?;
+        assert_eq!(refused.code, "read_context_changed", "{refused:?}");
+        assert_eq!(refused.context.as_ref(), Some(current));
+        assert!(!refused.retryable);
+        let accepted = service
+            .evidence(read.clone(), Some(current), None)?
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        assert_eq!(&accepted.context, current);
     }
-    // The same request with a service's own revision is answered.
-    let own = first_service.read_tool(
-        "airk_file_info",
-        json!({"path":"identity.txt","revision":token}),
-    )?;
-    assert_eq!(own["read"]["publication"]["token"], token);
+    first_service.shutdown_reviewed()?;
+    second_service.shutdown_reviewed()?;
     Ok(())
 }

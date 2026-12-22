@@ -466,7 +466,7 @@ def mcp_catalog(exchange, notify):
     return exchange("tools/list", {})["tools"]
 
 
-OUTSIDE_READ = {"path": "../project-b/README.md", "start_line": 1, "end_line": 2, "response_mode": "full"}
+OUTSIDE_READ = {"path": "../project-b/README.md", "lines": "1:2"}
 
 
 def no_evidence(value):
@@ -501,7 +501,9 @@ def check_open_http(exchange, notify, raw, scope, cli_tool):
     clients.assert_agent_evidence(read("read_source", {"path": "README.md"}), index_id)
 
     # The other folder is neither a place nor a choice of the agent.
-    no_evidence(cli_tool("airk_read_file", OUTSIDE_READ))
+    denied = cli_tool("read_source", OUTSIDE_READ)
+    assert denied["ok"] is False and denied["error"]["code"] == "location_malformed", denied
+    no_evidence(denied)
     outside = read("read_source", {"path": OUTSIDE_READ["path"]})
     assert outside.get("error", {}).get("code") == "location_malformed", outside
     if not in_fixture:
@@ -581,30 +583,6 @@ finally:
         assert len(errors) <= 65_536 and process.returncode == 0, "Owned container HTTP test client failed"
 
 
-def owner_control(name, control, method, deadline):
-    """One native request on the same-user owner pipe of the service in this container."""
-    command = ["docker", "exec", "-i", name, "airk", "--service-runtime-dir", control, "session"]
-    with clients.framed_session(command, deadline=deadline) as (exchange, _, _):
-        reply = exchange({"control": {"method": method}})
-    assert reply["status"] == "control", reply
-    return reply["response"]
-
-
-def named_read_selector(scope, tool):
-    # Discovery names a set in its arguments. A direct index selection has
-    # whole-index authority with no membership in that set.
-    if tool == "airk_query_scope":
-        return "index_set_ids", scope["selection"]["project_ids"]
-    return "index_ids", scope["selection"]["index_ids"]
-
-
-def named_read_arguments(scope, tool, arguments):
-    if not scope.get("open_read"):
-        return arguments
-    key, identifiers = named_read_selector(scope, tool)
-    return {**arguments, key: identifiers}
-
-
 def wait_project_ready(read, scope, deadline):
     while True:
         raw = read(deadline)
@@ -618,33 +596,16 @@ def wait_project_ready(read, scope, deadline):
             and all(key in raw and raw[key] is None for key in ("publication", "files", "chunks"))
         )
         if not waiting_for_memory:
-            status = member_result(raw, scope)
-            assert status["index_state"] == "available", status
+            index_id, = scope["selection"]["index_ids"]
+            assert raw.get("schema") == "airk.index.status/3" and raw.get("index_state") == "available", raw
+            assert raw["collection"] == scope["collection"], raw
+            assert raw["scope_observation"]["members"][0]["index_id"] == index_id, raw
+            status = raw
             discovery = status["discovery_readiness"]["state"]
             if discovery == "ready":
                 return status
             assert discovery in ("pending", "partial"), status
         time.sleep(min(0.2, remaining))
-
-
-def wait_settled_publication(read_status, read_published, scope, deadline):
-    while True:
-        wait_project_ready(read_status, scope, deadline)
-        status = read_published(deadline)
-        remaining = clients.remaining(deadline, 60)
-        discovery = status["discovery_readiness"]["state"]
-        assert discovery in ("ready", "pending", "partial"), status
-        if discovery == "ready":
-            return status["publication"]
-        time.sleep(min(0.2, remaining))
-
-def evidence_requests(scope):
-    full = {"response_mode": "full", "verification": "off"}
-    yield "airk_symbols", {"name": "authenticate", "limit": 5, "max_bytes": 16384, **full}
-    yield "airk_search", {"query": "authenticate", "mode": "lexical", "limit": 5, "max_bytes": 16384, **full}
-    yield "airk_query_scope", {"view": "projects"}
-    yield "airk_query_scope", {"view": "indexes", "project_id": scope["selection"]["project_ids"][0]}
-    yield "airk_query_scope", {"view": "sources", "project_id": scope["selection"]["project_ids"][0], "index_id": scope["selection"]["index_ids"][0]}
 
 
 def main():
@@ -672,18 +633,16 @@ def main():
                "--tmpfs", "/tmp", "--mount", f"type=bind,source={fixtures},target=/workspaces,readonly",
                "--mount", f"type=volume,source={volume},target=/data", args.image)
 
-    def command(*command_args, check=True, timeout=60):
+    def command(*command_args, check=True, timeout=60, input=None):
         """One public command: its airk.cli/1 line is in the result."""
-        exact = ("exec", name, "airk", "--service-runtime-dir", control, *command_args, "--json")
+        stdin = ("-i",) if input is not None else ()
+        exact = ("exec", *stdin, name, "airk", "--service-runtime-dir", control, *command_args, "--json")
         record = {"transport": "cli", "input": exact}; records.append(record)
-        response = docker(*exact, check=check, timeout=timeout)
+        if input is not None:
+            record["stdin"] = input
+        response = docker(*exact, check=check, timeout=timeout, input=input)
         record.update({"stdout": response.stdout, "stderr": response.stderr, "exit_code": response.returncode})
         return response
-
-    def owner(method, deadline):
-        record = {"transport": "owner_pipe", "input": method}; records.append(record)
-        record["reply"] = owner_control(name, control, method, deadline)
-        return record["reply"]
 
     def rpc(method, deadline=None):
         def invoke(exact, until):
@@ -724,42 +683,26 @@ def main():
             time.sleep(0.2)
         raise AssertionError("Native container job did not finish")
 
-    def tool(collection, name, arguments=None, deadline=None, allow_error=False):
+    def agent_call(collection, tool, arguments, deadline=None):
         deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + 60)
-        key, identifiers = named_read_selector(scopes[collection], name)
-        request = {"tools_call": {"tool": name, "arguments": arguments or {"response_mode": "full"},
-                                  "selection": {"open": {"index_ids": [], "index_set_ids": [], key: identifiers}},
-                                  "response_mode": "full", "usage_client": "unknown"}}
-        def read(until):
-            response = owner(request, until)
-            assert response["status"] == "tool_result", response
-            envelope = response["result"]
-            assert (
-                envelope.get("isError") is not True or allow_error or clients.read_retry_delay(envelope) is not None
-            ), f"Container read failed without typed rejection for {collection}/{name}: {json.dumps(envelope)}"
-            return envelope
-        if allow_error:
-            envelope = read(deadline)  # Deliberate negative probe executes exactly once.
-            assert envelope.get("isError") is True, envelope
-        else:
-            envelope, _ = clients.read_envelope(read, deadline)
-            assert envelope.get("isError") is not True, envelope
-        return clients.tool_value(envelope)
+        index_id, = scopes[collection]["selection"]["index_ids"]
+        reply = command("mcp", "call", tool, "--in", index_id, "--input", "-", check=False,
+                        input=json.dumps(arguments), timeout=clients.remaining(deadline, 60))
+        return clients.public_document(reply, "mcp call")
+
+    def index_status(collection, deadline):
+        index_id, = scopes[collection]["selection"]["index_ids"]
+        raw = command("index", "status", "--in", index_id, timeout=clients.remaining(deadline, 60))
+        folder, = clients.public_data(raw, "index status")["folders"]
+        assert folder["index_id"] == index_id, folder
+        return folder["index_status"]
 
     def wait_index_ready(collection):
-        wait_project_ready(lambda until: tool(collection, "airk_status", deadline=until),
-                           scopes[collection], time.monotonic() + test_time.scaled_wait(60))
-
-    def published_status(collection, deadline=None):
-        if deadline is None:
-            deadline = time.monotonic() + test_time.scaled_wait(60)
-        return clients.observe_publication(lambda until: member_result(tool(collection, "airk_diagnostics", deadline=until), scopes[collection], allow_unpublished=True),
-                                           collection, scopes[collection]["registration"]["binding"], deadline)
+        return wait_project_ready(lambda until: index_status(collection, until), scopes[collection],
+                                  time.monotonic() + test_time.scaled_wait(60))
 
     def settled_publication(collection):
-        return wait_settled_publication(lambda until: tool(collection, "airk_status", deadline=until),
-                                        lambda until: published_status(collection, until),
-                                        scopes[collection], time.monotonic() + test_time.scaled_wait(60))
+        return wait_index_ready(collection)["publication"]
 
     def report_failure():
         projects = [scope["registration"]["binding"] for scope in scopes.values()]
@@ -788,28 +731,24 @@ def main():
         evidence["catalog_before_restart"] = snapshots
         def assertions(collection):
             scope = scopes[collection]
-            for tool_name, arguments in evidence_requests(scope):
-                raw = tool(collection, tool_name, arguments)
-                if tool_name == "airk_query_scope":
-                    query_scope(raw, scope, arguments["view"])
-                else:
-                    result = member_result(raw, scope)
-                    assert len(result.get("hits", result.get("items", []))) <= arguments["limit"]
-                    if tool_name == "airk_symbols":
-                        assert bool(result["items"]) is (collection == "project-a")
-                    else:
-                        assert bool(result["hits"]) is (collection == "project-a"), result
-                        for hit in result["hits"]:
-                            citation = hit["citation"]
-                            relative = Path(citation["path"])
-                            assert not relative.is_absolute() and ".." not in relative.parts
-                            original = fixtures / collection / relative
-                            assert citation["content_hash"] == hashlib.sha256(original.read_bytes()).hexdigest(), citation
+            for kind in ("definition", "text"):
+                arguments = {"query": "authenticate", "kind": kind, "limit": 5}
+                reply, _ = clients.read_envelope(lambda until: agent_call(collection, "search", arguments, until),
+                                                 time.monotonic() + 60)
+                index_id, = scope["selection"]["index_ids"]
+                clients.assert_agent_evidence(reply["data"], index_id)
+                found = reply["data"]["result"]["output"]["results"]
+                assert len(found) <= 5 and bool(found) is (collection == "project-a"), found
+                for row in found:
+                    relative = Path(row["path"])
+                    assert not relative.is_absolute() and ".." not in relative.parts
+                    original = fixtures / collection / relative
+                    assert row["content_hash"] == hashlib.sha256(original.read_bytes()).hexdigest(), row
             index_id, = scope["selection"]["index_ids"]
             found = clients.public_data(command("search", "authenticate", "--in", index_id), "search")
             assert any(row["path"] == "auth.py" for row in found["results"]) is (collection == "project-a"), found
             assert [row["index_id"] for row in found["members"]] == [index_id], found
-            cli_read = lambda name, args: tool(collection, name, args, allow_error=name == "airk_read_file")
+            cli_read = lambda tool, args: agent_call(collection, tool, args)
             connection = open_container_endpoint(name, control, records)
             helper_spec = importlib.util.spec_from_file_location("container_http_identity", Path(__file__).with_name("http_fixture.py"))
             helper = importlib.util.module_from_spec(helper_spec)
@@ -846,22 +785,22 @@ def main():
         reopened_publications = {collection: settled_publication(collection) for collection in scopes}
         evidence["publications_after_restart"] = reopened_publications
         assert {collection: catalog_snapshot(rpc, scope) for collection, scope in scopes.items()} == snapshots
-        # RevisionEnvelope (crates/airk-core/src/evidence.rs) is the durable
-        # publication identity. member_result separately verifies the index ID.
+        # The closed status document carries the durable publication token.
+        # wait_project_ready checks the index in the scope observation.
         assert reopened_publications == publications, (
             "Published index identities changed across container restart\n"
             f"Before restart {json.dumps(publications, sort_keys=True)}\n"
             f"After restart {json.dumps(reopened_publications, sort_keys=True)}"
         )
         assertions("project-a"); assertions("project-b")
-        assert published_status("project-a")["files"] == 2
+        assert wait_index_ready("project-a")["files"] == 2
         # Retired direct-store deletion cannot remove either service-owned collection.
         retired_command = ("collections", "remove", "project-b")
         refused = command(*retired_command, check=False)
         clients.public_refusal(refused, "airk", "usage", exit=2)
         assert (fixtures / "project-b/README.md").is_file()
-        assert published_status("project-b")["files"] > 0
-        assert published_status("project-a")["files"] == 2
+        assert wait_index_ready("project-b")["files"] > 0
+        assert wait_index_ready("project-a")["files"] == 2
         identity = owned_container(name, token)
         assert identity is not None, "Owned container disappeared before final shutdown"
         evidence["final_shutdown"] = shutdown_container(identity)

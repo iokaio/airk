@@ -5,7 +5,6 @@ extern crate self as airk_cli;
 /// the generated-schema owner. `admin_plane` is its handler (Phase 5).
 pub use airk_endpoint::admin_contract;
 pub use airk_endpoint::http_endpoint;
-pub use airk_frontend::combined_frontend;
 /// The local transport lives in `airk-ipc` (split G6); `ipc` keeps the old path.
 pub use airk_ipc as ipc;
 /// Compatibility path (split G1): the transport moved to `ipc::endpoint`.
@@ -28,7 +27,6 @@ pub use ipc::frame as service_ipc;
 pub mod standalone_setup;
 pub use airk_frontend::project_client;
 /// The CLI tool call path shared with M3 (split step 3a.2b).
-pub use airk_frontend::tool_call;
 pub use airk_host::project_protocol;
 pub use airk_supervisor::derived_worker;
 pub use airk_supervisor::project_worker;
@@ -53,7 +51,6 @@ pub use airk_host::source_protocol;
 pub use airk_frontend::client_requests;
 pub use airk_frontend::console_client;
 pub use airk_frontend::session;
-pub use airk_frontend::unified_mcp;
 pub use airk_frontend::usage_client;
 pub use airk_host::cli_io;
 pub use airk_host::session_protocol;

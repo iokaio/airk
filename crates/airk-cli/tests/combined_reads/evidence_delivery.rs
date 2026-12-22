@@ -122,6 +122,13 @@ impl Gate {
         Ok(delivered)
     }
 
+    /// Let each read signal its own admission after it acquires its catalog lease.
+    async fn rendezvous(&self) -> Result<(tokio::net::TcpListener, Held)> {
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+        let marker = format!("rendezvous:{}", listener.local_addr()?.port());
+        Ok((listener, self.hold_what("members", &marker)?))
+    }
+
     /// A read with nothing changed at the gate.
     pub(super) async fn through<T: serde::Serialize>(
         &self,
@@ -191,9 +198,9 @@ pub(super) async fn ask(
 ) -> Result<std::result::Result<EvidenceReadReply, EvidenceReadError>> {
     request["usage_client"] = json!(airk_core::usage::ClientFamily::Unknown);
     let tool = if request["operation"]["op"] == "read" {
-        "read_document"
+        "read_source"
     } else {
-        "find_code"
+        "search"
     };
     let longest = airk_core::read_attempt::read_budget_for_tool(tool);
     request["read_attempt"] = attempt(budget.min(longest))?;
@@ -319,7 +326,7 @@ async fn a_waiting_answer_survives_a_new_publication_and_not_the_loss_of_access(
     let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
     let gate = Gate::new(&fixture)?;
     let _service = fixture.start_with_env(&[gate.env()?]).await?;
-    let (folders, groups) = (&fixture.indexes, &fixture.projects);
+    let folders = &fixture.indexes;
     let folder2 = EvidenceBase::Named {
         name: folders[2].to_string(),
     };
@@ -359,51 +366,16 @@ async fn a_waiting_answer_survives_a_new_publication_and_not_the_loss_of_access(
         "the next read names the new publication"
     );
 
-    // Window: unchanged, then the grant is released while the reply waits.
+    // Agent: compare a complete result with the fixed refusal after access changes.
     let find = json!({"query":"wb_probe","kind":"definition"});
-    let window = pipe::open_window(
-        &fixture.control,
-        "delivery gate",
-        vec![folders[0], folders[2]],
-        vec![groups[0], groups[2]],
-    )
-    .await?;
-    let read = gate
-        .through(find_via(&fixture, window.tool_selection(), find.clone()))
-        .await?
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-    assert_eq!(found_in(&read), vec![json!(folders[0]), json!(folders[2])]);
-    let released = gate
-        .across(
-            find_via(&fixture, window.tool_selection(), find.clone()),
-            async {
-                ensure!(matches!(
-                    crate::common::registry::request_for_instance(
-                        &fixture.control,
-                        ControlMethod::WindowScopeRelease {
-                            window_id: window.window_id,
-                            lease: window.lease.clone(),
-                        },
-                        window.service_instance,
-                    )
-                    .await?,
-                    ControlResponse::WindowScopeReleased {}
-                ));
-                Ok(())
-            },
-        )
-        .await?;
-    assert_eq!(tool_refusal(&released), "scoped_read_unavailable");
-
-    // Agent (open route): unchanged, then folder 2's availability record.
     let open = open_selection(&[&folders[2].to_string()], &[]);
     let opened = gate
-        .through(pipe_read(&fixture, open.clone(), "find_code", &find))
+        .through(pipe_read(&fixture, open.clone(), "search", &find))
         .await?
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     assert_eq!(found_in(&opened), vec![json!(folders[2])]);
     let unavailable = gate
-        .across(pipe_read(&fixture, open, "find_code", &find), async {
+        .across(pipe_read(&fixture, open, "search", &find), async {
             apply(
                 &fixture,
                 1,
@@ -604,18 +576,18 @@ async fn a_refusal_describes_the_publication_it_was_decided_from() -> Result<()>
     let open = open_selection(&[&fixture.indexes[2].to_string()], &[]);
     let mut find = json!({"query":"wb_page","kind":"definition","limit":1});
     let first = gate
-        .through(pipe_read(&fixture, open.clone(), "find_code", &find))
+        .through(pipe_read(&fixture, open.clone(), "search", &find))
         .await?
         .map_err(|refused| anyhow::anyhow!("{refused}"))?;
     find["continuation"] = first["structuredContent"]["continuation"].clone();
     ensure!(find["continuation"].is_string(), "{first}");
     publish(&fixture, 2, &[("later/notes.md", "A new publication.\n")]).await?;
     let stale = gate
-        .through(pipe_read(&fixture, open.clone(), "find_code", &find))
+        .through(pipe_read(&fixture, open.clone(), "search", &find))
         .await?;
     assert_eq!(tool_refusal(&stale), "stale_continuation");
     let withdrawn = gate
-        .across(pipe_read(&fixture, open, "find_code", &find), async {
+        .across(pipe_read(&fixture, open, "search", &find), async {
             apply(
                 &fixture,
                 1,
@@ -629,11 +601,16 @@ async fn a_refusal_describes_the_publication_it_was_decided_from() -> Result<()>
             .await
         })
         .await?;
-    // The agent's lease ended with the change, so the outer writer refuses, in
-    // the pipe's own form and with nothing beside the code.
+    // The outer writer substitutes the agent's evidence-free refusal.
+    let withdrawn = withdrawn.map_err(|refused| anyhow::anyhow!("{refused}"))?;
+    assert_eq!(withdrawn["isError"], true);
     assert_eq!(
-        withdrawn.err().context("a tool reply outlived its lease")?,
-        json!({"status":"failure","code":"scoped_read_unavailable"})
+        body(&withdrawn)?,
+        json!({"error":{
+            "code":"scoped_read_unavailable",
+            "message":"Nothing that agents may read is there. Check the path, or ask the user to check the default search location and Available to AI agents in Admin.",
+            "retryable":false
+        }})
     );
     Ok(())
 }
@@ -872,44 +849,25 @@ async fn a_read_is_bound_to_the_folder_that_it_reads() -> Result<()> {
     assert_eq!(owned(&absent, Some(&now)).await?, missing);
     assert_eq!(owned(&named_absent, Some(&now)).await?, changed);
 
-    // An agent's Find carries the context. Its Read tool has none, and answers
-    // in the same places.
-    let agent = async |tool: &str, arguments: Value| -> Result<_> {
-        let open = open_selection(&[], &[&group.to_string()]);
+    let scope = open_selection(&[], &[&group.to_string()]);
+    let agent = async |tool, input: &Value| -> Result<Value> {
         let reply = gate
-            .through(pipe_read(&fixture, open, tool, &arguments))
+            .through(pipe_read(&fixture, scope.clone(), tool, input))
             .await?
-            .map_err(|refused| anyhow::anyhow!("{refused}"))?;
-        let body = &reply["structuredContent"];
-        Ok(match body["error"]["code"].as_str() {
-            Some(code) => Err(code.to_owned()),
-            None => Ok(body["context"].clone()),
-        })
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        let result = &reply["structuredContent"];
+        assert!(result.get("context").is_none(), "{result}");
+        assert!(result.get("error").is_none(), "{result}");
+        Ok(result.clone())
     };
-    let find_from = |context: &Value| {
-        let mut arguments = find["input"].clone();
-        arguments["context"] = context.clone();
-        agent("find_code", arguments)
-    };
-    let read_now = || agent("read_document", read["input"].clone());
-    let searched = agent("find_code", find["input"].clone())
-        .await?
-        .map_err(anyhow::Error::msg)?;
-    assert_eq!(named(&searched), both);
-    assert!(read_now().await?.is_ok());
-    // Folder 2 alone, as a reply that named only it would leave the caller.
-    let mut own = searched.clone();
-    if let Some(publications) = own["publications"].as_array_mut() {
-        publications.retain(|publication| publication["index_id"] == json!(two));
-    }
-    assert_eq!(named(&own), [json!(two)]);
-    assert_eq!(find_from(&own).await?, Ok(searched.clone()));
-    publish(&fixture, 0, &[("api/first.md", "First, third time.\n")]).await?;
-    assert!(read_now().await?.is_ok());
-    assert_eq!(find_from(&searched).await?, changed);
-    assert!(find_from(&own).await?.is_ok());
-    publish(&fixture, 1, &[("api/second.md", "Second, third time.\n")]).await?;
-    assert_eq!(find_from(&own).await?, changed);
+    assert_eq!(
+        agent("search", &find["input"]).await?["result"]["op"],
+        "search"
+    );
+    assert_eq!(
+        agent("read_source", &read["input"]).await?["result"]["op"],
+        "read"
+    );
 
     // Folder 0 publishes before delivery: the page and the refusal both stand
     // for what was asked.
@@ -1003,69 +961,6 @@ async fn a_folder_trees_refusal_describes_the_tree_that_it_examined() -> Result<
     tree(&fixture, first)
         .await?
         .map_err(|code| anyhow::anyhow!("the first publication was refused: {code}"))?;
-    Ok(())
-}
-
-/// A window's Find and Read have one deadline from their admission to the last
-/// byte: the operation's own. One that spends it before its grant is resolved is
-/// the typed expiry, while the client still waits for the reply.
-#[tokio::test]
-async fn a_windows_admission_counts_towards_its_operations_time_limit() -> Result<()> {
-    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
-    let gate = Gate::new(&fixture)?;
-    let _service = fixture.start_with_env(&[gate.env()?]).await?;
-    let window = pipe::open_window(
-        &fixture.control,
-        "one deadline",
-        vec![fixture.indexes[2]],
-        vec![fixture.projects[2]],
-    )
-    .await?;
-    // Find: 120 s, and not the 125 s that its transport may take. The scope's
-    // setup has what the admission left of it, and not a new allowance.
-    let admission = gate.hold("window")?;
-    let setup = gate.hold("setup")?;
-    let find = json!({"query":"wb_probe","kind":"definition"});
-    let read = gate.through(find_via(&fixture, window.tool_selection(), find));
-    let (read, ()) = tokio::try_join!(read, async {
-        let left = admission.wait().await?;
-        assert!(left <= Duration::from_secs(120), "{left:?}");
-        drop(admission);
-        assert!(setup.wait().await? <= left);
-        drop(setup);
-        Ok(())
-    })?;
-    read.map_err(|refused| anyhow::anyhow!("{refused}"))?;
-
-    // Read: 5 s, all of it spent in the admission.
-    let admission = gate.hold("window")?;
-    let started = Instant::now();
-    let response = crate::common::registry::request(
-        &fixture.control,
-        ControlMethod::ToolsCall {
-            tool: "read_document".into(),
-            arguments: json!({"path":"docs/plan.md"})
-                .as_object()
-                .cloned()
-                .unwrap_or_default(),
-            selection: window.tool_selection(),
-            response_mode: airk_core::service::ToolResponseMode::Full,
-            usage_client: airk_core::usage::ClientFamily::Unknown,
-            read_attempt: None,
-        },
-    )
-    .await?;
-    let elapsed = started.elapsed();
-    assert!(admission.left().is_some(), "the read was never held");
-    assert!(elapsed >= Duration::from_secs(5), "{elapsed:?}");
-    let ControlResponse::ToolResult { result } = response else {
-        anyhow::bail!("an expired read was not refused in the tool's form");
-    };
-    let error: EvidenceReadError =
-        serde_json::from_value(result["structuredContent"]["error"].clone())?;
-    expired(&error);
-    assert_eq!(result["isError"], true, "{result}");
-    assert!(!gate.parked(), "an expired read reached delivery");
     Ok(())
 }
 
@@ -1244,7 +1139,7 @@ async fn an_agents_format_refusal_ends_with_its_access_to_the_whole_folder() -> 
         let open = open_selection(&[&fixture.indexes[2].to_string()], &[]);
         let arguments = json!({ "path": path });
         let fixture = &fixture;
-        async move { pipe_read(fixture, open, "read_document", &arguments).await }
+        async move { pipe_read(fixture, open, "read_source", &arguments).await }
     };
     let named = gate.through(read("open/report.pdf")).await?;
     assert_eq!(tool_refusal(&named), "unsupported_format");
@@ -1311,7 +1206,7 @@ async fn a_renamed_exclusion_refuses_a_waiting_answer_before_its_review_is_saved
     let query = json!({"query":"wb_page","kind":"definition"});
     let find = || {
         let open = open_selection(&[&fixture.indexes[2].to_string()], &[]);
-        pipe_read(&fixture, open, "find_code", &query)
+        pipe_read(&fixture, open, "search", &query)
     };
     let policy = || -> Result<_> {
         let mut saved =
@@ -1367,5 +1262,294 @@ async fn a_renamed_exclusion_refuses_a_waiting_answer_before_its_review_is_saved
     assert!(admitted.folder(fixture.indexes[2]).is_some());
     assert!(now.folder(fixture.indexes[2]).is_none());
     assert_eq!(tool_refusal(&renamed), "scoped_read_unavailable");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_thirty_third_owner_evidence_read_observes_the_catalog_capacity() -> Result<()> {
+    use super::agent_tools::{host, posted};
+
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    // Folder 2 is nested in folder 0, whose denial would also cover it.
+    let withheld = fixture.indexes[1];
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    apply(
+        &fixture,
+        1,
+        airk_core::catalog_management::CatalogOperation::SetAgentAvailability {
+            id: withheld,
+            expected_revision: Some(CatalogRevision::INITIAL),
+            enabled: false,
+            exclusions: Vec::new(),
+        },
+    )
+    .await?;
+    let withheld = withheld.to_string();
+    let (listener, _held) = gate.rendezvous().await?;
+    let base = fixture.indexes[2].to_string();
+    let request = json!({"op":"search","input":{"query":"wb_probe","kind":"definition","limit":1}});
+    let until = tokio::time::Instant::now() + Duration::from_secs(55);
+    let mut reads = tokio::task::JoinSet::new();
+    for _ in 0..32 {
+        let (control, base, request) = (fixture.control.clone(), base.clone(), request.clone());
+        reads.spawn(async move {
+            common::native::owner_evidence(&control, &base, request, None, None).await
+        });
+    }
+    let mut admitted = Vec::new();
+    for _ in 0..32 {
+        let (channel, _) = tokio::time::timeout_at(until, listener.accept()).await??;
+        admitted.push(channel);
+    }
+
+    let busy = capacity_refusal();
+    let refusal = tokio::time::timeout_at(
+        until,
+        common::native::owner_evidence(&fixture.control, &base, request.clone(), None, None),
+    )
+    .await??
+    .err()
+    .context("a 33rd read acquired an owner lease")?;
+    assert_eq!(serde_json::to_value(refusal)?, busy);
+    let mut mcp = McpSession::start_configured(&fixture, &base)?;
+    let arguments = request["input"].clone();
+    let wire = mcp.request(
+        2,
+        "tools/call",
+        json!({"name":"search","arguments":arguments}),
+    )?;
+    let host = host(&fixture).await?;
+    let headers = [("x-airk-scope", base.as_str())];
+    let (status, json_reply) =
+        tokio::time::timeout_at(until, posted(&host, &headers, "search", &arguments)).await??;
+    assert_eq!(status, 200);
+    for (transport, reply) in [
+        ("MCP", wire["result"].clone()),
+        (
+            "native agent pipe",
+            mcp.pipe(&fixture, "search", &arguments).await?,
+        ),
+        ("JSON HTTP", json_reply),
+    ] {
+        assert_eq!(
+            body(&reply)?,
+            json!({"error":busy}),
+            "{transport} at capacity"
+        );
+    }
+
+    let (status, status_reply) = tokio::time::timeout_at(
+        until,
+        surface_closure::service_exchange(
+            &fixture,
+            &mcp.transport.endpoint,
+            "indexes.status",
+            json!({"index_id":fixture.indexes[2]}),
+        ),
+    )
+    .await??;
+    assert_eq!(status, 409, "{status_reply}");
+    assert_eq!(
+        status_reply["error"],
+        json!({"code":"selection_busy","class":"refused","retryable":true,
+            "retry_after_ms":25,"native":{"status":"retry","code":"selection_busy","retry_after_ms":25}}),
+        "{status_reply}"
+    );
+
+    let unavailable = json!({"error": {
+        "code": "scoped_read_unavailable",
+        "message": "Nothing that agents may read is there. Check the path, or ask the user to check the default search location and Available to AI agents in Admin.",
+        "retryable": false
+    }});
+    for place in ["no-such-folder-at-capacity", withheld.as_str()] {
+        let mut configured = McpSession::start_configured(&fixture, place)?;
+        let wire = configured.request(
+            2,
+            "tools/call",
+            json!({"name":"search","arguments":arguments}),
+        )?;
+        let headers = [("x-airk-scope", place)];
+        let (status, json_reply) =
+            tokio::time::timeout_at(until, posted(&host, &headers, "search", &arguments)).await??;
+        assert_eq!(status, 200);
+        for reply in [
+            wire["result"].clone(),
+            configured.pipe(&fixture, "search", &arguments).await?,
+            json_reply,
+        ] {
+            assert_eq!(body(&reply)?, unavailable);
+        }
+    }
+
+    drop(admitted.pop().context("one admitted channel")?);
+    let first = tokio::time::timeout_at(until, reads.join_next())
+        .await?
+        .context("the released read did not finish")???
+        .map_err(|error| anyhow::anyhow!("admitted read refused: {error:?}"))?;
+    let (control, base, request) = (fixture.control.clone(), base.clone(), request.clone());
+    reads.spawn(async move {
+        common::native::owner_evidence(&control, &base, request, None, None).await
+    });
+    let (retried, _) = tokio::time::timeout_at(until, listener.accept()).await??;
+    admitted.push(retried);
+    drop(admitted);
+    assert_capacity_result(&fixture, &first)?;
+    while let Some(reply) = tokio::time::timeout_at(until, reads.join_next()).await? {
+        let reply = reply??.map_err(|error| anyhow::anyhow!("admitted read refused: {error:?}"))?;
+        assert_capacity_result(&fixture, &reply)?;
+        assert_eq!(reply.context, first.context);
+        assert_eq!(
+            serde_json::to_value(reply.result)?,
+            serde_json::to_value(&first.result)?
+        );
+    }
+    Ok(())
+}
+
+fn capacity_refusal() -> Value {
+    json!({"code":"selection_busy","message":"the service is busy. Try again",
+        "retryable":true,"retry_after_ms":25})
+}
+
+fn assert_capacity_result(fixture: &Fixture, reply: &EvidenceReadReply) -> Result<()> {
+    assert_eq!(reply.context.publications.len(), 1);
+    assert_eq!(reply.context.publications[0].index_id, fixture.indexes[2]);
+    let result = serde_json::to_value(&reply.result)?;
+    assert_eq!(
+        result["output"]["results"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(
+        result["output"]["results"][0]["at"],
+        json!(location(fixture, 2, "api/probe.rs"))
+    );
+    assert_eq!(
+        result["output"]["results"][0]["citation"]["location"],
+        json!({"Lines":{"start":2,"end":2}})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sixty_four_worker_channels_get_only_admitted_evidence_or_capacity_retry() -> Result<()> {
+    use airk_core::service_resources::ResourceConfiguration;
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    let base = fixture.indexes[2].to_string();
+    let operation =
+        json!({"op":"search","input":{"query":"wb_probe","kind":"definition","limit":1}});
+    let initial = gate
+        .through(async {
+            common::native::owner_evidence(&fixture.control, &base, operation.clone(), None, None)
+                .await?
+                .map_err(|error| anyhow::anyhow!("initial evidence refused: {error:?}"))
+        })
+        .await?;
+    assert_capacity_result(&fixture, &initial)?;
+    let (listener, _held) = gate.rendezvous().await?;
+    let configuration = ResourceConfiguration {
+        query_concurrency: 64,
+        ..Default::default()
+    };
+    let response = crate::common::registry::request(
+        &fixture.control,
+        ControlMethod::ConfigureResources { configuration },
+    )
+    .await?;
+    assert!(
+        matches!(response, ControlResponse::Resources {observation,..}
+        if observation.configuration.query_concurrency == 64)
+    );
+    let ControlResponse::Health { observation } =
+        crate::common::registry::request(&fixture.control, ControlMethod::Health).await?
+    else {
+        anyhow::bail!("missing worker channel capacity")
+    };
+    assert_eq!(observation.policy.allocated.concurrent_queries, 65);
+    let until = tokio::time::Instant::now() + Duration::from_secs(55);
+    let start = std::sync::Arc::new(tokio::sync::Barrier::new(65));
+    let mut requests = tokio::task::JoinSet::new();
+    for request_id in 0..64 {
+        let (control, base, operation, start) = (
+            fixture.control.clone(),
+            base.clone(),
+            operation.clone(),
+            start.clone(),
+        );
+        requests.spawn(async move {
+            start.wait().await;
+            Ok::<_, anyhow::Error>((
+                request_id,
+                common::native::owner_evidence(&control, &base, operation, None, None).await?,
+            ))
+        });
+    }
+    tokio::time::timeout_at(until, start.wait()).await?;
+    let mut admitted = Vec::new();
+    let mut refused = std::collections::BTreeSet::new();
+    while admitted.len() + refused.len() < 64 {
+        tokio::time::timeout_at(until, async {
+            tokio::select! {
+                result = listener.accept() => {
+                    admitted.push(result?.0);
+                    ensure!(admitted.len() <= 32, "more than 32 simultaneous reads held a lease");
+                },
+                result = requests.join_next(), if !requests.is_empty() => {
+                    let (id, reply) = result.context("a channel was lost")???;
+                    let error = reply.err().context("read replied before its admission was released")?;
+                    assert_eq!(serde_json::to_value(error)?, capacity_refusal());
+                    assert!(refused.insert(id));
+                }
+            }
+            Ok::<_,anyhow::Error>(())
+        }).await??;
+    }
+    assert_eq!(admitted.len(), 32);
+    assert_eq!(refused.len(), 32);
+    drop(admitted);
+    let mut checked = refused.clone();
+    let mut expected = None;
+    while let Some(response) = tokio::time::timeout_at(until, requests.join_next()).await? {
+        let (id, response) = response??;
+        assert!(checked.insert(id));
+        let reply =
+            response.map_err(|error| anyhow::anyhow!("admitted channel refused: {error:?}"))?;
+        assert_capacity_result(&fixture, &reply)?;
+        let serialized = serde_json::to_value(&reply.result)?;
+        let first = expected.get_or_insert((reply.context, serialized.clone()));
+        assert_eq!(serialized, first.1);
+    }
+    assert_eq!(checked.len(), 64);
+
+    for id in refused {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let (reply, ()) = tokio::time::timeout_at(deadline, async {
+            tokio::try_join!(
+                async {
+                    common::native::owner_evidence(
+                        &fixture.control,
+                        &base,
+                        operation.clone(),
+                        None,
+                        None,
+                    )
+                    .await?
+                    .map_err(|error| anyhow::anyhow!("repeat of channel {id} refused: {error:?}"))
+                },
+                async {
+                    let (channel, _) = listener.accept().await?;
+                    drop(channel);
+                    Ok::<_, anyhow::Error>(())
+                }
+            )
+        })
+        .await??;
+        assert_capacity_result(&fixture, &reply)?;
+        let (context, result) = expected.as_ref().context("admitted report missing")?;
+        assert_eq!(&reply.context, context);
+        assert_eq!(&serde_json::to_value(reply.result)?, result);
+    }
     Ok(())
 }

@@ -200,7 +200,7 @@ class ActualHttpFixtureTests(unittest.TestCase):
             self.assertEqual(observed, [], "No MCP session was created, so nothing is deleted")
 
     @contextmanager
-    def server(self, wire=None, refusal_status=403, reflect_credential=False):
+    def server(self, wire=None, refusal_status=403, reflect_credential=False, *, scope_headers=None):
         observed = []
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -214,6 +214,8 @@ class ActualHttpFixtureTests(unittest.TestCase):
             def log_message(self, *_args):
                 pass
             def do_POST(self):
+                if scope_headers is not None:
+                    scope_headers.append(self.headers.get("X-AIRK-Scope"))
                 value = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if wire is not None:
                     wire.append((value, self.headers.get("MCP-Protocol-Version")))

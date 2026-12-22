@@ -1159,6 +1159,88 @@ fn an_owner_read_survives_an_availability_edit_and_nothing_else() -> Result<()> 
     Ok(())
 }
 
+fn fill_agent_leases(gate: &NativeCatalogAdmission, service: Incarnation) -> Result<()> {
+    for nonce in 1..=32 {
+        gate.register_selection(&agent_ref(service, nonce))?;
+    }
+    assert!(
+        gate.register_selection(&agent_ref(service, 33))
+            .unwrap_err()
+            .is::<SelectionLeaseFull>()
+    );
+    Ok(())
+}
+
+#[test]
+fn owner_read_refuses_a_reader_at_a_different_revision() -> Result<()> {
+    let root = airk_host::test_support::tempdir()?;
+    let (gate, worker, _, _) = fixture(root.path().to_str().unwrap());
+    let owner = selection_ref(worker.service, 90);
+    let reader = SelectionScopeRef {
+        catalog_revision: CatalogRevision::INITIAL.next()?,
+        ..agent_ref(worker.service, 91)
+    };
+    gate.register_selection(&owner)?;
+    assert!(
+        gate.register_owner_read(&reader, &owner)
+            .unwrap_err()
+            .is::<ScopeReadRefused>()
+    );
+    assert!(!selection_live(&gate, 91));
+    Ok(())
+}
+
+#[test]
+fn a_stale_owner_grant_at_full_capacity_keeps_its_scope_refusal() -> Result<()> {
+    let root = airk_host::test_support::tempdir()?;
+    let (gate, worker, _, _) = fixture(root.path().to_str().unwrap());
+    let owner = selection_ref(worker.service, 90);
+    let reader = agent_ref(worker.service, 91);
+    gate.register_selection(&owner)?;
+    fill_agent_leases(&gate, worker.service)?;
+    assert!(
+        gate.register_owner_read(&reader, &owner)
+            .unwrap_err()
+            .is::<SelectionLeaseFull>()
+    );
+    gate.observe_catalog_commit(CatalogRevision::INITIAL, CatalogRevision::INITIAL.next()?)?;
+    assert!(selection_live(&gate, 90) && (1..=32).all(|nonce| selection_live(&gate, nonce)));
+    assert!(
+        gate.register_owner_read(&reader, &owner)
+            .unwrap_err()
+            .is::<ScopeReadRefused>()
+    );
+    assert!(!selection_live(&gate, 91));
+    Ok(())
+}
+
+#[test]
+fn a_pending_catalog_fence_at_full_capacity_keeps_the_scope_refusal() -> Result<()> {
+    let root = airk_host::test_support::tempdir()?;
+    let (gate, worker, catalog, namespace) = fixture(root.path().to_str().unwrap());
+    let owner = SelectionScopeRef {
+        owner: SelectionOwnerKind::Admin,
+        ..selection_ref(worker.service, 90)
+    };
+    let reader = agent_ref(worker.service, 91);
+    gate.register_selection(&owner)?;
+    fill_agent_leases(&gate, worker.service)?;
+    assert!(
+        gate.register_owner_read(&reader, &owner)
+            .unwrap_err()
+            .is::<SelectionLeaseFull>()
+    );
+    let _pending = gate.close_request_admission(&request(namespace, &catalog))?;
+    assert!(selection_live(&gate, 90) && (1..=32).all(|nonce| selection_live(&gate, nonce)));
+    assert!(
+        gate.register_owner_read(&reader, &owner)
+            .unwrap_err()
+            .is::<ScopeReadRefused>()
+    );
+    assert!(!selection_live(&gate, 91));
+    Ok(())
+}
+
 #[test]
 fn a_live_window_grant_backs_an_evidence_reader_and_takes_it_when_revoked() -> Result<()> {
     let root = airk_host::test_support::tempdir()?;

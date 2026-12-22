@@ -16,6 +16,9 @@ pub const DOCUMENT_READ_BUDGET: Duration = Duration::from_secs(5);
 #[cfg(test)]
 mod budget_cases;
 
+/// Operation used for the owner's index status read.
+pub const INDEX_STATUS_OPERATION: &str = "status";
+
 /// The native read allowance for a tool. An exact document read has its own deadline.
 pub fn read_budget_for_tool(tool: &str) -> Duration {
     if matches!(
@@ -35,8 +38,8 @@ pub enum ReadClock {
     WindowsPerformanceCounter,
 }
 
-/// Worker Query budgets use their existing peer feature-version gate. M3
-/// ToolsCall budgets instead require strict refusal by older closed readers,
+/// Worker Query budgets use their existing peer feature-version gate. The
+/// owner IPC reads require strict refusal by older closed readers,
 /// with no missing-budget fallback after sending a supplied parent. Existing
 /// service/grant identities still fence the same-machine, same-boot connection.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, schemars::JsonSchema)]
@@ -92,6 +95,3 @@ impl ReadAttemptBudget {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod tools_call_tests;

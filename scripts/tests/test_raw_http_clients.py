@@ -35,9 +35,9 @@ class RawHttpClientContracts(unittest.TestCase):
             CAMPAIGN.verify_result({"exit_code": 0, "body": body}, body, True)
 
     def test_catalog_checks_contract_and_duplicate_schema_names(self):
-        catalog = {"schema": "airk.local-api/1", "contract_version": 1,
-                   "tools": [{"name": "read_indexed_range", "inputSchema": {"future": True}}]}
-        self.assertEqual(CAMPAIGN.catalog_tools(catalog)["read_indexed_range"]["inputSchema"], {"future": True})
+        catalog = {"schema": "airk.local-api/1", "contract_version": 2,
+                   "tools": [{"name": "read_source", "inputSchema": {"future": True}}]}
+        self.assertEqual(CAMPAIGN.catalog_tools(catalog)["read_source"]["inputSchema"], {"future": True})
         catalog["tools"] *= 2
         with self.assertRaisesRegex(AssertionError, "Duplicate"):
             CAMPAIGN.catalog_tools(catalog)
@@ -48,17 +48,9 @@ class RawHttpClientContracts(unittest.TestCase):
                 CAMPAIGN.commands()
 
     def test_catalog_parity_requires_every_supported_read_and_complete_schema(self):
-        # U110: the local agent session lists scopes; there is no bound project.
-        names = {
-            "capabilities", "changes", "code_facts", "diagnostics", "document_facts", "file_info",
-            "find_definition", "find_identifier_occurrences",
-            "help", "imports", "index_status", "list_indexed_files", "list_scopes",
-            "outline_file", "parse", "query_scope", "read_around",
-            "read_indexed_range", "relationships", "search_passages",
-        }
-        self.assertNotIn("projects", CAMPAIGN.READ_NAMES)
+        names = {"project_overview", "search", "read_source", "map_change", "related_code", "airk_help"}
         mcp = {name: {"name": name, "inputSchema": {"type": "object"}, "future_field": True} for name in names}
-        catalog = {"schema": "airk.local-api/1", "contract_version": 1, "tools": list(mcp.values())}
+        catalog = {"schema": "airk.local-api/1", "contract_version": 2, "tools": list(mcp.values())}
         CAMPAIGN.verify_catalog(catalog, mcp)
         missing = copy.deepcopy(catalog)
         missing["tools"].pop()
@@ -80,44 +72,37 @@ class RawHttpClientContracts(unittest.TestCase):
     def test_actual_example_process_receives_one_exact_argument_object_no_retry(self):
         output = {"content": [], "structuredContent": {"future": "retained"}, "isError": False}
         result = subprocess.CompletedProcess([], 0, json.dumps(output), "")
-        flags = ("--control-dir", "--tool", "--arguments", "--index", "--workspace")
+        flags = ("--control-dir", "--tool", "--arguments", "--scope")
         with patch.object(CAMPAIGN.subprocess, "run", return_value=result) as run:
-            observed = CAMPAIGN.invoke(["python", "example.py"], flags, "C:/owned/control", "read_indexed_range",
-                                       {"path": "fixture.py"}, {}, index="idx_fixture")
+            observed = CAMPAIGN.invoke(["python", "example.py"], flags, "C:/owned/control", "read_source",
+                                       {"path": "fixture.py"}, {}, scope="idx_fixture")
         self.assertEqual(run.call_count, 1)
-        self.assertEqual(run.call_args.args[0], ["python", "example.py", "--control-dir", "C:/owned/control", "--tool", "read_indexed_range",
-                                                 "--arguments", '{"path":"fixture.py"}', "--index", "idx_fixture"])
+        self.assertEqual(run.call_args.args[0], ["python", "example.py", "--control-dir", "C:/owned/control", "--tool", "read_source",
+                                                 "--arguments", '{"path":"fixture.py"}', "--scope", "idx_fixture"])
         self.assertEqual(observed["body"], output)
         self.assertEqual((observed["dispatches"], observed["retries"]), (1, 0))
 
     def test_examples_take_the_control_directory_and_scope_flags_without_a_token(self):
         with patch.object(CAMPAIGN.os, "name", "nt"), patch.object(CAMPAIGN.shutil, "which", side_effect=lambda name: name):
             selected = CAMPAIGN.commands()
-        self.assertEqual(selected["python"][1], ("--control-dir", "--tool", "--arguments", "--index", "--workspace"))
-        self.assertEqual(selected["node"][1], ("--control-dir", "--tool", "--arguments", "--index", "--workspace"))
-        self.assertEqual(selected["powershell"][1], ("-ControlDir", "-Tool", "-Arguments", "-Index", "-Workspace"))
+        self.assertEqual(selected["python"][1], ("--control-dir", "--tool", "--arguments", "--scope"))
+        self.assertEqual(selected["node"][1], ("--control-dir", "--tool", "--arguments", "--scope"))
+        self.assertEqual(selected["powershell"][1], ("-ControlDir", "-Tool", "-Arguments", "-Scope"))
         result = subprocess.CompletedProcess([], 0, "{}", "")
         with patch.object(CAMPAIGN.subprocess, "run", return_value=result) as run:
             CAMPAIGN.invoke(["pwsh"], selected["powershell"][1], "C:/owned/control", None, None, {})
             self.assertEqual(run.call_args.args[0], ["pwsh", "-ControlDir", "C:/owned/control"])
-            CAMPAIGN.invoke(["pwsh"], selected["powershell"][1], "C:/owned/control", "search_passages", {}, {}, workspace="C:/owned")
-            self.assertEqual(run.call_args.args[0][-2:], ["-Workspace", "C:/owned"])
+            CAMPAIGN.invoke(["pwsh"], selected["powershell"][1], "C:/owned/control", "search", {}, {}, scope="idx_fixture")
+            self.assertEqual(run.call_args.args[0][-2:], ["-Scope", "idx_fixture"])
         with self.assertRaisesRegex(ValueError, "catalog call takes no scope"):
-            CAMPAIGN.invoke(["pwsh"], selected["powershell"][1], "C:/owned/control", None, None, {}, index="idx")
+            CAMPAIGN.invoke(["pwsh"], selected["powershell"][1], "C:/owned/control", None, None, {}, scope="idx")
 
     def test_selected_cases_include_full_reads_and_scope_escape(self):
-        self.assertEqual([tool for tool, _, _ in CAMPAIGN.CASES], [
-            "query_scope", "list_indexed_files", "search_passages", "read_indexed_range", "read_indexed_range",
-        ])
-        self.assertEqual(CAMPAIGN.CASES[0], ("query_scope", {"view":"projects"}, False))
-        self.assertTrue(all(arguments["response_mode"] == "full" for tool, arguments, _ in CAMPAIGN.CASES if tool != "query_scope"))
-        self.assertTrue(all(arguments.get("start_line") == 1 and arguments.get("end_line") == 2
-                            for tool, arguments, _ in CAMPAIGN.CASES if tool == "read_indexed_range"))
-        self.assertTrue(any(tool == "read_indexed_range" and negative and arguments.get("path", "").startswith("../")
-                            for tool, arguments, negative in CAMPAIGN.CASES))
-        tool, arguments = CAMPAIGN.SCOPE_CASE
-        self.assertEqual(tool, "search_passages")
-        self.assertFalse(any(key in arguments for key in ("index_ids", "index_set_ids", "workspace")))
+        self.assertEqual([tool for tool, _, _ in CAMPAIGN.CASES],
+                         ["project_overview", "search", "read_source", "read_source"])
+        self.assertEqual(CAMPAIGN.CASES[2], ("read_source", {"path":"fixture.py","lines":"1:2"}, False))
+        self.assertEqual(CAMPAIGN.CASES[3], ("read_source", {"path":"secret.py","lines":"1:1"}, True))
+        self.assertEqual(CAMPAIGN.SCOPE_CASE, ("search", {"query":"rawexamplemarker"}))
 
     def endpoint(self, **changes):
         return {"schema": 1, "url": "http://127.0.0.1:1234/mcp", "service_instance": "before", "generation": 1,
@@ -144,41 +129,26 @@ class RawHttpClientContracts(unittest.TestCase):
             CAMPAIGN.verify_relocated(previous, current)
 
     def test_complete_mocked_campaign_executes_all_clients_before_and_after_relocation(self):
-        refused = {"error": {"code": "scope_required", "message":
-                             "Ask the user to run airk mcp connect <client> --in <folder or group>, or to save a workspace default "
-                             "with airk group default --workspace <path> --in <folder or group>. From the CLI, pass --in."}}
         unknown = RawCaseIntentControls.envelope(CAMPAIGN.transport.UNKNOWN_AGENT_TOOL, True)
-        def result(tool, arguments):
-            if "workspace" in arguments:
-                return {"content": [{"type": "text", "text": json.dumps(refused)}], "structuredContent": refused, "isError": True}
-            if arguments.get("index_ids") != ["idx_fixture"]:
-                raise AssertionError("read without the fixture scope: " + json.dumps(arguments))
-            arguments = {key: value for key, value in arguments.items() if key != "index_ids"}
-            negative = arguments.get("path", "").startswith("../")
-            if negative:
-                body = {"error":{"code":"scoped_read_unavailable","retryable":False}}
-            elif tool == "query_scope":
-                body = {"schema":"airk.query-scope/1","projects":[]}
-            elif tool == "list_indexed_files":
-                body = {"files":[{"path":"fixture.py"}]}
+
+        def result(tool, arguments, scope):
+            if scope != "idx_fixture" or arguments.get("path") == "secret.py":
+                return RawCaseIntentControls.envelope(CAMPAIGN.transport.AGENT_UNAVAILABLE, True)
+            if tool == "search":
+                payload = {"op":"search","output":{"results":[{"path":"fixture.py","text":"rawexamplemarker"}]}}
+            elif tool == "read_source":
+                payload = {"op":"read","output":{"path":"fixture.py","text":"def rawexamplemarker():\n    return 42"}}
             else:
-                body = {"hits":[{"citation":{"path":"fixture.py"},"text":"def rawexamplemarker():\n    return 42\n"}]}
-            body.update({"tool":tool,"arguments":arguments,"future":{"retained":True}})
-            return {"content":[{"type":"text","text":json.dumps(body)}],"structuredContent":body,"isError":negative}
+                payload = {"op":"overview","output":{}}
+            body = {"result":payload,"status":{"members":[{"index_id":"idx_fixture","revision":"airk-r1:fixture"}]},
+                    "tool":tool,"arguments":arguments,"future":{"retained":True}}
+            return RawCaseIntentControls.envelope(body)
 
         def schema(tool):
-            props = {"index_ids":{}}
-            required = []
-            if tool == "query_scope":
-                props["view"] = {}; required = ["view"]
-            else:
-                props["response_mode"] = {}
-                if tool == "read_indexed_range":
-                    props.update({key:{} for key in ("path","start_line","end_line")}); required = ["path","start_line","end_line"]
-                elif tool == "search_passages":
-                    props.update({"query":{},"mode":{}}); required = ["query"]
-            return {"type":"object","properties":props,"required":required,"additionalProperties":False}
-        catalog = {"schema": "airk.local-api/1", "contract_version": 1,
+            properties = {"path": {}, "lines": {}} if tool == "read_source" else {"query": {}} if tool == "search" else {}
+            return {"type":"object","properties":properties,"additionalProperties":False}
+
+        catalog = {"schema": "airk.local-api/1", "contract_version": 2,
                    "tools": [{"name": tool, "inputSchema": schema(tool)} for tool in sorted(CAMPAIGN.READ_NAMES)]}
 
         class Fixture:
@@ -208,17 +178,17 @@ class RawHttpClientContracts(unittest.TestCase):
             def rpc(self, *_):
                 return {"observation": {}}
 
-            def arguments(self, *_):
-                raise AssertionError("CLI parity must take the open read path")
+            def open_service(self):
+                return ("service-fixture",)
 
-            def open_call(self, name, tool, arguments, *, workspace=None):
-                assert name == "raw-example"
-                scoped = {**arguments, "workspace": workspace} if workspace is not None else {**arguments, "index_ids": ["idx_fixture"]}
-                body = result(tool, scoped)
-                return int(body["isError"]), body
-
-            def run(self, *arguments, **_):
-                raise AssertionError("unexpected airk command: " + repr(arguments))
+            def run(self, service, group, verb, tool, *arguments, input=None, check=True):
+                assert (service, group, verb) == ("service-fixture", "mcp", "call") and check is False
+                scope = arguments[-1] if "--in" in arguments else None
+                reply = result(tool, json.loads(input), scope)
+                status = int(reply["isError"])
+                body = {"schema":"airk.cli/1","command":"mcp call","ok":not status}
+                body.update(reply["structuredContent"] if status else {"data":reply["structuredContent"]})
+                return subprocess.CompletedProcess([], status, json.dumps(body), "")
 
             def service_run(self, *arguments, **_):
                 if arguments[:2] == ("runtime", "start"):
@@ -249,19 +219,16 @@ class RawHttpClientContracts(unittest.TestCase):
         class Network:
             bad_baseline = False
             mutate_source = False
-            def __init__(self, endpoint, control, *, scope):
-                assert "credential_file" not in endpoint and scope == {"index_ids": ["idx_fixture"]}
-                clients_seen.append(endpoint["url"])
-                self.pending, self.scope = {}, scope
-
-            def scoped(self, tool, arguments):
-                # The real client attaches its scope unless the call names one (http_fixture tests).
-                return arguments if "workspace" in arguments or tool in ("index", "missing_fixture_tool") else {**arguments, **self.scope}
+            def __init__(self, endpoint, control, *, configured):
+                assert "credential_file" not in endpoint and configured in ("", "idx_fixture")
+                if configured:
+                    clients_seen.append(endpoint["url"])
+                self.pending, self.scope = {}, configured
 
             def send(self, request):
                 if "id" in request:
                     value = {"tools": catalog["tools"]} if request["method"] == "tools/list" else (
-                        result(request["params"]["name"], self.scoped(request["params"]["name"], request["params"]["arguments"]))
+                        result(request["params"]["name"], request["params"]["arguments"], self.scope)
                         if request["method"] == "tools/call" else {})
                     self.pending[request["id"]] = {"result": value}
 
@@ -272,14 +239,14 @@ class RawHttpClientContracts(unittest.TestCase):
                 return catalog
 
             def api_read(self, tool, arguments):
-                if self.bad_baseline and tool == "query_scope":
+                if self.bad_baseline and tool == "project_overview":
                     if self.mutate_source:
                         (Fixture.instances[-1].owner / "source/fixture.py").write_text("changed source")
                     body = {"error":{"code":"invalid_query_scope_arguments","retryable":False},"future":{"original":"retained"}}
                     return {"isError":True,"content":[{"type":"text","text":json.dumps(body)}],"structuredContent":body}
                 if tool in ("index", "missing_fixture_tool"):
                     raise CAMPAIGN.transport.HttpRefused(404, unknown)
-                return result(tool, self.scoped(tool, arguments))
+                return result(tool, arguments, self.scope)
 
             def close(self):
                 pass
@@ -297,12 +264,10 @@ class RawHttpClientContracts(unittest.TestCase):
             def setblocking(self, *_): pass
             def accept(self): raise BlockingIOError()
 
-        def invoke(_command, _flags, _control, tool, arguments, _environment, *, index=None, workspace=None):
-            assert (index is None) == (tool is None or workspace is not None)
-            scoped = {**arguments, "workspace": workspace} if workspace is not None else {**(arguments or {}), "index_ids": [index]}
+        def invoke(_command, _flags, _control, tool, arguments, _environment, *, scope=None):
             body = catalog if tool is None else (unknown
-                    if tool in ("index", "missing_fixture_tool") else result(tool, scoped))
-            return {"exit_code": int(tool in ("index", "missing_fixture_tool") or body.get("isError", False)), "body": body}
+                    if tool in ("index", "missing_fixture_tool") else result(tool, arguments, scope))
+            return {"exit_code": int(body.get("isError", False)), "body": body}
 
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -336,8 +301,9 @@ class RawHttpClientContracts(unittest.TestCase):
                     CAMPAIGN.qualify(runtime, base / "bad-baseline-report.json")
                 bad = json.loads((base / "bad-baseline-report.json").read_text())
                 attempt = bad["attempts"][0]
-                self.assertEqual(attempt["tool"], "query_scope")
-                self.assertEqual(attempt["requests"]["raw"]["body"], {"view":"projects","index_ids":["idx_fixture"]})
+                self.assertEqual(attempt["tool"], "project_overview")
+                self.assertEqual(attempt["requests"]["raw"]["body"], {})
+                self.assertEqual(attempt["requests"]["raw"]["scope"], "idx_fixture")
                 self.assertEqual(attempt["expected"], {"intent":"positive","index_id":"idx_fixture"})
                 self.assertEqual(attempt["raw"]["structuredContent"]["future"], {"original":"retained"})
                 self.assertFalse(bad["passed"])
@@ -347,10 +313,10 @@ class RawHttpClientContracts(unittest.TestCase):
                 self.assertFalse(bad["source_observations"]["indexed"]["unchanged"])
                 self.assertTrue(bad["source_observations"]["outside"]["unchanged"])
             self.assertTrue(receipt["passed"])
-            self.assertEqual(receipt["selected_observation_count"], 70)
+            self.assertEqual(receipt["selected_observation_count"], 62)
             self.assertEqual(Fixture.instances[0].close_count, 2)
             self.assertEqual(len(receipt["endpoints"]), 2)
-            self.assertEqual(receipt["read_scope"], {"index_ids": ["idx_fixture"]})
+            self.assertEqual(receipt["read_scope"], {"configured_scope": "idx_fixture"})
             self.assertEqual([sorted(row) for row in receipt["endpoints"]], [["endpoint", "phase"]] * 2)
             self.assertEqual(clients_seen[:2], ["http://127.0.0.1:1234/mcp", "http://127.0.0.1:4321/mcp"])  # then the failed-start run
             self.assertEqual(sum(row.get("kind") == "scope_required" for row in receipt["observations"]), 2)
@@ -367,54 +333,19 @@ class RawCaseIntentControls(unittest.TestCase):
     def envelope(body, failed=False):
         return {"content":[{"type":"text","text":json.dumps(body)}],"structuredContent":copy.deepcopy(body),"isError":failed}
 
-    def test_native_schema_blocks_the_observed_query_scope_and_escape_input_mistakes(self):
-        scope = {"properties":{"view":{},"index_ids":{}},"required":["view"],"additionalProperties":False}
-        CAMPAIGN.verify_case_arguments(scope, {"view":"projects","index_ids":["idx"]})
+    def test_schema_keeps_the_agent_selector_outside_arguments(self):
+        schema = {"properties":{"query":{}},"required":["query"],"additionalProperties":False}
+        CAMPAIGN.verify_case_arguments(schema, {"query":"rawexamplemarker"})
         with self.assertRaisesRegex(AssertionError, "unsupported"):
-            CAMPAIGN.verify_case_arguments(scope, {"view":"projects","response_mode":"full","index_ids":["idx"]})
-        read = {"properties":{"path":{},"start_line":{},"end_line":{},"index_ids":{}},
-                "required":["path","start_line","end_line"],"additionalProperties":False}
-        with self.assertRaisesRegex(AssertionError, "required"):
-            CAMPAIGN.verify_case_arguments(read, {"path":"../other/secret.py","index_ids":["idx"]})
+            CAMPAIGN.verify_case_arguments(schema, {"query":"rawexamplemarker","index_ids":["idx"]})
 
-    def test_scope_escape_requires_the_actual_path_fence_not_arbitrary_is_error(self):
-        good = self.envelope({"error":{"code":"scoped_read_unavailable","retryable":False}}, True)
-        self.assertEqual(CAMPAIGN.verify_case_reply("read_indexed_range", {"path":"../other/secret.py"}, True, good, "idx", "outside-sentinel"), 1)
-        for error in [{"code":"invalid_native_arguments","retryable":False},
-                      {"code":"read_failed","message":"worker unavailable","retryable":False},
+    def test_outside_selection_must_return_the_fixed_refusal(self):
+        good = self.envelope(CAMPAIGN.transport.AGENT_UNAVAILABLE, True)
+        self.assertEqual(CAMPAIGN.verify_case_reply("read_source", {"path":"secret.py"}, True, good, "idx", "outside-sentinel"), 1)
+        for error in [{"code":"invalid_arguments","retryable":False},
                       {"code":"scoped_read_unavailable","retryable":True}]:
             with self.subTest(error=error), self.assertRaises(AssertionError):
-                CAMPAIGN.verify_case_reply("read_indexed_range", {"path":"../other/secret.py"}, True, self.envelope({"error":error}, True), "idx", "outside-sentinel")
-
-    def test_combined_report_failure_keeps_documented_outer_exit_but_strict_member_refusal(self):
-        refusal = {"error":{"code":"scoped_read_unavailable","retryable":False}}
-        body = {"schema":"airk.combined-read/1","partial":True,"truncated":False,"ranking":[],
-                "members":[{"index_id":"idx","is_error":True,"outcome":"failed","result":refusal}],"future":{"kept":True}}
-        reply = self.envelope(body)
-        self.assertEqual(CAMPAIGN.verify_case_reply("read_indexed_range", {"path":"../other/secret.py"}, True, reply, "idx", "sentinel"), 0)
-        CAMPAIGN.verify_result({"exit_code":0,"body":copy.deepcopy(reply)}, reply, True, expected_exit=0)
-        for pointer, value in [("index_id","another-index"),("is_error",False),("outcome","unqueried")]:
-            changed = copy.deepcopy(body); changed["members"][0][pointer] = value
-            with self.subTest(pointer=pointer), self.assertRaises(AssertionError):
-                CAMPAIGN.verify_case_reply("read_indexed_range", {"path":"../other/secret.py"}, True, self.envelope(changed), "idx", "sentinel")
-
-    def test_combined_canonical_conditional_body_is_not_mistaken_for_a_text_envelope(self):
-        native = {"evidence":{"status":"content"},"content":{"hits":[{
-            "citation":{"path":"fixture.py"},"text":"def rawexamplemarker():\n    return 42\n"}]},"future":{"kept":True}}
-        body = {"schema":"airk.combined-read/1","partial":False,"truncated":False,
-                "members":[{"index_id":"idx","is_error":False,"outcome":"complete","result":native}],"ranking":[]}
-        reply = self.envelope(body)
-        self.assertEqual(CAMPAIGN.verify_case_reply("read_indexed_range", {}, False, reply, "idx", "outside-sentinel"), 0)
-        with self.assertRaisesRegex(AssertionError, "envelope"):
-            CAMPAIGN.verify_case_reply("read_indexed_range", {}, False, native, "idx", "outside-sentinel")
-
-    def test_positive_outer_success_cannot_hide_unready_or_failed_members(self):
-        body = {"schema":"airk.combined-read/1","partial":True,"truncated":False,"ranking":[],
-                "members":[{"index_id":"idx","is_error":True,"outcome":"failed","result":{"error":{"code":"worker_unavailable"}}}]}
-        with self.assertRaisesRegex(AssertionError, "readiness"):
-            CAMPAIGN.verify_case_reply("search_passages", {}, False, self.envelope(body), "idx", "sentinel")
-        with self.assertRaisesRegex(AssertionError, "not ready"):
-            CAMPAIGN.verify_case_reply("search_passages", {}, False, self.envelope({"hits":[]}), "idx", "sentinel")
+                CAMPAIGN.verify_case_reply("read_source", {"path":"secret.py"}, True, self.envelope({"error":error}, True), "idx", "outside-sentinel")
 
     def test_unknown_route_refusal_cannot_be_substituted_with_service_or_auth_failure(self):
         unknown = {"error":{"code":"unknown_tool","message":"AIRK has these tools: project_overview, search, read_source, map_change, related_code, airk_help.","retryable":False}}
@@ -434,11 +365,11 @@ class RawCaseIntentControls(unittest.TestCase):
     def test_source_bytes_and_inconsistent_full_result_copies_are_not_accepted(self):
         body = {"error":{"code":"scoped_read_unavailable","retryable":False},"future":"outside-sentinel"}
         with self.assertRaisesRegex(AssertionError, "Outside-source"):
-            CAMPAIGN.verify_case_reply("read_indexed_range", {"path":"../other/secret.py"}, True, self.envelope(body,True), "idx", "outside-sentinel")
+            CAMPAIGN.verify_case_reply("read_source", {"path":"secret.py"}, True, self.envelope(body,True), "idx", "outside-sentinel")
         changed = self.envelope({"schema":"airk.query-scope/1"})
         changed["structuredContent"]["future"] = "dropped from text copy"
         with self.assertRaisesRegex(AssertionError, "copies differ"):
-            CAMPAIGN.verify_case_reply("query_scope", {}, False, changed, "idx", "outside-sentinel")
+            CAMPAIGN.verify_case_reply("project_overview", {}, False, changed, "idx", "outside-sentinel")
 
 
 if __name__ == "__main__":
