@@ -17,6 +17,44 @@ reviewed_source = importlib.util.module_from_spec(SOURCE_SPEC)
 SOURCE_SPEC.loader.exec_module(reviewed_source)
 
 
+def wait_for_source_followup(review, configuration_job):
+    project = review.registration["binding"]
+    cursor = None
+    configured = indexed = False
+    while True:
+        reply = review.rpc({"events": {"project": project, "cursor": cursor, "limit": 32}})
+        assert reply["status"] == "events", reply
+        page = reply["page"]
+        assert not page["retained_prefix_lost"], page
+        for event in page["events"]:
+            assert event["project"] == project, event
+            kind = event.get("job_kind")
+            state = event["kind"]
+            if event.get("job") == configuration_job and state == "job_succeeded":
+                configured = True
+            if not configured or kind not in ("index", "verify"):
+                continue
+            assert state not in ("job_failed", "job_canceled"), event
+            if kind == "index" and state == "job_succeeded":
+                indexed = True
+            if indexed and kind == "verify" and state == "job_succeeded":
+                review.idle()
+                return
+        cursor = page["next"] or page["tail"]
+        if page["next"] is None:
+            review.pause()
+
+
+def change_source(fixture, name, draft):
+    review = reviewed_source.SourceReview(fixture, name)
+    result = review.source_change(draft)
+    if fixture.named_index_scope and draft["operation"] == "remove_root":
+        # A progress sample can miss a job moving out of the pending queue.
+        # Wait for the refresh and its verification under this review's deadline.
+        wait_for_source_followup(review, result["job"]["id"])
+    return result
+
+
 def removal_complete(fixture, binding, collection, inactive, worker):
     """Retired catalog identities can survive completed physical cleanup."""
     bindings = [row["project"]["registration"]["binding"] for row in inactive["projects"]]
@@ -124,7 +162,7 @@ def main():
         def configure(draft, expected="succeeded"):
             if fixture.single_image and draft["operation"] in ("add_root", "remove_root"):
                 assert expected == "succeeded"
-                return reviewed_source.SourceReview(fixture, name).source_change(draft)
+                return change_source(fixture, name, draft)
             job = fixture.configure(name, draft, expected)
             return fixture.rpc({"configuration_result": {"id": job["id"]}})["result"]
 

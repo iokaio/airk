@@ -12,8 +12,7 @@ import tempfile
 import unittest
 
 from scripts.tests.fixture_environment import private_census_base
-from unittest.mock import Mock
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 
 def load(name):
@@ -27,6 +26,38 @@ storage = load('check-storage-lifecycle')
 
 
 class NativeScriptAuthorityTests(unittest.TestCase):
+    def test_storage_source_change_waits_for_follow_up_under_the_same_review(self):
+        fixture = SimpleNamespace(named_index_scope=True)
+        removal = {"operation": "remove_root", "alias": "requirements"}
+        review = Mock()
+        review.registration = {"binding": "project"}
+        completion = {"job": {"id": "remove"}}
+        review.source_change.return_value = completion
+
+        def event(kind, state, job):
+            return {"project": "project", "job_kind": kind, "kind": state, "job": job}
+
+        def page(events, tail):
+            return {"status": "events", "page": {"events": events, "retained_prefix_lost": False,
+                                                "next": None, "tail": tail}}
+
+        review.rpc.side_effect = [
+            page([event("verify", "job_succeeded", "earlier"),
+                  event("configure", "job_succeeded", "remove")], "after-remove"),
+            page([event("index", "job_running", "refresh")], "during-index"),
+            page([event("index", "job_succeeded", "refresh"),
+                  event("verify", "job_pending", "audit")], "during-verify"),
+            page([event("verify", "job_succeeded", "audit")], "after-verify"),
+        ]
+        with patch.object(storage.reviewed_source, "SourceReview", return_value=review) as create:
+            self.assertIs(storage.change_source(fixture, "storage-fixture", removal), completion)
+        create.assert_called_once_with(fixture, "storage-fixture")
+        reads = [call.rpc({"events": {"project": "project", "cursor": cursor, "limit": 32}})
+                 for cursor in (None, "after-remove", "during-index", "during-verify")]
+        self.assertEqual(review.method_calls, [call.source_change(removal),
+                                              reads[0], call.pause(), reads[1], call.pause(),
+                                              reads[2], call.pause(), reads[3], call.idle()])
+
     def test_removal_requires_physical_exit_and_committed_retained_cleanup(self):
         with tempfile.TemporaryDirectory() as temporary:
             owner = Path(temporary).resolve()
