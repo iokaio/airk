@@ -85,15 +85,17 @@ function bashProgram() {
 }
 
 const available = program => { try { execFileSync(program, program === 'pwsh' ? ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.Major'] : ['--version']); return true; } catch { return false; } };
-for (const [shell, program, args, call] of [
-  ['powershell', 'pwsh', script => ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(`[Console]::OutputEncoding = [Text.UTF8Encoding]::new()\n${script}`, 'utf16le').toString('base64')], node => `& '${node.replace(/'/g, "''")}'`],
-  ['posix', bashProgram(), script => ['-c', script], node => `'${node.replace(/\\/g, '/')}'`],
+for (const [shell, program, invocation, call] of [
+  ['powershell', 'pwsh', script => ({ args: ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(`[Console]::OutputEncoding = [Text.UTF8Encoding]::new()\n${script}`, 'utf16le').toString('base64')] }), node => `& '${node.replace(/'/g, "''")}'`],
+  // Git Bash on Windows can truncate a long script passed in an argument.
+  ['posix', bashProgram(), script => ({ args: ['-s'], input: script }), node => `'${node.replace(/\\/g, '/')}'`],
 ]) {
   test(`${command.SHELLS[shell]} hands over the exact request`, { skip: available(program) ? false : `${program ?? 'Git for Windows Bash'} is not installed` }, () => {
     const print = `process.stdout.write(JSON.stringify(process.argv.slice(1)) + String.fromCharCode(10))`, lines = REQUESTS.map(request => line(request, shell));
     // Only the program changes: Node prints the arguments that airk would get.
     const script = lines.map(text => text.replace(/^airk /, () => `${call(process.execPath)} -e '${print}' -- `)).join('\n');
-    const made = execFileSync(program, args(script), { encoding: 'utf8', maxBuffer: 1 << 24 }).trim().split(/\r?\n/).map(text => JSON.parse(text));
+    const { args, input } = invocation(script);
+    const made = execFileSync(program, args, { input, encoding: 'utf8', maxBuffer: 1 << 24 }).trim().split(/\r?\n/).map(text => JSON.parse(text));
     assert.equal(made.length, REQUESTS.length);
     made.forEach((argv, at) => assert.deepEqual(requestOf(argv), REQUESTS[at], lines[at]));
   });
