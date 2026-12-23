@@ -2606,3 +2606,8 @@ The packets and full rulings are in the private run folder, P202.
   - The condition for a change of airk-troubleshoot was not met, and that guide is unchanged.
   - Writer gpt-6.2-sol; the coordinator reviewed the text (P202/FINAL/stage3/skills/results.md). No agent has run the new wording yet.
   - Full Windows gate on c24e3348c, which stacks this change with rows 77, 74, 72 and the load rows: fmt, strict Clippy, test build, pair, i4_console, all script checks and the installer source tests passed. Live 1,126/1,126 (13 skipped). Library 4,678/4,679 (28 skipped): `a_damaged_database_is_set_aside_and_counting_goes_on` used a fixed day with the real file date and fails on every run from 23 December UTC (row 82). With its repair the 37 tests of that module passed.
+
+### A usage test depended on the real date (23 December UTC, generation 24)
+
+- **Row 82, landed as c5f52d9f8** (tree ee68d77b, one test file). Three tests of the damaged usage database now set the date of the file themselves. Before, one of them failed on every run from 23 December UTC. The product rule (the copy ends when its date is after tomorrow) is right and unchanged. Written by the coordinator, reviewed by Antigravity (P202/FINAL/review/row81-review.md).
+  - Red: 36 of 37 tests of the module. Green: 37 of 37. The reviewer found no other test that fails for this reason.
