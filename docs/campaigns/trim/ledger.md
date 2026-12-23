@@ -2820,3 +2820,20 @@ The packets and full rulings are in the private run folder, P202.
 - **Version landed as 6e169a357** (tree 665e7106). 1.9.206 replaces 1.9.205 as the candidate, because it holds the search expressions, the query builder and row 112. Only version text, lockfiles and regenerated Help and Admin files changed. The public note stays 1.10.0.
   - Strict Clippy, the drift and version checks and four focused live tests passed. Writer gpt-6.2-sol; the coordinator reviewed the mechanical change (P202/FINAL/inst/version-206-receipt.md).
   - Signed packages, the first installed run of the search expressions, the installed set, and the Linux and Mac packages of 1.9.206 are still owed. If the installed tests have not passed by the evening of 27 December, 1.10 ships from a85c40e72 (Decision 193).
+
+### The 1.9.206 packages on Linux and on the Mac (23 December, generation 28)
+
+- **Linux x86-64, accepted.** Installer, VSIX and portable ZIP were built from 00e7c6fcd in Ubuntu 24.04. 18 of 18 installed and portable cases passed, with the upgrade from 1.9.205, and 11 of 11 steps of the journey without a network. An expression gave the same results and citations as its options in the CLI and over MCP. Report: P202/FINAL/stage3/lx/results-206.md.
+- **Mac arm64, built and unsigned.** The client, installation, process-death and expression checks passed on the Mac Neo. Signing and notarization wait for the owner. Intel Mac packages need the release workflow. Report: P202/FINAL/stage3/mac/results-206.md.
+- **Source tests on the stack of 1.9.206** (P202/FINAL/lx/stack-206.md). Linux: 4,480 of 4,482 library tests and 242 of 243 live tests. Mac: 4,460 of 4,464 and 241 of 243. The Help test that 2a83124e2 corrects failed on both. Three Mac tests of stopped skill operations pass the limit of 256 open files because they use four accounts at once; they fail on the base too, and the real commands were measured below that limit (row 114). The others passed alone.
+- **Page tests.** Linux: five failures, all also on the base (row 100). Mac: 30, for the most part because an arrow key does not change a closed list in the headless browser there; so the query builder has no page test on the Mac.
+
+### 1.9.206 passes its installed tests on Windows and goes to the owner (23 December, generation 28)
+
+- **Cleared for the owner's hand test.** Signed installer from 00e7c6fcd, SHA-256 c41707553764175492daf299bb8d465ee6f7ef70f2a95ebb19a114ae54e547f5. The condition of Decision 193, installed tests of the search expressions before the evening of 27 December, is met. Publishing needs a separate yes.
+- **Search expressions, first installed run.** Section 4.9 and the VS Code case `search-expression` passed. Five expressions on Munarium gave the same results, order, citations and totals as their options on both pages. The three Windows shells, MCP, the query builder, suggestions, Copy, Back and reload passed. The text of a faulty expression was in none of nine log and diagnostic files. The coordinator read the captures.
+- **Upgrade from 1.9.205** kept folders, settings, identity, index and citation, without a new index. The upgrade from a stopped 1.9.15 passed too.
+- **Installed set.** The integrated suite gave 170 passed, 2 red and 4 skipped: one red row used an installation with sign-in startup off and passed alone, the other is row 99. All 15 package cases that ran passed; `upgrade-keeps-everything` accepts only 1.9.202 as predecessor and was not run. Kept data passed in focused signed runs, and the stock runner stays red on row 101. Repair, refused port, private runtime check and VS Code passed.
+- **Not run on 1.9.206:** a running portable copy, because the start opens the owner's browser. It passed on 1.9.205, and only the search expressions, row 112 and the version changed since. It is on the owner's list, with a real sign-in.
+- **Idle stop.** The service ended 181 seconds after its last need. After a search it still reported work when the observer stopped at 193 seconds; the cause is under diagnosis and does not hold the candidate.
+- Report: P202/FINAL/stage3/win/results-206.md.
