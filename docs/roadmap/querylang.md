@@ -1,5 +1,7 @@
 # A query language for search
 
+**Decided on 23 December 2026: the pilot, the query builder and the suggestions ship in 1.10 as a preview, under [Decision 193](../campaigns/workbench-v2/decisions.md#decision-193--search-expressions-and-the-query-builder-ship-in-110-as-a-preview).** That decision wins where this document says 1.11 or "after the pilot". Below is the proposal as written before it.
+
 **Proposal for 1.11. Keep 1.10 unchanged.** Try a small, optional language based on GitHub Code Search. Let someone paste `SearchInput kind:definition language:rust` into Find, a terminal or an agent request. Keep plain search and its separate options.
 
 Find can already [copy the equivalent CLI command](../../packages/ui/src/evidence/command.ts). In the other direction, [`airk open workbench`](../../crates/airkctl/src/cli/manage/open.rs) carries the query and locations into Find but leaves out the match mode, kind and filters. Pasting one expression into Find or an agent request would carry those choices too. The answers would be the same as with today's options. Agents composing their own searches should keep using typed MCP arguments.
