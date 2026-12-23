@@ -29,6 +29,12 @@ The internal `LocalTools` adapter keeps the native catalog for its in-process
 duplex connection. The live `combined_reads::agent_tools` tests cover discovery,
 admission and equivalent replies over the actual transports.
 
+`search` takes either `query` with its typed options or `expr` with a
+person's search expression. With `expr`, omit `match`, `kind`, `type`,
+`exclude_type`, `language`, `ext` and `exclude_ext`. Scope, location,
+order, detail and page controls apply to either form. An expression error
+gives the byte range and a correction without repeating the expression.
+
 ## Session lease
 
 - Sessions are bounded globally (`HttpSessionBudget`) and per credential

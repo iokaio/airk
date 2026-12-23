@@ -508,7 +508,10 @@ report `member_deadline_exhausted` if member work exceeds its actual deadline.
 
 1. The name and every argument’s form, including the continuation, are
    validated before resolving the selection. These refusals say nothing about
-   folders.
+   folders. A search expression is decoded here by Core into the same
+   native input as a field-based search, before scope admission or paging.
+   Equal inputs have the same request and state bindings. The expression
+   and its error text stay out of logs, diagnostic files and usage counts.
 2. `airk_help` answers from the release. It needs no folder and no index.
 3. For evidence, the client's configured scope selects one folder or group by
    name or ID among those that agents may use. A configured scope that is

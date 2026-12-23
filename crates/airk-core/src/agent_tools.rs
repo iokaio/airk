@@ -18,6 +18,7 @@ use crate::{
     project_profile::ProfileRequest,
     read_attempt::ReadAttemptBudget,
     read_scope::EvidenceBase,
+    search_expression::{self, MAX_EXPRESSION_BYTES},
     usage::ClientFamily,
 };
 use serde::de::DeserializeOwned;
@@ -41,6 +42,20 @@ pub const HELP_REPLY_BYTES: std::ops::RangeInclusive<usize> = 4 * 1024..=32 * 10
 
 type Arguments = Map<String, Value>;
 type Refused = Box<EvidenceReadError>;
+
+const SEARCH_FIELDS: &[(&str, &str)] = &[
+    ("query", "query"),
+    ("match", "match"),
+    ("kind", "kind"),
+    ("type", "filters/categories"),
+    ("exclude_type", "filters/exclude_categories"),
+    ("language", "filters/languages"),
+    ("ext", "filters/extensions"),
+    ("exclude_ext", "filters/exclude_extensions"),
+];
+
+const SEARCH_CONTROLS: &[(&str, &str)] =
+    &[("sort", "order"), ("limit", "limit"), ("detail", "detail")];
 
 /// The definition of every tool, as `tools/list` returns it.
 pub fn catalog() -> &'static [Value] {
@@ -160,25 +175,27 @@ impl Call {
     }
 
     fn search(&mut self) -> Result<SearchInput, Refused> {
-        if !self.arguments.contains_key("query") {
-            return Err(self.refuse("query"));
-        }
-        let input: SearchInput = self.native(
-            json!({"query": "any"}),
-            &[
-                ("query", "query"),
-                ("match", "match"),
-                ("kind", "kind"),
-                ("type", "filters/categories"),
-                ("exclude_type", "filters/exclude_categories"),
-                ("language", "filters/languages"),
-                ("ext", "filters/extensions"),
-                ("exclude_ext", "filters/exclude_extensions"),
-                ("sort", "order"),
-                ("limit", "limit"),
-                ("detail", "detail"),
-            ],
-        )?;
+        let fields = if self.arguments.contains_key("expr") {
+            if let Some((name, _)) = SEARCH_FIELDS
+                .iter()
+                .find(|(name, _)| self.arguments.contains_key(*name))
+            {
+                return Err(invalid(format!("Give `{name}` or `expr`, never both.")));
+            }
+            let expr = self
+                .value::<String>("expr")?
+                .ok_or_else(|| self.refuse("expr"))?;
+            let parsed =
+                search_expression::parse(&expr).map_err(|error| invalid(error.to_string()))?;
+            json!(parsed)
+        } else {
+            if !self.arguments.contains_key("query") {
+                return Err(self.refuse("query"));
+            }
+            json!({"query": "any"})
+        };
+        let input: SearchInput =
+            self.native(fields, SEARCH_FIELDS.iter().chain(SEARCH_CONTROLS))?;
         input.check_terms().map_err(|_| self.refuse("query"))?;
         Ok(input)
     }
@@ -332,10 +349,10 @@ impl Call {
 
     /// `input` with the given arguments in their native fields. Each one is
     /// first decoded alone, so a refusal names the argument that caused it.
-    fn native<T: DeserializeOwned>(
+    fn native<'a, T: DeserializeOwned>(
         &mut self,
         mut input: Value,
-        fields: &[(&'static str, &str)],
+        fields: impl IntoIterator<Item = &'a (&'static str, &'a str)>,
     ) -> Result<T, Refused> {
         for (name, field) in fields {
             let Some(value) = self.value::<Value>(name)? else {
@@ -451,7 +468,16 @@ fn tool(name: &str, description: &str, required: &[&str], groups: &[Value]) -> V
         MAP_CHANGE => Some(["target", "change"]),
         _ => None,
     };
-    if let Some([first, second]) = alternatives {
+    if name == SEARCH {
+        let expression_conflicts: Vec<_> = SEARCH_FIELDS
+            .iter()
+            .map(|(name, _)| json!({"required": [name]}))
+            .collect();
+        schema["oneOf"] = json!([
+            {"required": ["query"], "not": {"required": ["expr"]}},
+            {"required": ["expr"], "not": {"anyOf": expression_conflicts}},
+        ]);
+    } else if let Some([first, second]) = alternatives {
         schema["oneOf"] = json!([{"required": [first]}, {"required": [second]}]);
     }
     if !required.is_empty() {
@@ -508,11 +534,12 @@ fn definitions() -> Vec<Value> {
         ),
         tool(
             SEARCH,
-            "Find a name, phrase, ID or value in the indexed code and documents. Each result has the path, the place in the original file and a citation. Open one with read_source.",
-            &["query"],
+            "Find a name, phrase, ID or value in the indexed code and documents. Use query and typed options to compose a search. Use expr for an expression a person gave you.",
+            &[],
             &[
                 json!({
                     "query": {"type": "string", "maxLength": crate::agent_assist::tools::MAX_QUERY_BYTES},
+                    "expr": {"type": "string", "maxLength": MAX_EXPRESSION_BYTES, "description": "Human-supplied expression, up to 512 UTF-8 bytes."},
                     "match": {"enum": ["terms", "phrase", "exact"], "description": "terms (default) needs every word in one passage, so send a few words, a name or an ID, not a question; phrase is contiguous text; exact is one identifier or ID."},
                     "kind": {"enum": ["definition", "reference", "file", "text"]},
                 }),

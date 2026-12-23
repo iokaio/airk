@@ -211,7 +211,7 @@ fn every_published_argument_is_accepted_and_used() {
             values.keys().collect::<Vec<_>>(),
             properties(definition(tool).unwrap())
                 .keys()
-                .filter(|name| *name != "ref")
+                .filter(|name| !matches!(name.as_str(), "ref" | "expr"))
                 .collect::<Vec<_>>(),
             "{tool}"
         );
@@ -313,7 +313,7 @@ fn a_call_never_sets_what_the_service_decides() {
         assert_eq!(
             message,
             format!(
-                "unknown argument `{name}`. search takes continuation, detail, exclude_ext, exclude_path, exclude_type, ext, kind, language, limit, match, max_bytes, path, query, repo, sort, type."
+                "unknown argument `{name}`. search takes continuation, detail, exclude_ext, exclude_path, exclude_type, expr, ext, kind, language, limit, match, max_bytes, path, query, repo, sort, type."
             )
         );
     }
@@ -403,6 +403,80 @@ fn a_refusal_names_the_argument_and_never_its_value() {
     assert!(
         message.starts_with("unknown argument ``. search takes"),
         "{message}"
+    );
+}
+
+#[test]
+fn a_search_expression_produces_the_same_native_request_and_digest() {
+    let common = json!({
+        "sort": "code_first", "limit": 3, "detail": true, "max_bytes": 32_768,
+        "path": ["api", "Ledger:src"], "repo": ["services/pay"], "exclude_path": ["api/old"]
+    });
+    let mut plain = common.clone();
+    plain.as_object_mut().unwrap().extend(arguments(json!({
+        "query": "payout id", "match": "phrase", "kind": "definition", "type": ["code"],
+        "exclude_type": ["tests"], "language": ["rust"], "ext": [".rs", ".ts"],
+        "exclude_ext": [".md"]
+    })));
+    let mut expression = common;
+    expression["expr"] = json!(
+        "'payout id' kind:definition type:code NOT type:tests language:rust ext:.rs ext:.ts NOT ext:.md"
+    );
+    let plain = translated(SEARCH, plain).unwrap();
+    let expression = translated(SEARCH, expression).unwrap();
+    assert_eq!(
+        serde_json::to_value(&expression).unwrap(),
+        serde_json::to_value(&plain).unwrap()
+    );
+    let digest = |read: &EvidenceReadRequest| {
+        crate::read_continuation::request_digest(
+            &read.base,
+            &read.locations,
+            &read.operation,
+            &read.check().unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(digest(&expression), digest(&plain));
+}
+
+#[test]
+fn a_search_expression_refuses_mixed_and_rejected_input_without_echoing_it() {
+    for field in [
+        "query",
+        "match",
+        "kind",
+        "type",
+        "exclude_type",
+        "language",
+        "ext",
+        "exclude_ext",
+    ] {
+        let mut given = json!({"expr":"private-sentinel"});
+        given[field] = Value::Null;
+        assert_eq!(
+            refusal(SEARCH, given),
+            (
+                "invalid_arguments".into(),
+                format!("Give `{field}` or `expr`, never both.")
+            )
+        );
+    }
+    for expr in [Value::Null, json!(false)] {
+        assert_eq!(
+            refusal(SEARCH, json!({"expr":expr})),
+            (
+                "invalid_arguments".into(),
+                "argument `expr` is missing or not valid. It takes text of 1 to 512 bytes.".into()
+            )
+        );
+    }
+    assert_eq!(
+        refusal(SEARCH, json!({"expr":"'private-é' not type:tests"})),
+        (
+            "invalid_arguments".into(),
+            "Bytes [13, 16): Use uppercase NOT to exclude a category or file extension.".into()
+        )
     );
 }
 

@@ -78,13 +78,18 @@
     },
     {
       "name": "search",
-      "description": "Find a name, phrase, ID or value in the indexed code and documents. Each result has the path, the place in the original file and a citation. Open one with read_source.",
+      "description": "Find a name, phrase, ID or value in the indexed code and documents. Use query and typed options to compose a search. Use expr for an expression a person gave you.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "query": {
             "type": "string",
             "maxLength": 512
+          },
+          "expr": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "Human-supplied expression, up to 512 UTF-8 bytes."
           },
           "match": {
             "enum": [
@@ -205,8 +210,26 @@
           }
         },
         "additionalProperties": false,
-        "required": [
-          "query"
+        "oneOf": [
+          {
+            "required": ["query"],
+            "not": {"required": ["expr"]}
+          },
+          {
+            "required": ["expr"],
+            "not": {
+              "anyOf": [
+                {"required": ["query"]},
+                {"required": ["match"]},
+                {"required": ["kind"]},
+                {"required": ["type"]},
+                {"required": ["exclude_type"]},
+                {"required": ["language"]},
+                {"required": ["ext"]},
+                {"required": ["exclude_ext"]}
+              ]
+            }
+          }
         ]
       },
       "annotations": {

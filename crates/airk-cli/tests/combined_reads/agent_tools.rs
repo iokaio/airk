@@ -1478,6 +1478,74 @@ async fn a_withheld_folder_is_withheld_through_the_folder_around_it() -> Result<
     Ok(())
 }
 
+/// Equal requests must keep their result, filter notice and page token when a
+/// human expression replaces the ordinary fields on the real MCP transport.
+#[tokio::test]
+async fn a_search_expression_keeps_mcp_pages_and_access() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    let files = [
+        &PAGES[..],
+        &[("tests/page_hidden.rs", "pub fn wb_page() -> i32 { 4 }\n")],
+    ]
+    .concat();
+    publish(&fixture, 2, &files).await?;
+    wait_at_rest(&fixture, 2, "unwatched").await?;
+
+    let name = fixture.indexes[2].to_string();
+    let mut mcp = McpSession::start_configured(&fixture, &name)?;
+    let mut id = 10;
+    let mut call = |arguments: &Value| -> Result<Value> {
+        id += 1;
+        content(&mcp.call_mcp(id, "search", arguments.clone())?["result"])
+    };
+    let mut fields = json!({
+        "query":"wb_page", "kind":"definition", "exclude_type":["tests"], "sort":"path", "limit":1
+    });
+    let mut expr = json!({
+        "expr":"wb_page kind:definition NOT type:tests", "sort":"path", "limit":1
+    });
+    let first = call(&fields)?;
+    let first_expr = call(&expr)?;
+    assert_eq!(first, first_expr);
+    assert_eq!(shown(&first), ["api/page_a.rs"]);
+    let output = &first["result"]["output"];
+    assert_eq!(output["total"], json!({"kind":"exact","count":3}));
+    assert_eq!(
+        output["filtered"],
+        json!({"hid_every_match":false,"hidden":["tests"]})
+    );
+    assert_eq!(
+        output["results"][0]["citation"]["location"],
+        json!({"Lines":{"start":1,"end":1}})
+    );
+
+    let token = first_expr["continuation"]
+        .as_str()
+        .context("first page token")?;
+    fields["continuation"] = json!(token);
+    let second = call(&fields)?;
+    expr["continuation"] = json!(token);
+    assert_eq!(call(&expr)?, second);
+    assert_eq!(shown(&second), ["api/page_b.rs"]);
+    assert_ne!(first["continuation"], second["continuation"]);
+
+    let bad = json!({"expr":"'private-é' not type:tests"});
+    let correction = json!({"error":{
+        "code":"invalid_arguments",
+        "message":"Bytes [13, 16): Use uppercase NOT to exclude a category or file extension.",
+        "retryable":false
+    }});
+    assert_eq!(call(&bad)?, correction);
+
+    let mut step = 0;
+    switch(&fixture, &mut step, false).await?;
+    assert_eq!(call(&fields)?, unavailable());
+    assert_eq!(call(&expr)?, unavailable());
+    assert_eq!(call(&bad)?, correction);
+    Ok(())
+}
+
 /// Turn folder 2 on or off for agents, which `step` counts.
 async fn switch(fixture: &Fixture, step: &mut u8, enabled: bool) -> Result<()> {
     let mut revision = CatalogRevision::INITIAL;

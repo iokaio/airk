@@ -235,6 +235,8 @@ def assert_agent_pair(owner, tool, arguments, mcp, api):
     """The reply of one agent tool, which both HTTP routes give alike."""
     transport = http_transport()
     if transport.parity_envelope(mcp) != transport.parity_envelope(api):
+        if tool == "search" and "expr" in arguments:
+            raise AssertionError("Expression search MCP and JSON API replies differ")
         capture = owner / ("agent-parity-" + uuid.uuid4().hex + ".json")
         with capture.open("x", encoding="utf-8") as stream:
             json.dump({"tool": tool, "arguments": arguments, "mcp": mcp, "json_api": api}, stream)
@@ -1632,7 +1634,12 @@ class Fixture:
         combinators = ("oneOf", "anyOf", "allOf", "not", "if", "then", "else")
         groups = {item["name"]: {key: item["inputSchema"][key] for key in combinators if key in item["inputSchema"]}
                   for item in catalog}
+        expression_conflicts = ("query", "match", "kind", "type", "exclude_type", "language", "ext", "exclude_ext")
         assert {name: group for name, group in groups.items() if group} == {
+            "search": {"oneOf": [
+                {"required": ["query"], "not": {"required": ["expr"]}},
+                {"required": ["expr"], "not": {"anyOf": [{"required": [name]} for name in expression_conflicts]}},
+            ]},
             "read_source": {"oneOf": [{"required": ["path"]}, {"required": ["ref"]}]},
             "map_change": {"oneOf": [{"required": ["target"]}, {"required": ["change"]}]},
         }, groups
@@ -1663,6 +1670,35 @@ class Fixture:
                 assert_agent_evidence(body, index_id, "fixture_0.py")
                 if tool == "read_source":
                     assert "polar_fixture_0" in json.dumps(body["result"]["output"]), body
+            if workbench:
+                paging = {"sort": "path", "limit": 1}
+                plain = {"query": "polaronlymarker", "kind": "text", "language": ["python"], **paging}
+                expr = {"expr": "polaronlymarker kind:text language:python", **paging}
+                plain_reply = mcp_call("search", plain, 24)
+                expr_reply = mcp_call("search", expr, 25)
+                body = assert_agent_pair(self.owner, "search", expr, expr_reply, api_read("search", expr))
+                assert_agent_evidence(body, index_id, "fixture_0.py")
+                assert http_transport().parity_envelope(plain_reply) == http_transport().parity_envelope(expr_reply), (
+                    "Expression and field searches differ")
+                hit, = body["result"]["output"]["results"]
+                assert hit["citation"]["location"] == {"Lines": {"start": 2, "end": 2}}, "Wrong cited line"
+                if self.published_status(name)["files"] >= 2:
+                    token = body.get("continuation")
+                    assert isinstance(token, str) and token, "Missing expression continuation"
+                    page = mcp_call("search", {**plain, "continuation": token}, 27)
+                    second = {**expr, "continuation": token}
+                    second_reply = mcp_call("search", second, 28)
+                    second_body = assert_agent_pair(self.owner, "search", second, second_reply, api_read("search", second))
+                    assert_agent_evidence(second_body, index_id, "fixture_1.py")
+                    assert http_transport().parity_envelope(page) == http_transport().parity_envelope(second_reply), (
+                        "The continuation gave different second pages")
+                bad = {"expr": "'private-é' not type:tests"}
+                refused = assert_agent_pair(self.owner, "search", bad, mcp_call("search", bad, 26),
+                                            api_read("search", bad))
+                assert refused == {"error": {
+                    "code": "invalid_arguments", "retryable": False,
+                    "message": "Bytes [13, 16): Use uppercase NOT to exclude a category or file extension.",
+                }}, "Expression search returned an unexpected correction"
             found = self.public_read("search", "polar_fixture_0", "--in", index_id)
             assert any(row["path"] == "fixture_0.py" for row in found["results"]), found
         for identifier, retired in enumerate(RETIRED_AGENT_TOOLS, 30):
