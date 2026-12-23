@@ -2661,3 +2661,11 @@ The packets and full rulings are in the private run folder, P202.
 - **Row 86, landed as c1fe87921** (tree 60369796). One installed run of 1.9.203 ended with exit 11, because Windows refused port 57421 with error 10013. That happens for a reserved port range or a port that another program holds alone. The service now asks once for a free loopback port, as for a port in use. On Linux and macOS access denied still ends the start.
   - Writer gpt-6.2-sol, reviewer Antigravity (P202/FINAL/r86, P202/FINAL/review/row86-review.md). An agent setting with the old port must be made again, as before after a port in use.
   - Windows gate: the shared gate of the stack for 1.9.204, see row 81 above. All tests passed.
+
+### The release note names the limits of 1.10 (22 December, generation 24)
+
+- **Known issues, landed as 0cb5bc349** (tree 286645f2). Seven new entries: links in agent settings, plain `index status`, a moved portable copy, the portable storage rows, closing AIRK before a Unix repair, the Mac upgrade from 1.9.0, and a Windows uninstall that stops part way. The installation guide and Help said that a portable folder may be moved; it may not, so both are corrected.
+  - The Mac entry is the note the owner asked for on 17 December (UT-104). It stood only in the unpublished 1.9.12 notes. The workaround is still not tested end to end.
+  - A moved portable copy stays a documented limit in 1.10, because a repair changes several saved formats (row 83).
+  - Writer Sonnet 5.6, read by the coordinator (P202/FINAL/relnotes).
+  - Windows gate: the shared gate of the stack for 1.9.204, see row 81 above. All tests passed.
