@@ -25,6 +25,30 @@ fn schema_document() -> Value {
 }
 
 fn semantic_cases() -> Value {
+    let maximum = "x".repeat(512);
+    let terms_and_filters = json!({
+        "query": "settle_batch",
+        "match": "terms",
+        "kind": "reference",
+        "filters": {"languages": ["rust"], "exclude_categories": ["tests"]},
+    });
+    let ordered_filters = json!({
+        "query": "payout",
+        "match": "exact",
+        "kind": "text",
+        "filters": {
+            "extensions": [".ts", ".rs"],
+            "exclude_extensions": [".md"],
+            "languages": ["C++", "rust"],
+            "exclude_categories": ["tests"],
+        },
+    });
+    let mut ordered_filters_other = ordered_filters.clone();
+    ordered_filters_other["query"] = json!("other");
+    let mut terms_and_filters_late = terms_and_filters.clone();
+    terms_and_filters_late["query"] = json!("late");
+    let mut invalid_ordered_suffix = ordered_filters.clone();
+    invalid_ordered_suffix["filters"]["exclude_extensions"] = json!([".MD"]);
     let examples = [
         (
             "terms-and-filters",
@@ -60,7 +84,7 @@ fn semantic_cases() -> Value {
         ),
         (
             "format-ordered-filters",
-            json!({"op":"format","fields":{"query":"payout","match":"exact","kind":"text","filters":{"extensions":[".ts",".rs"],"exclude_extensions":[".md"],"languages":["C++","rust"],"exclude_categories":["tests"]}}}),
+            json!({"op":"format","fields":ordered_filters}),
         ),
         (
             "format-invalid-suffix",
@@ -69,6 +93,55 @@ fn semantic_cases() -> Value {
         (
             "format-missing-query",
             json!({"op":"format","fields":{"query":""}}),
+        ),
+        (
+            "corrected-lowercase-not",
+            json!({"op":"parse","expr":"café NOT type:tests"}),
+        ),
+        (
+            "parse-settle-batch",
+            json!({"op":"parse","expr":"settle_batch"}),
+        ),
+        (
+            "parse-settle-batch-definition",
+            json!({"op":"parse","expr":"settle_batch kind:definition"}),
+        ),
+        (
+            "parse-settle-batch-reference",
+            json!({"op":"parse","expr":"settle_batch kind:reference"}),
+        ),
+        (
+            "parse-ordered-filters",
+            json!({"op":"parse","expr":"payout match:exact kind:text language:C++ language:rust NOT type:tests ext:.ts ext:.rs NOT ext:.md"}),
+        ),
+        ("parse-maximum", json!({"op":"parse","expr":maximum})),
+        (
+            "format-terms-and-filters",
+            json!({"op":"format","fields":terms_and_filters}),
+        ),
+        (
+            "format-ordered-filters-other",
+            json!({"op":"format","fields":ordered_filters_other}),
+        ),
+        (
+            "format-terms-and-filters-late",
+            json!({"op":"format","fields":terms_and_filters_late}),
+        ),
+        (
+            "format-invalid-ordered-suffix",
+            json!({"op":"format","fields":invalid_ordered_suffix}),
+        ),
+        (
+            "format-maximum",
+            json!({"op":"format","fields":{"query":maximum}}),
+        ),
+        (
+            "parse-settlement-terms",
+            json!({"op":"parse","expr":"\"settlement date\" match:terms"}),
+        ),
+        (
+            "format-settlement-terms",
+            json!({"op":"format","fields":{"query":"settlement date","match":"terms"}}),
         ),
     ];
     let cases: Vec<_> = examples

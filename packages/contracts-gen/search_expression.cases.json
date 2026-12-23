@@ -238,6 +238,341 @@
         },
         "op": "format"
       }
+    },
+    {
+      "id": "corrected-lowercase-not",
+      "reply": {
+        "bytes": 20,
+        "expr": "café NOT type:tests",
+        "fields": {
+          "filters": {
+            "exclude_categories": [
+              "tests"
+            ]
+          },
+          "kind": null,
+          "match": "terms",
+          "query": "café"
+        }
+      },
+      "request": {
+        "expr": "café NOT type:tests",
+        "op": "parse"
+      }
+    },
+    {
+      "id": "parse-settle-batch",
+      "reply": {
+        "bytes": 12,
+        "expr": "settle_batch",
+        "fields": {
+          "filters": {},
+          "kind": null,
+          "match": "terms",
+          "query": "settle_batch"
+        }
+      },
+      "request": {
+        "expr": "settle_batch",
+        "op": "parse"
+      }
+    },
+    {
+      "id": "parse-settle-batch-definition",
+      "reply": {
+        "bytes": 28,
+        "expr": "settle_batch kind:definition",
+        "fields": {
+          "filters": {},
+          "kind": "definition",
+          "match": "terms",
+          "query": "settle_batch"
+        }
+      },
+      "request": {
+        "expr": "settle_batch kind:definition",
+        "op": "parse"
+      }
+    },
+    {
+      "id": "parse-settle-batch-reference",
+      "reply": {
+        "bytes": 27,
+        "expr": "settle_batch kind:reference",
+        "fields": {
+          "filters": {},
+          "kind": "reference",
+          "match": "terms",
+          "query": "settle_batch"
+        }
+      },
+      "request": {
+        "expr": "settle_batch kind:reference",
+        "op": "parse"
+      }
+    },
+    {
+      "id": "parse-ordered-filters",
+      "reply": {
+        "bytes": 98,
+        "expr": "payout match:exact kind:text language:C++ language:rust NOT type:tests ext:.ts ext:.rs NOT ext:.md",
+        "fields": {
+          "filters": {
+            "exclude_categories": [
+              "tests"
+            ],
+            "exclude_extensions": [
+              ".md"
+            ],
+            "extensions": [
+              ".ts",
+              ".rs"
+            ],
+            "languages": [
+              "C++",
+              "rust"
+            ]
+          },
+          "kind": "text",
+          "match": "exact",
+          "query": "payout"
+        }
+      },
+      "request": {
+        "expr": "payout match:exact kind:text language:C++ language:rust NOT type:tests ext:.ts ext:.rs NOT ext:.md",
+        "op": "parse"
+      }
+    },
+    {
+      "id": "parse-maximum",
+      "reply": {
+        "bytes": 512,
+        "expr": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "fields": {
+          "filters": {},
+          "kind": null,
+          "match": "terms",
+          "query": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      "request": {
+        "expr": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "op": "parse"
+      }
+    },
+    {
+      "id": "format-terms-and-filters",
+      "reply": {
+        "bytes": 56,
+        "expr": "settle_batch kind:reference language:rust NOT type:tests",
+        "fields": {
+          "filters": {
+            "exclude_categories": [
+              "tests"
+            ],
+            "languages": [
+              "rust"
+            ]
+          },
+          "kind": "reference",
+          "match": "terms",
+          "query": "settle_batch"
+        }
+      },
+      "request": {
+        "fields": {
+          "filters": {
+            "exclude_categories": [
+              "tests"
+            ],
+            "languages": [
+              "rust"
+            ]
+          },
+          "kind": "reference",
+          "match": "terms",
+          "query": "settle_batch"
+        },
+        "op": "format"
+      }
+    },
+    {
+      "id": "format-ordered-filters-other",
+      "reply": {
+        "bytes": 97,
+        "expr": "other match:exact kind:text language:C++ language:rust NOT type:tests ext:.ts ext:.rs NOT ext:.md",
+        "fields": {
+          "filters": {
+            "exclude_categories": [
+              "tests"
+            ],
+            "exclude_extensions": [
+              ".md"
+            ],
+            "extensions": [
+              ".ts",
+              ".rs"
+            ],
+            "languages": [
+              "C++",
+              "rust"
+            ]
+          },
+          "kind": "text",
+          "match": "exact",
+          "query": "other"
+        }
+      },
+      "request": {
+        "fields": {
+          "filters": {
+            "exclude_categories": [
+              "tests"
+            ],
+            "exclude_extensions": [
+              ".md"
+            ],
+            "extensions": [
+              ".ts",
+              ".rs"
+            ],
+            "languages": [
+              "C++",
+              "rust"
+            ]
+          },
+          "kind": "text",
+          "match": "exact",
+          "query": "other"
+        },
+        "op": "format"
+      }
+    },
+    {
+      "id": "format-terms-and-filters-late",
+      "reply": {
+        "bytes": 48,
+        "expr": "late kind:reference language:rust NOT type:tests",
+        "fields": {
+          "filters": {
+            "exclude_categories": [
+              "tests"
+            ],
+            "languages": [
+              "rust"
+            ]
+          },
+          "kind": "reference",
+          "match": "terms",
+          "query": "late"
+        }
+      },
+      "request": {
+        "fields": {
+          "filters": {
+            "exclude_categories": [
+              "tests"
+            ],
+            "languages": [
+              "rust"
+            ]
+          },
+          "kind": "reference",
+          "match": "terms",
+          "query": "late"
+        },
+        "op": "format"
+      }
+    },
+    {
+      "id": "format-invalid-ordered-suffix",
+      "reply": {
+        "error": {
+          "code": "invalid_value",
+          "field": "exclude_ext",
+          "message": "Use a literal lower-case file suffix starting with a dot, such as .rs."
+        }
+      },
+      "request": {
+        "fields": {
+          "filters": {
+            "exclude_categories": [
+              "tests"
+            ],
+            "exclude_extensions": [
+              ".MD"
+            ],
+            "extensions": [
+              ".ts",
+              ".rs"
+            ],
+            "languages": [
+              "C++",
+              "rust"
+            ]
+          },
+          "kind": "text",
+          "match": "exact",
+          "query": "payout"
+        },
+        "op": "format"
+      }
+    },
+    {
+      "id": "format-maximum",
+      "reply": {
+        "bytes": 512,
+        "expr": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "fields": {
+          "filters": {},
+          "kind": null,
+          "match": "terms",
+          "query": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      "request": {
+        "fields": {
+          "query": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        "op": "format"
+      }
+    },
+    {
+      "id": "parse-settlement-terms",
+      "reply": {
+        "bytes": 29,
+        "expr": "\"settlement date\" match:terms",
+        "fields": {
+          "filters": {},
+          "kind": null,
+          "match": "terms",
+          "query": "settlement date"
+        }
+      },
+      "request": {
+        "expr": "\"settlement date\" match:terms",
+        "op": "parse"
+      }
+    },
+    {
+      "id": "format-settlement-terms",
+      "reply": {
+        "bytes": 15,
+        "expr": "settlement date",
+        "fields": {
+          "filters": {},
+          "kind": null,
+          "match": "terms",
+          "query": "settlement date"
+        }
+      },
+      "request": {
+        "fields": {
+          "match": "terms",
+          "query": "settlement date"
+        },
+        "op": "format"
+      }
     }
   ],
   "schema": "airk.search-expression/1"
