@@ -1668,7 +1668,10 @@ fn a_rebuild_names_its_job_in_the_check_it_selects() -> Result<()> {
 #[test]
 fn a_search_after_a_refresh_is_dated_only_by_that_very_job() -> Result<()> {
     use airk_core::evidence_read::FinishedRefresh;
-    let folder = Folder::new(&[("a.txt", "alpha\n")])?;
+    let mut folder = Folder::new(&[("a.txt", "alpha\n")])?;
+    // The fixture delivers one sample. Keep it live while varying the refresh
+    // identity. Cache expiry has its own test in service_freshness.
+    folder.kernel.freeze_service_freshness_clock(Instant::now());
     folder.run_unwatched(1)?;
     let waited = folder.run_unwatched(2)?;
     let publication = waited.proof.publication;

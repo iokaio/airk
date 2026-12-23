@@ -532,7 +532,7 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
             json!({"catalog_index_setup_draft":{
                 "selection":{"expected_catalog_revision":before["result"]["page"]["revision"],
                     "name":"New status fixture","primary_root":new_root,"data_root":new_data,
-                    "collection":"status-new","additional_roots":[],"setup_watch":true}
+                    "collection":"status-new","additional_roots":[],"setup_watch":false}
             }}),
         )?;
         ensure!(
@@ -638,17 +638,30 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
             );
         }
 
-        // The public command reads the same folder as its owner. The folder is
-        // in no group, and no agent may use it. Once its first index is there,
-        // both routes describe one publication.
+        // Keep automatic checks off and finish the single explicit refresh.
+        // A populated publication can be visible while its job still reports
+        // progress. Wait for the worker's settled sample before comparing reads.
         let until = Instant::now() + Duration::from_secs(60);
+        service.run(&[
+            "index",
+            "refresh",
+            "--in",
+            &index.to_string(),
+            "--wait",
+            "--timeout",
+            "60s",
+        ])?;
         let ready = loop {
             let (_, packet) = browser_until("indexes.status", &status_body, until)?;
             let shown = scope_status(&packet, index)?;
-            // An empty first publication is available before its files are.
+            let freshness = &shown["freshness"];
             if shown["index_state"] == "available"
                 && shown["discovery_readiness"]["state"] == "ready"
                 && shown["files"] != 0
+                && freshness["state"] == "unknown"
+                && freshness["reason"] == "unwatched"
+                && freshness["last_reconciled_unix_ms"].is_u64()
+                && freshness.get("job").is_none()
             {
                 break shown.clone();
             }

@@ -26,9 +26,8 @@ local `airk` companion. `I4Fixture::prepare` copies the images and writes
 the canonical I4 record and pointer in a fresh owner-only layout. The program
 tree contains `runtime/airksvc.exe` and `runtime/airk.exe`. Its Portable
 record and disposable signing marker go through the Windows debug I4
-fixture admission. A local-inference build includes the MiniLM encoder in
-the service executable. The model-free parity check uses the build without
-local inference and an empty fixture cache.
+fixture admission. The parity check uses the current model-free build and
+an empty fixture cache.
 
 A test can prepare its catalog or cache there before calling `start`. Use the returned
 service's instance-bound `request` method for I1 operations. For CLI

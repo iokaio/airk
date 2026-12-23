@@ -542,7 +542,10 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         catalog.revision,
         1,
     )?;
-    let (log, _logs) = airk_host::service_logs::Log::start(root.clone(), instance);
+    // Match resident startup, which writes the start record before serving
+    // requests. The asynchronous writer may not have opened the ring yet.
+    let (log, _logs) =
+        airk_host::service_logs::ResidentStart::prepare(root.clone(), instance).start();
     let sources = airk_supervisor::source_supervisor::SourceSupervisor::start(
         root.clone(),
         instance,
@@ -834,7 +837,15 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         (ControlMethod::Logs { limit: 16 }, "logs"),
     ] {
         let label = serde_json::to_value(&method)?;
-        let response = serde_json::to_value(management.answer(method).await)?;
+        let response = management.answer(method).await;
+        if let ControlResponse::Logs { page } = &response {
+            assert!(
+                page.records.iter().any(|record| record.instance == instance
+                    && record.kind == airk_core::service_logs::LogKind::ServiceStarted),
+                "the saved Logs read omitted the resident startup record: {page:?}"
+            );
+        }
+        let response = serde_json::to_value(response)?;
         assert_eq!(response["status"], expected_status, "{label}: {response}");
     }
     let missing = management
