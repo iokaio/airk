@@ -2749,3 +2749,9 @@ The packets and full rulings are in the private run folder, P202.
   - The extractor is now `native-facts/11`. An index of 1.9.204 corrects itself with the next complete scan; a folder without watching needs one refresh.
   - Writer gpt-6.2-sol, reviewer Grok 4.7: accepted (P202/FINAL/r106, P202/FINAL/review/row106-review.md).
   - Windows gate: run on 6233fd77b, which holds rows 106, 109 and 108 together. Format, strict Clippy, test build and all script checks passed. Library tests: 4,711 of 4,713 passed; live tests: 1,125 of 1,126. Of the three failures, `a_drive_that_hangs_during_a_connection_holds_up_nobody_else` and `cli_index_status_matches_admin_for_a_whole_folder` passed when run alone, and the third was an outdated test, corrected below.
+
+### Classic solution files are indexed again (23 December, generation 26)
+
+- **Row 109, first part, landed as 83eeef9a6** (tree 9d49ea94). Visual Studio and `dotnet new sln` begin a `.sln` with an empty line. AIRK refused that header, left the file out of the index, and search said "Coverage complete". The coordinator found it while looking for one file that the count of the timed run did not explain. The other two projects lack `.env.example` by the rule for secrets.
+  - Writer gpt-6.2-sol, reviewer Grok 4.7: accepted (P202/FINAL/r106, P202/FINAL/review/row106-review.md).
+  - Windows gate: see row 106 above.
