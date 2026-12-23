@@ -1539,14 +1539,65 @@ fn cold_project_idle(
         watch.failure.is_none() && !watch.automatic_retries_exhausted,
         "cold project watch failed: {watch:?}"
     );
-    Ok(pending_job.is_none()
+    let quiet = pending_job.is_none()
         && queued_jobs.is_empty()
         && *queue_truncated == Some(false)
         && *project_paused == Some(paused)
         && watch.completed_revision == watch.requested_revision
         && observation
             .as_ref()
-            .is_none_or(|value| !matches!(value.job.state, JobState::Pending | JobState::Running)))
+            .is_none_or(|value| !matches!(value.job.state, JobState::Pending | JobState::Running));
+    if !quiet {
+        return Ok(false);
+    }
+
+    // A job can leave the pending queue before the worker publishes its first
+    // progress sample. An interrupted running job needs a recovery worker at
+    // startup even when the project is paused.
+    use airk_core::service_events::EventKind;
+    let mut cursor = None;
+    let mut unsettled = std::collections::BTreeSet::new();
+    loop {
+        let events = service.request_until(
+            Method::Events {
+                project: Some(project),
+                cursor,
+                limit: 32,
+            },
+            until,
+        )?;
+        let Response::Events { page } = events else {
+            anyhow::bail!(
+                "cold project job history unavailable: {}",
+                serde_json::to_string(&events)?
+            );
+        };
+        ensure!(
+            !page.retained_prefix_lost,
+            "cold project job history was truncated"
+        );
+        for event in page.events {
+            ensure!(
+                event.project == project,
+                "cold project job history crossed identity"
+            );
+            if let Some(job) = event.job {
+                match event.kind {
+                    EventKind::JobPending | EventKind::JobRunning => {
+                        unsettled.insert(job);
+                    }
+                    EventKind::JobSucceeded | EventKind::JobFailed | EventKind::JobCanceled => {
+                        unsettled.remove(&job);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        cursor = page.next;
+        if cursor.is_none() {
+            return Ok(unsettled.is_empty());
+        }
+    }
 }
 
 fn pause_cold_projects(
@@ -4248,7 +4299,10 @@ fn identity_bound_project_restart_preserves_other_workers_and_unavailable_source
         for project in &projects {
             request(Method::Register { project: project.clone() }).await?;
             let before=storage_fingerprints(Path::new(&project.data_root))?;
-            ensure!(matches!(request(Method::Worker { project: project.binding }).await?, Response::Worker { identity: None, restarting: false, .. }), "observation started a closed project");
+            let observed = request(Method::Worker { project: project.binding }).await?;
+            ensure!(matches!(&observed, Response::Worker { identity: None, restarting: false, .. }),
+                "observation started a closed project: project={} reply={}",
+                project.binding, serde_json::to_string(&observed)?);
             ensure!(storage_fingerprints(Path::new(&project.data_root))?==before, "worker observation changed qualified project data");
         }
         for project in &projects {
