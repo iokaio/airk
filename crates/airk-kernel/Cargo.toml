@@ -41,3 +41,4 @@ tempfile.workspace = true
 scip.workspace = true
 protobuf.workspace = true
 url.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate"] }

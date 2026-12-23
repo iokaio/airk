@@ -730,6 +730,8 @@ mod tests {
 
     #[test]
     fn replacement_rebuild_publishes_with_a_reported_over_budget_document() -> Result<()> {
+        use std::io::{Cursor, Write};
+
         let source = tempfile::tempdir()?;
         let data = tempfile::tempdir()?;
         std::fs::write(
@@ -741,16 +743,30 @@ mod tests {
             .collect::<String>();
         std::fs::write(
             source.path().join("wide.xml"),
-            format!("<root{attributes}>text</root>"),
+            format!("<root{attributes}>Moonstone harbor</root>"),
         )?;
+        // The same attribute limit applies inside DOCX, where lexical fallback
+        // cannot retain the package as readable text.
+        let mut docx = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        docx.start_file(
+            "word/document.xml",
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated),
+        )?;
+        write!(
+            docx,
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body{attributes}/></w:document>"#
+        )?;
+        std::fs::write(source.path().join("wide.docx"), docx.finish()?.into_inner())?;
         let kernel =
             Kernel::open_service_collection(source.path(), Some(data.path().into()), "fixture")?;
         kernel.configure_vectors(false)?;
         let report = kernel.index()?;
+        assert!(report.skipped.iter().all(|file| file.path != "wide.xml"));
         let skipped = report
             .skipped
             .iter()
-            .find(|file| file.path == "wide.xml")
+            .find(|file| file.path == "wide.docx")
             .context("over-budget document was not reported")?;
         assert_eq!(skipped.code.as_deref(), Some("extraction_budget_exceeded"));
         std::fs::write(
@@ -768,6 +784,13 @@ mod tests {
             token
         );
         assert!(!current.search(&query("gneiss"))?.hits.is_empty());
+        assert!(
+            current
+                .search(&query("moonstone"))?
+                .hits
+                .iter()
+                .any(|hit| hit.citation.path == "wide.xml")
+        );
         let coverage = current.coverage(false)?;
         assert_eq!(coverage.extraction_failed, 1);
         assert_eq!(coverage.extraction_budget_exceeded, 1);
