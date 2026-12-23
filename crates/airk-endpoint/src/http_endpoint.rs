@@ -46,20 +46,7 @@ pub fn saved_endpoint_url(control: &Path) -> Result<Option<String>> {
 pub struct BoundEndpoint(TcpListener);
 impl BoundEndpoint {
     pub fn bind(saved_port: Option<u16>) -> io::Result<Self> {
-        let port = saved_port.unwrap_or(PREFERRED_HTTP_PORT);
-        if port == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid saved HTTP port",
-            ));
-        }
-        match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
-            Ok(listener) => Ok(Self(listener)),
-            Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
-                TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map(Self)
-            }
-            Err(error) => Err(error),
-        }
+        bind_listener(saved_port, TcpListener::bind).map(Self)
     }
     pub fn port(&self) -> io::Result<u16> {
         Ok(self.0.local_addr()?.port())
@@ -68,6 +55,35 @@ impl BoundEndpoint {
         self.0.set_nonblocking(true)?;
         tokio::net::TcpListener::from_std(self.0)
     }
+}
+
+fn bind_listener<T>(
+    saved_port: Option<u16>,
+    mut bind: impl FnMut((Ipv4Addr, u16)) -> io::Result<T>,
+) -> io::Result<T> {
+    let port = saved_port.unwrap_or(PREFERRED_HTTP_PORT);
+    if port == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid saved HTTP port",
+        ));
+    }
+    match bind((Ipv4Addr::LOCALHOST, port)) {
+        Err(error) if unavailable_port(&error) => bind((Ipv4Addr::LOCALHOST, 0)),
+        result => result,
+    }
+}
+
+fn unavailable_port(error: &io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        // Winsock can refuse an excluded or exclusively bound port with WSAEACCES.
+        const WSAEACCES: i32 = 10013;
+        if error.raw_os_error() == Some(WSAEACCES) {
+            return true;
+        }
+    }
+    error.kind() == io::ErrorKind::AddrInUse
 }
 
 /// Moved to `airk-ipc` (U90) so `airk` keeps the same owner-private records.

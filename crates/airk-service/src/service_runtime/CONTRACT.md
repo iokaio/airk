@@ -1223,12 +1223,19 @@ ceiling refuses with `invalid_arguments`.
   leaf, renewal or `ca_sha256`/`certificate_sha256`. `refresh` republishes only
   a changed state. The admin trust inspection and M18 `HttpIssuerRotation` are
   removed, and startup no longer refuses a pending issuer rotation.
+- The owner tries the saved port, or the preferred port if there is no record.
+  If the bind reports address in use, or Windows reports Winsock `WSAEACCES`
+  (10013), it tries once for an OS-assigned IPv4 loopback port. Other errors
+  and any failure of that second bind end startup with the bind error.
+- The published URL and the gateway's Host and browser Origin checks use
+  the port of the retained socket. Clients discover that URL from the current
+  publication. The service leaves agent settings to their owners. If the port
+  changes, users can regenerate the affected MCP entries with the current URL.
 - Upgrade: `http_endpoint::load_saved` reads an HTTPS build's endpoint record
-  as `SavedEndpoint::Legacy`; the owner keeps its port, uses the next
-  generation and chains `predecessor_digest` to the legacy record's digest
-  (`publish_descriptor` accepts that predecessor). The old CA and TLS files
-  are not touched here: setup's `retire_legacy_trust` step owns them, in the
-  user's session.
+  as `SavedEndpoint::Legacy`. The same port selection applies. The owner
+  uses the next generation and chains `predecessor_digest` to the legacy
+  record's digest (`publish_descriptor` accepts that predecessor). Setup's
+  `retire_legacy_trust` step owns the old CA and TLS files in the user's session.
 
 ### Authenticated window renewal diagnostics
 
