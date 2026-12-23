@@ -2814,3 +2814,9 @@ The packets and full rulings are in the private run folder, P202.
 ### The package driver starts portable copies as a user does (23 December, generation 27)
 
 - **Row 111, test correction, landed as 166235913.** Python 3.13 makes a folder with mode 0700 with an OWNER RIGHTS entry, and AIRK refuses a portable copy there. The driver now inherits the rights of the folder above on Windows, as Explorer does. All 40 driver tests passed. Whether AIRK should accept such a folder is row 111, after 1.10.
+
+### Private build 1.9.206 is prepared (23 December, generation 28)
+
+- **Version landed as 6e169a357** (tree 665e7106). 1.9.206 replaces 1.9.205 as the candidate, because it holds the search expressions, the query builder and row 112. Only version text, lockfiles and regenerated Help and Admin files changed. The public note stays 1.10.0.
+  - Strict Clippy, the drift and version checks and four focused live tests passed. Writer gpt-6.2-sol; the coordinator reviewed the mechanical change (P202/FINAL/inst/version-206-receipt.md).
+  - Signed packages, the first installed run of the search expressions, the installed set, and the Linux and Mac packages of 1.9.206 are still owed. If the installed tests have not passed by the evening of 27 December, 1.10 ships from a85c40e72 (Decision 193).
