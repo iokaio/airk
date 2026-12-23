@@ -2734,3 +2734,10 @@ The packets and full rulings are in the private run folder, P202.
 - **Missed on larger projects.** Map change took 4.0 s on Munarium, 8.8 s on askthefiles and 0.55 s on ServiceWire, against 500 ms. The overview of Munarium took 366 ms against 200 ms, and search on askthefiles 158 ms against 150 ms. Row 108 looks for the cause.
 - **Row 106, a release blocker.** The overview of ServiceWire says version `on>7.` and framework `net`. AIRK reads the values of XML project files that start with a byte-order mark three bytes too early, and Visual Studio writes that mark into most of them. 1.9.204 is therefore not the final candidate; the repair leads to 1.9.205.
 - **Row 107, after 1.10.** The overview takes the model number `HX-200` in headings of Munarium's instrument manuals for a requirement identifier.
+
+### The package audit of 1.9.204 and corrected notices (23 December, generation 26)
+
+- **Audit T17b** (Antigravity, P202/FINAL/stage4/packages-audit.md): all nine present packages match their digests, nesting and version, the Windows signatures are valid with a timestamp, and no package holds a model, inference, vector, PDF or OCR component. The Intel Mac packages are missing as expected.
+- **Corrected:** `THIRD_PARTY_NOTICES.md` in every package still described embedded models, PDF-Extract, Sigstore and WinAPI, which left the lockfile. The attribution of the parser training inputs moved unchanged to tools/parser-train, because no package contains them.
+- **Planned for 1.9.205, because no receipt exists on 1.9.204:** a start of the Windows portable ZIP with its five cases and Add folder in Admin; the whole Windows package driver, with the replacement of 1.9.15 and 1.9.201; one journey without a network on Linux.
+- **Over its target:** the unsigned Mac disk image is 52.3 MB against 50 MB. The Windows installer is 29.9 MB and the Linux archive 44.3 MB.
