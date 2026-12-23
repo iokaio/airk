@@ -3082,6 +3082,10 @@ fn path_glob_status_and_identifier_rules() {
         None
     );
     assert_eq!(status("Statuses: draft, accepted\n"), None);
+    assert_eq!(
+        status("\u{feff}~~~\r\nStatus: draft\r\n~~~\r\nStatus: accepted\r\n"),
+        Some(("accepted", 4, 4))
+    );
     assert_eq!(status("```\nStatus: accepted\n```\n"), None);
     assert_eq!(
         status("~~~\nStatus: draft\n~~~\n\nStatus: rejected\n"),
@@ -4564,7 +4568,7 @@ Global
 EndGlobal
 ";
 
-const TOOLS_SLNX: &str = "<Solution>
+const TOOLS_SLNX: &str = "\u{feff}<Solution>
   <Configurations><Platform Name=\"x64\" /></Configurations>
   <!-- <Project Path=\"Old/Old.csproj\" /> -->
   <Folder Name=\"/apps/\">

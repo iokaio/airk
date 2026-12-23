@@ -57,8 +57,8 @@ fn source_form(
 ) -> Result<(bool, Vec<ByteSpan>)> {
     let mut partial = false;
     let mut excluded = Vec::new();
-    let mut offset = 0;
-    for line in source.split_inclusive('\n') {
+    let mut offset = crate::source_text::bom_len(source);
+    for line in source[offset..].split_inclusive('\n') {
         budget.charge(1, 0, 0, 0)?;
         let bytes = line.as_bytes();
         let comment = match adapter {
@@ -302,6 +302,23 @@ mod tests {
             result.facts
         );
     }
+    #[test]
+    fn vbnet_utf8_bom_keeps_the_first_declaration_span() -> Result<()> {
+        let source = "\u{feff}Imports System\r\n";
+        let result = analyze("bom.vb", source, "vbnet")?;
+        let fact = result
+            .facts
+            .iter()
+            .find(|fact| fact.kind == "import")
+            .unwrap();
+        assert_eq!(fact.name, "System");
+        assert_eq!(fact.start_line, 1);
+        let span = fact.code.as_ref().unwrap().span.as_ref().unwrap();
+        assert_eq!(span.start_byte, 3);
+        assert_eq!(&source[span.start_byte..span.end_byte], "Imports System");
+        Ok(())
+    }
+
     #[test]
     fn free_and_fixed_fortran_keep_original_forms() -> Result<()> {
         let free = analyze(

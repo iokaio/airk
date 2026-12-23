@@ -50,9 +50,10 @@ pub(crate) fn recognize_verilog(prefix: &[u8]) -> bool {
     if prefix.len() > 4096 {
         return false;
     }
-    let Ok(mut text) = std::str::from_utf8(prefix) else {
+    let Ok(text) = std::str::from_utf8(prefix) else {
         return false;
     };
+    let mut text = &text[crate::source_text::bom_len(text)..];
     loop {
         text = text.trim_start();
         if let Some(rest) = text.strip_prefix("//") {
@@ -351,6 +352,9 @@ mod tests {
     fn ambiguous_suffix_and_shared_fact_budget_are_explicit() -> Result<()> {
         assert!(recognize_verilog(
             b"/* original */ module ledger(input clk);"
+        ));
+        assert!(recognize_verilog(
+            b"\xef\xbb\xbf/* original */ module ledger(input clk);"
         ));
         for source in [
             b"The module ledger is prose;".as_slice(),

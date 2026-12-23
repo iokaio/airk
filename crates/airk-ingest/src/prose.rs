@@ -3,7 +3,7 @@
 use airk_core::extraction::{IndexDetail, LocalSpan};
 use airk_core::{DocumentDate, DocumentEvidence, DocumentLocation, DocumentQuantity, Fact};
 use anyhow::{Result, ensure};
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, Options, Tag, TagEnd};
 use regex::Regex;
 use std::{ops::Range, sync::OnceLock};
 
@@ -528,9 +528,8 @@ fn markdown_analysis(text: &str, mode: AnalysisMode) -> Result<Analyzer<'_>> {
     let mut analyzer = Analyzer::new(text, mode);
     let mut unit: Option<Unit> = None;
     let mut in_code = false;
-    for (ordinal, (event, span)) in Parser::new_ext(text, Options::ENABLE_TABLES)
-        .into_offset_iter()
-        .enumerate()
+    for (ordinal, (event, span)) in
+        crate::source_text::markdown_events(text, Options::ENABLE_TABLES).enumerate()
     {
         ensure!(ordinal < 500_000, "document exceeds 500000 Markdown events");
         match event {
@@ -690,10 +689,10 @@ fn plain_analysis<'a>(
         })?;
         return Ok(analyzer);
     }
-    let mut offset = 0;
+    let mut offset = crate::source_text::bom_len(text);
     let mut fence: Option<char> = None;
     let mut paragraph: Option<Unit> = None;
-    for line in text.split_inclusive('\n') {
+    for line in text[offset..].split_inclusive('\n') {
         let trimmed = line.trim();
         let fence_marker = if trimmed.starts_with("```") {
             Some('`')

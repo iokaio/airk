@@ -2138,6 +2138,7 @@ fn literal_style(line: &str) -> bool {
 /// blocks and literal paragraphs are hidden, and so is a comment in the YAML
 /// front matter of a Markdown file.
 fn document_lines(text: &str, asciidoc: bool) -> impl Iterator<Item = (usize, Line<'_>)> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let ends = |line: &str| matches!(line.trim_end(), "---" | "...");
     let front = (!asciidoc
         && text

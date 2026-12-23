@@ -31,8 +31,8 @@ pub(crate) fn discover(
     };
     let mut bird: Option<LiterateRegion> = None;
     let mut latex: Option<(usize, usize)> = None;
-    let mut offset = 0;
-    for line in source.split_inclusive('\n') {
+    let mut offset = crate::source_text::bom_len(source);
+    for line in source[offset..].split_inclusive('\n') {
         budget.charge(1, 0, 0, 0)?;
         let end = offset + line.len();
         let bare = line.trim_end_matches(['\r', '\n']);

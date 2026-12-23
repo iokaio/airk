@@ -999,8 +999,13 @@ fn delimited_facts(text: &str, tsv: bool) -> Result<Vec<Fact>> {
     let start = headers
         .position()
         .map_or(0, |position| position.byte() as usize);
-    // csv records the position before ignored blank lines, so advance only over
-    // newline bytes (spaces are real field contents).
+    // The record can start before the BOM and ignored empty lines. CSV's
+    // end position already counts the BOM bytes.
+    let start = if start == 0 {
+        crate::source_text::bom_len(text)
+    } else {
+        start
+    };
     let start = start
         + text[start..]
             .bytes()
@@ -1038,14 +1043,14 @@ fn delimited_facts(text: &str, tsv: bool) -> Result<Vec<Fact>> {
 }
 
 fn xml_facts(text: &str) -> Result<Vec<Fact>> {
-    let mut reader = Reader::from_str(text);
+    let mut reader = crate::source_text::XmlReader::new(text);
     let mut facts = Vec::new();
     loop {
-        let start = reader.buffer_position() as usize;
-        match reader.read_event()? {
+        let (event, span) = reader.read()?;
+        match event {
             Event::Start(e) | Event::Empty(e) => {
                 let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
-                let end = reader.buffer_position() as usize;
+                let (start, end) = (span.start, span.end);
                 facts.push(line_fact(text, start, end, name, "element", "xml-element"));
                 for (index, attr) in e.attributes().enumerate() {
                     within(
@@ -1081,6 +1086,7 @@ fn xml_facts(text: &str) -> Result<Vec<Fact>> {
 }
 
 fn line_facts(text: &str, language: &str) -> Result<Vec<Fact>> {
+    let text = &text[crate::source_text::bom_len(text)..];
     let mut facts = Vec::new();
     for (ordinal, line) in text.split_inclusive('\n').enumerate() {
         let trimmed = line.trim();
@@ -1202,6 +1208,39 @@ mod tests {
                 .to_string()
                 .contains("non-UTF-8")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn xml_utf8_bom_keeps_elements_and_attributes_on_original_lines() -> Result<()> {
+        let text = "<svg>\r\n<rect id=\"café\"\r\n width=\"10\" />\r\n</svg>\r\n";
+        let baseline = xml_facts(text)?;
+        assert!(
+            baseline.iter().any(|fact| {
+                fact.name == "id=café" && fact.start_line == 2 && fact.end_line == 3
+            })
+        );
+        let marked = xml_facts(&format!("\u{feff}{text}"))?;
+        assert_eq!(
+            serde_json::to_value(baseline)?,
+            serde_json::to_value(marked)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn csv_and_line_directives_utf8_bom_keep_original_lines() -> Result<()> {
+        for (tsv, delimiter) in [(false, ','), (true, '\t')] {
+            let text =
+                format!("\u{feff}\r\n\"first\r\nheader\"{delimiter}second\r\n1{delimiter}2\r\n");
+            let facts = delimited_facts(&text, tsv)?;
+            assert_eq!(facts[0].name, "first\r\nheader");
+            assert_eq!((facts[0].start_line, facts[0].end_line), (2, 3));
+        }
+        let facts = line_facts("\u{feff}[section]\r\nkey=value\r\n", "ini")?;
+        assert_eq!(facts[0].name, "[section]");
+        assert_eq!(facts[0].start_line, 1);
+        assert_eq!(facts[1].start_line, 2);
         Ok(())
     }
 

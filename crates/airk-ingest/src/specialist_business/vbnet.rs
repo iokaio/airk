@@ -10,8 +10,8 @@ struct Token<'a> {
 pub(super) fn analyze(path: &str, source: &str, budget: &mut HostBudget) -> Result<Analysis> {
     let mut output = Facts::new(path, source, "vbnet")?;
     let mut scope: Vec<(String, String)> = Vec::new();
-    let mut offset = 0;
-    for line in source.split_inclusive('\n') {
+    let mut offset = crate::source_text::bom_len(source);
+    for line in source[offset..].split_inclusive('\n') {
         budget.charge(1, 0, 0, 0)?;
         let tokens = tokens(line, offset, budget)?;
         offset += line.len();

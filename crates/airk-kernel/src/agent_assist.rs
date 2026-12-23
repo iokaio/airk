@@ -472,6 +472,7 @@ struct Project {
 
 /// A Cargo `[package]` name, the one placeholder a project file supplies.
 fn package_name(text: &str) -> Option<String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut in_package = false;
     for line in text.lines() {
         let line = line.trim();
@@ -529,6 +530,10 @@ mod tests {
     fn package_names_come_from_the_package_table_only() {
         assert_eq!(
             package_name("[package]\nname = \"core-x\"\nversion = \"1\"\n").as_deref(),
+            Some("core-x")
+        );
+        assert_eq!(
+            package_name("\u{feff}[package]\r\nname = \"core-x\"\r\n").as_deref(),
             Some("core-x")
         );
         assert_eq!(package_name("[workspace]\nname = \"no\"\n"), None);

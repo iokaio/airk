@@ -238,7 +238,10 @@ check a day.
   its own extractor's output writes the producer with each batch; any other
   writes it only with the final batch of a complete scan, so an interrupted
   progressive scan leaves the old producer and the next scan still reuses
-  nothing.
+  nothing. `native-facts/11` advances this identity for byte-order mark
+  corrections in XML and related text extraction. The next complete scan
+  re-extracts earlier output from approved sources using the existing state
+  format.
 - **What a scan stores.** A complete scan stores, in the transaction of its
   final batch or of its unchanged record: the `file_checks` record, the values
   it kept for every file it opened (none where it kept none), and the refusals

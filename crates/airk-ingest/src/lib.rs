@@ -62,6 +62,7 @@ pub use source_read::{
 };
 mod shader_and_kernel_sources;
 pub mod source_scope;
+mod source_text;
 mod specialist_business;
 mod specialist_hardware;
 mod specialist_vendor;

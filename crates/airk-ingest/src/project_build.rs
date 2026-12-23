@@ -3,7 +3,10 @@
 mod bazel;
 mod gradle;
 
-use crate::build_facts::{DependencyScope::Normal, Facts, SignalKind, Signals};
+use crate::{
+    build_facts::{DependencyScope::Normal, Facts, SignalKind, Signals},
+    source_text::{XmlReader, bom_len},
+};
 use anyhow::{Result, ensure};
 use quick_xml::events::Event;
 use tree_sitter::{Node, Parser};
@@ -133,16 +136,15 @@ pub(crate) fn msbuild_signals(path: &str, out: &mut Signals<'_>, text: &str) -> 
         .next()
         .and_then(|name| name.rsplit_once('.'))
         .map_or("", |(stem, _)| stem);
-    let mut reader = quick_xml::Reader::from_str(text);
+    let mut reader = XmlReader::new(text);
     let mut stack: Vec<Open> = Vec::new();
     let mut events = 0usize;
     let mut named = false;
     let mut complete = true;
     let mut root: Option<(usize, usize)> = None;
     loop {
-        let start = reader.buffer_position() as usize;
-        let event = reader.read_event()?;
-        let end = reader.buffer_position() as usize;
+        let (event, span) = reader.read()?;
+        let (start, end) = (span.start, span.end);
         events += 1;
         ensure!(events <= 500_000, "project file exceeds XML event limit");
         match event {
@@ -299,8 +301,8 @@ fn go_version(version: &str) -> bool {
 pub(crate) fn go_module_signals(out: &mut Signals<'_>, text: &str) -> Result<bool> {
     let mut complete = true;
     let mut block: Option<(&str, (usize, usize))> = None;
-    let mut offset = 0usize;
-    for line in text.split_inclusive('\n') {
+    let mut offset = bom_len(text);
+    for line in text[offset..].split_inclusive('\n') {
         let start = offset;
         offset += line.len();
         let written = line.split("//").next().unwrap_or("").trim();
@@ -512,15 +514,14 @@ pub(crate) fn solution_xml_signals(
     out: &mut Signals<'_>,
     text: &str,
 ) -> Result<bool> {
-    let mut reader = quick_xml::Reader::from_str(text);
+    let mut reader = XmlReader::new(text);
     let mut stack: Vec<String> = Vec::new();
     let mut events = 0usize;
     let mut complete = true;
     let mut opened = false;
     loop {
-        let start = reader.buffer_position() as usize;
-        let event = reader.read_event()?;
-        let end = reader.buffer_position() as usize;
+        let (event, span) = reader.read()?;
+        let (start, end) = (span.start, span.end);
         events += 1;
         ensure!(events <= 500_000, "solution file exceeds XML event limit");
         match event {

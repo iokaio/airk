@@ -5,7 +5,7 @@ use crate::{
     host_html::{HtmlDiscovery, HtmlRegion},
     host_prose::ProseDiscovery,
 };
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser as Markdown, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Tag, TagEnd};
 
 struct Candidate {
     whole: std::ops::Range<usize>,
@@ -35,7 +35,7 @@ pub(crate) fn discover(
     };
     let mut facts = Facts::new(path, source, "rmd")?;
     let mut current: Option<Candidate> = None;
-    for (event, range) in Markdown::new_ext(source, Options::all()).into_offset_iter() {
+    for (event, range) in crate::source_text::markdown_events(source, Options::all()) {
         budget.charge(1, 0, 0, 0)?;
         match event {
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) if info.starts_with('{') => {

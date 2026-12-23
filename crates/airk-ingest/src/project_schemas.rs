@@ -919,6 +919,116 @@ mod tests {
     }
 
     #[test]
+    fn project_signals_utf8_bom_preserves_values_and_citation_lines() -> Result<()> {
+        let project = concat!(
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\r\n",
+            "<PropertyGroup>\r\n",
+            "<Version>7.0.0</Version>\r\n",
+            "</PropertyGroup>\r\n",
+            "<PropertyGroup Condition=\"'$(Flavor)' == 'small'\">\r\n",
+            "<TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>\r\n",
+            "</PropertyGroup>\r\n</Project>",
+        );
+        let expected = rows("ServiceWire.csproj", project)?;
+        assert!(expected.1);
+        assert!(expected.0.contains(&(
+            SignalKind::PackageVersion,
+            "ServiceWire",
+            Some("7.0.0"),
+            None,
+            DependencyScope::Normal,
+            3,
+            3,
+        )));
+        for framework in ["netstandard2.0", "net8.0"] {
+            assert!(expected.0.contains(&(
+                SignalKind::Framework,
+                framework,
+                None,
+                Some("'$(Flavor)' == 'small'"),
+                DependencyScope::Normal,
+                5,
+                6,
+            )));
+        }
+        assert_eq!(
+            rows("ServiceWire.csproj", &format!("\u{feff}{project}"))?,
+            expected
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn solution_signals_utf8_bom_preserves_members_and_citation_lines() -> Result<()> {
+        let solution = "<Solution>\r\n<Project Path=\"src/ServiceWire.csproj\"/>\r\n</Solution>";
+        let expected = rows("ServiceWire.slnx", solution)?;
+        assert!(expected.1);
+        assert!(expected.0.contains(&(
+            SignalKind::SolutionProject,
+            "ServiceWire",
+            Some("src/ServiceWire.csproj"),
+            None,
+            DependencyScope::Normal,
+            2,
+            2,
+        )));
+        assert_eq!(
+            rows("ServiceWire.slnx", &format!("\u{feff}{solution}"))?,
+            expected
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn go_module_utf8_bom_keeps_first_directive_and_replacements() -> Result<()> {
+        let text =
+            "module example.org/beacon\r\ngo 1.24\r\nreplace example.org/ledger => ./ledger\r\n";
+        let baseline = project_signals("go.mod", text)?.unwrap();
+        assert!(baseline.complete);
+        assert!(
+            baseline
+                .signals
+                .iter()
+                .any(|signal| signal.kind == SignalKind::PathDependency)
+        );
+        assert_eq!(
+            project_signals("go.mod", &format!("\u{feff}{text}"))?.unwrap(),
+            baseline
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn structured_frontends_utf8_bom_keep_manifest_signals() -> Result<()> {
+        for (path, text) in [
+            (
+                "package.json",
+                "{\r\n  \"name\": \"beacon\", \"version\": \"7.0.0\"\r\n}",
+            ),
+            (
+                "Cargo.toml",
+                "[package]\r\nname = \"beacon\"\r\nversion = \"7.0.0\"\r\n",
+            ),
+        ] {
+            let expected = project_signals(path, text)?.unwrap();
+            assert!(expected.complete);
+            assert!(expected.signals.iter().any(|signal| {
+                signal.name == "beacon" && signal.value.as_deref() == Some("7.0.0")
+            }));
+            let marked = format!("\u{feff}{text}");
+            assert_eq!(project_signals(path, &marked)?.unwrap(), expected, "{path}");
+            assert_eq!(detect(path, marked.as_bytes()), Some("project-manifest"));
+        }
+        let yaml = "openapi: '3.0.0'\r\npaths: {}\r\n";
+        let marked = format!("\u{feff}{yaml}");
+        assert_eq!(detect("api.yaml", marked.as_bytes()), Some("openapi"));
+        let view = structured_view::parse("api.yaml", &marked, false)?;
+        let (key, value) = &view.documents[0].mapping().unwrap()[0];
+        assert_eq!(&marked[key.start..value.end], "openapi: '3.0.0'");
+        Ok(())
+    }
+
+    #[test]
     fn manifest_signals_keep_versions_scopes_conditions_and_lines() -> Result<()> {
         use DependencyScope::*;
         use SignalKind::*;
