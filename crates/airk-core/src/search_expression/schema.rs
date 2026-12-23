@@ -82,15 +82,12 @@ fn semantic_cases() -> Value {
     json!({ "schema": SEARCH_EXPRESSION_OPERATION, "cases": cases })
 }
 
-fn verify_output(name: &str, value: Value) {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/contracts-gen")
-        .join(name);
+fn verify_output(path: &Path, value: Value) {
     let observed = serde_json::to_string_pretty(&value).unwrap() + "\n";
     if std::env::var_os("AIRK_WRITE_CONTRACT_SCHEMA").is_some_and(|value| value == "1") {
-        std::fs::write(&path, &observed).unwrap();
+        std::fs::write(path, &observed).unwrap();
     }
-    let expected = std::fs::read_to_string(&path)
+    let expected = std::fs::read_to_string(path)
         .unwrap_or_default()
         .replace("\r\n", "\n");
     assert!(
@@ -102,10 +99,14 @@ fn verify_output(name: &str, value: Value) {
 
 #[test]
 fn search_expression_schema_matches_rust() {
-    verify_output("search_expression.schema.json", schema_document());
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages/contracts-gen/search_expression.schema.json");
+    verify_output(&path, schema_document());
 }
 
 #[test]
 fn search_expression_cases_match_rust() {
-    verify_output("search_expression.cases.json", semantic_cases());
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages/contracts-gen/search_expression.cases.json");
+    verify_output(&path, semantic_cases());
 }
