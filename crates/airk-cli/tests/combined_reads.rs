@@ -468,20 +468,52 @@ async fn native_refusals_and_help_continuations_are_preserved() -> Result<()> {
         .and_then(|tools| tools.iter().find(|tool| tool["name"] == "search"))
         .context("search is not offered")?;
     let mut texts = Vec::new();
-    for (request, start_line) in [(20, 1), (21, 3)] {
-        let args = json!({"tool":"search","max_bytes":4096,"start_line":start_line});
-        let local = help(&args).await?;
-        assert_ne!(local["isError"], true, "{local}");
-        let local = body(&local)?;
-        let remote = help_mcp.call_mcp(request, "airk_help", args)?;
-        assert_ne!(remote["result"]["isError"], true, "{remote}");
-        assert_parity("MCP release Help", &body(&remote["result"])?, &local)?;
-        assert_eq!(local["start_line"], start_line, "{local}");
-        assert_eq!(local["truncated"], false, "{local}");
-        assert!(local["next_line"].is_null(), "{local}");
-        assert_eq!(local["total_lines"], local["end_line"], "{local}");
-        texts.push(local["content"].as_str().context("Help text")?.to_owned());
+    let mut request = 20;
+    let mut saw_continuation = false;
+    for first_line in [1, 3] {
+        let mut start_line = first_line;
+        let mut total_lines = None;
+        let mut pages = Vec::new();
+        loop {
+            ensure!(
+                pages.len() < 16,
+                "too many Help pages from line {first_line}"
+            );
+            let args = json!({"tool":"search","max_bytes":4096,"start_line":start_line});
+            let local = help(&args).await?;
+            assert_ne!(local["isError"], true, "{local}");
+            let local = body(&local)?;
+            let remote = help_mcp.call_mcp(request, "airk_help", args)?;
+            request += 1;
+            assert_ne!(remote["result"]["isError"], true, "{remote}");
+            assert_parity("MCP release Help", &body(&remote["result"])?, &local)?;
+            assert_eq!(local["start_line"], start_line, "{local}");
+
+            let total = local["total_lines"].as_u64().context("Help total lines")?;
+            assert_eq!(total, *total_lines.get_or_insert(total), "{local}");
+            let end_line = local["end_line"].as_u64().context("Help end line")?;
+            assert!((start_line..=total).contains(&end_line), "{local}");
+            let content = local["content"].as_str().context("Help text")?;
+            assert_eq!(
+                content.split('\n').count() as u64,
+                end_line - start_line + 1
+            );
+            pages.push(content.to_owned());
+
+            let next_line = local.get("next_line").context("Help next line")?;
+            assert_eq!(local["truncated"], !next_line.is_null(), "{local}");
+            if next_line.is_null() {
+                assert_eq!(end_line, total, "{local}");
+                break;
+            }
+            assert!(end_line < total, "{local}");
+            start_line = next_line.as_u64().context("Help continuation line")?;
+            assert_eq!(start_line, end_line + 1, "{local}");
+        }
+        saw_continuation |= pages.len() > 1;
+        texts.push(pages.join("\n"));
     }
+    assert!(saw_continuation, "search Help never needed a second page");
     assert_eq!(
         &serde_json::from_str::<Value>(&texts[0])?,
         offered,
