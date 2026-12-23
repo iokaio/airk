@@ -2762,3 +2762,10 @@ The packets and full rulings are in the private run folder, P202.
   - Coordinator's ruling: P202/FINAL/r106/ruling-1.md. The writer's other proposal, a saved list of failures per source root, is row 110 for after 1.10. Until then a damaged or too complex Office file stays out without notice, which is a known issue of 1.10.
   - Writer gpt-6.2-sol, reviewer Grok 4.7: accepted (P202/FINAL/review/row109-lexical-review.md).
   - Windows gate: see row 106 above.
+
+### A read decodes a saved file once (23 December, generation 26)
+
+- **Row 108, first part, landed as d1074b7a7** (tree a9376240). One read took the artifact and its source from two decodes of the same payload. In a comparison of two builds all 26 series of replies were equal. Map change on Munarium fell from 4,308 to 3,506 ms, on askthefiles from 8,934 to 8,709 ms, and search on askthefiles from 219 to 177 ms.
+  - Cause of the slow Map change: names without an indexed definition are looked for in many files, and each file is parsed again for each name (P202/FINAL/r108/diagnosis.md). One parse per request needs a larger change of the reader and stays for after 1.10. The target of 500 ms is missed on larger projects, which is a known issue of 1.10.
+  - Writer gpt-6.2-sol, reviewer Antigravity (P202/FINAL/r108, P202/FINAL/review/row108-review.md).
+  - Windows gate: see row 106 above.
