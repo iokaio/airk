@@ -1338,7 +1338,11 @@ fn each_read_declares_exactly_its_options() {
     let expected: [(&str, Vec<&str>); 5] = [
         (
             "search",
-            [&["match", "kind", "refresh", "select"][..], &results].concat(),
+            [
+                &["expr", "match", "kind", "refresh", "select"][..],
+                &results,
+            ]
+            .concat(),
         ),
         (
             "map",
