@@ -30,6 +30,8 @@ mod shortcuts;
 mod transaction;
 #[cfg(all(test, unix))]
 mod unix_removal_journey;
+#[cfg(all(test, target_os = "linux"))]
+mod unix_repair_journey;
 mod unix_replacement;
 mod wrapper_lease;
 pub use recovery::RecoveryField;
@@ -2573,16 +2575,24 @@ impl Setup {
         paths.dedup();
         let removing = plan::removes(self.operation.kind);
         let replacing = self.mode == Mode::Prepare || unix || removing;
+        // `airk service repair` waits above the installer script it started.
+        let repair =
+            unix && self.operation.kind == airk_core::install_record::OperationKind::Repair;
         let waiting_cli = self
             .existing
             .as_ref()
-            .filter(|_| cfg!(unix) && removing && self.operation.requested_by == "airkctl")
+            .filter(|_| {
+                cfg!(unix) && (repair || removing && self.operation.requested_by == "airkctl")
+            })
             .map(|installed| {
                 let record = &installed.record;
-                plan::program_file(
-                    Path::new(&record.locations.program),
-                    &record.executables.airkctl.path,
-                )
+                effects::WaitingClient {
+                    image: plan::program_file(
+                        Path::new(&record.locations.program),
+                        &record.executables.airkctl.path,
+                    ),
+                    through_installer: repair,
+                }
             });
         use airk_core::install_record::setup_recovery::active::Stage;
         let unstarted_removal = removing
@@ -2624,7 +2634,7 @@ impl Setup {
                 Path::new(&record.locations.program),
                 &record.executables.airkctl.path,
             );
-            effects::await_sessions_with_waiting_cli(&[cli], waiting_cli.as_deref())?;
+            effects::await_sessions_with_waiting_cli(&[cli], waiting_cli.as_ref())?;
             // Only now can drain or the registry checkpoint affect the service.
             self.owner
                 .as_mut()
@@ -2646,8 +2656,7 @@ impl Setup {
         // waiting for the installed images. Still wait for other processes.
         let mut early_login_removal = None;
         if replacing {
-            let observe =
-                || effects::await_sessions_with_waiting_cli(&paths, waiting_cli.as_deref());
+            let observe = || effects::await_sessions_with_waiting_cli(&paths, waiting_cli.as_ref());
             if removing
                 && self.host == Host::Macos
                 && self.existing.as_ref().is_some_and(|installed| {

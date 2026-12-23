@@ -741,7 +741,19 @@ reported and left in place while removal continues.
   terminated by the process wait. The refusal lists the open paths and
   process numbers and asks the user to close listed terminals or wait for
   listed AIRK service or sign-in processes before retrying. It then gives
-  the VS Code guidance. On macOS, after the removal is Prepared and the
+  the VS Code guidance. One process may keep running: the installed `airk`
+  that started this setup and waits for it. For a removal that `airk`
+  requested it is the direct Unix parent. For a repair by the Linux or macOS
+  installer it is the nearest process above setup that is not `/bin/sh` or
+  `/bin/bash`, at most two shells up, because `airk service repair` starts
+  the installer script. Setup reads parents and images from the kernel,
+  before and after the process audit, and leaves that process out only when
+  the audit also finds it running the installed image as this user. A name,
+  argument or environment variable plays no part. Every other process blocks,
+  also one that runs the same image, and no other kind of setup looks above
+  the installer. A repair or upgrade that refuses here has already stopped
+  the service. Its operation stays unfinished, and setup prints the command
+  that finishes it. On macOS, after the removal is Prepared and the
   service is drained, the authorized bundle unregisters its own login job
   before setup waits for remaining image holders. Setup records the login
   step after the wait and the registry checkpoint succeed. It re-observes
@@ -1079,9 +1091,10 @@ recovery directory. It gives a shell command that runs that image with the
 original request, including a 1.9.0 request admitted before expiry. The command
 preserves the saved deletion choice and locations. On Unix the CLI waits for
 native removal, verifies its successful receipt and reports failure with a
-nonzero exit. The native role exempts only its direct Unix parent from session
-drain when the saved CLI removal and same-user process audit identify it as
-the installed client. Other processes running the same image still block
+nonzero exit. For a removal, the native role exempts only its direct Unix
+parent from session drain when the saved CLI removal and same-user process
+audit identify it as the installed client. Other processes running the same
+image still block
 removal. Windows dispatches the removal in the background and explains how
 to continue if no receipt appears. External index storage blocks purge until native retirement has
 finished and its guard is clear. A retained policy registration remains in

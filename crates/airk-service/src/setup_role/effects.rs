@@ -273,7 +273,7 @@ pub(crate) fn await_sessions(images: &[PathBuf]) -> Result<String> {
 
 pub(super) fn await_sessions_with_waiting_cli(
     images: &[PathBuf],
-    waiting_cli: Option<&Path>,
+    waiting_cli: Option<&WaitingClient>,
 ) -> Result<String> {
     #[cfg(all(test, windows))]
     if let Some(result) = super::in_place_journey::session_wait(images) {
@@ -298,6 +298,74 @@ pub(super) fn await_sessions_with_waiting_cli(
     }
 }
 
+/// The installed client that started this setup and waits for it. It is the one
+/// process that may keep running an installed image through the wait.
+pub(super) struct WaitingClient {
+    pub image: PathBuf,
+    /// `airk service repair` starts the installer script, so the system shells
+    /// that run it stand between the client and setup.
+    pub through_installer: bool,
+}
+
+/// The installer scripts run in these, two deep.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const INSTALLER_SHELLS: [&str; 2] = ["/bin/sh", "/bin/bash"];
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const INSTALLER_SHELL_DEPTH: usize = 2;
+
+/// The nearest process from `parent` upward that is not one of `shells`.
+/// `link` reports a process's parent and image. Nothing a process says about
+/// itself is read.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn above_shells(
+    parent: u32,
+    shells: &[PathBuf],
+    link: impl Fn(u32) -> Option<(u32, PathBuf)>,
+) -> Option<u32> {
+    let mut pid = parent;
+    for _ in 0..=INSTALLER_SHELL_DEPTH {
+        let (above, image) = link(pid)?;
+        if !shells.contains(&image) {
+            return Some(pid);
+        }
+        pid = above;
+    }
+    None
+}
+
+/// The process that waits for this setup, if it is the client's to be.
+fn waiting_process(client: &WaitingClient) -> Option<u32> {
+    let parent = direct_unix_parent()?;
+    if !client.through_installer {
+        return Some(parent);
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let shells: Vec<_> = INSTALLER_SHELLS
+            .iter()
+            .filter_map(|shell| Path::new(shell).canonicalize().ok())
+            .collect();
+        above_shells(parent, &shells, |pid| {
+            airk_process::unix_peer::parent_and_image(pid).ok()
+        })
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        None
+    }
+}
+
+/// Audit between two observations of the waiting process. A process that left
+/// in between is no longer above setup, so its reused ID exempts nobody.
+fn audit_between<T>(
+    observe: impl Fn() -> Option<u32>,
+    audit: impl FnOnce() -> T,
+) -> (T, Option<u32>) {
+    let before = observe();
+    let audit = audit();
+    (audit, before.filter(|&pid| observe() == Some(pid)))
+}
+
 fn direct_unix_parent() -> Option<u32> {
     #[cfg(unix)]
     {
@@ -315,19 +383,19 @@ fn direct_unix_parent() -> Option<u32> {
 fn observe_sessions(
     images: &[PathBuf],
     own: u32,
-    waiting_cli: Option<&Path>,
+    waiting_cli: Option<&WaitingClient>,
 ) -> (Vec<String>, Option<String>) {
     let mut open = Vec::new();
     let mut incomplete = None;
     for image in images.iter().filter(|image| image.is_file()) {
-        let parent = waiting_cli
-            .filter(|&cli| cli == image.as_path())
-            .and_then(|_| direct_unix_parent());
-        let audit = airk_installer::legacy_processes::audit(image);
+        let client = waiting_cli.filter(|client| client.image == *image);
         // The audit proves the exact installed client image and same user.
-        // Bracket it with live parent observations so a reused PID cannot
-        // exempt an unrelated client. Other matching processes still block.
-        let waiting_parent = parent.filter(|&pid| direct_unix_parent() == Some(pid));
+        // Only the process found above this setup is left out. Other matching
+        // processes still block.
+        let (audit, waiting) = audit_between(
+            || client.and_then(waiting_process),
+            || airk_installer::legacy_processes::audit(image),
+        );
         if !audit.complete && incomplete.is_none() {
             incomplete = Some(format!(
                 "processes running {} could not all be observed ({})",
@@ -339,7 +407,7 @@ fn observe_sessions(
             audit
                 .matching_executable_pids
                 .into_iter()
-                .filter(|pid| *pid != own && Some(*pid) != waiting_parent)
+                .filter(|pid| *pid != own && Some(*pid) != waiting)
                 .map(|pid| format!("{} (process {pid})", image.display())),
         );
     }
@@ -716,6 +784,46 @@ mod session_wait_tests {
                 .to_string()
                 .contains("another installed terminal")
         );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn the_waiting_command_is_the_first_process_above_the_system_shells() {
+        use super::above_shells;
+        use std::path::PathBuf;
+
+        let shells = [PathBuf::from("/bin/dash"), PathBuf::from("/bin/bash")];
+        // Process n runs `images[n - 1]` and its parent is n + 1.
+        let walk = |images: &[&str]| {
+            above_shells(1, &shells, |pid| {
+                let image = images.get(pid as usize - 1)?;
+                Some((pid + 1, PathBuf::from(image)))
+            })
+        };
+        assert_eq!(walk(&["/bin/bash", "/bin/dash", "/opt/airk"]), Some(3));
+        assert_eq!(walk(&["/opt/airk"]), Some(1));
+        // A shell is its system image. A name alone is another program.
+        assert_eq!(walk(&["/tmp/bash", "/opt/airk"]), Some(1));
+        assert_eq!(walk(&["/bin/dash", "/tmp/sh", "/opt/airk"]), Some(2));
+        // A third shell, a process that cannot be observed and shells without end.
+        assert_eq!(
+            walk(&["/bin/bash", "/bin/dash", "/bin/bash", "/opt/airk"]),
+            None
+        );
+        assert_eq!(walk(&["/bin/bash"]), None);
+        assert_eq!(walk(&["/bin/bash"; 64]), None);
+    }
+
+    #[test]
+    fn a_waiting_process_that_changes_during_the_audit_exempts_nobody() {
+        use super::audit_between;
+        use std::cell::Cell;
+
+        for (after, expected) in [(Some(7), Some(7)), (Some(9), None), (None, None)] {
+            let seen = Cell::new(Some(7));
+            let ((), waiting) = audit_between(|| seen.get(), || seen.set(after));
+            assert_eq!(waiting, expected, "{after:?}");
+        }
     }
 
     #[test]

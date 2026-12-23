@@ -179,8 +179,17 @@ pub(crate) fn socket_credentials(socket: &impl AsRawFd) -> Result<(libc::uid_t, 
     Ok((uid, pid.try_into()?))
 }
 
+/// The parent and program image of one live process of this account, as the
+/// kernel reports them now. The process chooses neither.
+pub fn parent_and_image(pid: u32) -> Result<(u32, PathBuf)> {
+    let info = process_info(pid)?;
+    ensure!(info.live && info.uid == effective_uid(), "foreign process");
+    Ok((info.parent, process_image(pid)?))
+}
+
 struct ProcessInfo {
     uid: libc::uid_t,
+    parent: u32,
     #[cfg(target_os = "macos")]
     birth: u64,
     live: bool,
@@ -197,7 +206,7 @@ fn process_info(pid: u32) -> Result<ProcessInfo> {
     let fields = std::str::from_utf8(&stat[end + 1..])?
         .split_ascii_whitespace()
         .collect::<Vec<_>>();
-    ensure!(!fields.is_empty(), "truncated process stat");
+    ensure!(fields.len() > 1, "truncated process stat");
     let status = std::fs::read_to_string(format!("/proc/{pid}/status"))?;
     let uid = status
         .lines()
@@ -206,6 +215,7 @@ fn process_info(pid: u32) -> Result<ProcessInfo> {
         .ok_or_else(|| io::Error::other("process uid unavailable"))?;
     Ok(ProcessInfo {
         uid: uid.parse()?,
+        parent: fields[1].parse()?,
         live: !matches!(fields[0], "Z" | "X" | "x"),
     })
 }
@@ -249,6 +259,7 @@ fn process_info(pid: u32) -> Result<ProcessInfo> {
     ensure!(info.pbi_pid == pid, "process identity differs");
     Ok(ProcessInfo {
         uid: info.pbi_uid,
+        parent: info.pbi_ppid,
         birth: info
             .pbi_start_tvsec
             .checked_mul(1_000_000)
@@ -280,4 +291,26 @@ fn process_image(pid: u32) -> Result<PathBuf> {
         "process image unavailable"
     );
     Ok(std::ffi::OsStr::from_bytes(&bytes[..end]).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_child_is_reported_below_this_process_with_its_own_image() -> Result<()> {
+        let mut child = std::process::Command::new("/bin/cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()?;
+        let observed = parent_and_image(child.id());
+        drop(child.stdin.take());
+        child.wait()?;
+        let (parent, image) = observed?;
+        assert_eq!(parent, std::process::id());
+        assert_eq!(image, Path::new("/bin/cat").canonicalize()?);
+        // Reaped: the number names no process that could be reported.
+        assert!(parent_and_image(child.id()).is_err());
+        Ok(())
+    }
 }

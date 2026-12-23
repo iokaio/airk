@@ -646,6 +646,29 @@ pub(super) fn login_image_still_open(images: &[PathBuf]) -> bool {
             .any(|image| image.ends_with("AIRK.app/Contents/MacOS/airksvc"))
 }
 
+/// The installed client's stand-in: it runs its arguments and waits, or holds
+/// on its input with `--hold`.
+pub(super) fn compile_client(destination: &Path) -> Result<()> {
+    let fixture_source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/uninstall_cli_parent.rs");
+    let mut compiler = Invocation::new("rustc", &["--edition=2024", "-o"]);
+    compiler.args.push(display_path(destination));
+    compiler.args.push(display_path(&fixture_source));
+    if let Some(linker) = std::env::var_os("CC") {
+        compiler.args.extend([
+            "-C".into(),
+            format!("linker={}", Path::new(&linker).display()),
+        ]);
+    }
+    let compiled = bounded_command::execute_with_timeout(&compiler, Duration::from_secs(30))?;
+    ensure!(
+        compiled.success,
+        "fixture client compilation failed: {}",
+        compiled.text
+    );
+    Ok(())
+}
+
 fn unix_removal_under_cli(
     blocked_states: &[bool],
     default_parents: bool,
@@ -701,23 +724,7 @@ fn unix_removal_under_cli(
         let setup_image = std::env::current_exe()?.canonicalize()?;
         let ctl_image = program.join(client);
         airk_ipc::endpoint::prepare_root(ctl_image.parent().context("fixture client parent")?)?;
-        let fixture_source =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/uninstall_cli_parent.rs");
-        let mut compiler = Invocation::new("rustc", &["--edition=2024", "-o"]);
-        compiler.args.push(display_path(&ctl_image));
-        compiler.args.push(display_path(&fixture_source));
-        if let Some(linker) = std::env::var_os("CC") {
-            compiler.args.extend([
-                "-C".into(),
-                format!("linker={}", Path::new(&linker).display()),
-            ]);
-        }
-        let compiled = bounded_command::execute_with_timeout(&compiler, Duration::from_secs(30))?;
-        ensure!(
-            compiled.success,
-            "fixture client compilation failed: {}",
-            compiled.text
-        );
+        compile_client(&ctl_image)?;
         let mut files = serde_json::Map::new();
         for (item, relative, source) in [
             (&mut record.executables.airk, service, setup_image.as_path()),
