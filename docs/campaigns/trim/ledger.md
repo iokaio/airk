@@ -2655,3 +2655,9 @@ The packets and full rulings are in the private run folder, P202.
   - Writer Opus 5.6, reviewer gpt-6.2-sol. Known limit: above about 138 characters Setup still ends without a result, and nothing is changed (row 93).
   - Linux and macOS on eb6e7ca0b, which stacks rows 81, 84 and 85: Clippy of airk-service and its setup_role, storage and folder tests passed, 169/169 and 168/168 (P202/FINAL/r84/unix-results.md).
   - Windows gate: the shared gate of the stack for 1.9.204, see row 81 above. All tests passed.
+
+### The service starts when Windows refuses its port (22 December, generation 24)
+
+- **Row 86, landed as c1fe87921** (tree 60369796). One installed run of 1.9.203 ended with exit 11, because Windows refused port 57421 with error 10013. That happens for a reserved port range or a port that another program holds alone. The service now asks once for a free loopback port, as for a port in use. On Linux and macOS access denied still ends the start.
+  - Writer gpt-6.2-sol, reviewer Antigravity (P202/FINAL/r86, P202/FINAL/review/row86-review.md). An agent setting with the old port must be made again, as before after a port in use.
+  - Windows gate: the shared gate of the stack for 1.9.204, see row 81 above. All tests passed.
