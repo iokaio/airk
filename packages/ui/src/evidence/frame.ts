@@ -287,13 +287,12 @@ export function frame<N>(context: Context<N>): N {
       button(context, 'Copy CLI command', c.openCommand, { kind: 'link', icon: 'copy', focus: 'command', class: 'ev-command', popup: 'dialog', disabled: s.panes[s.tab].sent === null }),
       running ? button(context, 'Cancel refresh', c.cancelRefresh, { kind: 'link', icon: 'close', focus: 'refresh', class: 'ev-refresh', disabled: refresh?.phase === 'cancelling' })
         : button(context, ready && c.partial() ? 'Review refresh' : 'Refresh', c.requestRefresh, { kind: 'link', icon: 'refresh', focus: 'refresh', class: 'ev-refresh', disabled: !ready })),
-    h('div', { class: `ev-ask-row${s.tab === 'overview' ? ' ev-ask-overview' : ''}` }, tabs(context), queryForm(context), s.tab === 'overview' ? controls(context) : null),
-    s.tab === 'overview' ? null : controls(context),
-    s.tab === 'find' && s.completion ? suggestionView(context, s.completion, (index, event) => {
-      const input = (event.currentTarget as HTMLElement).closest('.ev')?.querySelector<HTMLInputElement>('input[data-focus="query"]');
-      const caret = c.takeCompletion(index);
-      if (input && caret !== null) { input.focus(); input.setSelectionRange(caret, caret); void c.suggestExpression(input.value, caret); }
-    }) : null,
+    h('div', { class: `ev-ask-row${s.tab === 'overview' ? ' ev-ask-overview' : ''}` }, tabs(context), queryForm(context), controls(context),
+      s.tab === 'find' && s.completion ? suggestionView(context, s.completion, (index, event) => {
+        const input = (event.currentTarget as HTMLElement).closest('.ev')?.querySelector<HTMLInputElement>('input[data-focus="query"]');
+        const caret = c.takeCompletion(index);
+        if (input && caret !== null) { input.focus(); input.setSelectionRange(caret, caret); void c.suggestExpression(input.value, caret); }
+      }) : null),
     ...[s.note, s.returned[s.tab]].map(text => text && h('p', { class: 'ev-note' }, icon(h, 'info', 16), h('span', null, text))),
     group?.needs_review ? h('div', { class: 'ev-notice' }, icon(h, 'warning'), h('div', { class: 'ev-notice-text' }, 'A folder in this group changed. Review the group in Admin.'), button(context, 'Review group', () => c.navigate('groups'), { kind: 'link' })) : null,
     refresh && !running && refresh.message ? h('div', { class: 'ev-notice', role: 'alert' }, icon(h, 'warning'), h('div', { class: 'ev-notice-text' }, refresh.message), button(context, null, c.dismissRefresh, { kind: 'bare', icon: 'close', label: 'Close this message', fallback: 'refresh' })) : null,

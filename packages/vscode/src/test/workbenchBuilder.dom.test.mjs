@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserHarness, browserSkip } from '../../../ui/test/browserHarness.mjs';
-import { captureExpression, expressionCase, expressionFixtures, suggestionCases } from '../../../ui/test/searchExpressionCases.mjs';
+import { builderFooterVisible, captureExpression, checkBuilderAtTwiceZoom, expressionCase, expressionFixtures, suggestionCases } from '../../../ui/test/searchExpressionCases.mjs';
 import { expressionExample } from '../../../admin/test/expressionExample.mjs';
 import { field, result, workbenchSteps } from '../../../../scripts/ui-review/workbench-steps.mjs';
 import { editorPage, held, overflow } from './editorPage.mjs';
@@ -37,6 +37,8 @@ test('the dark narrow editor keeps suggestions and the builder keyboard accessib
   await f.user.see("document.querySelector('[role=listbox]')");
   await f.user.key('ArrowDown');
   await f.user.key('ArrowDown');
+  await f.user.see(`document.querySelector('.ev-suggestions').getBoundingClientRect().width
+    === document.querySelector('.ev-ask-row').getBoundingClientRect().width`);
   await captureExpression(browser, 'editor-typing');
   await f.user.key('Tab');
   assert.equal(await browser.evaluate(`(${query}).value`), 'settle_batch kind:reference');
@@ -73,9 +75,11 @@ test('the dark narrow editor keeps suggestions and the builder keyboard accessib
   await f.user.see("document.querySelector('.ev-expression-preview')?.innerText.includes('settle_batch')");
   assert.equal(await f.focused(), 'Words');
   assert.deepEqual(await overflow(browser), []);
+  await f.user.see(builderFooterVisible);
   await captureExpression(browser, 'editor-builder-dark');
   await f.theme('light');
   assert.deepEqual(await overflow(browser), []);
+  await f.user.see(builderFooterVisible);
   await captureExpression(browser, 'editor-builder-light');
   // Move back from Words to Close, then wrap at the start of the modal to Apply.
   await f.user.key('Tab', { modifiers: 8 });
@@ -105,6 +109,7 @@ test('the dark narrow editor keeps suggestions and the builder keyboard accessib
   await w.see('512 of 512 bytes');
   assert.equal(await browser.evaluate("document.querySelector('.ev-expression-preview').scrollWidth <= document.querySelector('.ev-expression-preview').clientWidth"), true);
   await captureExpression(browser, 'editor-builder-512');
+  await checkBuilderAtTwiceZoom(browser, f.user, 492, 820);
   await f.user.key('Escape');
   assert.deepEqual(await f.errors(), []);
 });

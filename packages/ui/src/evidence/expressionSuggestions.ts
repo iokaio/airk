@@ -57,5 +57,8 @@ export function suggestionView<N>({ h }: Context<N>, offer: Completion, select: 
       ...completionFields.map(item => h('p', { class: item.word === offer.key + ':' ? 'ev-current-suggestion-field' : undefined },
         h('code', null, item.word), h('span', null, item.label)))) : null,
     h('div', null, h('h3', null, offer.key ? 'Values for ' + offer.key + ':' : 'Fields'), list),
-    h('p', { class: 'ev-muted ev-suggestion-keys' }, '↑ ↓ Choose · Tab Insert · Esc Dismiss'));
+    h('p', { class: 'ev-muted ev-suggestion-keys' },
+      h('span', null, h('kbd', null, '↑'), ' ', h('kbd', null, '↓'), ' Choose'),
+      h('span', null, h('kbd', null, 'Tab'), ' Insert'),
+      h('span', null, h('kbd', null, 'Esc'), ' Dismiss')));
 }

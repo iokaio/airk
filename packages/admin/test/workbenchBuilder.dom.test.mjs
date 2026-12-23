@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { field } from '../../../scripts/ui-review/workbench-steps.mjs';
-import { captureExpression, expressionCase, expressionFixtures, suggestionCases } from '../../ui/test/searchExpressionCases.mjs';
+import { builderFooterVisible, captureExpression, checkBuilderAtTwiceZoom, expressionCase, expressionFixtures, suggestionCases } from '../../ui/test/searchExpressionCases.mjs';
 import { expressionExample } from './expressionExample.mjs';
 import { held, workbenchPage } from './workbenchPageTest.mjs';
 
@@ -41,7 +41,12 @@ test('the combobox uses Core values, Tab inserts only the active option, and Esc
   await page.user.key('ArrowDown');
   assert.equal(await page.browser.evaluate("document.querySelector('[role=option][aria-selected=true] code').textContent"), 'reference');
   assert.ok(await page.browser.evaluate(`document.getElementById((${query}).getAttribute('aria-activedescendant'))`));
+  await page.user.see(`document.querySelector('.ev-suggestions').getBoundingClientRect().left
+    === document.querySelector('.ev-query').getBoundingClientRect().left`);
   await captureExpression(page.browser, 'browser-typing-dark');
+  await page.browser.evaluate("document.documentElement.dataset.theme = 'light'");
+  await captureExpression(page.browser, 'browser-typing-light');
+  await page.browser.evaluate("document.documentElement.dataset.theme = 'dark'");
   await page.user.key('Tab');
   assert.equal(await page.browser.evaluate(`(${query}).value`), 'settle_batch kind:reference');
   assert.equal(await page.focused(), 'What to find');
@@ -164,7 +169,9 @@ test('the dark browser builder stacks and scrolls below 720 pixels', options, as
   assert.equal(await page.focused(), 'Words');
   assert.equal(await page.browser.evaluate(`getComputedStyle(document.querySelector('.ev')).colorScheme`), 'dark');
   assert.equal(await page.browser.evaluate(`(${preview}).scrollWidth <= (${preview}).clientWidth`), true);
+  await page.user.see(builderFooterVisible);
   await captureExpression(page.browser, 'browser-builder-dark');
+  await checkBuilderAtTwiceZoom(page.browser, page.user, 390, 844);
   await page.user.key('Escape');
   assert.equal(await page.focused(), 'Query builder');
 });

@@ -22,6 +22,34 @@ export function expressionFixtures(...ids) {
       : isDeepStrictEqual(expressionFields(request.fields), expressionFields(expected.fields))))?.reply;
 }
 
+export const builderFooterVisible = `(() => {
+  return ['copy', 'cancel', 'apply'].every(name => {
+    const button = document.querySelector('.ev-dialog-builder[open] [data-focus="builder-' + name + '"]');
+    if (!button) return false;
+    const { left, top, right, bottom } = button.getBoundingClientRect();
+    return left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight
+      && button.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+  });
+})()`;
+
+export async function checkBuilderAtTwiceZoom(browser, user, width, height) {
+  // At 200 percent one CSS pixel takes two physical pixels in each direction.
+  await browser.call('Emulation.setDeviceMetricsOverride', { width: width / 2, height: height / 2, deviceScaleFactor: 2, mobile: false });
+  await user.see(builderFooterVisible);
+  await browser.evaluate("document.querySelector('[data-focus=builder-kind]').focus()");
+  await user.see(`(() => {
+    const field = document.querySelector('[data-focus=builder-kind]');
+    const form = field.form;
+    const footer = form.nextElementSibling;
+    const { left, right, top, bottom } = field.getBoundingClientRect();
+    return field === document.activeElement && form.scrollTop > 0 && top >= form.getBoundingClientRect().top
+      && bottom <= Math.min(form.getBoundingClientRect().bottom, footer.getBoundingClientRect().top)
+      && field === document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+  })()`);
+  await user.see(builderFooterVisible);
+  await browser.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+}
+
 export async function captureExpression(browser, name) {
   const root = process.env.AIRK_FIND_CAPTURES;
   if (!root) return;
