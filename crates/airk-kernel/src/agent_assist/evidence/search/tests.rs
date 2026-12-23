@@ -362,6 +362,102 @@ fn legs_keep_their_order_and_share_no_row() -> Result<()> {
     Ok(())
 }
 
+/// The line that the one text result of `folder` cites, with its excerpt.
+fn cited(folder: &Indexed, query: &str, mode: MatchMode) -> Result<(usize, String)> {
+    let found = folder.search(
+        &without(&[]),
+        &input(query, mode, HitKind::Text),
+        Bounds::service(),
+    )?;
+    found.exact(1);
+    let hit = &found.found.hits[0].result;
+    let citation = hit.citation.as_ref().expect("a citation");
+    let DocumentLocation::Lines { start, end } = citation.location else {
+        panic!("not cited by lines: {:?}", citation.location);
+    };
+    assert_eq!(start, end, "{query}");
+    Ok((start, hit.text.clone().expect("an excerpt")))
+}
+
+/// A search by terms cites the line that holds the most distinct ones, the
+/// first of equals. A phrase or an ID is still cited where it stands first.
+#[test]
+fn a_terms_match_cites_the_line_with_the_most_terms() -> Result<()> {
+    const RECEIPTS: &str = "Bundles are listed here.\n\
+        A bundle: a bundle, the bundle, v1.4.\n\
+        No word of it.\n\
+        The export and the vendored v1.4 bundle are the same.\n\
+        The vendored v1.4 bundles are what they are.\n\
+        A vendored v1.4 bundle, which files are byte-identical.\n\
+        Every vendored v1.4 bundle and its files are byte-identical.\n";
+    let folder = indexed(&[("receipts.txt", RECEIPTS)])?;
+    for (query, line) in [
+        // Every term: line 6 before line 7.
+        ("vendored v1.4 bundle are byte-identical", 6),
+        // The most on any line is four of five: line 4 before line 6. Line 2
+        // repeats one term, which counts once.
+        ("export vendored bundle are identical", 4),
+        // One term: the first line that has it.
+        ("vendored", 4),
+        ("bundle", 2),
+    ] {
+        let (cited, text) = cited(&folder, query, MatchMode::Terms)?;
+        assert_eq!(cited, line, "{query}");
+        assert_eq!(Some(text.as_str()), RECEIPTS.lines().nth(line - 1));
+    }
+    assert_eq!(cited(&folder, "bundle are", MatchMode::Phrase)?.0, 4);
+    assert_eq!(cited(&folder, "v1.4", MatchMode::Exact)?.0, 2);
+
+    // The parts of a name are terms, and the path may hold one that no line has.
+    let folder = indexed(&[(
+        "ledger.txt",
+        "The date.\nNo settlement.\nlet settlementDate = 1;\n",
+    )])?;
+    assert_eq!(
+        cited(&folder, "ledger settlement date", MatchMode::Terms)?,
+        (3, "let settlementDate = 1;".into())
+    );
+    Ok(())
+}
+
+/// A slide, a page or a cell keeps its own locator. Its best line gives the
+/// excerpt. A passage that only its path matches is cited whole.
+#[test]
+fn the_best_line_of_a_document_passage_keeps_its_locator() {
+    let ask = input("red green blue", MatchMode::Terms, HitKind::Text);
+    let matcher = Matcher::new(&ask);
+    let slide = DocumentLocation::Slide { number: 7 };
+    let mut chunk = Chunk {
+        start_line: 40,
+        end_line: 43,
+        text: "red\nblue\ngreen, red\nblue, green".into(),
+        location: slide.clone(),
+    };
+    assert_eq!(
+        matcher.place(&chunk, &slide),
+        Some((Some(42), slide.clone()))
+    );
+    chunk.text = "no colour".into();
+    assert_eq!(matcher.place(&chunk, &slide), Some((None, slide)));
+}
+
+/// A5: the line that the text leg now cites has one row, also when another leg
+/// found it first.
+#[test]
+fn a_better_line_shares_the_row_of_a_reference() -> Result<()> {
+    let folder = indexed(&[(
+        "a.rs",
+        "pub fn close() {\n    // The ledger comes first.\n    Ledger::settle();\n}\n",
+    )])?;
+    let mut ask = input("Ledger::settle", MatchMode::Terms, HitKind::Text);
+    ask.kind = None;
+    let found = folder.search(&without(&[]), &ask, Bounds::service())?;
+    found.exact(1);
+    assert_eq!(found.found.hits[0].result.hit, HitKind::Reference);
+    assert_eq!(cited(&folder, "Ledger::settle", MatchMode::Terms)?.0, 3);
+    Ok(())
+}
+
 /// A5: equal passages follow path order, and a shorter one leads a longer one
 /// whatever their paths.
 #[test]

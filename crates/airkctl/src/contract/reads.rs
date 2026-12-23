@@ -142,7 +142,8 @@ pub struct SearchArgs {
     /// The text to find. Shell quotes only group words.
     #[arg(value_name = "QUERY")]
     pub query: String,
-    /// terms (default), phrase for contiguous text, exact for one identifier or requirement ID.
+    /// terms (default) finds passages with every word, so use a few words, not a question;
+    /// phrase finds contiguous text; exact finds one identifier or requirement ID.
     #[arg(long = "match", value_name = "MODE", value_parser = core_value::<MatchMode>(MATCH_MODES))]
     #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
     pub match_mode: Option<MatchMode>,

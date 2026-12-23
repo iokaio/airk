@@ -9,7 +9,7 @@ AIRK searches the code and documents on this computer and shows where each answe
 
 1. Open AIRK with `airk open`. The first time, it opens **Admin** with **Add your first folder**.
 2. Choose one folder. Check its exact location, what is left out and where the index is stored, then approve it.
-3. When the first index is ready, open **Workbench** and type a question or an identifier.
+3. When the first index is ready, open **Workbench** and type a few words that stand together, a name or an ID.
 4. Select a result. The preview shows the original lines, slide or cells and says if they still match the saved file.
 
 ### In a terminal
@@ -422,9 +422,11 @@ airk search write_payout_row --in Exporter --kind definition
 
 ### How words match
 
-- `--match terms` is the default. It finds the words in any order.
+- `--match terms` is the default. Every word must be in the same passage or in the path of its file, in any order. The result shows the line with the most of them.
 - `--match phrase` finds the words together. Quotes in the shell alone do not do this.
 - `--match exact` finds one identifier or ID as you typed it.
+
+Type a few words that stand together in the text. A full question often finds nothing, because no passage holds every word of it.
 
 Names such as `settlementDate` and `settlement_date` also match each other. An exact spelling comes first.
 

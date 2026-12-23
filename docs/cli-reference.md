@@ -1458,7 +1458,7 @@ Arguments:
 
 Options:
       --match <MODE>
-          terms (default), phrase for contiguous text, exact for one identifier or requirement ID
+          terms (default) finds passages with every word, so use a few words, not a question; phrase finds contiguous text; exact finds one identifier or requirement ID
 
           [possible values: terms, phrase, exact]
 

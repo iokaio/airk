@@ -32,7 +32,7 @@ If a managed AIRK 1.9 installation is present, the setup review explains the rep
 The Workbench opens in the Secondary Side Bar. You can move it, and AIRK opens it where you put it. It has three tabs:
 
 - **Overview** shows the structure of the selected folders and good places to start.
-- **Find** answers a question with cited passages. Filter them by category, language and file type.
+- **Find** shows cited passages for a few words that stand together, a name or an ID. Filter them by category, language and file type.
 - **Map change** shows what a change to a symbol could reach.
 
 **Where to search** selects a group, folders or parts of a folder. Select a result to read the passage, and open the original beside the list. Results show when their files have changed since the index was built.

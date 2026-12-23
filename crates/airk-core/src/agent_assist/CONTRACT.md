@@ -125,6 +125,9 @@ absolute), optional `limit` (1 to 32, default 8) and `detail` (default false).
 A continuing call also sends `continuation` and may send `context`, both from
 the previous reply. `max_bytes` bounds the reply.
 
+A text result of a search by terms cites the line of its passage that holds the
+most distinct query terms, the first one on a tie.
+
 Output: `schema` and one `EvidenceReadReply` of a search
 (`airk-core/src/evidence_read.rs`), produced by the service's one executor:
 

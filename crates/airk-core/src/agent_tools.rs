@@ -513,7 +513,7 @@ fn definitions() -> Vec<Value> {
             &[
                 json!({
                     "query": {"type": "string", "maxLength": crate::agent_assist::tools::MAX_QUERY_BYTES},
-                    "match": {"enum": ["terms", "phrase", "exact"], "description": "terms is the default; phrase is contiguous text; exact is one identifier or ID."},
+                    "match": {"enum": ["terms", "phrase", "exact"], "description": "terms (default) needs every word in one passage, so send a few words, a name or an ID, not a question; phrase is contiguous text; exact is one identifier or ID."},
                     "kind": {"enum": ["definition", "reference", "file", "text"]},
                 }),
                 results(crate::result_page::SEARCH_PAGE),

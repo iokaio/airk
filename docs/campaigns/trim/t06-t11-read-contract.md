@@ -870,7 +870,7 @@ Code: `airk-core/src/evidence_read.rs`. Every type is closed. In the inputs an a
 **What a search matches.** Four kinds of result, collected in this order: definitions, file names, references, text. Without `kind` all four take part. References need a query that is one name.
 
 - A selection, the permanent policy and the result filters decide which files count before anything is matched, counted or ranked. What an agent may not read changes no result, total, score, bound or gap. It may change how long the search takes.
-- `terms` finds passages that hold every term. `phrase` and `exact` must be found on one line. An `exact` reference keeps the qualifier the caller wrote.
+- `terms` finds passages that hold every term. Its text result cites the line of the passage that holds the most distinct terms, the first one on a tie; where lines are not the original locator, that line gives only the excerpt. `phrase` and `exact` must be found on one line. An `exact` reference keeps the qualifier the caller wrote.
 - One file and original locator gives one row, of the first kind that found it.
 - More than 256 distinct terms are `invalid_arguments`. The text alone decides that, before any location is resolved or proved.
 

@@ -203,20 +203,38 @@ impl<'a> Matcher<'a> {
         }
     }
 
+    /// The line that holds the most distinct query terms, the first of equals.
+    fn best_line(&self, passage: &str) -> Option<usize> {
+        let (mut best, mut most) = (None, 0);
+        for (offset, line) in passage.lines().enumerate() {
+            let held = terms(line).intersection(&self.terms).count();
+            if held > most {
+                (best, most) = (Some(offset), held);
+            }
+            if most == self.terms.len() {
+                break;
+            }
+        }
+        best
+    }
+
     /// Where the text leg's match is in one passage: the line that holds it,
     /// or the passage's own locator where lines are not the original one. A
-    /// phrase or exact match is found on one line. A term match may come from
-    /// the passage's path, and then cites the passage whole.
+    /// phrase or exact match is found on one line. The terms of a term match
+    /// may be on several lines, so it is where most of them are. When only the
+    /// passage's path holds them, it cites the passage whole.
     fn place(
         &self,
         chunk: &Chunk,
         native: &DocumentLocation,
     ) -> Option<(Option<usize>, DocumentLocation)> {
-        let line = chunk
-            .text
-            .lines()
-            .position(|text| self.text(text))
-            .map(|offset| chunk.start_line + offset);
+        let offset = match self.mode {
+            MatchMode::Terms => self.best_line(&chunk.text),
+            MatchMode::Phrase | MatchMode::Exact => {
+                chunk.text.lines().position(|text| self.text(text))
+            }
+        };
+        let line = offset.map(|offset| chunk.start_line + offset);
         if line.is_none() && self.mode != MatchMode::Terms {
             return None;
         }
