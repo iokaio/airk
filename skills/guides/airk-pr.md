@@ -4,7 +4,7 @@ Explain what a change does and what proves each thing it promised.
 
 ## You need
 
-- **The change:** a diff, or a comparison your client may make. If you have none, ask for it and stop. Do not describe it from its title, criteria or commit message.
+- **The change:** a diff or permitted comparison. If missing, ask and stop. Do not infer changes from titles, criteria or commit messages.
 - **The promise:** the issue or its acceptance criteria.
 - **Results:** reported checks, with their command and revision if known.
 
@@ -14,10 +14,10 @@ Explain what a change does and what proves each thing it promised.
 
 1. **Read the whole change.** Describe each difference in behavior, and note any the issue does not ask for.
 2. **List the criteria** in the issue's own words and order.
-3. **Open the contracts** the change touches with `read_source`. Call `map_change` for changed behavior, and open the places that consume it.
-4. **Open the assertions** meant to prove each criterion. Ask whether they would fail without the change.
-5. **Match each criterion with proof.** A result counts only for the revision and behavior it covered. Keep an older result with its own revision. A test without a result, or one of something else, proves nothing here.
-6. **Name the effect on others:** compatibility, stored data, settings, and how to undo it. A stored sample shows an expectation. A real consumer stays open until it runs.
+3. **Open affected contracts** with `read_source`. Use `map_change` for behavior changes and open their consumers.
+4. **Open the assertions** meant to prove each criterion. Ask whether they would fail without the change. For compatibility, reason through each consumer assertion with the changed output and state what would fail, even if its stored sample would still pass.
+5. **Match each criterion with proof.** Results cover only their tested revision and behavior. Keep older results with their revision. Tests of other behavior or with no result prove nothing.
+6. **Name the effects:** compatibility, stored data, settings and rollback. Samples show expectations. Keep real consumers open until they run.
 
 ## Stop when
 
@@ -30,8 +30,8 @@ Read {{writing}}, then return one Markdown draft with:
 
 1. **Title:** the change in behavior.
 2. **What and why,** with a link to the issue.
-3. **Criteria:** a table with criterion, state and evidence. The states are *proven* (a result for this revision), *in the change, unproven*, *partial* and *open*.
-4. **Checks:** each reported result with the scope that the user stated. Mark one without command or revision *unverified*. If nothing was said, write *no result supplied*. *Not run* is only for a check known not to have run.
+3. **Criteria:** table of criterion, state and evidence. Use *proven* (result for this revision), *in the change, unproven*, *partial* or *open*.
+4. **Checks:** report each result with its stated scope. Without command or revision, mark it *unverified*. Write *no result supplied* when none. Use *Not run* only for a check known not to have run.
 5. **Effect on others,** and how to undo it.
 6. **For the reviewer:** where to look first, and what stays unproven or unopened.
 
