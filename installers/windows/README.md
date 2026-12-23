@@ -48,6 +48,17 @@ Windows Settings removal uses the current installation's verified storage
 locations. To resume an interruption, use the original installer and the
 recovery request named in its diagnostic.
 
+## Installing again after "Keep my indexes and settings"
+
+Setup finds the folders of the last uninstall that kept them and uses them
+again, also with silent Setup. The review names the folders before anything
+changes. Give other base folders on the location page, or `/DATA=` and
+`/CACHE=`, to start with empty storage. The kept folders then stay as they are.
+An index with an older format is indexed again, which replaces its old files.
+Data that this version cannot use stays in its folders, and Setup starts with new
+storage: add your folders again.
+[Rules](../../crates/airk-service/src/setup_role/CONTRACT.md#which-kept-data-windows-setup-uses)
+
 ## CLI alias choice
 
 The default shortcut is `rk`. Interactive setup offers another name or a blank

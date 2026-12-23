@@ -91,8 +91,8 @@ pre-split installer flow described in the rest of this page
   replacement notice, and reconnect afterwards, so VS Code can stay open),
   the "AIRK Admin" Start-menu shortcut and `bin\` on the user `PATH` under its
   ownership receipt. Unattended: `/DIR=`, `/DATA=`, `/CACHE=`,
-  `/ACKNOWLEDGE-RESET` (required when an earlier installation will be
-  removed); silent installs need no trust consent. Locations must be
+  `/ACKNOWLEDGE-RESET` (required only when the review lists an earlier
+  installation that Setup removes); silent installs need no trust consent. Locations must be
   printable ASCII.
 - **Skip the optional CLI alias check on Windows.** Run the signed setup EXE
   with `/SKIPPATHALIASCHECK` to skip the search for a short CLI command. An
@@ -777,11 +777,12 @@ still needs the installed process-topology check.
 ## Workbench clean reinstall
 
 Windows Setup reports `predecessor_uninstall_required` while an earlier
-Inno installation using `airk-install-record/1` is present. Uninstall it
-through Windows Settings or its original uninstaller, then run Setup again.
-Confirm the cleanup of its remaining owned index data, state, cache and logs
-in the wizard, or pass `/ACKNOWLEDGE-RESET=1` to silent Setup. After this
-reset, add and index the desired source folders and reconnect your agent.
+Inno installation using `airk-install-record/1` (AIRK 1.8.213 or earlier) is
+present. Uninstall it through Windows Settings or its original uninstaller, then
+run Setup again. Setup then creates new storage. It does not delete the index
+data, state, cache and logs that the uninstall left. The review names their
+folders. You can delete these folders yourself when you no longer need them.
+Add and index your source folders again and reconnect your agent.
 Resume an interrupted removal with its original request.
 [Workbench installer inventory](../../campaigns/workbench-v2/install-clean-break.md)
 
@@ -802,13 +803,32 @@ Silent uninstall keeps data by default. To delete local data, pass both
 `/PURGE=1` and `/ACKNOWLEDGE-RESET=1`. Uninstall stops before removal if
 only one of those flags is present.
 
-Run Windows Setup under the same user account to reuse the kept indexes.
-Select the same data, state, cache and logs locations. Setup checks the kept
-formats before starting the service. If a format is unreadable, Setup names it
-and preserves the files. An extracted portable ZIP uses its own folders.
+Run Windows Setup under the same user account to use the kept data again.
+Setup finds the folders of the last uninstall that kept them. Leave the
+suggested locations as they are, or name the locations of the removed
+installation. Setup says in its review, before it changes anything, which of
+these outcomes you get. Silent Setup and the VS Code extension do the same.
 
-Choose separate data, state, cache and logs folders to start fresh. Setup
-leaves the kept folders in place and records their original paths in the
+| Kept data | What Setup does |
+| --- | --- |
+| This version can use everything | Uses it. Your folders, groups, settings, agent availability and indexes are back when Setup ends. |
+| An index has an older format | Uses your folders, groups, settings and agent availability, and indexes these folders again. The new index replaces the old index files. You cannot search these folders until that is finished. |
+| It comes from another AIRK version that this one cannot use, or you deleted it | Starts with new storage. Add your folders again. The old files stay where they are, and Setup names their folders. |
+| A kept folder is missing or was replaced, files are damaged, or the uninstall left a program file behind | Changes nothing and names the reason. Repair it, or choose other folders to start empty. |
+
+Data of the released 1.9 versions and of earlier releases belongs to the third row. An extracted
+portable ZIP uses its own folders.
+
+If AIRK cannot queue the new index of a folder, the end of Setup says so. Rebuild
+that index in AIRK Management.
+
+If more than one uninstall kept data, only the newest one counts, also when this
+version cannot use it. Setup names the folders of the others and leaves them in
+place. To use the data of an earlier uninstall, name the locations of that
+installation.
+
+To start empty, go back to the location page and choose other folders, or pass
+`/DATA=` and `/CACHE=` to silent Setup. Setup leaves the kept folders in place and records their original paths in the
 owner-private uninstall record under the install pointer's `setup-history`
 folder. On Windows, this is
 `%LOCALAPPDATA%\AIRK\install-pointer\setup-history`.

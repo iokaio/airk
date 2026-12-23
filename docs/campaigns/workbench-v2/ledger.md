@@ -13134,7 +13134,7 @@ record and state schemas have the same shape and version.
   reset is a separate compatibility path. The Inno wrapper still requires
   its original Windows registration to clear before fresh placement.
   [Current pair history](../../../crates/airk-ipc/src/install_reader/history.rs#L33) ·
-  [Schema-1 clean break](../../../crates/airk-service/src/setup_role/predecessor_reset.rs#L37) ·
+  [Schema-1 clean break](https://github.com/iokaio/airk/blob/v1.9.0/crates/airk-service/src/setup_role/predecessor_reset.rs#L37) ·
   [Inno registration](../../../installers/windows/airk-service.iss#L489)
 
 The same-user shell, token default owner and Explorer session matched

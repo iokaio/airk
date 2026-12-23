@@ -227,7 +227,7 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
         )?;
     }
     if owner.is_none() {
-        transaction::Owner::kept_removal(&pointer, &operation)?;
+        transaction::Owner::kept_removal(&pointer, &operation, clock())?;
     }
     let receipt = receipt.unwrap_or_else(|| SetupReceipt {
         schema: SETUP_RECEIPT_SCHEMA.into(),
@@ -519,14 +519,16 @@ pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -
             let Target::Place { publication } = &owner.active.target else {
                 bail!("setup_owner_refused: the original operation is removing AIRK");
             };
-            publication
-                .prior
-                .as_ref()
-                .is_some_and(|prior| {
-                    in_place::current_state(&prior.record)
-                        && prior.record.locations == publication.candidate.record.locations
-                })
-                .to_string()
+            let candidate = &publication.candidate.record;
+            match &publication.prior {
+                Some(prior) => (in_place::current_state(&prior.record)
+                    && prior.record.locations == candidate.locations)
+                    .to_string(),
+                None if !kept::reuses_storage(&setup.operation, candidate.install_id) => {
+                    "false".into()
+                }
+                None => kept::index_outcome(&setup.receipt).into(),
+            }
         }
         RecoveryField::Start => setup.operation.options.start.to_string(),
         RecoveryField::PlacementRequired => {

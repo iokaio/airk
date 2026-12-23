@@ -16,7 +16,8 @@ mod history;
 mod recorded;
 pub use history::{
     KeepRecord, active_owner, active_owner_for_setup_review, completed_inventory, keep_locations,
-    matching_keep, same_retained_locations, setup_inventory, setup_placement, start_refusal,
+    matching_keep, same_retained_locations, settled_setups, setup_inventory, setup_placement,
+    start_refusal,
 };
 
 pub use recorded::{BoundService, Recorded, RecordedDiscovery, read_recorded};

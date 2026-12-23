@@ -909,11 +909,14 @@ impl Collection {
             && std::fs::symlink_metadata(store.directory().join(crate::index::DATABASE_FILE))
                 .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
         {
-            ensure!(
-                std::fs::symlink_metadata(store.directory().join("current.sqlite3"))
-                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound),
-                "storage uses an obsolete or unreadable publication format"
-            );
+            match std::fs::symlink_metadata(store.directory().join("current.sqlite3")) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Ok(metadata) if metadata.is_file() => {
+                    return Err(anyhow::Error::new(crate::index::IncompatibleIndex)
+                        .context("storage uses an obsolete publication format"));
+                }
+                _ => anyhow::bail!("storage uses an unreadable publication format"),
+            }
             store.ensure_index_ready()?;
             return Ok(None);
         }

@@ -45,12 +45,13 @@ export function decodeResult(bytes: Buffer): SetupResult {
     const action = SETUP_ACTIONS.find(item => item === row.action);
     if (!action) { throw invalid('action'); }
     const common = { action, packageVersion, locations: locations(row.locations), installed: installed(row.installed) };
-    if (row.state === 'complete') { return { state: 'complete', ...common }; }
+    const text = (value: unknown) => string(value, 'summary').replaceAll('\r\n', '\n').trim();
+    if (row.state === 'complete') { return { state: 'complete', ...common, ...(row.summary === undefined ? {} : { summary: text(row.summary) }) }; }
     const blockers = row.blockers;
     if (!Array.isArray(blockers) || typeof row.needs_acknowledgement !== 'boolean') { throw invalid('review'); }
     return {
         state: 'reviewed', ...common, damage: row.damage === null ? null : string(row.damage, 'damage'),
         blockers: blockers.map(item => present(item, 'blockers')), needsAcknowledgement: row.needs_acknowledgement,
-        summary: string(row.summary, 'summary').replaceAll('\r\n', '\n').trim(),
+        summary: text(row.summary),
     };
 }

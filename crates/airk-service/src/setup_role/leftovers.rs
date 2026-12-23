@@ -108,6 +108,7 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
     let mut programs = Vec::new();
     let mut recovered = Vec::new();
     let mut unavailable = Vec::new();
+    let mut indexed_again = Vec::new();
     let mut changed_folders = Vec::new();
     let mut empty_parents = Vec::new();
     let mut setup_records = Vec::new();
@@ -120,6 +121,8 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
             setup_records.push(leftover);
         } else if leftover.reason.starts_with("index storage is unavailable") {
             unavailable.push(leftover);
+        } else if super::kept::is_index_note(&leftover.reason) {
+            indexed_again.push(leftover);
         } else if leftover
             .reason
             .starts_with("setup will recreate the missing")
@@ -162,6 +165,13 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
         "Indexes with unavailable storage",
         &unavailable,
         3,
+        ITEM_CHARS,
+    );
+    write_items(
+        &mut text,
+        "Kept indexes in an older format",
+        &indexed_again,
+        5,
         ITEM_CHARS,
     );
     write_items(

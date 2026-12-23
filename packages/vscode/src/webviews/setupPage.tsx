@@ -72,6 +72,7 @@ export function SetupPage({ go, asked }: { go: Go; /** The user chose setup in t
       {step.kind === 'working' && step.action !== 'start' && <Notice>Setup is running. It continues when you close this window.</Notice>}
       {step.kind === 'failed' && <Notice tone="bad"><p class="summary-text">{step.message}</p>{step.folder && <p class="path">Setup kept its files in {step.folder}.</p>}</Notice>}
       {done && <Notice tone="good"><p>{receiptFor(done)}</p>
+        {done.state === 'complete' && done.summary && <p class="summary-text">{done.summary}</p>}
         {done.installed && <p class="path">{done.installed.program}</p>}
         {done.installed?.shortcut && <p>The command shortcut <code>{done.installed.shortcut.name}</code> is <span class="path">{done.installed.shortcut.path}</span>.</p>}
         <p>Open a new terminal and run {done.installed?.shortcut && <><code>{done.installed.shortcut.name} version</code> or </>}<code>airk version</code>.</p></Notice>}

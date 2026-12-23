@@ -318,3 +318,63 @@ fn only_exact_settled_private_history_and_successful_receipt_prove_full_inventor
     );
     assert!(completed_inventory(&pointer, &image).is_err());
 }
+
+#[test]
+fn settled_setups_lists_the_active_settlement_and_each_archived_one_once() {
+    let temporary = tempfile::tempdir().unwrap();
+    let authority_path = temporary.path().join("authority");
+    crate::endpoint::prepare_root(&authority_path).unwrap();
+    let authority = OpenedDirectory::open(&authority_path).unwrap();
+    let pointer = authority_path.join("current.json");
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/split/i4/setup_active_2.json"
+    ))
+    .unwrap();
+    let input = fixture["decode_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "remove_settled")
+        .unwrap();
+    let settled = |id: u8| {
+        let mut record: ActiveSetup =
+            serde_json::from_str(input["text"].as_str().unwrap()).unwrap();
+        record.operation.operation_id = Incarnation::from_bytes([id; 16]);
+        record
+    };
+    let ids = |active: Option<&ActiveSetup>| {
+        let mut ids: Vec<_> = settled_setups(&pointer, active)
+            .unwrap()
+            .into_iter()
+            .map(|record| record.operation.operation_id.as_bytes()[0])
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    let active = settled(1);
+    assert_eq!(ids(None), Vec::<u8>::new(), "no history folder");
+    assert_eq!(ids(Some(&active)), [1]);
+
+    let history = crate::endpoint::create_root_at(&authority, OsStr::new(HISTORY)).unwrap();
+    let name = |id: u8| format!("{}.json", Incarnation::from_bytes([id; 16]));
+    let mut unfinished = settled(4);
+    unfinished.stage = Stage::Prepared;
+    for (file, record) in [
+        (name(1), settled(1)),
+        (name(2), settled(2)),
+        (name(3), settled(9)),
+        (name(4), unfinished),
+        ("notes.json".into(), settled(5)),
+    ] {
+        write(&history, &file, &canonical(&record));
+    }
+    assert_eq!(ids(Some(&active)), [1, 2]);
+    assert_eq!(ids(None), [1, 2]);
+    let mut admitted = settled(6);
+    admitted.stage = Stage::Admitted;
+    assert_eq!(
+        ids(Some(&admitted)),
+        [1, 2],
+        "an unfinished owner is no settlement"
+    );
+}

@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Reset the ownership-proven leftovers of a settled schema-1 Windows Inno uninstall.
+//! Free the setup slot of a settled schema-1 Windows Inno uninstall. Its proven
+//! uninstall record moves to the setup history. Its data stays where it is.
 use super::*;
 use airk_core::install_record::{
-    Locations, MAX_RECORD_BYTES, Refusal,
+    MAX_RECORD_BYTES, Refusal,
     inno_handoff::{HANDOFF_FILE, InnoHandoff, MAX_HANDOFF_BYTES},
     setup_recovery::{
         InstallationImage, MAX_RECOVERY_BYTES, RootObservation,
-        active::{ActiveSetup, RootSnapshot, Target},
+        active::{ActiveSetup, Target},
     },
 };
 use airk_ipc::private_record;
 use airk_process::directory::OpenedDirectory;
 
-pub(super) const RESET_FILE: &str = "predecessor-reset.txt";
+/// The reviewed uninstall, by the digest of its installation record.
+pub(super) const TOKEN_FILE: &str = "settled-predecessor.txt";
 
 pub(super) struct Predecessor {
     image: InstallationImage,
@@ -23,8 +25,8 @@ struct Settlement {
     active: ActiveSetup,
     bytes: Vec<u8>,
     authority: OpenedDirectory,
-    roots: Vec<OpenedDirectory>,
-    selected: RootSnapshot,
+    /// The program folder of the uninstall, while it still exists.
+    program: Option<OpenedDirectory>,
 }
 
 fn unverified(error: Refusal) -> anyhow::Error {
@@ -57,7 +59,7 @@ pub(super) fn inspect(pointer: &Path) -> Result<Option<Predecessor>> {
         airk_ipc::endpoint::require_private_directory_handle(authority.as_file())?;
         ensure!(
             transaction::native(&authority)? == active.authority_root,
-            "predecessor_reset_refused: setup authority changed"
+            "settled_predecessor_refused: setup authority changed"
         );
         let mut roots = Vec::new();
         let selected = transaction::snapshot(&active.operation.locations, &mut roots)?;
@@ -91,18 +93,19 @@ pub(super) fn inspect(pointer: &Path) -> Result<Option<Predecessor>> {
                 Path::new(&active.operation.locations.state),
                 &active.operation.operation_id,
             )?
-            .context("predecessor_reset_refused: the original setup receipt is missing")?;
+            .context("settled_predecessor_refused: the original setup receipt is missing")?;
             active
                 .validate_inno_predecessor_settlement(&receipt)
                 .map_err(unverified)?;
-            require_purge_safe_receipt(&receipt)?;
+            require_finished_cleanup(&receipt)?;
         }
+        // `snapshot` opens the program folder first.
+        let program = (selected.program != RootObservation::Absent).then(|| roots.swap_remove(0));
         settled = Some(Settlement {
             active,
             bytes,
             authority,
-            roots,
-            selected,
+            program,
         });
     }
 
@@ -110,7 +113,7 @@ pub(super) fn inspect(pointer: &Path) -> Result<Option<Predecessor>> {
         if installed.record.schema == RECORD_SCHEMA {
             ensure!(
                 settled.is_none(),
-                "predecessor_reset_refused: the active installation changed"
+                "settled_predecessor_refused: the active installation changed"
             );
             return Ok(None);
         }
@@ -121,7 +124,7 @@ pub(super) fn inspect(pointer: &Path) -> Result<Option<Predecessor>> {
         if let Some(settled) = &settled {
             ensure!(
                 matches!(&settled.active.target, Target::Place { publication } if publication.candidate == image),
-                "predecessor_reset_refused: the live pointer or record differs from the settled installation"
+                "settled_predecessor_refused: the live pointer or record differs from the settled installation"
             );
         }
         bail!(
@@ -134,7 +137,7 @@ pub(super) fn inspect(pointer: &Path) -> Result<Option<Predecessor>> {
         return Ok(None);
     };
     let Target::Remove { installation } = &settled.active.target else {
-        bail!("predecessor_reset_refused: the original placement is missing its live pointer");
+        bail!("settled_predecessor_refused: the original placement is missing its live pointer");
     };
     ensure!(
         transaction::optional(
@@ -142,7 +145,7 @@ pub(super) fn inspect(pointer: &Path) -> Result<Option<Predecessor>> {
             MAX_RECORD_BYTES
         )?
         .is_none(),
-        "predecessor_reset_refused: the original uninstall has not removed its record"
+        "settled_predecessor_refused: the original uninstall has not removed its record"
     );
     Ok(Some(Predecessor {
         image: (**installation).clone(),
@@ -150,59 +153,33 @@ pub(super) fn inspect(pointer: &Path) -> Result<Option<Predecessor>> {
     }))
 }
 
-fn require_purge_safe_receipt(receipt: &SetupReceipt) -> Result<()> {
+fn require_finished_cleanup(receipt: &SetupReceipt) -> Result<()> {
     ensure!(
         !receipt
             .leftovers
             .iter()
             .any(|item| item.restarts_old_service || item.item == "user certificate trust"),
-        "predecessor_reset_refused: original login or trust cleanup needs review. Preserve the original uninstall receipt for support."
+        "settled_predecessor_refused: original login or trust cleanup needs review. Preserve the original uninstall receipt for support."
     );
     Ok(())
 }
 
 impl Predecessor {
-    pub(super) fn locations(&self) -> &Locations {
-        &self.image.record.locations
+    pub(super) fn program(&self) -> &Path {
+        Path::new(&self.image.record.locations.program)
     }
 
     pub(super) fn token(&self) -> String {
         self.image.pointer.record_sha256.to_string()
     }
 
+    /// `kept` names the data that this uninstall left behind.
     pub(super) fn disclosure(&self) -> String {
         format!(
-            "AIRK Service {} was uninstalled from {}. Setup will reset its remaining index data ({}), service state ({}), cache ({}) and logs ({}). Source folders are preserved. Indexes must be created again.",
+            "AIRK Service {} was uninstalled from {}. Setup moves its uninstall record to the setup history and deletes none of its data.",
             self.image.record.version,
-            display_path(Path::new(&self.locations().program)),
-            display_path(Path::new(&self.locations().data)),
-            display_path(Path::new(&self.locations().state)),
-            display_path(Path::new(&self.locations().cache)),
-            display_path(Path::new(&self.locations().logs)),
+            display_path(self.program()),
         )
-    }
-
-    pub(super) fn require_consent(&self, operation: &SetupOperation) -> Result<()> {
-        plan::acknowledged(operation, 1).map_err(|code| anyhow::anyhow!(
-            "{code}: confirm cleanup of the local data left by AIRK Service {} after uninstalling from {}. Use the Setup checkbox or pass /ACKNOWLEDGE-RESET=1 to silent Setup.",
-            self.image.record.version, display_path(Path::new(&self.locations().program)),
-        ))
-    }
-
-    pub(super) fn verify(&self, pointer: &Path) -> Result<()> {
-        let protected = vec![
-            pointer
-                .parent()
-                .context("install pointer parent")?
-                .to_path_buf(),
-        ];
-        ensure!(
-            plan::location_conflicts(self.locations(), &protected, cfg!(windows)).is_empty(),
-            "predecessor_reset_refused: original locations overlap or are unsafe"
-        );
-        let state = Path::new(&self.locations().state);
-        let control = state.try_exists()?.then_some(state);
-        Setup::validate_purge_locations(self.locations(), control)
     }
 
     fn handoff(&self, program: &OpenedDirectory) -> Result<Option<(InnoHandoff, Vec<u8>)>> {
@@ -218,57 +195,41 @@ impl Predecessor {
     pub(super) fn require_token(&self, expected: &str) -> Result<()> {
         ensure!(
             self.token() == expected,
-            "predecessor_reset_refused: the predecessor changed after the reset review. Run Setup again."
+            "settled_predecessor_refused: the original uninstall changed after the review. Run Setup again."
         );
         Ok(())
     }
 
-    pub(super) fn reset(self, pointer: &Path, operation: &SetupOperation) -> Result<()> {
-        self.require_consent(operation)?;
-        self.verify(pointer)?;
+    /// Remove the bound Inno handoff from the empty program folder and archive
+    /// the settled uninstall. No other file of the old installation changes.
+    pub(super) fn archive(self) -> Result<()> {
         let settled = &self.settled;
-        // Reset only the roots still holding the exact directory objects from
-        // the old removal. The original owner has already drained the service.
-        let protected = vec![
-            PathBuf::from(&self.locations().program),
-            pointer.parent().context("install pointer parent")?.into(),
-        ];
-        let selected = &settled.selected;
-        let observations = [
-            &selected.program,
-            &selected.retained.data,
-            &selected.retained.state,
-            &selected.retained.cache,
-            &selected.retained.logs,
-        ];
-        let mut pins = settled.roots.iter();
-        for ((role, path), observed) in plan::roles(self.locations()).into_iter().zip(observations)
-        {
-            if *observed == RootObservation::Absent {
-                continue;
-            }
-            let pin = pins
-                .next()
-                .context("predecessor reset lost an owned root")?;
-            if role == "program" {
-                if let Some((handoff, bytes)) = self.handoff(pin)? {
-                    ensure!(
-                        !path.join(inno::messages_name(&handoff)).try_exists()?
-                            && !path.join(handoff.uninstaller.path).try_exists()?
-                            && !path.join(handoff.data.path).try_exists()?,
-                        "predecessor_reset_refused: the original Inno cleanup is incomplete"
-                    );
-                    private_record::remove_private_at(pin, HANDOFF_FILE, &bytes)?;
-                    pin.sync_all()?;
-                }
+        if let Some(program) = &settled.program {
+            let path = self.program();
+            let handoff = self.handoff(program)?;
+            let names: Vec<_> = std::fs::read_dir(path)?
+                .map(|entry| Ok(entry?.file_name()))
+                .collect::<Result<_>>()?;
+            if let Some((handoff, _)) = &handoff {
                 ensure!(
-                    files::absent_or_empty(&path)?,
-                    "predecessor_reset_refused: unrecognized program files were preserved in {}",
-                    path.display()
+                    !names
+                        .iter()
+                        .any(|name| *name == *inno::messages_name(handoff)
+                            || *name == *handoff.uninstaller.path
+                            || *name == *handoff.data.path),
+                    "settled_predecessor_refused: the original Inno cleanup is incomplete"
                 );
-            } else {
-                let keep = if role == "state" { &["setup"][..] } else { &[] };
-                effects::purge_held(pin, &path, &protected, keep)?;
+            }
+            ensure!(
+                names
+                    .iter()
+                    .all(|name| handoff.is_some() && name == HANDOFF_FILE),
+                "settled_predecessor_refused: unrecognized program files were preserved in {}",
+                display_path(path)
+            );
+            if let Some((_, bytes)) = handoff {
+                private_record::remove_private_at(program, HANDOFF_FILE, &bytes)?;
+                program.sync_all()?;
             }
         }
         transaction::archive_settled(&settled.authority, &settled.active, &settled.bytes)

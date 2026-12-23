@@ -363,6 +363,29 @@ pub(super) fn managed_storage_suffix(install_id: Incarnation, role: usize) -> Pa
         .join(leaf)
 }
 
+/// The base folders and the install ID of storage in this build's layout. The
+/// ID belongs to the installation that created the storage.
+pub(super) fn managed_storage(
+    locations: &airk_core::install_record::Locations,
+) -> Option<([PathBuf; 4], Incarnation)> {
+    let paths = locations.retained_paths().map(Path::new);
+    let id: Incarnation = paths[0]
+        .ancestors()
+        .nth(3)
+        .and_then(|folder| folder.file_name()?.to_str()?.parse().ok())?;
+    let mut bases = [(); 4].map(|()| PathBuf::new());
+    for (role, (path, base)) in paths.into_iter().zip(&mut bases).enumerate() {
+        let suffix = managed_storage_suffix(id, role);
+        let parts = suffix.components().count();
+        let root = path.ancestors().nth(parts)?;
+        if folded(path.strip_prefix(root).ok()?, true) != folded(&suffix, true) {
+            return None;
+        }
+        *base = root.to_owned();
+    }
+    Some((bases, id))
+}
+
 fn folded(path: &Path, fold_case: bool) -> PathBuf {
     if fold_case {
         PathBuf::from(path.to_string_lossy().to_lowercase())

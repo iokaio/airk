@@ -154,24 +154,47 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("Setup has not changed anything yet. Read what it will do, then click Next.", wizard)
         self.assertIn("AcknowledgeBox.Visible := NeedsAcknowledgement;", wizard)
 
-    def test_fresh_and_post_reset_finish_guide_the_first_folder(self):
+    def test_new_storage_finish_guides_the_first_folder(self):
         text = SCRIPT.read_text(encoding="utf-8")
-        self.assertIn("Result := not KeepsIndexes and (RecoveryOperation = '')", text)
+        self.assertIn("Result := not KeepsIndexes and not IndexesAgain and (RecoveryOperation = '')", text)
         self.assertIn("((PlacementKind = 'install') or (ReviewedTransition = 'predecessor_replacement'))", text)
-        self.assertIn("if (PredecessorResetToken <> '') and (PlacementKind <> 'install') then", text)
+        self.assertIn("if (SettledPredecessor <> '') and (PlacementKind <> 'install') then", text)
         self.assertIn("else if FirstFolder and ServiceReady then", text)
         self.assertIn("Add a folder to index in AIRK Management, then search it in the Workbench.", text)
         self.assertIn("For VS Code, add the AIRK extension. It reuses this installation.", text)
         self.assertIn("Open AIRK Management to add your first folder", text)
 
-    def test_only_retained_trim_placement_reports_kept_indexes(self):
+    def test_only_retained_or_reused_storage_reports_kept_indexes(self):
         text = SCRIPT.read_text(encoding="utf-8")
         plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
         self.assertIn("PlacementKind := PlanScalar('kind');", plan)
-        self.assertIn("KeepsIndexes := ReviewedTransition = 'retain_trim';", plan)
+        self.assertIn("KeepsIndexes := (ReviewedTransition = 'retain_trim') or (Storage = 'kept');", plan)
+        self.assertIn("IndexesAgain := Storage = 'kept_reindex';", plan)
+        self.assertIn("end else if Storage <> 'new' then\n      RaiseException(", plan)
         self.assertIn("if PreservedIndexes then", text)
         self.assertIn("Your indexes and settings were kept.", text)
         self.assertIn("Result := 'Open AIRK Management';", text)
+
+    def test_a_resumed_setup_reports_what_it_does_with_kept_indexes(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        recovery = text[text.index("procedure ReadIndexOutcome"):text.index("procedure LoadRecovery")]
+        self.assertIn("(Value <> 'true') and (Value <> 'false') and (Value <> 'reindex')", recovery)
+        self.assertIn("ReadIndexOutcome(Value);", recovery)
+        self.assertIn("KeepsIndexes := Value = 'true';", recovery)
+        self.assertIn("IndexRefused := Value = 'reindex_refused';", recovery)
+
+    def test_the_finish_page_names_new_indexes_only_after_the_native_receipt(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        post = text[text.index("procedure CurStepChanged"):text.index("function GetCustomSetupExitCode")]
+        read = post.index("if IndexesAgain then ReadIndexOutcome(RecoveryField(SetupOperation, 'keeps-indexes'));")
+        self.assertLess(post.index("RunSetup(PreflightImage(SetupOperation), SetupOperation, '')"), read)
+        self.assertLess(read, post.index("FinalizationSucceeded := True;"))
+
+    def test_a_changed_storage_choice_needs_a_new_review(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
+        self.assertIn("(PlanScalar('storage') <> ReviewedStorage) or", prepare)
+        self.assertEqual(prepare.count("QuoteArgument(ReviewedLogsBase) + ReviewedUnchosen"), 2)
 
     def test_finish_only_claims_service_start_and_path_when_confirmed(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -185,7 +208,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("Result := 'AIRK Service is installed';", text)
         self.assertIn("if ServiceReady then Result := Result + ' and running';", text)
         self.assertRegex(text, r"if PathAvailable then begin\n[^\n]*'Open a new terminal to use airk';")
-        self.assertIn("FinishText(StartConfirmed, KeepsIndexes,\n        GuidesFirstFolder, CommandPathAvailable", text)
+        self.assertIn("FinishText(StartConfirmed, KeepsIndexes,\n        IndexesAgain, IndexRefused, GuidesFirstFolder, CommandPathAvailable", text)
 
     def test_failed_and_silent_finishes_do_not_launch_management(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -337,18 +360,18 @@ class ServiceInstallerSource(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("Result := RegKeyExists(HKCU, AppKey);", text)
         plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
-        self.assertIn("if (PredecessorResetToken <> '') and (PlacementKind <> 'install') then", plan)
-        self.assertIn("if (PredecessorResetToken = '') and not PlacementRegistrationAllowed then begin", plan)
+        self.assertIn("if (SettledPredecessor <> '') and (PlacementKind <> 'install') then", plan)
+        self.assertIn("if (SettledPredecessor = '') and not PlacementRegistrationAllowed then begin", plan)
         start = text.index("function PrepareToInstall")
         prepare = text[start:text.index("\nend;", start)]
-        ordinary = prepare.index("if not (FreshInstall and (PredecessorResetToken <> '')) and not PlacementRegistrationAllowed")
-        reset = prepare.index("if (PredecessorResetToken <> '') and OriginalUninstallRegistrationPresent")
+        ordinary = prepare.index("if not (FreshInstall and (SettledPredecessor <> '')) and not PlacementRegistrationAllowed")
+        settled = prepare.index("if (SettledPredecessor <> '') and OriginalUninstallRegistrationPresent")
         # Another installer's finished work is settled before its registration can refuse this run.
         self.assertLess(prepare.index("'--confirm-review'"), ordinary)
         self.assertLess(ordinary, prepare.index("Admitted := True;", ordinary))
         self.assertLess(ordinary, prepare.index("PrepareDefaultRoot;"))
-        self.assertLess(prepare.index("'--retire-predecessor'"), reset)
-        self.assertLess(reset, prepare.index("ReviewArguments + AliasArguments"))
+        self.assertLess(prepare.index("'--retire-predecessor'"), settled)
+        self.assertLess(settled, prepare.index("ReviewArguments + AliasArguments"))
         start = text.index("function PlacementRegistrationAllowed")
         registration = text[start:text.index("\nend;", start)]
         self.assertIn("if PlacementKind = 'install' then begin", registration)
@@ -367,10 +390,10 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("RemoveBackslashUnlessRoot(WizardDirValue)", registration)
         self.assertNotIn("{app}", registration)
 
-    def test_predecessor_reset_discloses_gui_choice_and_requires_exact_silent_consent(self):
+    def test_removing_a_live_earlier_installation_needs_the_gui_choice_or_exact_silent_consent(self):
         text = SCRIPT.read_text(encoding="utf-8")
         plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
-        self.assertIn(r"PredecessorResetToken := ReadText(ExtractFileDir(Operation) + '\predecessor-reset.txt');", plan)
+        self.assertIn(r"SettledPredecessor := ReadText(ExtractFileDir(Operation) + '\settled-predecessor.txt');", plan)
         self.assertIn("NeedsAcknowledgement := PlanFlag('needs-predecessor-acknowledgement');", plan)
         wizard = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
         self.assertIn("Result := LoadPlan(Text);", wizard)
@@ -385,9 +408,12 @@ class ServiceInstallerSource(unittest.TestCase):
         retirement = prepare.index("'--retire-predecessor'")
         self.assertLess(prepare.index("Usable := LoadPlan(Text);"), consent)
         self.assertLess(consent, retirement)
+        # Only the native plan asks for consent. A settled uninstall never does.
+        self.assertNotIn("SettledPredecessor", prepare[:prepare.index("FreshInstall := ")])
+        self.assertNotIn("reset", prepare[prepare.index("Admitted := True;", consent):].lower())
         self.assertIn("predecessor_acknowledgement_required:", prepare)
         self.assertIn("FreshInstall and Acknowledged, False, True", prepare)
-        self.assertIn("if FreshInstall and (PredecessorResetToken <> '') then begin", prepare)
+        self.assertIn("if FreshInstall and (SettledPredecessor <> '') then begin", prepare)
         lease = prepare.index("AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);\n    if RunSetup")
         self.assertLess(consent, lease)
         self.assertLess(lease, prepare.index("'--confirm-review'"))

@@ -1009,9 +1009,41 @@ fn managed_wrapper_review_arguments_are_private_and_mode_bound() -> Result<()> {
         request.managed_placement,
         Some(ManagedPlacement::Review {
             bases: [Some(PathBuf::from(base)), None, None, None],
+            unchosen: [false; 4],
             program_explicit: true,
         })
     );
+
+    let shown = |unchosen| {
+        parse_setup(&[
+            "--plan",
+            "--managed-placement-review",
+            "--review-data-base",
+            base,
+            "--review-state-base",
+            base,
+            "--review-cache-base",
+            base,
+            "--review-logs-base",
+            base,
+            "--review-unchosen-bases",
+            unchosen,
+        ])
+    };
+    let RoleRequest::Setup(request) = shown("cache,logs")? else {
+        panic!("expected setup");
+    };
+    assert_eq!(
+        request.managed_placement,
+        Some(ManagedPlacement::Review {
+            bases: std::array::from_fn(|_| Some(PathBuf::from(base))),
+            unchosen: [false, false, true, true],
+            program_explicit: false,
+        })
+    );
+    for invalid in ["", "program", "data,data", "data,"] {
+        assert!(shown(invalid).is_err(), "{invalid:?}");
+    }
 
     let digest = "3c".repeat(32);
     let reviewed = [
@@ -1038,6 +1070,14 @@ fn managed_wrapper_review_arguments_are_private_and_mode_bound() -> Result<()> {
         vec!["--confirm-review"],
         vec!["--managed-placement-review"],
         vec!["--plan", "--review-data-base", base],
+        vec![
+            "--plan",
+            "--managed-placement-review",
+            "--review-data-base",
+            base,
+            "--review-unchosen-bases",
+            "state",
+        ],
         vec![
             "--plan",
             "--managed-placement-review",
@@ -1091,6 +1131,8 @@ fn managed_wrapper_review_arguments_are_private_and_mode_bound() -> Result<()> {
         base,
         "--review-logs-base",
         base,
+        "--review-unchosen-bases",
+        "data,state,cache,logs",
         "--wait-until",
         "9000",
     ])?
@@ -1103,6 +1145,7 @@ fn managed_wrapper_review_arguments_are_private_and_mode_bound() -> Result<()> {
     };
     assert_eq!(reviewed.transition, Transition::Fresh);
     assert!(reviewed.prior_digest.is_none() && reviewed.operation_digest.is_none());
+    assert_eq!(reviewed.unchosen, [true; 4]);
     assert_eq!(
         reviewed.bases,
         std::array::from_fn(|_| Some(PathBuf::from(base)))

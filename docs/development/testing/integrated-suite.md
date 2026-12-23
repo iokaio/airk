@@ -55,7 +55,7 @@ UI capture produces a **REVIEW REQUIRED** verdict until the coordinator and owne
 | `map-change` | NEW | Select a symbol and press the keys, then change the buffer without saving and use the Command Palette. Map change names the symbol, the line and the unsaved changes, and shows the map of the CLI. |
 | `upgrade` | NEW | Replace the extension of an earlier release by the candidate and reload the window. |
 | <a id="15-keep-data-uninstall-and-copy-only-setup-decision-77"></a>15.1–15.3 | REWRITE | GUI keep and silent default keep, then purge-only and acknowledgement-only refusals followed by the jointly confirmed purge. Run all three on disposable data. |
-| 15.4-gui, 15.4-silent, 15.10-inno | NOT RUN | The installer owner is deciding whether 1.10 reuses kept Inno data. Select an exact case ID to investigate GUI or silent reuse or the unreadable-format refusal. These runs record observations without awarding a qualification pass. |
+| 15.4-gui, 15.4-silent, 15.10-inno | NOT RUN | Windows Setup uses the data of the last uninstall that kept it (Decision 193). The runner does not check the new expectations yet, so an exact case ID records observations without awarding a qualification pass. GUI and silent reuse must match the baseline without an index request: the same folders, indexes, settings and search replies. With an unreadable registry schema, Setup must succeed with new storage and leave the old files unchanged. |
 | 15.5–15.9, 15.10-portable | REMOVE | Registered portable setup, uninstall and kept-store adoption retired. The package driver verifies extracted copies through `rk open`, private storage, browser approval and cited reads, coexistence and `rk service stop`. |
 | 1.8–1.10, 10.4–10.5 | NEW | Run installed inference and enumerate loaded modules. Verify registry headers and owned sidecars before and after restart and compare the program files with the Inno inventory. |
 | Installed fidelity and release captures | NEW / KEEP | Pair candidate captures with checked-in designs and record dimensions, changed bounds, hashes and review status. Generate four privacy-checked release images. |
@@ -134,7 +134,7 @@ AIRK 1.10 replaced the public commands and their replies, and starts new storage
 
 ### Open before the final round
 
-- The installer owner is deciding whether 1.10 adopts data kept by Inno uninstall. By default the runner prints 15.4-gui, 15.4-silent and 15.10-inno as NOT RUN. An exact selector runs an investigation without a qualification pass. Case 9.2 always selects separate fresh storage and verifies the old data independently.
+- Windows Setup uses kept data again (Decision 193). By default the runner prints 15.4-gui, 15.4-silent and 15.10-inno as NOT RUN until their new expectations are in the harness. An exact selector runs an investigation without a qualification pass. Case 9.2 always selects separate fresh storage and verifies the old data independently.
 - The package driver's same-format upgrade case uses separately authenticated predecessor and candidate artifacts and requires sign-in startup on before upgrade. A usable 1.9.202 Windows seed and live retention verdict remain pending.
 
 ### Commands and storage by build

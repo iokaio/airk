@@ -17,15 +17,16 @@ mod in_place;
 #[cfg(all(test, windows))]
 mod in_place_journey;
 mod inno;
+mod kept;
 mod leftovers;
 mod mac_login;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 pub mod portable_fixture;
-mod predecessor_reset;
 mod predecessor_roster;
 mod recovery;
 mod removal_copies;
 mod reuse;
+mod settled_predecessor;
 mod shortcuts;
 mod transaction;
 #[cfg(all(test, unix))]
@@ -175,6 +176,8 @@ pub struct ReviewedPlacement {
     pub transition: Transition,
     pub prior_digest: Option<Sha256Digest>,
     pub bases: [Option<PathBuf>; 4],
+    /// The bases that the review showed and nobody chose.
+    pub unchosen: [bool; 4],
     pub operation_digest: Option<Sha256Digest>,
 }
 
@@ -182,6 +185,8 @@ pub struct ReviewedPlacement {
 pub enum ManagedPlacement {
     Review {
         bases: [Option<PathBuf>; 4],
+        /// The bases that the installer page shows and nobody chose.
+        unchosen: [bool; 4],
         program_explicit: bool,
     },
     Initial(ReviewedPlacement),
@@ -426,20 +431,14 @@ async fn run_with_placement(
             request.mode,
             SetupMode::Plan | SetupMode::AliasProbe | SetupMode::ConfirmReview | SetupMode::Prepare
         ) {
-        predecessor_reset::inspect(&pointer_path)?
+        settled_predecessor::inspect(&pointer_path)?
     } else {
         None
     };
-    if request.mode == SetupMode::Prepare
-        && let Some(predecessor) = &predecessor
-    {
-        let operation = SetupOperation::decode(&bytes, clock())
-            .map_err(|error| anyhow::anyhow!("setup_operation_refused: {}", error.code()))?;
-        predecessor.require_consent(&operation)?;
-        bail!(
-            "predecessor_reset_required: reset the disclosed settled uninstall leftovers before placement"
-        );
-    }
+    ensure!(
+        request.mode != SetupMode::Prepare || predecessor.is_none(),
+        "settled_predecessor_pending: archive the disclosed settled uninstall before placement"
+    );
     let reviewing = matches!(&placement, Some(ManagedPlacement::Review { .. }));
     let receipt = if reviewing {
         None
@@ -616,6 +615,7 @@ async fn run_with_placement(
         refuse_retired_portable(&pointer_path)?;
     }
     let mut managed_plan = None;
+    let mut left = Vec::new();
     if let Some(placement) = placement {
         if matches!(&placement, ManagedPlacement::Initial(_)) {
             ensure!(
@@ -632,6 +632,7 @@ async fn run_with_placement(
         match placement {
             ManagedPlacement::Review {
                 bases,
+                unchosen,
                 program_explicit,
             } => {
                 let selected = in_place::placement(
@@ -639,11 +640,16 @@ async fn run_with_placement(
                     &operation,
                     &inventory,
                     installed.as_ref(),
-                    bases,
+                    in_place::ReviewBases {
+                        given: bases,
+                        unchosen,
+                    },
                     program_explicit,
+                    clock(),
                 )?;
                 operation.locations.clone_from(&selected.locations);
                 operation.kind = selected.kind;
+                left.clone_from(&selected.left);
                 managed_plan = Some(selected);
             }
             ManagedPlacement::Initial(reviewed) => {
@@ -654,13 +660,14 @@ async fn run_with_placement(
                             && reviewed.operation_digest == Some(operation_sha256),
                     "setup_review_refused: original request is not bound to the inherited wrapper lease"
                 );
-                reuse::settle_review(
+                left = reuse::settle_review(
                     host,
                     &request.operation,
                     &operation,
                     &inventory,
                     installed.as_ref(),
                     &reviewed,
+                    clock(),
                 )?;
                 if request.mode == SetupMode::ConfirmReview {
                     return Ok(());
@@ -676,6 +683,7 @@ async fn run_with_placement(
         LockedSetup {
             request,
             managed_plan,
+            left,
             operation,
             operation_sha256,
             bytes,
@@ -738,6 +746,7 @@ async fn run_with_placement(
 struct LockedSetup {
     request: SetupRequest,
     managed_plan: Option<in_place::Placement>,
+    left: Vec<kept::Left>,
     operation: SetupOperation,
     operation_sha256: Sha256Digest,
     bytes: Vec<u8>,
@@ -746,7 +755,7 @@ struct LockedSetup {
     receipt: Option<SetupReceipt>,
     inventory: PayloadInventory,
     pointer_path: PathBuf,
-    predecessor: Option<predecessor_reset::Predecessor>,
+    predecessor: Option<settled_predecessor::Predecessor>,
     admitted_at: u64,
     read_only: bool,
     unix_outer: bool,
@@ -759,6 +768,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
     let LockedSetup {
         request,
         managed_plan,
+        left,
         operation,
         operation_sha256,
         bytes,
@@ -818,7 +828,7 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         None
     };
     let kept = if predecessor.is_none() {
-        transaction::Owner::kept_removal(&pointer_path, &operation)?
+        transaction::Owner::kept_removal(&pointer_path, &operation, clock())?
     } else {
         None
     };
@@ -1097,7 +1107,10 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
             managed_plan.as_ref(),
             predecessor.as_ref(),
             reusable_program,
-            kept.is_some(),
+            kept::Review {
+                reused: kept.as_ref().map(|kept| kept.old_indexes.as_slice()),
+                left: &left,
+            },
             detached.is_some(),
             retained_notices,
         );
@@ -1250,16 +1263,25 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         } else {
             Some(setup.candidate_image()?)
         };
+        for (path, reason) in left.iter().flat_map(kept::Left::leftovers) {
+            setup.leave_once(path, reason);
+        }
         if let Some(locations) = detached
             .as_ref()
             .and_then(transaction::DetachedRemoval::kept_locations)
+            .filter(|locations| {
+                !left.iter().any(|known| {
+                    airk_ipc::install_reader::same_retained_locations(&known.locations, locations)
+                })
+            })
         {
             for path in locations.retained_paths() {
-                setup.leave(
-                    path,
-                    "kept after uninstall and left in place by fresh setup",
-                    false,
-                );
+                setup.leave_once(path, kept::LEFT_SEPARATE);
+            }
+        }
+        if let Some(kept) = &kept {
+            for name in &kept.old_indexes {
+                setup.leave_once(name, kept::INDEX_OLD);
             }
         }
         if setup.unix_replacement() {
@@ -1788,6 +1810,19 @@ impl Setup {
         );
     }
 
+    /// A resumed setup finds the same facts again and names them once.
+    fn leave_once(&mut self, item: impl Into<String>, reason: impl Into<String>) {
+        let (item, reason) = (item.into(), reason.into());
+        if !self
+            .receipt
+            .leftovers
+            .iter()
+            .any(|known| known.item == item && known.reason == reason)
+        {
+            self.leave(item, reason, false);
+        }
+    }
+
     /// Close the receipt with the failure and return it.
     fn fail(&mut self, error: anyhow::Error) -> Result<()> {
         let message = format!("{error:#}");
@@ -1845,7 +1880,7 @@ impl Setup {
 
     fn review_locations(
         &self,
-        reset_locations: Option<&airk_core::install_record::Locations>,
+        settled_program: Option<&Path>,
         reusable_program: bool,
         adopting_kept_data: bool,
     ) -> Result<LocationReview> {
@@ -1907,11 +1942,8 @@ impl Setup {
             if owner != path {
                 continue;
             }
-            if reset_locations.is_some_and(|old| {
-                plan::roles(old)
-                    .iter()
-                    .any(|(old_role, old_path)| *old_role == role && *old_path == path)
-            }) {
+            // `settled_predecessor` checks and empties this folder.
+            if role == "program" && settled_program == Some(path.as_path()) {
                 continue;
             }
             if self.owner.is_some()
@@ -2806,6 +2838,7 @@ impl Setup {
         } else {
             String::new()
         };
+        kept::index_again(self)?;
         self.record(
             SetupPhase::Placed, "verified", format!(
                 "{} files match the payload inventory; the pair reports version {}; {signatures}{retired}",
@@ -4163,9 +4196,9 @@ impl Setup {
     fn plan_report(
         &self,
         managed_plan: Option<&in_place::Placement>,
-        reset: Option<&predecessor_reset::Predecessor>,
+        settled: Option<&settled_predecessor::Predecessor>,
         reusable_program: bool,
-        adopting_kept_data: bool,
+        kept: kept::Review,
         separate_from_removal: bool,
         mut retained_notices: Vec<Leftover>,
     ) -> Result<()> {
@@ -4211,16 +4244,13 @@ impl Setup {
         for notice in retained_notices {
             predecessor_roster::retain_bounded(&mut unretired, notice, &self.operation_path);
         }
-        if let Some(reset) = reset {
-            reset.verify(&files::pointer_path()?)?;
-        }
         let (problems, set_aside) = if refused_unix_installer {
             (Vec::new(), Vec::new())
         } else {
             self.review_locations(
-                reset.map(predecessor_reset::Predecessor::locations),
+                settled.map(settled_predecessor::Predecessor::program),
                 reusable_program,
-                adopting_kept_data,
+                kept.reused.is_some(),
             )?
         };
         let mut blockers: Vec<String> = if plan::removes(self.operation.kind) {
@@ -4230,7 +4260,7 @@ impl Setup {
                 .into_iter()
                 .collect()
         };
-        if !plan::removes(self.operation.kind) && reset.is_none() {
+        if !plan::removes(self.operation.kind) && settled.is_none() {
             if !separate_from_removal
                 && !self.takeover.as_ref().is_some_and(|found| found.removal)
                 && let Some(removal) = transaction::pending_removal(&files::pointer_path()?)?
@@ -4263,7 +4293,7 @@ impl Setup {
                 text.push_str(&format!("  - {problem}\r\n"));
             }
         }
-        let mut found: Vec<Value> = predecessors
+        let found: Vec<Value> = predecessors
             .iter()
             .map(|found| match &found.plan {
                 Ok((required, plan)) => json!({
@@ -4310,19 +4340,17 @@ impl Setup {
                 ));
             }
         }
-        if let Some(reset) = reset {
-            text.push_str(&reset.disclosure());
+        if let Some(settled) = settled {
+            text.push_str(&settled.disclosure());
             text.push_str("\r\n");
-            found.push(json!({"install": reset.locations().program, "removed": true}));
         }
-        if adopting_kept_data {
-            text.push_str("Setup will use the kept indexes and settings without reindexing.\r\n");
-        }
+        text.push_str(&kept.text(&self.operation.locations));
         if removed.is_empty() {
             if self.existing.is_none()
-                && reset.is_none()
+                && settled.is_none()
                 && problems.is_empty()
-                && !adopting_kept_data
+                && kept.reused.is_none()
+                && kept.left.is_empty()
             {
                 text.push_str("No earlier AIRK installation was found.\r\n");
             }
@@ -4388,17 +4416,17 @@ impl Setup {
                 "program": installed.record.locations.program,
             })),
         });
-        if let Some(reset) = reset {
+        if let Some(settled) = settled {
             files::write_owner_file(
                 folder,
-                predecessor_reset::RESET_FILE,
-                reset.token().as_bytes(),
+                settled_predecessor::TOKEN_FILE,
+                settled.token().as_bytes(),
             )?;
         }
         files::write_owner_file(folder, "plan.json", format!("{report}\n").as_bytes())?;
         files::write_owner_file(folder, "plan.txt", text.as_bytes())?;
         if let Some(selected) = managed_plan {
-            let needs_acknowledgement = !removed.is_empty() || reset.is_some();
+            let needs_acknowledgement = !removed.is_empty();
             selected.write_scalars(
                 folder,
                 !problems.is_empty(),
@@ -4444,7 +4472,7 @@ fn retire_inno_predecessor(
         cfg!(windows)
             && operation.requested_by == "inno"
             && operation.kind == OperationKind::Install,
-        "predecessor_reset_unsupported: only the Windows Inno install can retire this predecessor"
+        "settled_predecessor_unsupported: only the Windows Inno install can retire this predecessor"
     );
     let folder = request.operation.parent().context("operation folder")?;
     let inventory = files::read_inventory(
@@ -4453,7 +4481,7 @@ fn retire_inno_predecessor(
     )?;
     ensure!(
         inventory.version == VERSION,
-        "candidate_build_mismatch: predecessor reset requires the candidate setup image"
+        "candidate_build_mismatch: predecessor retirement requires the candidate setup image"
     );
     let (own_path, own_digest) = own_image()?;
     authorize_image(
@@ -4472,14 +4500,13 @@ fn retire_inno_predecessor(
         request.wait_until,
         system_clock(),
     ))?;
-    let predecessor = predecessor_reset::inspect(pointer)?.context(
-        "predecessor_reset_refused: the disclosed uninstall leftovers changed. Run Setup again.",
+    let predecessor = settled_predecessor::inspect(pointer)?.context(
+        "settled_predecessor_refused: the disclosed uninstall changed. Run Setup again.",
     )?;
-    predecessor.require_consent(&operation)?;
-    let token = files::read_bounded(&folder.join(predecessor_reset::RESET_FILE), 64, true)?;
+    let token = files::read_bounded(&folder.join(settled_predecessor::TOKEN_FILE), 64, true)?;
     let token = std::str::from_utf8(&token)?;
     predecessor.require_token(token)?;
-    predecessor.reset(pointer, &operation)
+    predecessor.archive()
 }
 
 /// The locations of this user's installation as its pointer and record name

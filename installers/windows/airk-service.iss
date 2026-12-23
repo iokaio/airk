@@ -143,7 +143,7 @@ var
   { Shown while setup --plan runs, so a slow check does not look like a hang. }
   PlanProgressPage: TOutputMarqueeProgressWizardPage;
   NeedsAcknowledgement: Boolean;
-  PredecessorResetToken: String;
+  SettledPredecessor: String;
   PlacementKind: String;
   { What native setup offers: install, reuse, repair, upgrade or replace. }
   PlanAction: String;
@@ -154,7 +154,9 @@ var
   Admitted, ResultDelivered, ResultUndelivered: Boolean;
   ReviewFolder, ReviewId, ReviewOperation: String;
   ReviewCreated: Int64;
-  ReviewedTransition, ReviewedPrior, ReviewedLocations: String;
+  ReviewedTransition, ReviewedPrior, ReviewedLocations, ReviewedStorage: String;
+  { The review argument for the base folders that nobody chose. }
+  ReviewedUnchosen: String;
   ReviewedDataBase, ReviewedStateBase, ReviewedCacheBase, ReviewedLogsBase: String;
   InitialDataBase, InitialCacheBase: String;
   SetupOperation: String;
@@ -164,7 +166,10 @@ var
   FinalizationFailed: Boolean;
   FinalizationError: String;
   FinalizationSucceeded: Boolean;
-  KeepsIndexes: Boolean;
+  { KeepsIndexes: the indexes and settings stay. IndexesAgain: the settings
+    stay and AIRK indexes the folders of older index formats again.
+    IndexRefused: AIRK did not accept every one of those new indexes. }
+  KeepsIndexes, IndexesAgain, IndexRefused: Boolean;
   StartAfterSetup: Boolean;
   StartConfirmed: Boolean;
   StaysStopped: Boolean;
@@ -664,11 +669,50 @@ begin
       RemoveBackslashUnlessRoot(WizardDirValue)) = 0);
 end;
 
+{ Whether the person chose the folder, with an option or on the page. }
+function DataChosen: Boolean;
+begin
+  Result := (ExpandConstant('{param:DATA|}') <> '') or (CompareText(DataRoot, InitialDataBase) <> 0);
+end;
+
+function CacheChosen: Boolean;
+begin
+  Result := (ExpandConstant('{param:CACHE|}') <> '') or (CompareText(CacheRoot, InitialCacheBase) <> 0);
+end;
+
+{ The base folders the person chose, for the first review. Setup follows the
+  data of the last uninstall that kept it for a folder that nobody chose. }
+function ChosenBases: String;
+begin
+  Result := '';
+  if DataChosen then
+    Result := ' --review-data-base ' + QuoteArgument(DataRoot) +
+      ' --review-state-base ' + QuoteArgument(DataRoot);
+  if CacheChosen then
+    Result := Result + ' --review-cache-base ' + QuoteArgument(CacheRoot) +
+      ' --review-logs-base ' + QuoteArgument(CacheRoot);
+end;
+
+{ The base folders that this page shows and nobody chose. Setup compares only a
+  chosen folder with the folders of kept data. }
+function UnchosenBases: String;
+var
+  Roles: String;
+begin
+  if not DataChosen then Roles := 'data,state';
+  if not CacheChosen then begin
+    if Roles <> '' then Roles := Roles + ',';
+    Roles := Roles + 'cache,logs';
+  end;
+  Result := '';
+  if Roles <> '' then Result := ' --review-unchosen-bases ' + Roles;
+end;
+
 { The U13 disclosure: run setup --plan and load what it found. Returns False
   when the chosen locations cannot be used. }
 function LoadPlan(var Text: String): Boolean;
 var
-  Operation, Flags, ProgramDir, Data, State, Cache, Logs: String;
+  Operation, Flags, Storage, ProgramDir, Data, State, Cache, Logs: String;
 begin
   ReviewId := NewOperationId;
   ReviewCreated := UnixMillis;
@@ -687,9 +731,12 @@ begin
     Exit;
   end;
   Flags := '--plan --managed-placement-review --review-program-explicit';
-  if RunSetup(PreflightImage(Operation), Operation, Flags) <> 0 then
+  { Read this before the page shows other folders. }
+  ReviewedUnchosen := UnchosenBases;
+  if RunSetup(PreflightImage(Operation), Operation, Flags + ChosenBases) <> 0 then
     RaiseException(SetupFailure(Operation));
   ReviewedTransition := PlanScalar('transition');
+  Storage := PlanScalar('storage');
   if ReviewedTransition = 'retain_trim' then begin
     if (DataRoot <> InitialDataBase) or (CacheRoot <> InitialCacheBase) or
        (ExpandConstant('{param:DATA|}') <> '') or (ExpandConstant('{param:CACHE|}') <> '') then
@@ -697,19 +744,34 @@ begin
   end else begin
     if (ReviewedTransition <> 'fresh') and (ReviewedTransition <> 'predecessor_replacement') then
       RaiseException('Invalid native AIRK placement transition.');
-    Flags := Flags + ' --review-data-base ' + QuoteArgument(DataRoot) +
-      ' --review-state-base ' + QuoteArgument(DataRoot) +
-      ' --review-cache-base ' + QuoteArgument(CacheRoot) +
-      ' --review-logs-base ' + QuoteArgument(CacheRoot);
-    if RunSetup(PreflightImage(Operation), Operation, Flags) <> 0 then
-      RaiseException(SetupFailure(Operation));
-    ReviewedTransition := PlanScalar('transition');
-    if (ReviewedTransition <> 'fresh') and (ReviewedTransition <> 'predecessor_replacement') then
-      RaiseException('The installed AIRK identity changed during review. Review the installation again.');
+    { Kept data already names all four folders. Everything else is reviewed
+      again with the folders that this page shows. }
+    if (Storage <> 'kept') and (Storage <> 'kept_reindex') then begin
+      Flags := Flags + ' --review-data-base ' + QuoteArgument(DataRoot) +
+        ' --review-state-base ' + QuoteArgument(DataRoot) +
+        ' --review-cache-base ' + QuoteArgument(CacheRoot) +
+        ' --review-logs-base ' + QuoteArgument(CacheRoot) + ReviewedUnchosen;
+      if RunSetup(PreflightImage(Operation), Operation, Flags) <> 0 then
+        RaiseException(SetupFailure(Operation));
+      ReviewedTransition := PlanScalar('transition');
+      if (ReviewedTransition <> 'fresh') and (ReviewedTransition <> 'predecessor_replacement') then
+        RaiseException('The installed AIRK identity changed during review. Review the installation again.');
+      Storage := PlanScalar('storage');
+    end;
     ReviewedDataBase := PlanScalar('base-data');
     ReviewedStateBase := PlanScalar('base-state');
     ReviewedCacheBase := PlanScalar('base-cache');
     ReviewedLogsBase := PlanScalar('base-logs');
+    if (Storage = 'kept') or (Storage = 'kept_reindex') then begin
+      if ReviewedTransition <> 'fresh' then
+        RaiseException('Invalid native AIRK storage choice.');
+      { Show the kept folders. Another choice on this page starts empty. }
+      DataPage.Values[0] := ReviewedDataBase;
+      DataPage.Values[1] := ReviewedCacheBase;
+      InitialDataBase := DataRoot;
+      InitialCacheBase := CacheRoot;
+    end else if Storage <> 'new' then
+      RaiseException('Invalid native AIRK storage choice.');
   end;
   if PlanScalar('operation-id') <> ReviewId then
     RaiseException('Native AIRK review did not match the operation.');
@@ -719,7 +781,7 @@ begin
      (PlanAction <> 'upgrade') and (PlanAction <> 'replace') then
     RaiseException('Invalid native AIRK setup action.');
   ReadRetiredRegistration(Operation);
-  PredecessorResetToken := ReadText(ExtractFileDir(Operation) + '\predecessor-reset.txt');
+  SettledPredecessor := ReadText(ExtractFileDir(Operation) + '\settled-predecessor.txt');
   NeedsAcknowledgement := PlanFlag('needs-predecessor-acknowledgement');
   Result := not PlanFlag('has-location-problems') and not PlanFlag('has-blockers');
   if not Result then Exit;
@@ -738,12 +800,14 @@ begin
   Text := Text + #13#10 + 'Program: ' + ProgramDir + #13#10 +
     'Index data: ' + Data + #13#10 + 'Service state: ' + State + #13#10 +
     'Cache: ' + Cache + #13#10 + 'Logs: ' + Logs + #13#10;
-  KeepsIndexes := ReviewedTransition = 'retain_trim';
-  if (PredecessorResetToken <> '') and (PlacementKind <> 'install') then
-    RaiseException('A predecessor reset requires a fresh install plan.');
+  ReviewedStorage := Storage;
+  KeepsIndexes := (ReviewedTransition = 'retain_trim') or (Storage = 'kept');
+  IndexesAgain := Storage = 'kept_reindex';
+  if (SettledPredecessor <> '') and (PlacementKind <> 'install') then
+    RaiseException('A settled earlier uninstall requires a fresh install plan.');
   if OriginalUninstallRegistrationPresent and RetiredRegistrationMatches then
     Text := Text + #13#10 + 'Setup will remove the verified retired AIRK entry from Windows Installed apps.';
-  if (PredecessorResetToken = '') and not PlacementRegistrationAllowed then begin
+  if (SettledPredecessor = '') and not PlacementRegistrationAllowed then begin
     if PlacementKind = 'install' then
       Text := Text + #13#10 + 'Finish the original Windows uninstall and its registration cleanup before installing again.'
     else
@@ -1185,6 +1249,16 @@ begin
   Result := (RecoveryOperation = '') or RecoveryPlacement;
 end;
 
+{ What the native receipt says about the indexes. }
+procedure ReadIndexOutcome(const Value: String);
+begin
+  if (Value <> 'true') and (Value <> 'false') and (Value <> 'reindex') and (Value <> 'reindex_refused') then
+    RaiseException('Invalid native index retention observation.');
+  KeepsIndexes := Value = 'true';
+  IndexesAgain := (Value = 'reindex') or (Value = 'reindex_refused');
+  IndexRefused := Value = 'reindex_refused';
+end;
+
 procedure ConfigureRecovery;
 var
   Kind, Data, State, Cache, Logs, Value: String;
@@ -1198,8 +1272,7 @@ begin
     RaiseException('Removal must resume through the original uninstaller.');
   PlacementKind := Kind;
   Value := RecoveryField(RecoveryOperation, 'keeps-indexes');
-  if (Value <> 'true') and (Value <> 'false') then RaiseException('Invalid native index retention observation.');
-  KeepsIndexes := Value = 'true';
+  ReadIndexOutcome(Value);
   Value := RecoveryField(RecoveryOperation, 'start');
   if (Value <> 'true') and (Value <> 'false') then RaiseException('Invalid native startup observation.');
   StartAfterSetup := Value = 'true';
@@ -1472,7 +1545,7 @@ end;
 
 function GuidesFirstFolder: Boolean;
 begin
-  Result := not KeepsIndexes and (RecoveryOperation = '') and
+  Result := not KeepsIndexes and not IndexesAgain and (RecoveryOperation = '') and
     ((PlacementKind = 'install') or (ReviewedTransition = 'predecessor_replacement'));
 end;
 
@@ -1504,7 +1577,7 @@ begin
   Result := Note;
 end;
 
-function FinishText(const ServiceReady, PreservedIndexes, FirstFolder, PathAvailable: Boolean;
+function FinishText(const ServiceReady, PreservedIndexes, OldFormats, Refused, FirstFolder, PathAvailable: Boolean;
   const Alias: String): String;
 begin
   Result := 'AIRK Service is installed';
@@ -1512,6 +1585,13 @@ begin
   Result := Result + '.';
   if PreservedIndexes then
     Result := Result + #13#10 + 'Your indexes and settings were kept.'
+  else if Refused then
+    Result := Result + #13#10 + 'Your folders and settings were kept. ' +
+      'AIRK could not queue a new index for every folder whose index has an older format. ' +
+      'Rebuild those indexes in AIRK Management.'
+  else if OldFormats then
+    Result := Result + #13#10 + 'Your folders and settings were kept. ' +
+      'AIRK indexes the folders whose index has an older format again.'
   else if FirstFolder and ServiceReady then
     Result := Result + #13#10#13#10 +
       'Add a folder to index in AIRK Management, then search it in the Workbench. ' +
@@ -1533,7 +1613,7 @@ begin
       WizardForm.FinishedLabel.Caption := FinalizationError;
     end else begin
       WizardForm.FinishedLabel.Caption := FinishText(StartConfirmed, KeepsIndexes,
-        GuidesFirstFolder, CommandPathAvailable, InstalledAlias) + #13#10;
+        IndexesAgain, IndexRefused, GuidesFirstFolder, CommandPathAvailable, InstalledAlias) + #13#10;
       if StaysStopped then
         WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10 +
           'AIRK stays stopped, as you chose. To start it, run airk service start.' + #13#10;
@@ -1544,7 +1624,8 @@ end;
 
 { Unattended installs take the same choices as arguments (section 9.1):
   /DIR=, /DATA=, /CACHE=, and /ACKNOWLEDGE-RESET=1 when Setup discloses
-  earlier installations or leftover data for removal. The local service is plain HTTP on
+  earlier installations for removal. Setup accepts that flag at any time. The
+  flag deletes no kept data. The local service is plain HTTP on
   127.0.0.1, so there is no certificate trust to ask for. }
 function Acknowledged: Boolean;
 begin
@@ -1592,7 +1673,7 @@ begin
       ReviewArguments := ReviewArguments + ' --review-data-base ' + QuoteArgument(ReviewedDataBase) +
         ' --review-state-base ' + QuoteArgument(ReviewedStateBase) +
         ' --review-cache-base ' + QuoteArgument(ReviewedCacheBase) +
-        ' --review-logs-base ' + QuoteArgument(ReviewedLogsBase);
+        ' --review-logs-base ' + QuoteArgument(ReviewedLogsBase) + ReviewedUnchosen;
     { Decide under the lease whether the reviewed action still applies. This
       comes before every check that would refuse another installer's work. }
     AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);
@@ -1601,24 +1682,24 @@ begin
       UseFinishedInstallation(Result);
       Exit;
     end;
-    if not (FreshInstall and (PredecessorResetToken <> '')) and not PlacementRegistrationAllowed then begin
+    if not (FreshInstall and (SettledPredecessor <> '')) and not PlacementRegistrationAllowed then begin
       if FreshInstall then
         RaiseException('Finish the original Windows uninstall and its registration cleanup before installing again.');
       RaiseException('The Windows uninstall registration does not match this setup plan.');
     end;
     Admitted := True;
     PrepareDefaultRoot;
-    if FreshInstall and (PredecessorResetToken <> '') then begin
-      if not SaveStringToFile(ExtractFileDir(SetupOperation) + '\predecessor-reset.txt',
-        Utf8Encode(PredecessorResetToken), False) then
-        RaiseException('AIRK could not retain the disclosed predecessor identity.');
-      { Reset the verified leftovers from a settled original uninstall. }
+    if FreshInstall and (SettledPredecessor <> '') then begin
+      if not SaveStringToFile(ExtractFileDir(SetupOperation) + '\settled-predecessor.txt',
+        Utf8Encode(SettledPredecessor), False) then
+        RaiseException('AIRK could not save the reviewed identity of the earlier uninstall.');
+      { Archive the record of the settled original uninstall. Its data stays. }
       if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--retire-predecessor' + WaitArgument) <> 0 then begin
         Result := SetupFailure(SetupOperation);
         Exit;
       end;
     end;
-    if (PredecessorResetToken <> '') and OriginalUninstallRegistrationPresent then begin
+    if (SettledPredecessor <> '') and OriginalUninstallRegistrationPresent then begin
       Result := 'Finish the original Windows uninstall and its registration cleanup before installing again.';
       Exit;
     end;
@@ -1628,9 +1709,10 @@ begin
         '--plan --managed-placement-review --review-program-explicit --review-data-base ' + QuoteArgument(ReviewedDataBase) +
         ' --review-state-base ' + QuoteArgument(ReviewedStateBase) +
         ' --review-cache-base ' + QuoteArgument(ReviewedCacheBase) +
-        ' --review-logs-base ' + QuoteArgument(ReviewedLogsBase)) <> 0 then
+        ' --review-logs-base ' + QuoteArgument(ReviewedLogsBase) + ReviewedUnchosen) <> 0 then
         RaiseException(SetupFailure(ReviewOperation));
       if PlanFlag('has-location-problems') or PlanFlag('has-blockers') or
+         (PlanScalar('storage') <> ReviewedStorage) or
          (PlanScalar('transition') <> ReviewedTransition) or
          (PlanScalar('prior-record-sha256') <> ReviewedPrior) or
          (FullLocationsJson(PlanScalar('location-program'), PlanScalar('location-data'),
@@ -2031,6 +2113,8 @@ begin
       { A closed native receipt can be resumed before Inno seals the operation. }
       StaysStopped := FileExists(ExtractFileDir(SetupOperation) + '\stays-stopped.txt');
       StartConfirmed := StartAfterSetup and not StaysStopped;
+      { Only now is it known whether AIRK accepted every new index. }
+      if IndexesAgain then ReadIndexOutcome(RecoveryField(SetupOperation, 'keeps-indexes'));
       AddOwnedUserPath;
       CommandPathAvailable := CommandOnUserPath;
       { Inno has finalized and closed both uninstaller files before ssPostInstall. }

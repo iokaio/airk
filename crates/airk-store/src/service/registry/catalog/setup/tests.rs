@@ -1439,6 +1439,71 @@ fn retained_publications_refuse_and_name_an_active_index_with_missing_manifest()
 }
 
 #[test]
+fn kept_publications_list_an_index_in_an_older_format_and_refuse_damage() -> Result<()> {
+    use crate::{index::IncompatibleIndex, service::registry::checkpoint};
+
+    fn database(folder: &Path) -> Result<Option<std::path::PathBuf>> {
+        for entry in std::fs::read_dir(folder)? {
+            let path = entry?.path();
+            if path.ends_with(crate::index::DATABASE_FILE) {
+                return Ok(Some(path));
+            }
+            if path.is_dir()
+                && let Some(found) = database(&path)?
+            {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
+    }
+    for (change, old) in [
+        ("another schema", true),
+        ("the first publication file", true),
+        ("no database", false),
+    ] {
+        let (_temp, registry, ready) = publication_index(true)?;
+        let backing = ready.request.registration;
+        let directory = Path::new(&backing.data_root)
+            .join("collections-1.4")
+            .join(&backing.collection);
+        let current = checkpoint::inspect_kept_publications(&registry.root)?;
+        assert!(current.old_format.is_empty() && current.unavailable.is_empty());
+
+        let database = database(&directory)?.context("the fixture has no index database")?;
+        match change {
+            "another schema" => {
+                Connection::open(&database)?.pragma_update(None, "user_version", 4)?
+            }
+            "the first publication file" => {
+                std::fs::rename(&database, database.with_file_name("current.sqlite3"))?;
+            }
+            _ => std::fs::write(&database, b"no database at all")?,
+        }
+        // An upgrade still refuses every one of them.
+        let refused = checkpoint::verify_retained_publication_formats(&registry.root).unwrap_err();
+        assert_eq!(
+            refused.is::<IncompatibleIndex>(),
+            old,
+            "{change}: {refused:#}"
+        );
+        let kept = checkpoint::inspect_kept_publications(&registry.root);
+        if old {
+            assert_eq!(
+                kept?.old_format,
+                [checkpoint::OldPublication {
+                    name: ready.request.name,
+                    binding: backing.binding,
+                }],
+                "{change}"
+            );
+        } else {
+            assert!(!kept.unwrap_err().is::<IncompatibleIndex>(), "{change}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn retained_publication_starting_states() -> Result<()> {
     use crate::service::registry::checkpoint;
     let mut failures = Vec::new();

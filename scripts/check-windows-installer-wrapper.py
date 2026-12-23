@@ -60,6 +60,13 @@ class Stub {
   if(!DuplicateHandle(GetCurrentProcess(),mutex,target,out result,0,false,2)) throw new Exception("inert mutex duplication failed");
   CloseHandle(target);CloseHandle(mutex);return result.ToInt64().ToString();
  }
+ // The data that an earlier uninstall kept: its storage scalar and base folder.
+ const string KEPT_ID="6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c";
+ static readonly string SETTLED_TOKEN=new String('5',64);
+ static string[] KeptData() {
+  string path=Path.Combine(FIXTURE_ROOT,"fixture-kept-data.txt");
+  return File.Exists(path)?File.ReadAllLines(path):null;
+ }
  static string Scoped(string root, string candidate) {
   string prefix=Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
   string full=Path.GetFullPath(candidate);
@@ -257,7 +264,10 @@ class Stub {
    else if(field=="kind") projected=(string)value["kind"];
    else if(field=="keeps-indexes") {
     string kind=(string)value["kind"];
-    projected=(kind=="repair" || (kind=="upgrade" && !File.Exists(Path.Combine(FIXTURE_ROOT,"fixture-verified-1915.json"))))?"true":"false";
+    string[] kept=KeptData();
+    if (kept!=null && ((string)((Dictionary<string,object>)value["locations"])["data"]).Contains(KEPT_ID))
+     projected=kept.Length>2?kept[2]:kept[0]=="kept"?"true":"reindex";
+    else projected=(kind=="repair" || (kind=="upgrade" && !File.Exists(Path.Combine(FIXTURE_ROOT,"fixture-verified-1915.json"))))?"true":"false";
    }
    else if(field=="start") projected=(bool)((Dictionary<string,object>)value["options"])["start"]?"true":"false";
    else projected=(string)((Dictionary<string,object>)value["locations"])[field];
@@ -312,6 +322,10 @@ class Stub {
    else InstallerResult(folder,"failed","");
    return 1;
   }
+  if (Array.IndexOf(args,"--retire-predecessor")>=0) {
+   // Setup returns the exact token of its own review.
+   return File.ReadAllText(Path.Combine(folder,"settled-predecessor.txt"))==SETTLED_TOKEN?0:97;
+  }
   if (Array.IndexOf(args,"--report-complete")>=0) { InstallerResult(folder,"complete","install"); return 0; }
   if (Array.IndexOf(args,"--report-failure")>=0) {
    File.Copy(Path.Combine(folder,"failure.txt"),Path.Combine(folder,"observed-failure.txt"),true);
@@ -336,11 +350,23 @@ class Stub {
    string blockers=blocker!=""?"[\""+blocker+"\"]":"[]";
    File.WriteAllText(Path.Combine(folder,"plan.json"),verified!=null?"opaque disclosure fixture"
     :"{\"kind\":\"install\",\"location_problems\":[],\"blockers\":"+blockers+"}",new UTF8Encoding(false));
+   if (File.Exists(Path.Combine(FIXTURE_ROOT,"fixture-settled-predecessor.txt")))
+    File.WriteAllText(Path.Combine(folder,"settled-predecessor.txt"),SETTLED_TOKEN,new UTF8Encoding(false));
    if (Array.IndexOf(args,"--managed-placement-review")<0) {
     File.WriteAllText(Path.Combine(folder,"plan.txt"),predecessor?blocker:"Isolated inert fixture");
     return 0;
    }
    string id=(string)value["operation_id"];
+   string[] kept=KeptData();
+   if (kept!=null && kept[0]=="other-version") kept=null;
+   string[] unchosen=(Argument(args,"--review-unchosen-bases")??"").Split(',');
+   if (kept!=null && new[]{"data","state","cache","logs"}.Any(role=>{
+     string chosen=Argument(args,"--review-"+role+"-base");
+     return chosen!=null && !unchosen.Contains(role) && !String.Equals(chosen,kept[1],StringComparison.OrdinalIgnoreCase); })) kept=null;
+   if (kept!=null && kept[0]=="refused") {
+    File.WriteAllText(Path.Combine(folder,"error.txt"),"kept_data_unverified: inert kept data refusal",new UTF8Encoding(false));
+    return 1;
+   }
    Scalar(folder,"plan-operation-id",id);
    string installId=verified!=null?(string)verified["install_id"]:id;
    string offered=Path.Combine(FIXTURE_ROOT,"fixture-action.txt");
@@ -350,6 +376,7 @@ class Stub {
    Scalar(folder,"plan-kind",action=="reuse"||action=="repair"?"repair":verified!=null?"upgrade":"install");
    Scalar(folder,"plan-transition",verified!=null?"predecessor_replacement":"fresh");
    Scalar(folder,"plan-install-id",installId);
+   Scalar(folder,"plan-storage",kept!=null?kept[0]:"new");
    Scalar(folder,"plan-prior-record-sha256",verified!=null?(string)verified["record_sha256"]:"none");
    Scalar(folder,"plan-has-location-problems","false");
    Scalar(folder,"plan-has-blockers",blocker!=""?"true":"false");
@@ -357,11 +384,12 @@ class Stub {
    Scalar(folder,"plan-location-program",(string)locations["program"]);
    foreach(string role in new[]{"data","state","cache","logs"}) {
     string selected=Argument(args,"--review-"+role+"-base");
+    if (kept!=null) selected=kept[1];
     if (selected==null) selected=Path.GetDirectoryName(Path.GetDirectoryName((string)locations[role]));
     string leaf=role=="data"?"indexes":"service";
     selected=Scoped(SCENARIO_ROOT,selected);
     Scalar(folder,"plan-base-"+role,selected);
-    Scalar(folder,"plan-location-"+role,Path.Combine(selected,"trim",installId,role,leaf));
+    Scalar(folder,"plan-location-"+role,Path.Combine(selected,"trim",kept!=null?KEPT_ID:installId,role,leaf));
    }
    File.WriteAllText(Path.Combine(folder,"plan.txt"),predecessor?blocker:"Isolated inert fixture"); return 0;
   }
@@ -1131,6 +1159,90 @@ def setup_choices_journey(work, program, install_args):
     return {"name": "setup-choices", "exit": 0, "review_changed_nothing": True}
 
 
+def kept_data_journey(work, program):
+    """Setup shows and uses the native choice of kept folders, or the folders it was given."""
+    private = work / "private"
+    kept = work / "kept \u00e9"
+    other = work / "separate folders"
+    # A path is no choice of another folder, whatever its name contains.
+    option = work / "a --review-cache-base folder"
+    fixture = private / "fixture-kept-data.txt"
+
+    def attempt(label, storage, *choices):
+        # Setup says after the installation whether AIRK accepted the new indexes.
+        outcome = "reindex_refused\n" if label == "kept-refused" else ""
+        fixture.write_text(f"{storage}\n{kept}\n{outcome}", encoding="utf-8")
+        before = set(private.rglob("phase-events.txt"))
+        log = work / (label + ".log")
+        result = run_installer(work, work / "fixture.exe", "/DIR=" + str(program), *choices, "/LOG=" + str(log))
+        events = [path for path in private.rglob("phase-events.txt") if path not in before]
+        return result.returncode, log.read_text(encoding="utf-8"), events
+
+    def choose(data, cache):
+        return "/DATA=" + str(data), "/CACHE=" + str(cache)
+
+    code, text, events = attempt("refused", "refused")
+    if code == 0 or "kept_data_unverified: inert kept data refusal" not in text or program.exists():
+        raise AssertionError(f"setup went on without the kept data: {code} {text[-2000:]}")
+    for label, storage, choices, reviews, finish in (
+        ("kept", "kept", (), 1, "Your indexes and settings were kept."),
+        ("kept-reindex", "kept_reindex", (), 1,
+         "Your folders and settings were kept. AIRK indexes the folders whose index has an older format again."),
+        ("kept-refused", "kept_reindex", (), 1,
+         "Your folders and settings were kept. AIRK could not queue a new index for every folder whose index "
+         "has an older format. Rebuild those indexes in AIRK Management."),
+        ("kept-named", "kept", choose(kept, kept), 1, "Your indexes and settings were kept."),
+        ("separate", "kept", choose(other, other), 2, "Add a folder to index in AIRK Management"),
+        ("separate-cache", "kept", choose(kept, other), 2, "Add a folder to index in AIRK Management"),
+        ("other-version", "other-version", (), 2, "Add a folder to index in AIRK Management"),
+        ("other-version-data", "other-version", choose(other, other)[:1], 2, "Add a folder to index in AIRK Management"),
+        ("option-in-path", "other-version", choose(option, option)[:1], 2, "Add a folder to index in AIRK Management"),
+        ("separate-after-refusal", "refused", choose(other, other), 2, "Add a folder to index in AIRK Management"),
+    ):
+        code, text, events = attempt(label, storage, *choices)
+        if code or finish not in text:
+            raise AssertionError(f"{label}: exit {code}, expected {finish!r}; {text[-3000:]}")
+        prepared, = [path for path in events if path.with_name("observed-prepare.json").exists()]
+        actions = prepared.read_text(encoding="utf-8").splitlines()
+        plans = [action for action in actions if "--plan" in action]
+        if len(plans) != reviews:
+            raise AssertionError(f"{label}: expected {reviews} reviews: {actions}")
+        locations = json.loads(prepared.with_name("observed-prepare.json").read_bytes())["locations"]
+        # Setup must know which of the folders on its page nobody chose.
+        unchosen = {0: "data,state,cache,logs", 1: "cache,logs", 2: None}[len(choices)]
+        for action in plans[1:] + [action for action in actions if "--confirm-review" in action or "--prepare" in action]:
+            named = re.search(r"--review-unchosen-bases (\S+)", action)
+            if (named and named[1]) != unchosen:
+                raise AssertionError(f"{label}: expected unchosen bases {unchosen}: {action}")
+        bases = [kept, kept] if reviews == 1 else [Path(choice.split("=", 1)[1]) for choice in choices]
+        bases += [private / "AIRK Service"] * (2 - len(bases))
+        for role, base in zip(("data", "state", "cache", "logs"), (bases[0], bases[0], bases[1], bases[1])):
+            if not Path(locations[role]).is_relative_to(base / "trim"):
+                raise AssertionError(f"{label}: {role} is at {locations[role]}, not below {base}")
+            if ("6c" * 16 in locations[role]) != (reviews == 1):
+                raise AssertionError(f"{label}: {role} mixes kept and new storage: {locations[role]}")
+            for action in actions:
+                if "--prepare" in action and f"--review-{role}-base {base}" not in action:
+                    raise AssertionError(f"{label}: prepare did not receive the reviewed {role} base")
+    # The settled uninstall of a release before 1.9 is archived without consent.
+    fixture.unlink()
+    settled = private / "fixture-settled-predecessor.txt"
+    settled.write_text("present", encoding="utf-8")
+    for label, choices in (("settled", ()), ("settled-consent", ("/ACKNOWLEDGE-RESET=1",))):
+        before = set(private.rglob("phase-events.txt"))
+        log = work / (label + ".log")
+        result = run_installer(work, work / "fixture.exe", "/DIR=" + str(program), *choices, "/LOG=" + str(log))
+        text = log.read_text(encoding="utf-8")
+        if result.returncode or "Add a folder to index in AIRK Management" not in text:
+            raise AssertionError(f"{label}: exit {result.returncode}; {text[-3000:]}")
+        events = [path for path in private.rglob("phase-events.txt") if path not in before]
+        actions, = [lines for path in events if "--prepare" in (lines := path.read_text(encoding="utf-8"))]
+        order = [actions.find(step) for step in ("--plan", "--confirm-review", "--retire-predecessor", "--prepare")]
+        if -1 in order or order != sorted(order) or actions.count("--retire-predecessor") != 1:
+            raise AssertionError(f"{label}: unexpected order of the native steps: {actions}")
+    return {"name": "kept-data", "exit": 0}
+
+
 def visible_leftovers_journey(work, program, original):
     uninstaller, = program.glob("unins*.exe")
     request = json.loads(original.read_bytes())
@@ -1195,6 +1307,11 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
                "      RaiseException('Cannot capture pair finalization proof.');\n"
                "  end;\n")
         source=source.replace("procedure CurStepChanged(CurStep: TSetupStep);\nbegin\n",probe)
+    if name == "kept-data":
+        source = source.replace("procedure CurStepChanged(CurStep: TSetupStep);\nbegin\n",
+            "procedure CurStepChanged(CurStep: TSetupStep);\nbegin\n"
+            "  if CurStep = ssDone then Log(FinishText(StartConfirmed, KeepsIndexes,\n"
+            "    IndexesAgain, IndexRefused, GuidesFirstFolder, False, ''));\n")
     script = work / "fixture.iss"
     script.write_text(source, encoding="utf-8-sig")
     digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
@@ -1256,6 +1373,8 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
         if any(file.read_bytes() != contents for file, contents in canaries.items()):
             raise AssertionError("refused replacement modified the predecessor or source")
         return {"name": name, "exit": result.returncode, "predecessor_preserved": True}
+    if name == "kept-data":
+        return kept_data_journey(work, program)
     if name == "setup-choices":
         return setup_choices_journey(work, program, [item for item in command if not item.startswith("/LOG=")])
     result = run_installer(work, work / "fixture.exe", *command)
@@ -1550,7 +1669,7 @@ def main():
                  "uninstall-handoff", "resume-placement", "resume-finalization", "uninstall-resume",
                  "resume-native-completion", "skip-path-alias-check", "predecessor-removal-required",
                  "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags", "uninstall-discover",
-                 "uninstall-visible-leftovers", "trim-scalar-placement-recovery", "setup-choices")
+                 "uninstall-visible-leftovers", "trim-scalar-placement-recovery", "setup-choices", "kept-data")
     parser.add_argument("--scenario", action="append", choices=scenarios)
     parser.add_argument("--emit-utf8",action="store_true",help="Also emit a stable inert canonical I4 operation from the compiled serializer")
     args=parser.parse_args()

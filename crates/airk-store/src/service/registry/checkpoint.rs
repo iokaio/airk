@@ -396,7 +396,7 @@ fn snapshot_with_publications(
             &result.project_bindings,
             &result.indexes,
             until,
-            false,
+            Formats::AsSaved,
         )?;
     }
     super::scope::scope_remaining(Some(until))
@@ -413,16 +413,56 @@ pub struct UnavailablePublication {
     pub storage: PathBuf,
 }
 
+/// A registered index in an older format. Only an explicit rebuild uses it again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OldPublication {
+    pub name: String,
+    pub binding: ProjectBinding,
+}
+
+/// What the retained indexes of a stopped service look like.
+#[derive(Debug, Default)]
+pub struct RetainedPublications {
+    pub unavailable: Vec<UnavailablePublication>,
+    pub old_format: Vec<OldPublication>,
+}
+
+/// How a publication reader treats an index that this build cannot read.
+enum Formats<'a> {
+    /// A checkpoint records the publication as it is saved.
+    AsSaved,
+    /// An upgrade refuses it.
+    Current,
+    /// Kept data lists it. Damage still refuses.
+    ListOld(&'a mut Vec<ProjectBinding>),
+}
+
+impl Formats<'_> {
+    fn verify(&self) -> bool {
+        !matches!(self, Self::AsSaved)
+    }
+}
+
 /// Check installed collection formats with the same pinned, read-only readers
 /// used for checkpoint publications. Report absent storage without opening
 /// source or creating collections.
 pub fn verify_retained_publication_formats(control: &Path) -> Result<Vec<UnavailablePublication>> {
+    retained_publications(control, false).map(|found| found.unavailable)
+}
+
+/// [`verify_retained_publication_formats`] for data that an uninstall kept: an
+/// index in an older format is listed, because its folder can be indexed again.
+pub fn inspect_kept_publications(control: &Path) -> Result<RetainedPublications> {
+    retained_publications(control, true)
+}
+
+fn retained_publications(control: &Path, list_old: bool) -> Result<RetainedPublications> {
     if !control.join("service-1.4.sqlite3").try_exists()? {
         ensure!(
             !control.join("index-catalog-genesis.json").try_exists()?,
             "retained catalog registry is missing"
         );
-        return Ok(Vec::new());
+        return Ok(RetainedPublications::default());
     }
     let until = super::scope::scope_now() + Duration::from_secs(5);
     ServiceRegistry::with_saved_before(control, Some(until), None, |registry| {
@@ -435,7 +475,13 @@ pub fn verify_retained_publication_formats(control: &Path) -> Result<Vec<Unavail
         );
         let bindings = registry.bindings()?;
         let indexes = capture_indexes(&tx, &bindings)?;
-        let observations = capture_publications(registry, &bindings, &indexes, until, true)?;
+        let mut old = Vec::new();
+        let formats = if list_old {
+            Formats::ListOld(&mut old)
+        } else {
+            Formats::Current
+        };
+        let observations = capture_publications(registry, &bindings, &indexes, until, formats)?;
         let mut unavailable = Vec::new();
         for row in observations {
             let active = indexes
@@ -453,8 +499,24 @@ pub fn verify_retained_publication_formats(control: &Path) -> Result<Vec<Unavail
                 });
             }
         }
+        let old_format = old
+            .into_iter()
+            .map(|binding| {
+                let registration = registry.retained_project(binding)?.registration;
+                let active = indexes
+                    .iter()
+                    .find(|index| index.binding == binding && !index.retired);
+                Ok(OldPublication {
+                    name: publication_name(registry, &registration, active)?,
+                    binding,
+                })
+            })
+            .collect::<Result<_>>()?;
         tx.commit()?;
-        Ok(unavailable)
+        Ok(RetainedPublications {
+            unavailable,
+            old_format,
+        })
     })
 }
 
@@ -492,8 +554,9 @@ fn capture_publications(
     bindings: &[ProjectBinding],
     indexes: &[CatalogIndexCheckpoint],
     until: Instant,
-    verify_current: bool,
+    mut formats: Formats<'_>,
 ) -> Result<Vec<PublicationCheckpoint>> {
+    let verify_current = formats.verify();
     let mut publications = Vec::new();
     for binding in bindings {
         super::scope::scope_remaining(Some(until))
@@ -509,13 +572,19 @@ fn capture_publications(
             // metadata, but there is no live publication to inspect.
             PublicationState::UnavailableStorage
         } else {
-            capture_publication(
-                registry,
-                &registration,
-                active_index,
-                verify_current,
-            )
-            .with_context(|| {
+            let captured =
+                match capture_publication(registry, &registration, active_index, verify_current) {
+                    Err(error) if error.is::<crate::index::IncompatibleIndex>() => {
+                        if let Formats::ListOld(old) = &mut formats {
+                            old.push(*binding);
+                            Ok(PublicationState::Empty)
+                        } else {
+                            Err(error)
+                        }
+                    }
+                    captured => captured,
+                };
+            captured.with_context(|| {
                 let name = publication_name(registry, &registration, active_index)
                     .unwrap_or_else(|_| registration.collection.clone());
                 match active_index.filter(|_| verify_current) {
@@ -640,10 +709,10 @@ fn capture_publication(
             PublicationState::Empty
         }
     };
-    ensure!(
-        !verify_current || !matches!(publication, PublicationState::Legacy { .. }),
-        "storage uses an obsolete publication format"
-    );
+    if verify_current && matches!(publication, PublicationState::Legacy { .. }) {
+        return Err(anyhow::Error::new(crate::index::IncompatibleIndex)
+            .context("storage uses an obsolete publication format"));
+    }
     Ok(publication)
 }
 

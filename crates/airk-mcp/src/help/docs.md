@@ -158,14 +158,14 @@ Run `airk service repair` to see what is wrong. It names each missing or changed
 
 ## uninstall-airk
 action: Remove AIRK
-words: uninstall, remove airk, delete airk, remove extension, clean up, delete data, remove everything, portable remove
+words: uninstall, remove airk, delete airk, remove extension, clean up, delete data, remove everything, keep my indexes, install again, portable remove
 
 First disconnect your agents, so that they do not keep an entry for a service that is gone: `airk mcp disconnect codex`.
 
 Removing the extension leaves the AIRK service, the `airk` command and your data in place. Removing the AIRK installation leaves the extension, which then shows that AIRK is not installed.
 
 - **Extension.** Remove it in VS Code.
-- **Installed AIRK on Windows.** Use **Installed apps** in Windows Settings. Deleting indexes and settings is a separate choice.
+- **Installed AIRK on Windows.** Use **Installed apps** in Windows Settings. Deleting indexes and settings is a separate choice. If you keep them, the next installation uses them again. AIRK indexes a folder again if its index has an older format. If this version cannot use the kept data, Setup starts with new storage, leaves the old files in place and tells you to add your folders again. Choose other folders in Setup to start empty.
 - **Installed AIRK on Linux and macOS.** Run `airk service uninstall --yes --purge-indexes`. This also deletes the indexes and settings.
 - **Portable copy.** Stop it with its own launcher, then delete its folder. Its indexes and settings are inside that folder.
 

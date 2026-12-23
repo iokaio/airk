@@ -21,6 +21,8 @@ use std::{
 };
 use transaction::tests::{Fixture, RetainedFixture, fixture, seed_retained, write};
 
+mod kept;
+
 const CHILD_ROOT: &str = "AIRK_TEST_IN_PLACE_INTERRUPTED_ROOT";
 const INTERRUPTED: i32 = 91;
 
@@ -39,6 +41,8 @@ struct FixturePlatform {
     reinstall_time: Cell<u64>,
     session_wait: RefCell<Option<SessionWaitProbe>>,
     interrupt_after: Cell<Option<&'static str>>,
+    /// The folder that stands in for Local AppData in a default placement.
+    account: RefCell<Option<PathBuf>>,
 }
 
 struct SessionWaitProbe {
@@ -85,6 +89,7 @@ pub(super) fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope
             reinstall_time: Cell::new(clock()),
             session_wait: RefCell::new(None),
             interrupt_after: Cell::new(None),
+            account: RefCell::new(None),
         });
     });
     FixtureScope {
@@ -106,6 +111,14 @@ pub(super) fn pointer() -> Option<PathBuf> {
 
 pub(super) fn home() -> Option<PathBuf> {
     PLATFORM.with_borrow(|platform| platform.as_ref().map(|fixture| fixture.root.join("home")))
+}
+
+pub(super) fn account_base() -> Option<PathBuf> {
+    PLATFORM.with_borrow(|platform| {
+        platform
+            .as_ref()
+            .and_then(|fixture| fixture.account.borrow().clone())
+    })
 }
 
 pub(super) fn build_version() -> Option<&'static str> {
@@ -973,6 +986,7 @@ async fn replace_running_source(source: Source) -> Result<()> {
         transition: Transition::Replace,
         prior_digest: Some(digest),
         bases: std::array::from_fn(|_| Some(base.clone())),
+        unchosen: [false; 4],
         operation_digest: None,
     };
 
@@ -1395,6 +1409,7 @@ impl Replacement {
                 transition: Transition::Replace,
                 prior_digest: Some(self.original.pointer.record_sha256),
                 bases: std::array::from_fn(|_| Some(self.base.clone())),
+                unchosen: [false; 4],
                 operation_digest: None,
             }),
         )
@@ -2273,6 +2288,7 @@ async fn an_unsupported_recorded_protocol_leaves_the_predecessor_running() -> Re
             clock,
             Some(ManagedPlacement::Review {
                 bases: std::array::from_fn(|_| Some(base.clone())),
+                unchosen: [false; 4],
                 program_explicit: true,
             }),
             true,
@@ -2299,6 +2315,7 @@ async fn an_unsupported_recorded_protocol_leaves_the_predecessor_running() -> Re
                 transition: Transition::Replace,
                 prior_digest: Some(original.pointer.record_sha256),
                 bases: std::array::from_fn(|_| Some(base.clone())),
+                unchosen: [false; 4],
                 operation_digest: None,
             })),
             true,
@@ -2484,6 +2501,7 @@ async fn managed_plan_projects_fresh_replacement_and_retained_trim_locations() -
             clock,
             Some(ManagedPlacement::Review {
                 bases: overrides,
+                unchosen: [false; 4],
                 program_explicit: true,
             }),
             true,
@@ -2592,14 +2610,17 @@ async fn managed_plan_projects_fresh_replacement_and_retained_trim_locations() -
                 transition: Transition::Retain,
                 prior_digest: Some(installed.pointer.record_sha256),
                 bases: [None, None, None, None],
+                unchosen: [false; 4],
                 operation_digest: None,
             };
             in_place::validate_review(
                 Host::Windows,
+                &package,
                 &operation,
                 &inventory,
                 Some(&installed),
                 &reviewed,
+                clock(),
             )?;
             write(&request, &canonical(&operation))?;
             run_with_placement(
@@ -2626,25 +2647,30 @@ async fn managed_plan_projects_fresh_replacement_and_retained_trim_locations() -
                 transition: Transition::Retain,
                 prior_digest: Some(installed.pointer.record_sha256),
                 bases: [None, None, None, None],
+                unchosen: [false; 4],
                 operation_digest: None,
             };
             changed.bases[0] = Some(base.clone());
             let error = in_place::validate_review(
                 Host::Windows,
+                &package,
                 &operation,
                 &inventory,
                 Some(&installed),
                 &changed,
+                clock(),
             )
             .unwrap_err();
             assert!(error.to_string().contains("in_place_locations_mismatch"));
             inventory.version = "1.9.201".into();
             let error = in_place::validate_review(
                 Host::Windows,
+                &package,
                 &operation,
                 &inventory,
                 Some(&installed),
                 &changed,
+                clock(),
             )
             .unwrap_err();
             assert!(error.to_string().contains("in_place_downgrade_refused"));
@@ -2725,6 +2751,7 @@ impl SamePackage {
             SetupMode::Plan,
             ManagedPlacement::Review {
                 bases: [None, None, None, None],
+                unchosen: [false; 4],
                 program_explicit: false,
             },
         )
@@ -2741,6 +2768,7 @@ impl SamePackage {
                 transition: Transition::Retain,
                 prior_digest: Some(files::digest_bytes(b"the record that was reviewed")),
                 bases: [None, None, None, None],
+                unchosen: [false; 4],
                 operation_digest: None,
             }),
         )
@@ -2858,6 +2886,7 @@ async fn an_older_release_reports_a_typed_downgrade_and_changes_nothing() -> Res
     let mut review = managed_fixture_request(request, SetupMode::Plan);
     review.managed_placement = Some(ManagedPlacement::Review {
         bases: [None, None, None, None],
+        unchosen: [false; 4],
         program_explicit: false,
     });
     let error = format!(
@@ -2977,6 +3006,7 @@ async fn a_review_is_confirmed_only_while_it_still_applies() -> Result<()> {
             transition: Transition::Retain,
             prior_digest: Some(same.original.pointer.record_sha256),
             bases: [None, None, None, None],
+            unchosen: [false; 4],
             operation_digest: None,
         }),
     )
@@ -3013,8 +3043,10 @@ async fn an_unfinished_setup_is_never_reused_or_reported_complete() -> Result<()
             transition: Transition::Retain,
             prior_digest: Some(files::digest_bytes(b"the record that was reviewed")),
             bases: [None, None, None, None],
+            unchosen: [false; 4],
             operation_digest: None,
         },
+        clock(),
     )
     .expect_err("an unfinished setup was reused");
     let error = format!("{error:#}");
@@ -3099,6 +3131,7 @@ async fn stopped_predecessor_with_missing_storage_keeps_its_verified_program() -
             transition: Transition::Replace,
             prior_digest: Some(original.pointer.record_sha256),
             bases: std::array::from_fn(|_| Some(base.clone())),
+            unchosen: [false; 4],
             operation_digest: None,
         })),
         true,
@@ -5637,6 +5670,7 @@ async fn fresh_unix_prepare_requires_the_inherited_wrapper_lease() -> Result<()>
             transition: Transition::Fresh,
             prior_digest: None,
             bases: std::array::from_fn(|_| Some(base.clone())),
+            unchosen: [false; 4],
             operation_digest: Some(files::digest_bytes(&canonical(&operation))),
         })),
         true,
@@ -5704,8 +5738,12 @@ async fn replace_unix_source(source: Source) -> Result<()> {
         &operation,
         &inventory,
         Some(&installed),
-        choices(),
+        in_place::ReviewBases {
+            given: choices(),
+            unchosen: [false; 4],
+        },
         false,
+        clock(),
     )?;
     assert_eq!(projected.locations, expected);
     assert_eq!(projected.kind, OperationKind::Upgrade);
@@ -5714,8 +5752,12 @@ async fn replace_unix_source(source: Source) -> Result<()> {
         &operation,
         &inventory,
         Some(&installed),
-        choices(),
+        in_place::ReviewBases {
+            given: choices(),
+            unchosen: [false; 4],
+        },
         true,
+        clock(),
     );
     assert_eq!(
         competing
@@ -6471,7 +6513,14 @@ fn unix_install_plan_explains_how_to_keep_existing_installation() -> Result<()> 
     );
     setup.operation.locations = old.locations.clone();
     setup.existing.as_mut().unwrap().record.locations = old.locations.clone();
-    setup.plan_report(None, None, false, false, false, Vec::new())?;
+    setup.plan_report(
+        None,
+        None,
+        false,
+        super::kept::Review::default(),
+        false,
+        Vec::new(),
+    )?;
     let report: Value = serde_json::from_slice(&fs::read(payload.join("plan.json"))?)?;
     for field in [
         "location_problems",

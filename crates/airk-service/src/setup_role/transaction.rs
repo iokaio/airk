@@ -939,6 +939,8 @@ pub(super) struct EarlierOwner<'a> {
 pub(super) struct KeptRemoval {
     pub owner: Owner,
     pub notices: Vec<super::Leftover>,
+    /// The names of indexes in an older format.
+    pub old_indexes: Vec<String>,
     record: airk_ipc::install_reader::KeepRecord,
 }
 
@@ -1109,7 +1111,13 @@ impl Owner {
         ))
     }
 
-    pub fn kept_removal(pointer: &Path, operation: &SetupOperation) -> Result<Option<KeptRemoval>> {
+    /// Verify the data that a settled uninstall kept in these locations. An
+    /// abandoned setup of another operation does not hide it.
+    pub fn kept_removal(
+        pointer: &Path,
+        operation: &SetupOperation,
+        now_unix_ms: u64,
+    ) -> Result<Option<KeptRemoval>> {
         use airk_core::install_record::{IndexDeletion, Installer, OperationKind, RECORD_SCHEMA};
         use airk_ipc::install_reader::matching_keep;
         if operation.kind != OperationKind::Install
@@ -1126,6 +1134,15 @@ impl Owner {
         {
             return Ok(None);
         }
+        let active = if active
+            .as_ref()
+            .is_some_and(|owner| owner.stage != Stage::Settled)
+            && abandoned_owner(pointer, operation, now_unix_ms)?.is_some()
+        {
+            None
+        } else {
+            active
+        };
         let Some(record) = matching_keep(pointer, &operation.locations, active.as_ref())? else {
             return Ok(None);
         };
@@ -1170,11 +1187,13 @@ impl Owner {
         if !cleanable {
             owner.require_kept_program_clean()?;
         }
-        let notices = super::in_place::verify_kept_state(Path::new(&operation.locations.state))?;
+        let (notices, old_indexes) =
+            super::in_place::verify_kept_state(Path::new(&operation.locations.state))?;
         Ok(Some(KeptRemoval {
             owner,
             record,
             notices,
+            old_indexes,
         }))
     }
 

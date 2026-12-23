@@ -67,8 +67,12 @@ const encoded = (value: unknown) => Buffer.from(JSON.stringify(value));
 test('a review and a completion keep the locations, the pair and the shortcut', () => {
     assert.deepEqual(decodeResult(encoded(review({ future: true }))), { state: 'reviewed', action: 'install', packageVersion: '1.9.201', locations: LOCATIONS, installed: null, damage: null,
         blockers: [], needsAcknowledgement: false, summary: 'Install AIRK.\nProgram folder' });
-    const done = decodeResult(encoded(complete()));
-    assert.deepEqual(done.state === 'complete' && done.installed?.shortcut, { name: 'rk', path: 'C:\\AIRK\\bin\\rk.exe' });
+    // Setup 1.10 also says what it did with indexes and settings. An earlier setup says nothing.
+    const done = { state: 'complete', action: 'install', packageVersion: '1.9.201', locations: LOCATIONS, installed: complete().installed };
+    assert.deepEqual(decodeResult(encoded(complete())), done);
+    assert.deepEqual(decodeResult(encoded({ ...complete(), summary: 'AIRK 1.9.201 is installed with new, empty storage.\r\nAdd your folders again.\r\n' })),
+        { ...done, summary: 'AIRK 1.9.201 is installed with new, empty storage.\nAdd your folders again.' });
+    assert.throws(() => decodeResult(encoded({ ...complete(), summary: 7 })), /summary/);
 });
 test('an unknown schema, state or action and a missing location are refused', () => {
     for (const value of [review({ schema: 'airk-installer-result/2' }), review({ state: 'started' }), review({ action: 'downgrade' }), review({ locations: { program: 'x' } }), review({ blockers: 'none' }), []]) {

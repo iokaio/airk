@@ -47,6 +47,49 @@ pub fn same_retained_locations(left: &Locations, right: &Locations) -> bool {
         })
 }
 
+/// Every settled setup of this installation authority: `active`, when it is
+/// settled, and the private history. They are location hints. `matching_keep`
+/// and native setup prove a record before its folders are used.
+pub fn settled_setups(pointer: &Path, active: Option<&ActiveSetup>) -> Result<Vec<ActiveSetup>> {
+    let mut found: Vec<ActiveSetup> = active
+        .filter(|record| record.stage == Stage::Settled)
+        .cloned()
+        .into_iter()
+        .collect();
+    let folder = pointer
+        .parent()
+        .context("install authority parent missing")?;
+    let history = match OpenedDirectory::open(&folder.join(HISTORY)) {
+        Ok(history) => history,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(found),
+        Err(error) => return Err(error.into()),
+    };
+    crate::endpoint::require_private_directory_handle(history.as_file())?;
+    for entry in std::fs::read_dir(folder.join(HISTORY))? {
+        let name = entry?.file_name();
+        let Some((name, id)) = name.to_str().and_then(|name| {
+            let id = name.strip_suffix(".json")?.parse::<Incarnation>().ok()?;
+            Some((name, id))
+        }) else {
+            continue;
+        };
+        if found
+            .first()
+            .is_some_and(|record| record.operation.operation_id == id)
+        {
+            continue;
+        }
+        let bytes = crate::private_record::read_private_at(&history, name, MAX_RECOVERY_BYTES)?
+            .context("private history entry vanished")?;
+        let record: ActiveSetup = serde_json::from_slice(&bytes)
+            .with_context(|| format!("malformed private history record {name}"))?;
+        if record.stage == Stage::Settled && record.operation.operation_id == id {
+            found.push(record);
+        }
+    }
+    Ok(found)
+}
+
 /// A selected Keep record and its custody at the active slot or in history.
 pub struct KeepRecord {
     pub active: ActiveSetup,

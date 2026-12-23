@@ -186,6 +186,7 @@ pub(super) fn exec_script(
                 &setup.inventory,
                 setup.existing.as_ref(),
                 reviewed,
+                clock(),
             )?;
         }
         ensure!(

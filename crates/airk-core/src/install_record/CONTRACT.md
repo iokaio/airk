@@ -94,8 +94,8 @@ clean-break reader recognizes `airk-install-record/1` with the original
 pointer digest and identities. A live predecessor requires the user to run
 the original uninstall. When its pointer and program record are gone,
 the settled removal receipt and matching Inno handoff bind any leftover
-state to that predecessor. Fresh setup publishes a schema-2 record and a
-fresh catalog once the reset settles. Other schemas refuse with
+state to that predecessor. Setup archives this removal, leaves the old state in
+place and publishes a schema-2 record and a fresh catalog in new storage. Other schemas refuse with
 `install_file_unknown_schema`.
 
 ## Separate private setup recovery metadata

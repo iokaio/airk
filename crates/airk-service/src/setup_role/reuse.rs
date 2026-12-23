@@ -123,7 +123,9 @@ pub(super) fn settle_review(
     inventory: &PayloadInventory,
     installed: Option<&Installed>,
     reviewed: &ReviewedPlacement,
-) -> Result<()> {
+    now_unix_ms: u64,
+) -> Result<Vec<kept::Left>> {
+    let folder = request.parent().context("operation folder")?;
     if let Some(installed) = installed
         && reviewed.prior_digest != Some(installed.pointer.record_sha256)
     {
@@ -138,7 +140,7 @@ pub(super) fn settle_review(
         }
         if verify_healthy(host, operation, inventory, installed).is_ok() {
             publish_review(
-                request.parent().context("operation folder")?,
+                folder,
                 operation,
                 inventory,
                 Some(installed),
@@ -157,7 +159,15 @@ pub(super) fn settle_review(
             );
         }
     }
-    in_place::validate_review(host, operation, inventory, installed, reviewed)
+    in_place::validate_review(
+        host,
+        folder,
+        operation,
+        inventory,
+        installed,
+        reviewed,
+        now_unix_ms,
+    )
 }
 
 /// A stable refusal code: the leading `code:` of a message, or the bare code on
@@ -294,6 +304,11 @@ pub(super) fn report(request: &Path, failed: bool) -> Result<()> {
             && installed.record == publication.candidate.record,
         "setup_result_refused: the installation changed after this setup finished"
     );
+    let receipt = files::read_receipt(
+        Path::new(&operation.locations.state),
+        &operation.operation_id,
+    )?
+    .context("setup_result_refused: the setup receipt is missing")?;
     publish(
         folder,
         json!({
@@ -306,6 +321,12 @@ pub(super) fn report(request: &Path, failed: bool) -> Result<()> {
             "package_version": installed.record.version,
             "locations": operation.locations,
             "installed": installation(&installed.record),
+            "summary": kept::completed_text(
+                &operation,
+                publication.prior.as_ref(),
+                &installed.record,
+                &receipt,
+            ),
         }),
     )
 }

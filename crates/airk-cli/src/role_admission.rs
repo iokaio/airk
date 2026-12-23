@@ -303,6 +303,7 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
             let mut placement_review = false;
             let mut program_explicit = false;
             let mut review_bases: [Option<PathBuf>; 4] = [None, None, None, None];
+            let mut unchosen_bases = None;
             let mut review_transition = None;
             let mut review_prior = None;
             let mut review_operation = None;
@@ -410,6 +411,23 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                             "role_admission_refused: review base must be absolute"
                         );
                         review_bases[role] = Some(base);
+                    }
+                    // The bases that the page shows and nobody chose, as roles.
+                    Some("--review-unchosen-bases") if unchosen_bases.is_none() => {
+                        let value = rest
+                            .next()
+                            .and_then(|arg| arg.to_str())
+                            .context("role_admission_refused: missing unchosen review bases")?;
+                        let mut unchosen = [false; 4];
+                        for name in value.split(',') {
+                            let role = ["data", "state", "cache", "logs"]
+                                .iter()
+                                .position(|role| *role == name)
+                                .filter(|role| !unchosen[*role])
+                                .context("role_admission_refused: invalid unchosen review base")?;
+                            unchosen[role] = true;
+                        }
+                        unchosen_bases = Some(unchosen);
                     }
                     Some("--review-transition") if review_transition.is_none() => {
                         let value = rest
@@ -542,6 +560,11 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 || review_operation.is_some()
                 || initial_handoff;
             let base_count = review_bases.iter().flatten().count();
+            ensure!(
+                unchosen_bases.is_none() || base_count == 4,
+                "role_admission_refused: unchosen review bases require all four bases"
+            );
+            let unchosen = unchosen_bases.unwrap_or_default();
             let managed_placement = if project_locations {
                 ensure!(
                     mode == SetupMode::Complete
@@ -573,6 +596,7 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                     );
                     Some(ManagedPlacement::Review {
                         bases: review_bases,
+                        unchosen,
                         program_explicit,
                     })
                 } else if has_review_args {
@@ -604,6 +628,7 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                     );
                     Some(ManagedPlacement::Initial(ReviewedPlacement {
                         bases: review_bases,
+                        unchosen,
                         transition,
                         prior_digest,
                         operation_digest: review_operation,

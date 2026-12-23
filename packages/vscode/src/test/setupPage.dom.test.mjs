@@ -26,7 +26,7 @@ async function open(t, view, more = {}) {
 }
 
 // The state, its title, its label, every button, and what the main button asks of the window.
-const DETAILS = 'View setup details', finished = { kind: 'done', result: { state: 'complete', action: 'install', packageVersion: '1.9.201', locations: LOCATIONS, installed: pair('1.9.201') } }, NONE = 'This development build has no AIRK setup.', UNREAD = { bundle: 'unknown', bundled: undefined };
+const DETAILS = 'View setup details', finished = { kind: 'done', result: { state: 'complete', action: 'install', packageVersion: '1.9.201', locations: LOCATIONS, installed: pair('1.9.201'), summary: 'AIRK 1.9.201 is installed with new, empty storage.\nAdd your folders again in AIRK Management after Setup.' } }, NONE = 'This development build has no AIRK setup.', UNREAD = { bundle: 'unknown', bundled: undefined };
 for (const [name, view, title, pill, buttons, press, action] of [
   ['a compatible pair is used as it is', connected(), 'Use your existing installation', 'Compatible', [DETAILS, 'Open Admin'], null],
   ['a compatible older pair offers the newer files', connected({ bundled: { version: '1.9.202', signed: true }, update: true }), 'Use your existing installation', 'Compatible', [DETAILS, 'Review upgrade', 'Open Admin'], 'Review upgrade', { kind: 'setup-review' }],
@@ -68,6 +68,7 @@ for (const [name, view, title, pill, buttons, press, action] of [
     }
     if (view.setup.step === finished) {
       await f.says('Setup finished: AIRK 1.9.201 is installed.');
+      await f.says('Add your folders again in AIRK Management after Setup.');
       await f.says(`The command shortcut rk is ${HOME}\\bin\\rk.exe.`);
       await f.says('Open a new terminal and run rk version or airk version.');
     }

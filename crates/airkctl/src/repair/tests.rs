@@ -109,7 +109,7 @@ fn each_damaged_file_is_named_and_intact_files_are_not() {
 
 /// Package bytes of the fixtures. No fixture is a real installer.
 const PACKAGE: &[u8] = b"an AIRK installer";
-const REPAIRED: &str = r#"{"schema":"airk-installer-result/1","state":"complete","action":"repair","package_version":"1.10.0","installed":{"version":"1.10.0"}}"#;
+const REPAIRED: &str = r#"{"schema":"airk-installer-result/1","state":"complete","action":"repair","package_version":"1.10.0","installed":{"version":"1.10.0"},"summary":"AIRK 1.10.0 was repaired. Your indexes and settings were kept.\\r\\n"}"#;
 
 /// The operating system of one case. It records what it is asked, in order.
 struct Fake {

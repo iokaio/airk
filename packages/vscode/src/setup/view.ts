@@ -15,6 +15,8 @@ export interface Reviewed {
 }
 export interface Completed {
     readonly state: 'complete'; readonly action: SetupAction; readonly packageVersion: string; readonly locations: Locations; readonly installed: InstalledPair | null;
+    /** What setup did with indexes and settings. Setup before 1.10 writes none. */
+    readonly summary?: string;
 }
 export interface Failed { readonly state: 'failed'; readonly packageVersion: string; readonly code: string; readonly message: string }
 export type SetupResult = Reviewed | Completed | Failed;

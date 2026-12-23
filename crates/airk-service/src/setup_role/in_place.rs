@@ -205,6 +205,20 @@ impl LocationIdentity {
     }
 }
 
+/// Compare a new location with a folder that Setup leaves alone. Without a
+/// readable identity of that folder, the two paths decide.
+pub(super) fn locations_overlap(selected: &Path, kept: &Path) -> Result<bool> {
+    let selected = LocationIdentity::read(selected)?;
+    Ok(match LocationIdentity::read(kept) {
+        Ok(kept) => selected.overlaps(&kept),
+        Err(_) => plan::related(
+            &selected.path,
+            kept,
+            cfg!(any(windows, target_os = "macos")),
+        ),
+    })
+}
+
 pub(super) fn managed_location_problems(
     selected: &airk_core::install_record::Locations,
     prior: Option<&airk_core::install_record::Locations>,
@@ -276,6 +290,10 @@ pub(super) struct Placement {
     pub transition: Transition,
     pub prior_digest: Option<Sha256Digest>,
     pub bases: Option<[PathBuf; 4]>,
+    /// `installed`, `new`, `kept` or `kept_reindex`.
+    pub storage: &'static str,
+    /// Kept data that this placement leaves where it is.
+    pub left: Vec<kept::Left>,
 }
 
 impl Placement {
@@ -298,6 +316,7 @@ impl Placement {
             ("kind", kind.to_owned()),
             ("transition", self.transition.as_str().to_owned()),
             ("install-id", self.install_id.to_string()),
+            ("storage", self.storage.to_owned()),
             (
                 "prior-record-sha256",
                 self.prior_digest
@@ -340,6 +359,10 @@ pub(super) fn write_scalar(folder: &Path, name: &str, value: &str) -> Result<()>
 
 fn account_base(_host: Host) -> Result<PathBuf> {
     use airk_process::user_folders;
+    #[cfg(all(test, windows))]
+    if let Some(account) = in_place_journey::account_base() {
+        return Ok(account);
+    }
     #[cfg(windows)]
     if _host == Host::Windows {
         #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
@@ -393,13 +416,24 @@ pub(super) fn require_parent(ancestor: &Path, path: &Path) -> Result<()> {
     files::safe_parent(ancestor)
 }
 
+/// The base folders of a review, for data, state, cache and logs. `unchosen`
+/// marks the ones that the installer page shows and nobody chose.
+pub(super) struct ReviewBases {
+    pub given: [Option<PathBuf>; 4],
+    pub unchosen: [bool; 4],
+}
+
 pub(super) fn placement(
     host: Host,
     operation: &SetupOperation,
     inventory: &PayloadInventory,
     installed: Option<&Installed>,
-    overrides: [Option<PathBuf>; 4],
+    ReviewBases {
+        given: overrides,
+        unchosen,
+    }: ReviewBases,
     program_explicit: bool,
+    now_unix_ms: u64,
 ) -> Result<Placement> {
     let package =
         replacement_package(&operation.requested_by).filter(|(platform, _)| *platform == host);
@@ -448,14 +482,35 @@ pub(super) fn placement(
             OperationKind::Install,
         )
     };
-    let bases = if transition == Transition::Retain {
+    let kept::Selection {
+        reused,
+        left,
+        others,
+    } = if installed.is_none() && host == Host::Windows {
+        let chosen =
+            std::array::from_fn(|role| overrides[role].clone().filter(|_| !unchosen[role]));
+        kept::select(operation, &locations.program, &chosen, now_unix_ms)?
+    } else {
+        kept::Selection::default()
+    };
+    let mut storage = "new";
+    let bases = if let Some(reused) = reused {
+        storage = if reused.reindex {
+            "kept_reindex"
+        } else {
+            "kept"
+        };
+        locations = reused.locations;
+        Some(reused.bases)
+    } else if transition == Transition::Retain {
+        storage = "installed";
         let installed = installed.context("retained Trim installation missing")?;
         locations.clone_from(&installed.record.locations);
         for ((role, path), selected) in plan::roles(&locations).into_iter().skip(1).zip(overrides) {
             if let Some(selected) = selected {
                 ensure!(
                     reviewed_path(&selected)? == canonical_location(&path)?,
-                    "in_place_locations_mismatch: use the installed {role} location"
+                    "in_place_locations_mismatch: use the installed {role} location. Use the recorded storage locations to repair or update this AIRK installation"
                 );
             }
         }
@@ -474,6 +529,7 @@ pub(super) fn placement(
         locations.logs = logs;
         Some(bases)
     };
+    kept::require_apart(&locations, &others)?;
     Ok(Placement {
         locations,
         kind,
@@ -481,23 +537,40 @@ pub(super) fn placement(
         transition,
         prior_digest,
         bases,
+        storage,
+        left,
     })
+}
+
+/// The storage that the review in `folder` chose. Only the Windows installer
+/// can use kept data, so only its choice can change without another location.
+fn reviewed_storage(folder: &Path) -> Result<String> {
+    let bytes = files::read_bounded(&folder.join("plan-storage.txt"), 64, true).context(
+        "setup_review_changed: the reviewed storage choice is missing; review setup again",
+    )?;
+    Ok(String::from_utf8(bytes)?.trim_end().to_owned())
 }
 
 pub(super) fn validate_review(
     host: Host,
+    folder: &Path,
     operation: &SetupOperation,
     inventory: &PayloadInventory,
     installed: Option<&Installed>,
     reviewed: &ReviewedPlacement,
-) -> Result<()> {
+    now_unix_ms: u64,
+) -> Result<Vec<kept::Left>> {
     let actual = placement(
         host,
         operation,
         inventory,
         installed,
-        reviewed.bases.clone(),
+        ReviewBases {
+            given: reviewed.bases.clone(),
+            unchosen: reviewed.unchosen,
+        },
         true,
+        now_unix_ms,
     )?;
     let projected_bases = actual.bases.map_or_else(
         || [None, None, None, None],
@@ -508,15 +581,21 @@ pub(super) fn validate_review(
             && actual.prior_digest == reviewed.prior_digest
             && actual.locations == operation.locations
             && actual.kind == operation.kind
-            && reviewed.bases == projected_bases,
+            && reviewed.bases == projected_bases
+            && (host != Host::Windows
+                || actual.transition != Transition::Fresh
+                || reviewed_storage(folder)? == actual.storage),
         "setup_review_changed: installation or reviewed locations changed; review setup again"
     );
-    Ok(())
+    Ok(actual.left)
 }
 
-fn verify_persisted_state(control: &Path) -> Result<Vec<Leftover>> {
-    runtime_contract::required_capabilities(control)?.require_supported(&catalog::capabilities())?;
-    Ok(checkpoint::verify_retained_publication_formats(control)?
+fn require_registry_format(control: &Path) -> Result<()> {
+    runtime_contract::required_capabilities(control)?.require_supported(&catalog::capabilities())
+}
+
+fn unavailable_notices(unavailable: Vec<checkpoint::UnavailablePublication>) -> Vec<Leftover> {
+    unavailable
         .into_iter()
         .map(|entry| Leftover {
             item: entry.name,
@@ -526,17 +605,34 @@ fn verify_persisted_state(control: &Path) -> Result<Vec<Leftover>> {
             ),
             restarts_old_service: false,
         })
-        .collect())
+        .collect()
 }
 
 pub(super) fn verify_state(control: &Path) -> Result<Vec<Leftover>> {
-    verify_persisted_state(control)
+    require_registry_format(control)
+        .and_then(|()| checkpoint::verify_retained_publication_formats(control))
+        .map(unavailable_notices)
         .context("in_place_state_incompatible: cannot read the retained catalog or index format")
 }
 
-pub(super) fn verify_kept_state(control: &Path) -> Result<Vec<Leftover>> {
-    verify_persisted_state(control)
+/// The indexes of kept data. Another registry or catalog version is a typed
+/// refusal that `kept` reads; an older index format is listed.
+pub(super) fn kept_publications(control: &Path) -> Result<checkpoint::RetainedPublications> {
+    require_registry_format(control)
+        .and_then(|()| checkpoint::inspect_kept_publications(control))
         .context("kept_data_format_unsupported: cannot read the retained service registry, catalog or index format")
+}
+
+pub(super) fn verify_kept_state(control: &Path) -> Result<(Vec<Leftover>, Vec<String>)> {
+    let found = kept_publications(control)?;
+    Ok((
+        unavailable_notices(found.unavailable),
+        found
+            .old_format
+            .into_iter()
+            .map(|index| index.name)
+            .collect(),
+    ))
 }
 
 #[cfg(any(unix, test))]

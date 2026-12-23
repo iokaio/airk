@@ -45,36 +45,41 @@ and remove an AIRK Service installation (U33: no third executable):
 
 Removal kinds (`uninstall`, `purge`) take no `--prepare`.
 
-### Windows schema-1 clean break
+### Windows uninstall of a schema-1 installation
 
-Windows Inno setup recognizes an earlier `airk-install-record/1`.
-A live predecessor returns `predecessor_uninstall_required` regardless of
-reset consent. The message names the version and program path and tells the
-user to uninstall through Windows Settings or the original uninstaller, then
-run Setup again. The original uninstall owns drain, login unregistration,
-pointer and record removal, and registry and program cleanup.
+Windows Inno setup recognizes an earlier `airk-install-record/1` (AIRK 1.8.213
+or earlier). A live predecessor returns `predecessor_uninstall_required`. The
+message names the version and program path and tells the user to uninstall
+through Windows Settings or the original uninstaller, then run Setup again. The
+original uninstall owns drain, login unregistration, pointer and record removal,
+and registry and program cleanup.
 
-A settled original uninstall can still own old roots after removing the
-pointer and program record. `--plan` reports the original version and the
-locations to reset and writes a private `predecessor-reset.txt` containing
-the disclosed record digest. An unknown schema returns
-`install_file_unknown_schema` and directs users to their original
-uninstaller or support.
+A settled original uninstall can still own the setup slot after it removed the
+pointer and the program record. Setup then frees the slot and deletes no data
+(owner decision of 22 December 2026; the consented reset of earlier releases no
+longer exists):
 
-`--retire-predecessor` takes the candidate install operation and the
-disclosed digest. It requires both existing acknowledgement flags, checks
-settled removal custody under the native installation lock, and rejects
-changed ownership. Missing consent returns
-`predecessor_acknowledgement_required`.
+- `--plan` names the original version and program folder. The folders that a
+  "Keep my indexes and settings" uninstall left behind appear as kept data of
+  another version, with the statement that Setup uses new storage. It asks for no
+  consent. It writes a private `settled-predecessor.txt` with the digest of the
+  original installation record.
+- `--retire-predecessor` takes the candidate install operation and that digest.
+  Under the native installation lock it checks the settled custody again: the
+  exact active record, the setup authority, the identity of every folder that
+  still exists, the closed original receipt and the absence of a live pointer or
+  record. It removes the bound Inno handoff from the program folder, which must
+  hold nothing else, and archives `active-setup.json` under `setup-history`. It
+  changes no other file.
+- `--prepare` refuses with `settled_predecessor_pending` until that is done.
 
-After the original uninstall settles, the native role checks the source
-roster and storage scope before applying the existing rooted purge to the
-predecessor's index data, service state, cache and logs. It removes the
-remaining bound Inno handoff and archives `active-setup.json` with the
-original setup and retained receipts. It keeps existing archives as
-history. The normal installation path then requires empty roots, with
-the usual exception for private setup receipts, and creates a fresh
-installation and catalog.
+Changed or unproven custody refuses with `settled_predecessor_refused` or
+`setup_owner_refused`, and an uninstall that has not settled keeps the slot. An
+unknown schema returns `install_file_unknown_schema` and directs users to their
+original uninstaller or support. The archived record still names the old folders,
+so a later setup neither places new storage there nor forgets them. Folders that
+hold nothing but setup receipts, as the earlier reset left them, are not named.
+Reset acknowledgements in the operation are accepted and have no effect here.
 
 The payload inventory `payload-inventory.json` (`airk-service-payload/1`,
 written by `scripts/build-local-service-installer.py` for Windows and by the
@@ -286,7 +291,7 @@ and `airk service repair`. Wrappers copy it and never compose or change it.
 | `state` | Written by | Fields besides `schema` and `package_version` |
 |---|---|---|
 | `reviewed` | `--plan`, the `setup_already_current` stop and Windows resume discovery | `action`, `locations`, `installed`, `damage`, `blockers`, `needs_acknowledgement`, `summary` |
-| `complete` | `--report-complete`, after the wrapper's last platform step | `action`, `locations`, `installed` |
+| `complete` | `--report-complete`, after the wrapper's last platform step | `action`, `locations`, `installed`, `summary` |
 | `failed` | Any refused or interrupted plan or placement of a managed installer, and `--report-failure` when a wrapper step fails | `code`, `message` |
 
 `installed` holds `version`, `program`, `service`, `cli` and `shortcut`, or
@@ -298,6 +303,15 @@ the installed pair. A resumed operation publishes a new result, also when only
 its outer steps were left. The result is information only. No setup, removal or
 recovery decision reads it, and it grants no authority. Removals write none.
 `plan-action.txt` holds the action for the wrappers.
+
+`summary` is text for people. In a review it is the text of `plan.txt`. In a
+complete result it says what this setup did with indexes and settings: kept in
+place, used again, indexed again, or left beside new storage. The extension shows
+it after a finished setup.
+Setup writes it from the settled operation and its receipt, not from the review.
+The field was added to the complete state on 22 December 2026 as an approved
+contract decision. The schema name stays `airk-installer-result/1`, because
+every reader of a complete result ignores fields that it does not know.
 
 Native setup checks the current state identity, saved registry and catalog
 capabilities, and retained index formats using the store's read-only
@@ -464,6 +478,93 @@ syncs the recovery directories deepest first, with the recovery root last. It
 opens and checks one private directory chain at a time so descriptor use scales
 with directory depth.
 
+### Which kept data Windows Setup uses
+
+The owner decided on 22 December 2026 that a new Windows installation uses the
+data of the last "Keep my indexes and settings" uninstall again. `kept::select`
+makes this choice while Setup projects the placement, so the review, the wrapper
+lease recheck, `--confirm-review` and `--prepare` all make the same one. The
+checks of the kept data stay in `transaction::Owner::kept_removal`.
+
+The choice applies when no installation exists and no other setup or removal is
+at work. An abandoned setup of another operation does not hide kept data.
+Setup groups every settled record of the active slot and `setup-history` by its
+base folders. In each group the latest settlement decides. It is a candidate
+only if it is a Keep by the Inno uninstaller, so "Remove everything" and any
+later installation below the same base folders end an earlier Keep. A base folder
+that nobody named fits every candidate. A named one must be the base folder of
+the kept data for the same role.
+
+The newest candidate that fits decides alone. If it is of another version or its
+data is gone, Setup starts with new storage and does not go on to an older one.
+The older ones are named and left. The person gets one of them by naming its base
+folders. Two newest candidates with the same admission time stop Setup with
+`kept_data_ambiguous`, also with different base folders.
+
+The installer page always shows four base folders. `--review-unchosen-bases`
+names the roles (`data,state,cache,logs`) that nobody chose, so a review, a
+confirmation and a Prepare with all four `--review-<role>-base` values make the
+same choice as the first review. Without the option every given base is a chosen
+one.
+
+Setup proves the data that it is going to use. For data that it leaves alone it
+proves nothing, changes nothing and names the folders.
+
+| Kept data | New installation |
+|---|---|
+| Verified, all formats current | Uses the four kept folders. Folders, groups, settings, agent availability and publications stay. Nothing is indexed again. |
+| Verified, but an index has an older format | Uses the four kept folders. Setup queues one explicit rebuild for each such index. Until it ends, readers get `index_old_format`, never the old index. Like every rebuild it replaces the old index files. |
+| Another state contract, folder layout, registry schema or catalog contract | New storage. The kept folders are named and left as they are. No reader or converter for the old format exists. |
+| Other base folders were named, or a newer Keep is used | New storage, or the newer Keep. The other kept folders are named and left as they are. |
+| Both the data and the state folder are gone | New storage. The review names the missing folders. A remaining cache or logs folder is left. |
+| Missing or replaced data or state folder, replaced cache or logs folder, unverifiable receipt or custody, leftover program file, damaged registry or index | Setup changes nothing. It names the reason and says how to start with other folders. |
+
+A registry with the schema number of this build and other tables is damage, not
+another version. The refusals keep their codes: `kept_data_unverified`,
+`kept_data_ambiguous`, `kept_data_format_unsupported` and
+`kept_program_cleanup_incomplete`. A refusal and new storage delete, move or
+change no kept file.
+
+New storage may not begin inside a folder of any other Keep that still exists, or
+around one. `kept::require_apart` refuses such a choice with `location_refused`,
+also when only `setup-history` still names the folder, and when only the cache or
+the logs of that Keep remain.
+
+`--confirm-review` and `--prepare` compare their own choice with the
+`plan-storage.txt` of the review beside the request. Another choice, such as an
+index that has an older format by now, is `setup_review_changed`.
+
+The installation gets a new install ID and keeps the folder names of the
+installation that created the storage. The ID in a managed path therefore names
+the creator of the storage. An installation whose own ID differs uses kept
+storage. Resume and the complete result read the choice from this, so no saved
+format has a new field.
+
+Setup queues the rebuilds after admission, when the placed files are verified,
+and before the first service start. It holds the service lease and checkpoints
+the registry afterwards. The request key follows from the operation ID and the
+index, so a resumed Setup queues each index once. A refused or cancelled Setup
+leaves the kept registry as it was. The receipt lists such an index as not queued
+until the registry answers. An accepted job makes it an index that is indexed
+again, and so does an index that a resumed Setup finds in the current format. If
+the registry refuses the job, or a resumed Setup finds the storage of the index
+unavailable, the leftover report, the complete result and the finish page say so
+and tell the user to rebuild the index in AIRK Management.
+
+The review and the complete result name the folders, the indexes that are indexed
+again and the kept data that is not used. Each names at most 20 folders that Setup
+leaves alone and counts the others. The overlap check covers all of them. A
+complete result with new storage beside kept data tells the user to add the
+folders again. The fresh receipt lists the same facts as leftovers. `plan-storage.txt` tells the wrapper which storage was chosen:
+`installed`, `new`, `kept` or `kept_reindex`. The recovery field `keeps-indexes`
+is `true`, `false`, `reindex` or, when a rebuild was not possible, `reindex_refused`. The
+wrapper reads it again after completion, before it writes the finish page.
+
+Two limits are known. Setup compares new folders with the folders of the last
+settled uninstall in each set of base folders, not with those of older ones there.
+A receipt holds 256 notes. After dozens of kept uninstalls in separate folders, the
+count of folders that are not named can be too low and an index note can be missing.
+
 ### Recovery from failed or abandoned installs (decision 15 Nov 2026)
 
 Recorded in docs/split/split-plan.md ("self-healing setup").
@@ -553,12 +654,14 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   names a missing original data or state folder and asks for its restoration
   before either planning adoption or admitting a reinstall. Setup also
   checks the record's state contract and uses the store's read-only service
-  registry, catalog and index format checks. Unreadable or incompatible
-  formats refuse before admission. Setup rechecks the selected archive's
+  registry, catalog and index format checks. Damaged data refuses before
+  admission. Data of another version never stops an installation. See
+  [Which kept data Windows Setup uses](#which-kept-data-windows-setup-uses).
+  Setup rechecks the selected archive's
   authority and canonical bytes under the installation lock. Admission retains
   any unrelated active settled removal before atomically replacing its fixed
-  record. The new install ID reuses the kept catalog and publications without
-  reindexing.
+  record. The new install ID reuses the kept catalog and publications. Only an
+  index in an older format is indexed again.
 
   A fresh install with separate locations verifies the current private setup
   authority and flushes the canonical settled removal under

@@ -381,7 +381,7 @@ fn inno_cannot_adopt_a_settled_portable_keep_from_active_or_archived_history() -
 
     let mut install = f.operation.clone();
     install.options.delete_indexes = IndexDeletion::Keep;
-    assert!(Owner::kept_removal(&f.pointer, &install)?.is_none());
+    assert!(Owner::kept_removal(&f.pointer, &install, 0)?.is_none());
     let detached = DetachedRemoval::find(&f.pointer, &install)?.context("portable custody")?;
     let error = detached.protect_kept_roots(&install.locations).unwrap_err();
     assert!(
@@ -395,7 +395,7 @@ fn inno_cannot_adopt_a_settled_portable_keep_from_active_or_archived_history() -
     airk_ipc::endpoint::prepare_root(&history)?;
     let archive = history.join(format!("{}.json", settled.operation.operation_id));
     fs::rename(&journal, &archive)?;
-    let error = Owner::kept_removal(&f.pointer, &install)
+    let error = Owner::kept_removal(&f.pointer, &install, 0)
         .err()
         .context("an archived portable Keep must refuse adoption")?;
     assert!(
@@ -440,7 +440,7 @@ fn keep_settlement_with_deleted_data_and_state_allows_fresh_setup() -> Result<()
 
     let mut install = f.operation.clone();
     install.options.delete_indexes = IndexDeletion::Keep;
-    assert!(Owner::kept_removal(&f.pointer, &install)?.is_none());
+    assert!(Owner::kept_removal(&f.pointer, &install, 0)?.is_none());
     Owner::observe(&f.pointer)?
         .context("missing settled removal")?
         .verify_settled_for_setup(&f.pointer)?;
@@ -2118,8 +2118,8 @@ fn predecessor_record_fixture(schema: &str) -> Result<Fixture> {
 
 #[cfg(windows)]
 #[test]
-fn predecessor_reset_refuses_live_schema_one_and_preserves_installation() -> Result<()> {
-    use super::super::predecessor_reset;
+fn a_live_schema_one_predecessor_must_be_uninstalled_first() -> Result<()> {
+    use super::super::settled_predecessor;
 
     let f = predecessor_record_fixture("airk-install-record/1")?;
     let program = Path::new(&f.original.record.locations.program);
@@ -2130,8 +2130,8 @@ fn predecessor_reset_refuses_live_schema_one_and_preserves_installation() -> Res
     write(&data, b"fixture uninstaller data")?;
     write(&state, b"fixture index")?;
 
-    // Discovery gates both disclosure and retirement before consent is read.
-    let Err(error) = predecessor_reset::inspect(&f.pointer) else {
+    // Discovery gates both the review and the retirement.
+    let Err(error) = settled_predecessor::inspect(&f.pointer) else {
         panic!("a live schema-1 predecessor must require its original uninstall");
     };
     let message = error.to_string();
@@ -2151,13 +2151,13 @@ fn predecessor_reset_refuses_live_schema_one_and_preserves_installation() -> Res
 
 #[cfg(windows)]
 #[test]
-fn predecessor_reset_finishes_settled_keep_uninstall_and_archives_old_authority() -> Result<()> {
-    use super::super::predecessor_reset;
+fn a_settled_predecessor_uninstall_is_archived_and_its_files_stay() -> Result<()> {
+    use super::super::settled_predecessor;
     use airk_core::install_record::inno_handoff::{
         HANDOFF_FILE, HANDOFF_SCHEMA, InnoHandoff, ORIGINAL_OPERATION,
     };
 
-    let mut f = predecessor_record_fixture("airk-install-record/1")?;
+    let f = predecessor_record_fixture("airk-install-record/1")?;
     let mut removal = f.operation.clone();
     removal.kind = OperationKind::Uninstall;
     removal.operation_id = Incarnation::from_bytes([0x52; 16]);
@@ -2266,28 +2266,37 @@ fn predecessor_reset_finishes_settled_keep_uninstall_and_archives_old_authority(
     )
     .unwrap_err();
     assert!(strict.to_string().contains("install_file_unknown_schema"));
-    f.operation.acknowledgements.index_reset = false;
     let predecessor =
-        predecessor_reset::inspect(&f.pointer)?.context("settled schema-1 removal")?;
+        settled_predecessor::inspect(&f.pointer)?.context("settled schema-1 removal")?;
     assert!(predecessor.disclosure().contains("1.8.213 was uninstalled"));
     assert!(predecessor.require_token(&"0".repeat(64)).is_err());
-    assert!(
-        predecessor
-            .reset(&f.pointer, &f.operation)
-            .unwrap_err()
-            .to_string()
-            .starts_with("predecessor_acknowledgement_required:")
-    );
-    assert_eq!(std::fs::read(&state_file)?, b"old private state");
-    assert!(program.join(HANDOFF_FILE).exists());
+    predecessor.require_token(&f.original.pointer.record_sha256.to_string())?;
 
-    f.operation.acknowledgements.index_reset = true;
-    f.operation.acknowledgements.predecessor_removal = true;
-    let predecessor =
-        predecessor_reset::inspect(&f.pointer)?.context("settled schema-1 removal")?;
-    predecessor.reset(&f.pointer, &f.operation)?;
-    assert!(!state_file.exists());
-    assert!(!log.exists());
+    // An uninstall that has not settled keeps its slot.
+    active.stage = Stage::RemovalApplied;
+    write(&authority.join(ACTIVE_FILE), &canonical(&active))?;
+    let Err(error) = settled_predecessor::inspect(&f.pointer) else {
+        panic!("an unsettled uninstall must refuse");
+    };
+    assert!(
+        error.to_string().starts_with("setup_owner_refused: "),
+        "{error}"
+    );
+    write(&authority.join(ACTIVE_FILE), &active_bytes)?;
+
+    // A program file that the original uninstaller left behind stops Setup.
+    let foreign = program.join("notes.txt");
+    write(&foreign, b"left by the original uninstaller")?;
+    let error = predecessor.archive().unwrap_err().to_string();
+    assert!(error.contains("unrecognized program files"), "{error}");
+    assert_eq!(std::fs::read(authority.join(ACTIVE_FILE))?, active_bytes);
+    std::fs::remove_file(foreign)?;
+
+    settled_predecessor::inspect(&f.pointer)?
+        .context("settled schema-1 removal")?
+        .archive()?;
+    assert_eq!(std::fs::read(&state_file)?, b"old private state");
+    assert_eq!(std::fs::read(&log)?, b"old log");
     assert!(!program.join(HANDOFF_FILE).exists());
     assert_eq!(std::fs::read(&source)?, b"original source");
     assert_eq!(
@@ -2309,19 +2318,17 @@ fn predecessor_reset_finishes_settled_keep_uninstall_and_archives_old_authority(
             b"original history"
         );
     }
-    assert!(predecessor_reset::inspect(&f.pointer)?.is_none());
+    assert!(settled_predecessor::inspect(&f.pointer)?.is_none());
     assert!(pending_removal(&f.pointer)?.is_none());
     Ok(())
 }
 
 #[cfg(windows)]
 #[test]
-fn predecessor_reset_refuses_unknown_record_even_with_reset_consent() -> Result<()> {
-    use super::super::predecessor_reset;
-    let mut f = predecessor_record_fixture("airk-install-record/unknown")?;
-    f.operation.acknowledgements.index_reset = true;
-    f.operation.acknowledgements.predecessor_removal = true;
-    let Err(error) = predecessor_reset::inspect(&f.pointer) else {
+fn a_predecessor_with_an_unknown_record_is_refused() -> Result<()> {
+    use super::super::settled_predecessor;
+    let f = predecessor_record_fixture("airk-install-record/unknown")?;
+    let Err(error) = settled_predecessor::inspect(&f.pointer) else {
         panic!("unknown record must refuse");
     };
     assert!(error.to_string().contains("install_file_unknown_schema"));
@@ -2332,10 +2339,10 @@ fn predecessor_reset_refuses_unknown_record_even_with_reset_consent() -> Result<
 
 #[cfg(windows)]
 #[test]
-fn predecessor_reset_does_not_select_schema_two_even_with_consent() -> Result<()> {
-    use super::super::predecessor_reset;
+fn a_schema_two_installation_is_no_settled_predecessor() -> Result<()> {
+    use super::super::settled_predecessor;
 
-    let mut f = fixture(false)?;
+    let f = fixture(false)?;
     let owner = admit(&f, false)?;
     let mut active = owner.active.clone();
     drop(owner);
@@ -2352,10 +2359,7 @@ fn predecessor_reset_does_not_select_schema_two_even_with_consent() -> Result<()
     let index = Path::new(&f.candidate.record.locations.data).join("index-canary");
     write(&index, b"current-format index")?;
 
-    f.operation.acknowledgements.predecessor_removal = true;
-    f.operation.acknowledgements.index_reset = true;
-    super::super::plan::acknowledged(&f.operation, 1).map_err(anyhow::Error::msg)?;
-    assert!(predecessor_reset::inspect(&f.pointer)?.is_none());
+    assert!(settled_predecessor::inspect(&f.pointer)?.is_none());
 
     assert_eq!(std::fs::read(active_path)?, active_bytes);
     assert_eq!(std::fs::read(&f.pointer)?, pointer_bytes);

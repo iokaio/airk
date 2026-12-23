@@ -168,9 +168,9 @@ All wrappers require both empty native location-problem and blocker lists before
 
 Windows Setup returns `predecessor_uninstall_required` for a live Inno schema-1 installation in both wizard and silent modes. Uninstall the earlier AIRK through Windows Settings or its original uninstaller, then run Setup again.
 
-After a verified schema-1 uninstall settles, Setup can reset its remaining owned roots. The wizard discloses the version and cleanup scope and waits for the acknowledgement checkbox. Silent setup requires exactly `/ACKNOWLEDGE-RESET=1` and returns `predecessor_acknowledgement_required` without consent. The wrapper passes the disclosed record digest to the native retirement mode before acquiring the placement lease and rechecks the uninstall registration before placement. Unknown or malformed ownership records require the original uninstaller or support.
+After a verified schema-1 uninstall settles, Setup installs with new storage. It deletes none of the old index data, state, cache or logs. The review and the result name the folders that stay, and the user adds the source folders again. Neither the wizard nor silent setup asks for an acknowledgement; Setup accepts `/ACKNOWLEDGE-RESET=1` and it deletes nothing. The wrapper passes the reviewed record digest to `--retire-predecessor`, which archives the old uninstall record, and rechecks the uninstall registration before placement. New storage that would overlap an old folder is refused. Unknown, malformed or unsettled ownership records require the original uninstaller or support.
 
-This reset applies only to schema-1 Inno predecessors. The original request and recovery path remain authoritative until removal settles.
+The original request and recovery path remain authoritative until removal settles.
 
 Both Windows installer modes use the native plan to select upgrade, repair
 or fresh install. A verified current-format Inno installation upgrades in
@@ -236,15 +236,26 @@ continue.
 
 Setup publishes a fresh install ID. Remove everything reports any unproved
 index storage left within the old data folder. Setup can use the same verified
-folder with an empty catalog. After a keep-data uninstall, Windows Setup can
-reuse the selected kept data, state, cache and logs roots. Native setup
-validates the removal receipt, existing native formats and root identities
-before using the stored catalog and index publications without reindexing.
-Choose the original data, state, cache and logs locations to reuse them.
-Choose separate locations to start fresh and preserve the old folders.
+folder with an empty catalog. After a keep-data uninstall, Windows Setup
+uses the kept data, state, cache and logs folders again. This holds for the
+default folders and for the base folders of the removed installation. Native
+setup makes the choice and validates the removal receipt, the formats and the
+folder identities. The wrapper first sends only base folders that the user chose.
+When it reviews the folders of its page, and at confirmation and Prepare, it sends
+all four and names those that nobody chose in `--review-unchosen-bases`. It
+then shows the kept folders on the location page and in the review.
+Choose other base folders to start fresh and preserve the old folders.
+Setup indexes a kept index with an older format again, which replaces the old
+index files. The finish page says so only if AIRK accepted the jobs. Kept data of another
+state contract, registry or catalog version stays in place, and Setup creates
+new storage. The review and `installer-result.json` say which of these
+applies, and silent Setup needs no extra option.
 If both the original data and state folders are gone after a settled Keep
-uninstall, Setup starts fresh at those locations. If only one is gone,
-Setup names the missing folder so you can restore it before retrying.
+uninstall, Setup starts with new storage. Only the newest Keep that fits the
+chosen base folders counts. If only one is gone, or if kept data is
+damaged or cannot be verified, Setup changes nothing, names the reason and says
+how to start with other folders.
+[The complete rules](../crates/airk-service/src/setup_role/CONTRACT.md#which-kept-data-windows-setup-uses)
 Native setup archives the settled removal under the install pointer's
 `setup-history` directory, with the original paths. Setup refuses legacy portable registrations
 and leaves the extracted program folder and saved data in place.

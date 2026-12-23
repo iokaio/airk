@@ -413,12 +413,14 @@ pub(super) fn state(connection: &Connection) -> Result<CatalogState> {
         schema_digest == objects_digest(expected()?)?,
         "catalog schema identity is unsupported"
     );
-    ensure!(
-        (0..=SUPPORTED_AUTHORITY_CONTRACT).contains(&raw.3)
-            && (0..=SUPPORTED_POLICY_CONTRACT).contains(&raw.4)
-            && raw.4 <= raw.3,
-        "unsupported index authority or source-policy contract"
-    );
+    ensure!(raw.4 <= raw.3, "invalid source-policy contract");
+    super::runtime_contract::RequiredCapabilities {
+        minimum_registry_schema: airk_core::index_catalog::REGISTRY_SCHEMA,
+        authority_contract: raw.3,
+        policy_contract: raw.4,
+    }
+    .require_supported(&capabilities())
+    .context("unsupported index authority or source-policy contract")?;
     Ok(CatalogState {
         schema: connection.pragma_query_value(None, "user_version", |row| row.get(0))?,
         namespace: namespace.parse()?,
