@@ -50,12 +50,13 @@ const first = await cli(...options);
 assert.ok(first.continuation);
 const second = await cli(...options, '--continue', first.continuation);
 
-const browser = await browserHarness();
-const session = new AirkctlSession({ clientVersion: version, label: 'Private expression journey',
-  launch: image => spawn(image.path, ['--service-runtime-dir', control, 'session', '--owner-watch'],
-    { cwd: dirname(image.path), windowsHide: true, stdio: 'pipe' }) });
-session.bind({ path: cliImage, sha256: createHash('sha256').update(await readFile(cliImage)).digest('hex'), version });
+let browser, session;
 try {
+  browser = await browserHarness();
+  session = new AirkctlSession({ clientVersion: version, label: 'Private expression journey',
+    launch: image => spawn(image.path, ['--service-runtime-dir', control, 'session', '--owner-watch'],
+      { cwd: dirname(image.path), windowsHide: true, stdio: 'pipe' }) });
+  session.bind({ path: cliImage, sha256: createHash('sha256').update(await readFile(cliImage)).digest('hex'), version });
   await browser.call('Page.navigate', { url: signIn.href });
   await person(browser).see('location.origin === ' + JSON.stringify(signIn.origin) + ' && location.pathname === "/admin/workbench" && location.search === ""');
   const [port] = (await readFile(join(browser.observation.user_data_dir, 'DevToolsActivePort'), 'utf8')).split(/\r?\n/);
@@ -72,6 +73,6 @@ try {
     console.log('The private VS Code host passed the same expression journey over its live session.');
   } finally { await editor.close(); }
 } finally {
-  session.dispose();
-  await browser.close();
+  try { session?.dispose(); }
+  finally { await browser?.close(); }
 }
