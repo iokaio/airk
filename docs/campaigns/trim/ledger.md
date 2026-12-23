@@ -2669,3 +2669,12 @@ The packets and full rulings are in the private run folder, P202.
   - A moved portable copy stays a documented limit in 1.10, because a repair changes several saved formats (row 83).
   - Writer Sonnet 5.6, read by the coordinator (P202/FINAL/relnotes).
   - Windows gate: the shared gate of the stack for 1.9.204, see row 81 above. All tests passed.
+
+### A search by words cites the best line (22 December, generation 24)
+
+- **Row 94, landed as f2ec8817f** (tree ff99f8c4). The integrated run on signed 1.9.203 found that a search by terms cited the first line with any one of the words. It now cites the line with the most distinct words, the first one on a tie. In Munarium the query of the fault cites line 24 instead of line 3. The largest search measured took 2,874 ms instead of 2,669 ms.
+  - Row 95: a full question often finds nothing, because every word must be in one passage. The contract stays for 1.10. The guide, the search tool of agents and the CLI now say so. The owner was asked whether this shall change after 1.10.
+  - Row 96, after 1.10: the texts do not say that the file path can supply a word, and one test does not tell distinct words from repeated ones.
+  - Page tokens of the unpublished 1.9.203 are not refused after the upgrade and could repeat or lose a row.
+  - Writer Opus 5.6, reviewer gpt-6.2-sol (P202/FINAL/r94, P202/FINAL/review/row94-review.md).
+  - Windows gate: the shared gate of the stack for 1.9.204, see row 81 above. All tests passed.
