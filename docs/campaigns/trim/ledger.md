@@ -2648,3 +2648,10 @@ The packets and full rulings are in the private run folder, P202.
   - Writer Opus 5.6, reviewer gpt-6.2-sol: not accepted. The coordinator accepted it as it is, with the reasons in P202/FINAL/r84/coordinator-ruling.md: removing a private file that holds nothing but a copy of a program file loses no information.
   - Linux and macOS on eb6e7ca0b, which stacks rows 81, 84 and 85: Clippy of airk-service and its setup_role, storage and folder tests passed, 169/169 and 168/168 (P202/FINAL/r84/unix-results.md).
   - Windows gate: the shared gate of the stack for 1.9.204, see row 81 above. All tests passed.
+
+### Windows Setup works in a long profile folder (22 December, generation 24)
+
+- **Row 85, landed as 0a9503c38** (tree 16c052be). The first review from VS Code ended with exit 7 although native setup had finished it. The private test profile made paths of 260 characters and more, which the wrapper could not read. An ordinary profile is not affected: it needs a local application data path of more than 119 characters. The wrapper now reads and removes such files, and when it fails itself after the native review, its result is `failed` with the reason.
+  - Writer Opus 5.6, reviewer gpt-6.2-sol. Known limit: above about 138 characters Setup still ends without a result, and nothing is changed (row 93).
+  - Linux and macOS on eb6e7ca0b, which stacks rows 81, 84 and 85: Clippy of airk-service and its setup_role, storage and folder tests passed, 169/169 and 168/168 (P202/FINAL/r84/unix-results.md).
+  - Windows gate: the shared gate of the stack for 1.9.204, see row 81 above. All tests passed.
