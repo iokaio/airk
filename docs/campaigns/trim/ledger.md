@@ -2641,3 +2641,10 @@ The packets and full rulings are in the private run folder, P202.
   - Follow-ups after 1.10 (row 83): Diagnostics counts the private folder as program size and shows `\\?\` paths; saved log and endpoint records keep the old path after a move; doctor's static location block is incomplete.
   - Linux and macOS on eb6e7ca0b, which stacks rows 81, 84 and 85: Clippy of airk-service and its setup_role, storage and folder tests passed, 169/169 and 168/168 (P202/FINAL/r84/unix-results.md).
   - Shared gate of the whole stack for 1.9.204 (refs/trim/stack-204, 7b1c622e0, eight changes): 4,701 unit tests and 1,126 live tests passed on Windows, 28 and 13 skipped, with strict Clippy, the format, repository, boundary, archive and Admin bundle checks. The 149 Python tests of eight script modules and the 120 and 27 checks of the installed runners passed as well.
+
+### Leftovers of a killed Windows Setup no longer block the uninstall (22 December, generation 24)
+
+- **Row 84, landed as 7277c6563** (tree 3e018015). A repair that was killed left two `is-*.tmp` files of Inno in the program folder. The next repair finished, but the uninstall refused because of these unknown files. Native setup now removes such a file when it seals a finished run and before an uninstall, if it has Inno's name, is private, has the exact length of a program file in the same folder and holds only the start of that verified file and zeros. Every other file stays, and the uninstall names it.
+  - Writer Opus 5.6, reviewer gpt-6.2-sol: not accepted. The coordinator accepted it as it is, with the reasons in P202/FINAL/r84/coordinator-ruling.md: removing a private file that holds nothing but a copy of a program file loses no information.
+  - Linux and macOS on eb6e7ca0b, which stacks rows 81, 84 and 85: Clippy of airk-service and its setup_role, storage and folder tests passed, 169/169 and 168/168 (P202/FINAL/r84/unix-results.md).
+  - Windows gate: the shared gate of the stack for 1.9.204, see row 81 above. All tests passed.
