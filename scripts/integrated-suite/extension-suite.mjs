@@ -23,7 +23,8 @@ const absent = path => access(path).then(() => false, error => error.code === 'E
 /** What a review must leave as it is: the record of the installation, its programs and the running services. It asks no AIRK, because an earlier one has other commands. */
 async function installation({ input }) {
   const pointer = await readFile(join(process.env.LOCALAPPDATA, 'AIRK', 'install-pointer', 'current.json'), 'utf8').catch(error => { if (error.code !== 'ENOENT') throw error; return null; });
-  const services = (await execute('pwsh', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Process airksvc -ErrorAction Ignore | Sort-Object Id | ForEach-Object { "$($_.Id) $($_.StartTime.Ticks) $($_.Path)" }'], { windowsHide: true })).stdout, files = [];
+  // A name that no process has would end the command with exit code 1.
+  const services = (await execute('pwsh', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Process | Where-Object Name -eq airksvc | Sort-Object Id | ForEach-Object { "$($_.Id) $($_.StartTime.Ticks) $($_.Path)" }'], { windowsHide: true })).stdout, files = [];
   if (input.airk) for (const entry of await readdir(dirname(dirname(input.airk)), { recursive: true, withFileTypes: true })) {
     const path = join(entry.parentPath, entry.name);
     if (entry.isFile()) files.push([path, (await stat(path)).mtimeMs, sha(await readFile(path))]);
