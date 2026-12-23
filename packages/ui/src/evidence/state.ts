@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // What the Workbench knows, and the parts of it that survive a visit to Help.
 import {
-  PAGE_SIZES, SAVED_VIEW, type FolderScope, type GroupDraft, type PageSize, type Position, type Preferences, type RefreshProgress, type SavedView,
+  PAGE_SIZES, SAVED_VIEW, type FolderScope, type GroupDraft, type PageSize, type Position, type Preferences, type RefreshProgress, type SavedExpression, type SavedView,
   type ScopeList, type Tab,
 } from './host';
 import type { Source } from './locator';
@@ -13,9 +13,11 @@ import type {
 } from './wire';
 import type { FilterField, Problem } from './words';
 
-/** A request as it was sent. Paging, previews and the copied command take it from here, not from the controls. */
 import type { ExpressionError, ExpressionFields } from './expression';
+import type { Completion } from './expressionSuggestions';
+import type { Builder } from './queryBuilder';
 
+/** A request as it was sent. Paging, previews and the copied command take it from here, not from the controls. */
 export type Asked = { base: EvidenceBase; locations: LocationRequest; operation: EvidenceOperation };
 export type Preview = {
   source: Source;
@@ -84,6 +86,7 @@ export type FilterDraft = {
 export type Dialog =
   | WhereDialog
   | { kind: 'filter'; draft: FilterDraft }
+  | Builder
   | { kind: 'citations'; text: string; facts: string[]; count: number; copied: boolean | null }
   | { kind: 'briefing'; phase: 'loading' | 'ready' | 'failed'; text: string; problem: Problem | null; copied: boolean | null }
   | { kind: 'command'; copied: boolean | null }
@@ -122,6 +125,7 @@ export type State = {
   find: Question & { match: MatchMode; kind: HitKind | null; limit: number | null; detail: boolean };
   findMode: 'plain' | 'expression';
   expression: FindExpression;
+  completion: Completion | null;
   map: Question & { change: boolean; focus: RelationshipFocus | null };
   filters: ResultFilters; preferences: Preferences;
   panes: { overview: OverviewPane; find: ListPane; map: ListPane };
@@ -147,7 +151,8 @@ export const NOT_KEPT: Record<Tab, string> = {
 
 export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const oneOf = <T>(value: unknown, values: readonly T[], fallback: T): T => values.includes(value as T) ? value as T : fallback;
-const text = (value: unknown): string => typeof value === 'string' ? value.slice(0, 4_096) : '';
+const SAVED_TEXT_LIMIT = 4_096;
+const text = (value: unknown): string => typeof value === 'string' ? value.slice(0, SAVED_TEXT_LIMIT) : '';
 const textOrNull = (value: unknown): string | null => typeof value === 'string' ? value : null;
 const strings = (value: unknown, most: number): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').slice(0, most) : [];
@@ -214,20 +219,46 @@ function positionOf(value: unknown): Position | undefined {
     pages: position(value.pages) ? Math.max(1, value.pages) : 1, scroll: typeof value.scroll === 'number' && Number.isFinite(value.scroll) ? Math.max(0, value.scroll) : 0,
   };
 }
+const savedText = (value: unknown, bytes = 512): value is string =>
+  typeof value === 'string' && value.length <= bytes && new TextEncoder().encode(value).length <= bytes;
+
+/** Accept a complete private expression record. Do not repair a partial submitted search. */
+function savedExpressionOf(value: unknown): SavedExpression | undefined {
+  if (!isRecord(value) || Object.keys(value).some(key => !['mode', 'draft', 'fields'].includes(key))) return undefined;
+  const { mode, draft, fields } = value;
+  if ((mode !== 'plain' && mode !== 'expression') || typeof draft !== 'string' || draft.length > SAVED_TEXT_LIMIT) return undefined;
+  if (fields === null) return { mode, draft, fields };
+  if (mode !== 'expression' || !isRecord(fields) || Object.keys(fields).some(key => !['query', 'match', 'kind', 'filters'].includes(key))) return undefined;
+  const { query, match, kind, filters } = fields;
+  if (!savedText(query) || query.trim() === '' || /\p{Cc}/u.test(query) || !MATCH_VALUES.includes(match as MatchMode) || kind !== null && !HIT_VALUES.includes(kind as HitKind) || !isRecord(filters)) return undefined;
+  for (const [key, items] of Object.entries(filters)) {
+    if (!FILTER_FIELDS.includes(key as FilterField) || !Array.isArray(items) || items.length > 32 || new Set(items).size !== items.length) return undefined;
+    const bytes = key === 'languages' ? 128 : 64;
+    if (items.some(item => !savedText(item, bytes) || item === '' || /\p{Cc}/u.test(item)
+      || key.includes('categories') && !CATEGORY_VALUES.includes(item as ResultCategory))) return undefined;
+  }
+  return { mode, draft, fields: { query, match: match as MatchMode, kind: kind as HitKind | null, filters: filtersOf(filters) } };
+}
+
 /** Reads what the host kept. Anything unknown is dropped, so an old record cannot break the page. */
 export function savedView(value: unknown): SavedView | null {
   if (!isRecord(value) || value.schema !== SAVED_VIEW) return null;
   const find = isRecord(value.find) ? value.find : {}, map = isRecord(value.map) ? value.map : {};
   const overview = isRecord(value.overview) ? value.overview : {}, positions = isRecord(value.positions) ? value.positions : {};
+  const expression = savedExpressionOf(find.expression);
   const focus = <T>(raw: unknown, values: readonly T[]): T | null => values.includes(raw as T) ? raw as T : null;
   return {
     schema: SAVED_VIEW, tab: oneOf<Tab>(value.tab, TABS, 'overview'), base: baseOf(value.base), locations: locationsOf(value.locations),
     overview: { focus: focus(overview.focus, PROFILE_VALUES) },
     find: { query: text(find.query), asked: textOrNull(find.asked), match: oneOf(find.match, MATCH_VALUES, 'terms'), kind: focus(find.kind, HIT_VALUES), order: oneOf(find.order, ORDER_VALUES, 'best'),
-      limit: position(find.limit) && find.limit > 0 && find.limit <= MAX_PAGE ? find.limit : null, detail: find.detail === true },
+      limit: position(find.limit) && find.limit > 0 && find.limit <= MAX_PAGE ? find.limit : null, detail: find.detail === true, ...(expression && { expression }) },
     map: { query: text(map.query), asked: textOrNull(map.asked), change: map.change === true, focus: focus(map.focus, MAP_FOCUS_VALUES), order: oneOf(map.order, ORDER_VALUES, 'best') },
     filters: filtersOf(value.filters),
-    positions: Object.fromEntries(TABS.flatMap(tab => { const own = positionOf(positions[tab]); return own ? [[tab, own]] : []; })),
+    positions: Object.fromEntries(TABS.flatMap(tab => {
+      if (tab === 'find' && 'expression' in find && !expression) return [];
+      const own = positionOf(positions[tab]);
+      return own ? [[tab, own]] : [];
+    })),
     unkept: TABS.filter(tab => Array.isArray(value.unkept) && value.unkept.includes(tab)),
   };
 }
@@ -236,20 +267,22 @@ export function savedView(value: unknown): SavedView | null {
  * token. `waiting` holds the positions of the tabs whose pages are not all back yet.
  */
 export function viewToSave(state: State, waiting: Partial<Record<Tab, Kept>>): SavedView {
-  const { find, map, overview } = state, positions: SavedView['positions'] = {};
+  const { find, map, overview, findMode, expression: { draft, fields } } = state, positions: SavedView['positions'] = {};
+  const expression = findMode === 'expression' || draft !== '' ? savedExpressionOf({ mode: findMode, draft, fields }) : undefined;
   // A question that came from a reply is in memory only, and its revisions mean nothing without it.
   const unkept = TABS.filter(tab => tab === 'overview' ? overview.component !== null || overview.at !== null : state[tab].derived !== null && state[tab].asked !== null);
   for (const tab of TABS) {
-    if (tab === 'find' && state.findMode === 'expression') continue;
     const pane = state.panes[tab], earlier = waiting[tab];
-    if (tab !== 'overview' && state[tab].derived !== null || unkept.includes(tab)) continue;
+    if (tab === 'find' && findMode === 'expression') {
+      if (!expression?.fields) continue;
+    } else if (tab !== 'overview' && state[tab].derived !== null || unkept.includes(tab)) continue;
     if (earlier) { const { asked: _, ...own } = earlier; positions[tab] = own; }
     else if (pane.context !== null) positions[tab] = { context: pane.context, checked: 'checked' in pane ? pane.checked : null, opened: pane.preview && (pane.preview.row ?? 'other'), pages: pane.pages, scroll: pane.scroll };
   }
   const question = ({ query, asked, derived }: Question) => derived === null ? { query, asked } : { query: '', asked: null };
   return {
     schema: SAVED_VIEW, tab: state.tab, base: state.base, locations: state.locations, overview: { focus: overview.focus },
-    find: { ...question(find), match: find.match, kind: find.kind, order: find.order, limit: find.limit, detail: find.detail },
+    find: { ...question(find), match: find.match, kind: find.kind, order: find.order, limit: find.limit, detail: find.detail, ...(expression && { expression }) },
     map: { ...question(map), change: map.change, focus: map.focus, order: map.order },
     filters: state.filters, positions, unkept,
   };

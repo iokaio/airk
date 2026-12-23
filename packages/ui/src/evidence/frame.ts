@@ -3,6 +3,8 @@
 // refresh, and the dialogs.
 import { cliCommand, SHELLS } from './command';
 import { expressionSpan } from './expression';
+import { SUGGESTIONS_ID, suggestionId, suggestionView } from './expressionSuggestions';
+import { builderContent } from './queryBuilderView';
 import type { Shell, Tab } from './host';
 import { icon } from './icons';
 import { isRoot } from './locator';
@@ -48,11 +50,38 @@ function queryForm<N>(context: Context<N>): Child<N> {
   const query = expression ? s.expression.draft : s[tab].query;
   const hint = expression ? 'retry kind:text NOT type:tests' : tab === 'find' ? 'Words, a symbol or a requirement ID'
     : s.map.change ? 'Describe the change' : 'A symbol, a path and line, or a requirement ID';
+  const offer = expression ? s.completion : null;
+  const suggest = (input: HTMLInputElement) => { void c.suggestExpression(input.value, input.selectionStart); };
+  const keys = (event: KeyboardEvent) => {
+    const input = event.currentTarget as HTMLInputElement;
+    if (event.isComposing) return;
+    if (event.key === 'Escape') { if (offer) event.preventDefault(); c.dismissCompletion(); }
+    else if (event.key === 'ArrowDown' && c.moveCompletion(1) || event.key === 'ArrowUp' && c.moveCompletion(-1)) event.preventDefault();
+    else if (event.key === 'Tab' && !event.shiftKey && offer?.active != null) {
+      const caret = c.takeCompletion(offer.active);
+      if (caret !== null) { event.preventDefault(); input.setSelectionRange(caret, caret); suggest(input); }
+    }
+  };
   return h('form', { class: 'ev-ask', role: 'search', onSubmit: (event: Event) => { event.preventDefault(); c.submit(tab); } },
     h('div', { class: 'ev-query' }, icon(h, 'search'), h('input', { type: 'text', value: query, placeholder: hint, 'aria-label': tab === 'find' ? 'What to find' : 'What to map', maxlength: expression ? undefined : 512,
       'aria-invalid': expression && s.expression.error !== null ? 'true' : undefined,
       'aria-describedby': expression && s.expression.error !== null ? 'ev-expression-error' : undefined, autocomplete: 'off', autocapitalize: 'off', spellcheck: false,
-      'data-focus': 'query', onInput: (event: Event) => c.setQuery(tab, (event.currentTarget as HTMLInputElement).value) }),
+      'data-focus': 'query', role: expression ? 'combobox' : undefined,
+      'aria-autocomplete': expression ? 'list' : undefined, 'aria-expanded': expression ? String(offer !== null) : undefined,
+      'aria-controls': offer ? SUGGESTIONS_ID : undefined, 'aria-activedescendant': offer?.active == null ? undefined : suggestionId(offer.active),
+      onInput: (event: Event) => {
+        const input = event.currentTarget as HTMLInputElement;
+        c.setQuery(tab, input.value);
+        if (expression) {
+          if ((event as InputEvent).isComposing) c.dismissCompletion();
+          else suggest(input);
+        }
+      },
+      ...(expression ? {
+        onKeyDown: keys, onBlur: c.dismissCompletion, onClick: (event: MouseEvent) => suggest(event.currentTarget as HTMLInputElement),
+        onCompositionEnd: (event: CompositionEvent) => suggest(event.currentTarget as HTMLInputElement),
+      } : {}),
+    }),
     query ? button(context, null, () => c.setQuery(tab, ''), { kind: 'bare', icon: 'close', label: 'Clear the question', focus: 'clear', fallback: 'query' }) : null),
     h('button', { type: 'submit', class: 'ev-button ev-primary ev-submit', 'data-focus': 'submit' }, h('span', null, label), icon(h, 'arrow')));
 }
@@ -115,14 +144,26 @@ function controls<N>(context: Context<N>): N {
     s.tab === 'map' ? select(context, 'Question type', s.map.change ? 'change' : 'target', [['target', 'Symbol or location'], ['change', 'Planned change']] as const, value => c.setChange(value === 'change'), { hideLabel: true, focus: 'question-type' }) : null,
     s.tab === 'find' ? select(context, 'Input', s.findMode, [['plain', 'Plain'], ['expression', 'Expression']] as const, c.setFindMode, { focus: 'find-mode' }) : null,
     select(context, 'Sort by', s[s.tab].order, ORDER_VALUES.map(order => [order, ORDERS[order]] as const), c.setOrder, { focus: 'sort' }),
-    s.tab === 'find' && s.findMode === 'expression' ? null :
+    s.tab === 'find' && s.findMode === 'expression'
+      ? button(context, 'Query builder', () => { void c.openBuilder(); }, { icon: 'filter', focus: 'builder', popup: 'dialog' }) :
       button(context, active ? `Filter (${active})` : 'Filter', c.openFilter, { icon: 'filter', focus: 'filter', popup: 'dialog' }),
     freshnessLine(context), s.layout === 'narrow' ? null : citationsButton(context));
 }
 
 function dialogBox<N>({ h, c }: Context<N>, name: string, title: string, body: Child<N>[], actions: Child<N>[]): N {
   return h('dialog', { key: name, class: `ev-dialog ev-dialog-${name}`, 'aria-labelledby': 'ev-dialog-title', 'data-dialog': '', onCancel: (event: Event) => { event.preventDefault(); c.closeDialog(); },
-    onClick: (event: MouseEvent) => { if (event.target === event.currentTarget) c.closeDialog(); } },
+    onClick: (event: MouseEvent) => { if (event.target === event.currentTarget) c.closeDialog(); },
+    onKeyDown: name !== 'builder' ? undefined : (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return;
+      const modal = event.currentTarget as HTMLDialogElement;
+      const items = [...modal.querySelectorAll<HTMLElement>('button, input, select, [tabindex="0"]')]
+        .filter(item => item.tabIndex >= 0 && !item.matches(':disabled') && item.getClientRects().length > 0);
+      const first = items[0], last = items.at(-1);
+      if (event.shiftKey ? event.target === first : event.target === last) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    } },
   h('div', { class: 'ev-dialog-body' }, h('header', null, h('h2', { id: 'ev-dialog-title' }, title), h('button', { type: 'button', class: 'ev-button ev-bare', 'aria-label': 'Close', title: 'Close', onClick: c.closeDialog }, icon(h, 'close'))), ...body, h('footer', null, ...actions)));
 }
 const copyState = <N>({ h }: Context<N>, copied: boolean | null, done: string): Child<N> => copied === null ? null
@@ -182,6 +223,13 @@ function dialogView<N>(context: Context<N>, dialog: Dialog): Child<N> {
   const promise = h('p', { class: 'ev-muted' }, 'Only the text above is copied. AIRK sends nothing.');
   switch (dialog.kind) {
     case 'filter': return filterDialog(context, dialog.draft);
+    case 'builder': {
+      const { body, footer } = builderContent(context, dialog, {
+        change: c.changeBuilder, startOver: c.startBuilderOver, editExpression: c.editBuilderExpression,
+        apply: c.applyBuilder, copy: () => { void c.copyBuilder(); }, close: c.closeDialog,
+      });
+      return dialogBox(context, 'builder', 'Query builder', body, footer);
+    }
     case 'details': { const { status } = s.panes[s.tab]; return status || s.refresh ? detailsDialog(context, status) : null; }
     case 'citations': return dialogBox(context, 'copy', 'Preview citations', [h('p', { class: 'ev-muted' }, dialog.facts.join(' · ')), markdownText(context, 'Markdown', dialog.text), promise],
       copying(dialog.text, 'Back to results', 'Copy Markdown', `Copied ${plural(dialog.count, 'citation')} to the clipboard`, dialog.copied));
@@ -241,6 +289,11 @@ export function frame<N>(context: Context<N>): N {
         : button(context, ready && c.partial() ? 'Review refresh' : 'Refresh', c.requestRefresh, { kind: 'link', icon: 'refresh', focus: 'refresh', class: 'ev-refresh', disabled: !ready })),
     h('div', { class: `ev-ask-row${s.tab === 'overview' ? ' ev-ask-overview' : ''}` }, tabs(context), queryForm(context), s.tab === 'overview' ? controls(context) : null),
     s.tab === 'overview' ? null : controls(context),
+    s.tab === 'find' && s.completion ? suggestionView(context, s.completion, (index, event) => {
+      const input = (event.currentTarget as HTMLElement).closest('.ev')?.querySelector<HTMLInputElement>('input[data-focus="query"]');
+      const caret = c.takeCompletion(index);
+      if (input && caret !== null) { input.focus(); input.setSelectionRange(caret, caret); void c.suggestExpression(input.value, caret); }
+    }) : null,
     ...[s.note, s.returned[s.tab]].map(text => text && h('p', { class: 'ev-note' }, icon(h, 'info', 16), h('span', null, text))),
     group?.needs_review ? h('div', { class: 'ev-notice' }, icon(h, 'warning'), h('div', { class: 'ev-notice-text' }, 'A folder in this group changed. Review the group in Admin.'), button(context, 'Review group', () => c.navigate('groups'), { kind: 'link' })) : null,
     refresh && !running && refresh.message ? h('div', { class: 'ev-notice', role: 'alert' }, icon(h, 'warning'), h('div', { class: 'ev-notice-text' }, refresh.message), button(context, null, c.dismissRefresh, { kind: 'bare', icon: 'close', label: 'Close this message', fallback: 'refresh' })) : null,

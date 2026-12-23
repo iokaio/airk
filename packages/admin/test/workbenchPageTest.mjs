@@ -28,7 +28,10 @@ export async function workbenchPage(t, { size = 'wide', opening = null, media = 
     window.copied = [];
     // The page size that this user chose earlier. Four results leave a second page to load.
     ${perPage ? `if (!localStorage.getItem('airk-workbench-preferences')) localStorage.setItem('airk-workbench-preferences', '{"per_page_find":${perPage}}');` : ''}
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied.push(text); } } });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => {
+      if (window.rejectClipboard) throw new Error('Clipboard refused');
+      window.copied.push(text);
+    } } });
     ${opening ? `if (!sessionStorage.getItem('test-opened')) { sessionStorage.setItem('test-opened', '1'); sessionStorage.setItem('test-opening', ${JSON.stringify(JSON.stringify(opening))}); }` : ''}` })).identifier;
   await browser.call('Page.navigate', { url: fixture.url });
   const user = person(browser), steps = workbenchSteps(user, browser);

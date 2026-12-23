@@ -346,7 +346,6 @@ export function createBrowserEvidenceHost(ports: BrowserHostPorts): EvidenceHost
     openHelp(topic) { ports.go(topic === '' ? '/admin/help' : `/admin/help/${topic}`); },
     navigate(to) { ports.go(to === 'add-folder' ? '/admin/manage/folders#add' : `/admin/manage/${to}`); },
     loadState: ports.kept.load, saveState: ports.kept.save,
-    loadExpressionView: ports.kept.loadExpression, saveExpressionView: ports.kept.saveExpression,
     clearState() { ports.kept.clear(); bindings.clear(); },
     loadPreferences: () => stored(ports.lasting, PREFERENCES),
     savePreferences(preferences) { store(ports.lasting, PREFERENCES, preferences); },

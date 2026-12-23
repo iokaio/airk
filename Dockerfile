@@ -190,6 +190,7 @@ COPY packages/ui/src/evidence/command.ts ./packages/ui/src/evidence/command.ts
 COPY packages/ui/src/evidence/controller.ts ./packages/ui/src/evidence/controller.ts
 COPY packages/ui/src/evidence/evidence.css ./packages/ui/src/evidence/evidence.css
 COPY packages/ui/src/evidence/expression.ts ./packages/ui/src/evidence/expression.ts
+COPY packages/ui/src/evidence/expressionSuggestions.ts ./packages/ui/src/evidence/expressionSuggestions.ts
 COPY packages/ui/src/evidence/frame.ts ./packages/ui/src/evidence/frame.ts
 COPY packages/ui/src/evidence/host.ts ./packages/ui/src/evidence/host.ts
 COPY packages/ui/src/evidence/icons.ts ./packages/ui/src/evidence/icons.ts
@@ -198,6 +199,8 @@ COPY packages/ui/src/evidence/markdown.ts ./packages/ui/src/evidence/markdown.ts
 COPY packages/ui/src/evidence/mount.ts ./packages/ui/src/evidence/mount.ts
 COPY packages/ui/src/evidence/overviewView.ts ./packages/ui/src/evidence/overviewView.ts
 COPY packages/ui/src/evidence/previewView.ts ./packages/ui/src/evidence/previewView.ts
+COPY packages/ui/src/evidence/queryBuilder.ts ./packages/ui/src/evidence/queryBuilder.ts
+COPY packages/ui/src/evidence/queryBuilderView.ts ./packages/ui/src/evidence/queryBuilderView.ts
 COPY packages/ui/src/evidence/resultsView.ts ./packages/ui/src/evidence/resultsView.ts
 COPY packages/ui/src/evidence/rows.ts ./packages/ui/src/evidence/rows.ts
 COPY packages/ui/src/evidence/selection.ts ./packages/ui/src/evidence/selection.ts

@@ -7,7 +7,7 @@ import { call, callReviewed, reviewOf } from '../../../admin/src/api';
 import { createBrowserEvidenceHost } from '../../../admin/src/evidenceHost';
 import { setPageHost } from '../../../admin/src/pageHost';
 import { currentSession } from '../../../admin/src/session';
-import type { EvidenceHost, ExpressionVisit, HostReply, OpenOutcome, Opening, ScopeList, Tab } from '../../../ui/src/evidence/host';
+import type { EvidenceHost, HostReply, OpenOutcome, Opening, ScopeList, Tab } from '../../../ui/src/evidence/host';
 import { mountWorkbench, type WorkbenchHandle } from '../../../ui/src/evidence/mount';
 import type { ElementFactory } from '../../../ui/src/evidence/view';
 import type { EvidenceOperation, EvidenceReadReply, EvidenceReadRequest } from '../../../ui/src/evidence/wire';
@@ -61,7 +61,7 @@ function restart(): void { end(); forgetService(); }
 
 /** Folders, groups and refresh go through the Admin session, as in the browser. */
 function editorHost(): EvidenceHost {
-  let preferences = initial.preferences, expressionView: ExpressionVisit | null = null;
+  let preferences = initial.preferences;
   // A stopped service gives no answer. Only another service, or none that this window may use, ends the access.
   const reach: typeof call = async (operation, body, signal) => {
     const reply = connected().open ? await call(operation, body, signal) : null;
@@ -69,10 +69,7 @@ function editorHost(): EvidenceHost {
   };
   const shared = createBrowserEvidenceHost({
     call: reach, reviewOf, applyReviewed: (operation, method, review) => callReviewed(operation, method, review), session: () => access,
-    go: path => act({ kind: 'admin', path }), kept: {
-      load: () => kept(), save: keep, clear: () => { expressionView = null; keep(null); },
-      loadExpression: () => expressionView, saveExpression: view => { expressionView = view; },
-    }, lasting: { getItem: () => null, setItem: () => {} },
+    go: path => act({ kind: 'admin', path }), kept: { load: () => kept(), save: keep, clear: () => keep(null) }, lasting: { getItem: () => null, setItem: () => {} },
     copy: async (text, signal) => await ask<boolean>({ kind: 'copy', text }, signal) === true,
     wait: pause, shell: /Windows/i.test(navigator.userAgent) ? 'powershell' : 'posix',
   });

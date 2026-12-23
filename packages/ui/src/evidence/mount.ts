@@ -10,7 +10,7 @@ import type { ElementFactory } from './view';
 
 const NARROW = 720;
 /** The control that opens each dialog. It takes focus back when nothing else had it. */
-const OPENERS: Readonly<Record<string, string>> = { where: 'where', filter: 'filter', details: 'details', citations: 'citations', briefing: 'briefing', command: 'command', refresh: 'refresh' };
+const OPENERS: Readonly<Record<string, string>> = { where: 'where', filter: 'filter', builder: 'builder', details: 'details', citations: 'citations', briefing: 'briefing', command: 'command', refresh: 'refresh' };
 
 export interface WorkbenchHandle {
   /** Opens a tab, a scope, a search or a target. */
@@ -79,12 +79,18 @@ export function mountWorkbench<N>(
     const was = before?.dialog?.kind ?? null, now = state.dialog?.kind ?? null;
     if (was === null && now !== null) opener = name;
     if (now === 'where' && was !== 'where') { root.querySelector<HTMLElement>('#ev-where-title')?.focus(); return; }
-    if (was !== null && now === null) { restoreScroll(state); (find(opener) ?? find(OPENERS[was]) ?? find('where'))?.focus(); opener = undefined; return; }
+    if (now === 'builder' && state.dialog?.kind === 'builder' && state.dialog.phase === 'editing'
+      && (before?.dialog?.kind !== 'builder' || before.dialog.phase !== 'editing')) {
+      find('builder-query')?.focus();
+      return;
+    }
     if (state.tab === 'find' && state.findMode === 'expression' && state.expression.error && state.expression.error !== before?.expression.error) {
       const query = find('query') as HTMLInputElement | null, span = expressionSpan(state.expression.draft, state.expression.error);
       if (query) { query.focus({ preventScroll: true }); if (span) query.setSelectionRange(...span); }
+      if (was !== null && now === null) opener = undefined;
       return;
     }
+    if (was !== null && now === null) { restoreScroll(state); (find(opener) ?? find(OPENERS[was]) ?? find('where'))?.focus(); opener = undefined; return; }
     const old = before?.panes[before.tab].preview ?? null, next = state.panes[state.tab].preview, title = () => root.querySelector<HTMLElement>('#ev-preview-title')?.focus();
     if (before && before.tab === state.tab && next && name && /^(cite|start|ends)/.test(name) && next.source !== old?.source) source = name;
     if (before && before.tab === state.tab) {

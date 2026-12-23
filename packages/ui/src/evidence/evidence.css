@@ -111,8 +111,20 @@
   border-radius: 6px; background: var(--ev-card); color: var(--ev-muted);
 }
 .ev-query input[type='text'] { flex: 1 1 auto; border: 0; outline: 0; background: none; font-family: var(--ev-mono); font-size: 14px; }
-.ev-expression-error pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--ev-mono); }
-.ev-expression-error mark { color: inherit; background: transparent; text-decoration: underline wavy var(--ev-accent); }
+.ev-expression-error pre {
+  max-width: 100%; padding: 7px 12px; border-radius: 6px; background: var(--ev-card);
+  white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--ev-mono);
+}
+.ev-expression-error mark { color: var(--ev-warn); background: transparent; text-decoration: underline wavy; }
+.ev-suggestions { display: grid; gap: 8px 18px; padding: 9px 12px; align-self: center; width: min(100%, 600px); }
+.ev-suggestions[data-values] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ev-suggestions h3 { margin: 0 0 4px; font-size: .9rem; }
+.ev-suggestions p { margin: 0; }
+.ev-suggestion, .ev-suggestions p:not(.ev-suggestion-keys) { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 9px; padding: 3px 6px; border-radius: 4px; }
+.ev-suggestion { cursor: pointer; }
+.ev-suggestion[aria-selected='true'], .ev-current-suggestion-field { background: var(--ev-selected); }
+.ev-suggestion[aria-selected='true'] { outline: 1px solid var(--ev-accent); }
+.ev-suggestion-keys { grid-column: 1 / -1; }
 .ev-query:focus-within { outline: 2px solid var(--ev-accent); }
 .ev-query:has(button:focus-visible) { outline-color: transparent; }
 .ev-submit { min-width: 118px; }
@@ -340,6 +352,10 @@ div.ev-inline-problem { flex-direction: column; align-items: flex-start; }
 .ev-dialog-body > header, .ev-dialog-body > footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .ev-dialog-body > footer { justify-content: flex-end; padding-top: 4px; }
 .ev-copied { display: flex; flex: 1 1 auto; align-items: center; gap: 7px; font-weight: 600; }
+.ev-builder-fields { display: flex; flex-direction: column; gap: 11px; min-inline-size: 0; }
+.ev-expression-label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
+.ev-dialog .ev-expression-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ev-dialog-builder .ev-dialog-body > footer { flex-wrap: wrap; }
 .ev-dialog form { display: flex; flex-direction: column; gap: 13px; }
 .ev-dialog legend { margin-bottom: 7px; color: var(--ev-muted); font-weight: 600; }
 .ev-checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 16px; }
@@ -365,6 +381,8 @@ div.ev-inline-problem { flex-direction: column; align-items: flex-start; }
 }
 .ev[data-layout='narrow'] :is(.ev-head, .ev-ask-row, .ev-controls) { flex: none; }
 .ev[data-layout='narrow'] .ev-ask-row { flex-direction: column; gap: 9px; }
+.ev[data-layout='narrow'] .ev-suggestions[data-values] { grid-template-columns: minmax(0, 1fr); }
+.ev[data-layout='narrow'] .ev-suggestions[data-values] > :first-child { display: none; }
 .ev[data-layout='narrow'] .ev-ask-overview { align-items: stretch; }
 .ev[data-layout='narrow'] .ev-ask-overview .ev-controls { flex-wrap: wrap; }
 .ev[data-layout='narrow'] .ev-tabs button { flex: 1 1 auto; min-height: 28px; padding-inline: 6px; }

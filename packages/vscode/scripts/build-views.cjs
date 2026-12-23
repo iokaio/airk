@@ -79,7 +79,7 @@ function checkedAsset(text, script) {
     return text;
 }
 
-const VIEWS = { folders: PAGE_INPUTS, admin: [...PAGE_INPUTS, '../ui/generated/help-manifest.json'], workbench: PAGE_INPUTS };
+const VIEWS = { folders: PAGE_INPUTS, admin: [...PAGE_INPUTS, '../ui/generated/help-manifest.json'], workbench: [...PAGE_INPUTS, '../contracts-gen/search_expression.ts'] };
 const common = { absWorkingDir: root, bundle: true, metafile: true, sourcemap: false, legalComments: 'none', logLevel: 'warning', charset: 'utf8', write: false, supported: JAVASCRIPT_SUPPORTED };
 async function page(name, inputs) {
     const built = await esbuild.build({ ...common, entryPoints: [`src/webviews/${name}.tsx`], outdir: 'out', alias: { preact: path.join(root, 'node_modules/preact') },

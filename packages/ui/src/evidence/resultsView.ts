@@ -46,23 +46,20 @@ function rowList<N>(context: Context<N>, pane: ListPane): Child<N>[] {
 }
 
 export function chipRow<N>(context: Context<N>): Child<N> {
-  const { h, c, s } = context;
-  if (s.tab === 'find' && s.findMode === 'expression') {
-    const operation = s.panes.find.sent?.operation;
-    if (operation?.op !== 'search') return null;
-    const { match, kind, filters } = operation.input;
-    const labels = [MATCHES[match], kind ? 'Only ' + HITS[kind].toLowerCase() : 'Everything', ...filterChips(filters).map(chip => chip.label)];
-    return h('div', { class: 'ev-chips', 'aria-label': 'Search settings' },
-      ...labels.map(label => h('span', { class: 'ev-chip ev-chip-fixed' }, label)));
-  }
-  const chips = filterChips(s.filters);
-  const extra = s.tab === 'find' ? [s.find.match === 'terms' ? null : MATCHES[s.find.match], s.find.kind ? `Only ${HITS[s.find.kind].toLowerCase()}` : null]
-    : [s.map.focus ? `Only ${MAP_FOCUS[s.map.focus].toLowerCase()}` : null];
+  const { h, c, s } = context, expression = s.tab === 'find' && s.findMode === 'expression', operation = s.panes.find.sent?.operation;
+  if (expression && operation?.op !== 'search') return null;
+  const fields = expression && operation?.op === 'search' ? operation.input : s.find;
+  const chips = filterChips(expression && operation?.op === 'search' ? operation.input.filters : s.filters);
+  const extra = s.tab === 'find' ? [expression || fields.match !== 'terms' ? MATCHES[fields.match] : null,
+    fields.kind ? 'Only ' + HITS[fields.kind].toLowerCase() : expression ? 'Everything' : null]
+    : [s.map.focus ? 'Only ' + MAP_FOCUS[s.map.focus].toLowerCase() : null];
   if (chips.length === 0 && extra.every(item => item === null)) return null;
-  return h('div', { class: 'ev-chips' }, ...chips.map(chip => h('button', { type: 'button', key: `${chip.field}:${chip.value}`, class: 'ev-chip', 'aria-label': `Remove the filter ${chip.label}`,
-    'data-focus': `chip:${chip.field}:${chip.value}`, 'data-fallback': 'filter', onClick: () => c.removeChip(chip) }, h('span', null, chip.label), icon(h, 'close', 12))),
-  ...extra.map(label => label ? h('span', { class: 'ev-chip ev-chip-fixed' }, label) : null),
-  button(context, 'Clear filters', c.clearFilters, { kind: 'link', fallback: 'filter', focus: 'clear-filters' }));
+  const fixed = (label: string) => h('span', { class: 'ev-chip ev-chip-fixed' }, label);
+  return h('div', { class: 'ev-chips', 'aria-label': expression ? 'Search settings' : undefined },
+    ...chips.map(chip => expression ? fixed(chip.label) : h('button', { type: 'button', key: `${chip.field}:${chip.value}`, class: 'ev-chip', 'aria-label': `Remove the filter ${chip.label}`,
+      'data-focus': `chip:${chip.field}:${chip.value}`, 'data-fallback': 'filter', onClick: () => c.removeChip(chip) }, h('span', null, chip.label), icon(h, 'close', 12))),
+    ...extra.map(label => label ? fixed(label) : null),
+    expression ? null : button(context, 'Clear filters', c.clearFilters, { kind: 'link', fallback: 'filter', focus: 'clear-filters' }));
 }
 
 /** What was searched, from the reply's own selection: "1 repository and 1 folder searched". */

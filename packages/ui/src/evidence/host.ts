@@ -120,7 +120,7 @@ export type SavedView = {
   tab: Tab; base: EvidenceBase | null; locations: LocationRequest;
   overview: { focus: ProfileFocus | null };
   /** `limit` null is the user's page size. A number came with an opening. */
-  find: { query: string; asked: string | null; match: MatchMode; kind: HitKind | null; order: ResultOrder; limit: number | null; detail: boolean };
+  find: { query: string; asked: string | null; match: MatchMode; kind: HitKind | null; order: ResultOrder; limit: number | null; detail: boolean; expression?: SavedExpression };
   map: { query: string; asked: string | null; change: boolean; focus: RelationshipFocus | null; order: ResultOrder };
   filters: ResultFilters;
   /** For each tab that had an answer. A read with its context answers the same evidence or says that it changed. */
@@ -129,12 +129,11 @@ export type SavedView = {
   unkept: readonly Tab[];
 };
 
-/** A live view in the same browser document or editor renderer. This is held only in memory. */
-export type ExpressionVisit = {
+/** The expression draft and submitted fields belong to the same private view as the plain question. */
+export type SavedExpression = {
   mode: 'plain' | 'expression';
   draft: string;
   fields: ExpressionFields | null;
-  position?: Position;
 };
 
 export interface EvidenceHost {
@@ -156,8 +155,6 @@ export interface EvidenceHost {
   /** Validated by the shared code, so a host returns what it stored. */
   loadState(): unknown;
   saveState(state: SavedView): void;
-  loadExpressionView?(): ExpressionVisit | null;
-  saveExpressionView?(view: ExpressionVisit): void;
   /** Removes every view that this host keeps, of this visit and of earlier ones. */
   clearState(): void;
   loadPreferences(): unknown;

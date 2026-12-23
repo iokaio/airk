@@ -10,6 +10,8 @@ The service does all ranking, filtering, counting and checking. The views show i
 | `host.ts` | `EvidenceHost`, the only way out: reads, scopes, groups, refresh, clipboard, Help and navigation. Also `Opening`, the question that the CLI or the editor passes in |
 | `wire.ts` | The request and reply types of `evidence.read` and `evidence.locations` |
 | `expression.ts` | The Find expression operation and translation of Core's UTF-8 spans for DOM selections |
+| `expressionSuggestions.ts` | Find's combobox and its edits of the expression draft using Core's vocabulary |
+| `queryBuilder.ts`, `queryBuilderView.ts` | The expression fields the dialog can edit, and its native format preview |
 | `controller.ts`, `state.ts` | What the user asked, what came back, and the order of events between the two |
 | `selection.ts` | Locations: whole folders, "this repository", subtrees and exclusions |
 | `words.ts`, `locator.ts`, `rows.ts` | Native values as words: freshness, reasons, positions, problems |
