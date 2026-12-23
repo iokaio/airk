@@ -31,6 +31,8 @@ The service holds the bundle in `crates/airk-cli/admin-assets`, so run `npm run 
 
 A case needs the ones before it. The first failure ends the run and leaves `failed-page.png` and `failed-page.txt` in the folder that the test names. `AIRK_JOURNEY_SKIP` leaves out cases by name, separated by semicolons, while you look into a failure. The report then counts them as not run.
 
+The ignored Rust test `expression_journey_reads_two_pages_in_the_private_browser_and_editor` starts a separate disposable I4 service. It runs the integrated Chromium expression case and the compiled VS Code Workbench over its real session against the same six Python files.
+
 ## Captures
 
 `node scripts/ui-review/admin-captures.mjs <empty directory> [scene…]` draws the header, Admin and Help. `node scripts/ui-review/workbench-captures.mjs <empty directory> [scene…]` draws the Workbench. Each view is drawn at 1080 × 720 and 390 × 844, in light and dark. The Workbench scene `side-bar` shows the narrowest side bars of an editor, 240 and 300 pixels, also in high contrast. The Workbench pages have a clipboard of their own, so a run never touches yours. The images show the design and prove nothing about a real service. Compare them with the studies in [docs/drastically-simplify](../../docs/drastically-simplify/README.md).

@@ -92,6 +92,51 @@ fn a_person_adds_searches_shares_and_removes_folders_in_the_browser() -> Result<
     journey
 }
 
+#[test]
+#[ignore = "needs the private I4 console, compiled VS Code host and Playwright Chromium"]
+fn expression_journey_reads_two_pages_in_the_private_browser_and_editor() -> Result<()> {
+    let client = journey_client()?;
+    let parent = std::env::temp_dir().canonicalize()?;
+    let install = I4Fixture::prepare(&parent, &client)?;
+    let sources = tempfile::tempdir_in(&parent)?;
+    drop(airk_host::catalog_test_fixture::authority_one(
+        &install.control,
+        Incarnation::from_bytes([0x55; 16]),
+    )?);
+    let service = install.start()?;
+    let result = (|| -> Result<()> {
+        wait_for_pages(&service)?;
+        let install = service.installation();
+        let address = airkctl::admin::browser_entry_for_fixture(
+            &install.control,
+            env!("CARGO_PKG_VERSION"),
+            "/admin/workbench",
+        )
+        .map_err(|error| anyhow::anyhow!("browser sign-in refused: {}", error.code))?;
+        let sources = sources.path().to_str().context("invalid source path")?;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut driver = Command::new("node")
+            .creation_flags(NO_WINDOW)
+            .current_dir(root)
+            .arg("scripts/ui-review/expression-live.mjs")
+            .arg(&install.root)
+            .arg(&install.airkctl)
+            .arg(&install.control)
+            .arg(sources.trim_start_matches(r"\\?\"))
+            .stdin(Stdio::piped())
+            .spawn()?;
+        let mut input = driver.stdin.take().context("expression driver input")?;
+        let handed_off = serde_json::to_writer(&mut input, &address);
+        drop(input);
+        let status = driver.wait()?;
+        handed_off?;
+        ensure!(status.success(), "the private expression journey failed");
+        Ok(())
+    })();
+    service.shutdown()?;
+    result
+}
+
 /// The same owner commands that the VS Code Management host uses, against
 /// the private real CLI, with test folders and sign-in registration isolated.
 #[test]
