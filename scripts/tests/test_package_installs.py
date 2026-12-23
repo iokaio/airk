@@ -110,6 +110,26 @@ class PackageInstalls(unittest.TestCase):
             self.addCleanup(patch.stop)
         self.custody = driver.Custody(self.folders)
 
+    def test_portable_fixture_inherits_the_windows_parent_acl(self):
+        archive = self.root / "portable.zip"
+        with zipfile.ZipFile(archive, "w") as portable:
+            portable.writestr("nested/", "")
+
+        mkdir = Path.mkdir
+        for windows, expected_mode in ((True, 0o777), (False, 0o700)):
+            with self.subTest(windows=windows):
+                work = self.root / ("windows" if windows else "unix")
+                work.mkdir()
+                machine = driver.Machine({"portable": archive}, "9.9.9", work,
+                                         None, None, None, self.custody)
+                with (mock.patch.object(driver, "WINDOWS", windows),
+                      mock.patch.object(Path, "mkdir", autospec=True, side_effect=mkdir) as create):
+                    machine.portable()
+                modes = {call.args[0]: call.kwargs.get("mode", 0o777) for call in create.call_args_list}
+                fixture = work / "portable-1"
+                self.assertEqual(modes[fixture], expected_mode)
+                self.assertEqual(modes[fixture / "nested"], expected_mode)
+
     def test_windows_signature_check_uses_only_the_inbox_module_path(self):
         system = self.root / "Windows"
         windows_shell = system / "System32" / "WindowsPowerShell" / "v1.0"

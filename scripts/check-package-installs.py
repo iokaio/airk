@@ -325,7 +325,7 @@ def find_packages(folder, version, target):
 
 def private_copies(packages, folder):
     """Copies that only this run uses, and their digests. Both are fixed before the first case."""
-    folder.mkdir(mode=0o700)
+    make_work_directory(folder)
     copies = {}
     for kind, path in packages.items():
         copies[kind] = folder / path.name
@@ -333,6 +333,15 @@ def private_copies(packages, folder):
             shutil.copyfileobj(source, output, 1 << 20)
     return copies, {kind: {"file": path.name, "bytes": path.stat().st_size, "sha256": digest(path)}
                     for kind, path in copies.items()}
+
+
+def make_work_directory(path, *, parents=False, exist_ok=False):
+    """Inherit the parent ACL on Windows and keep a private mode on POSIX."""
+    # Python 3.13 applies an explicit OWNER RIGHTS ACL for mode 0o700 on Windows.
+    if WINDOWS:
+        path.mkdir(parents=parents, exist_ok=exist_ok)
+    else:
+        path.mkdir(mode=0o700, parents=parents, exist_ok=exist_ok)
 
 
 def extract(entries, folder):
@@ -344,13 +353,13 @@ def extract(entries, folder):
                 f"An archive member is outside its folder: {name!r}")
         path = folder.joinpath(*parts)
         if is_folder:
-            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+            make_work_directory(path, parents=True, exist_ok=True)
             continue
         key, total = name.casefold(), total + size
         require(key not in seen, f"An archive holds {name!r} twice")
         seen.add(key)
         require(len(seen) <= MAX_ENTRIES and total <= MAX_BYTES, "An archive is larger than any AIRK package")
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        make_work_directory(path.parent, parents=True, exist_ok=True)
         with stream() as source, path.open("xb") as output:
             shutil.copyfileobj(source, output, 1 << 20)
             require(output.tell() == size, f"An archive member has another size: {name!r}")
@@ -434,7 +443,7 @@ def read_result(path):
 @contextlib.contextmanager
 def opened(installer, folder, setup):
     """The command that runs one installer file, as `setup_invocation` describes it."""
-    folder.mkdir(mode=0o700)
+    make_work_directory(folder)
     if setup["entry"] is None:
         yield [str(installer)]
         return
@@ -749,7 +758,7 @@ class Machine:
         """A new extracted copy of the ZIP and its launcher."""
         self.portables += 1
         folder = self.work / f"portable-{self.portables}"
-        folder.mkdir(mode=0o700)
+        make_work_directory(folder)
         extract_zip(self.packages["portable"], folder)
         inside = list(folder.iterdir())
         root = inside[0] if len(inside) == 1 and inside[0].is_dir() else folder
@@ -1501,7 +1510,7 @@ def main(argv=None):
                  "airk-service-" + standalone.artifact(SAME_FORMAT_VERSION, target).removeprefix("airk-")},
                 f"--same-format-earlier is not the {SAME_FORMAT_VERSION} installer for this target")
         packages["same_format"] = args.same_format_earlier.resolve(strict=True)
-    args.work.mkdir(mode=0o700)
+    make_work_directory(args.work)
     work = args.work.resolve()
     packages, facts = private_copies(packages, work / "packages")
     require(not args.earlier or facts["earlier"]["sha256"] == args.earlier_sha256.lower(),
@@ -1515,7 +1524,7 @@ def main(argv=None):
     require(digest(bundled) == facts["installer"]["sha256"], "The VSIX holds another installer than the standalone package")
     # As the extension does, run a private copy of the bundled installer.
     copied = work / "from-vsix" / bundled.name
-    copied.parent.mkdir(mode=0o700)
+    make_work_directory(copied.parent)
     shutil.copyfile(bundled, copied)
     invocation = standalone.setup_invocation(target)
     with contextlib.ExitStack() as stack:
