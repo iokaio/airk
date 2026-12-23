@@ -2769,3 +2769,8 @@ The packets and full rulings are in the private run folder, P202.
   - Cause of the slow Map change: names without an indexed definition are looked for in many files, and each file is parsed again for each name (P202/FINAL/r108/diagnosis.md). One parse per request needs a larger change of the reader and stays for after 1.10. The target of 500 ms is missed on larger projects, which is a known issue of 1.10.
   - Writer gpt-6.2-sol, reviewer Antigravity (P202/FINAL/r108, P202/FINAL/review/row108-review.md).
   - Windows gate: see row 106 above.
+
+### The rebuild test uses a document that still fails (23 December, generation 26)
+
+- **Row 109, test correction, landed as d51365350** (tree b5d48d8d). The Windows gate failed in `replacement_rebuild_publishes_with_a_reported_over_budget_document`: an XML file over its budget is now kept as text, so nothing was reported for it. The test now takes a DOCX over the same limit, keeps every old assertion, and also proves that the XML file is found after the rebuild.
+  - Writer gpt-6.2-sol, reviewer Grok 4.7: accepted (P202/FINAL/review/row109-test-review.md). On Windows all 575 library tests of `airk-kernel`, Clippy of its targets and the format check passed on this head.
