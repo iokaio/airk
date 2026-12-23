@@ -2755,3 +2755,10 @@ The packets and full rulings are in the private run folder, P202.
 - **Row 109, first part, landed as 83eeef9a6** (tree 9d49ea94). Visual Studio and `dotnet new sln` begin a `.sln` with an empty line. AIRK refused that header, left the file out of the index, and search said "Coverage complete". The coordinator found it while looking for one file that the count of the timed run did not explain. The other two projects lack `.env.example` by the rule for secrets.
   - Writer gpt-6.2-sol, reviewer Grok 4.7: accepted (P202/FINAL/r106, P202/FINAL/review/row106-review.md).
   - Windows gate: see row 106 above.
+
+### A text file that cannot be analyzed stays in the index as text (23 December, generation 26)
+
+- **Row 109, second part, landed as 1849ecc2d** (tree 02ccc71a). A text file whose special analysis failed, for example an XML file with a document type, left the index without a notice. It is now kept as plain text, by the existing path for very large text, without symbols, and the index report names the failure. Admission rules are unchanged, and no saved or wire format changed.
+  - Coordinator's ruling: P202/FINAL/r106/ruling-1.md. The writer's other proposal, a saved list of failures per source root, is row 110 for after 1.10. Until then a damaged or too complex Office file stays out without notice, which is a known issue of 1.10.
+  - Writer gpt-6.2-sol, reviewer Grok 4.7: accepted (P202/FINAL/review/row109-lexical-review.md).
+  - Windows gate: see row 106 above.
