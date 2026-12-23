@@ -119,6 +119,24 @@ fn refuses_operators_patterns_and_misplaced_qualifiers() {
 }
 
 #[test]
+fn pasted_qualified_names_get_quote_and_match_guidance_without_echoing_the_name() {
+    for (expr, key_end) in [("Auth::authenticate", 4), ("std::fs::read", 3)] {
+        let error = parse(expr).unwrap_err();
+        assert_eq!(error.code, SearchExpressionErrorCode::UnknownKey);
+        assert_eq!(
+            (error.start, error.end, error.replacement),
+            (Some(0), Some(key_end), None)
+        );
+        assert!(error.message.contains("quote the text and add match:terms"));
+        assert!(!error.message.contains(expr));
+        assert_eq!(
+            parse(&format!("\"{expr}\" match:terms")),
+            Ok(fields(expr, MatchMode::Terms, None))
+        );
+    }
+}
+
+#[test]
 fn native_limits_and_distinct_list_entries_apply() {
     use SearchExpressionErrorCode as Code;
     let max = format!("{}é", "a".repeat(510));

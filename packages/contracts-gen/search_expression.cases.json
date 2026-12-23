@@ -78,6 +78,38 @@
       }
     },
     {
+      "id": "pasted-qualified-name",
+      "reply": {
+        "error": {
+          "code": "unknown_key",
+          "end": 4,
+          "message": "Use lowercase match, kind, language, type or ext before a colon. If the colon belongs to your search text, quote the text and add match:terms to keep terms matching.",
+          "start": 0
+        }
+      },
+      "request": {
+        "expr": "Auth::authenticate",
+        "op": "parse"
+      }
+    },
+    {
+      "id": "quoted-qualified-name",
+      "reply": {
+        "bytes": 32,
+        "expr": "\"Auth::authenticate\" match:terms",
+        "fields": {
+          "filters": {},
+          "kind": null,
+          "match": "terms",
+          "query": "Auth::authenticate"
+        }
+      },
+      "request": {
+        "expr": "\"Auth::authenticate\" match:terms",
+        "op": "parse"
+      }
+    },
+    {
       "id": "quoted-language",
       "reply": {
         "bytes": 28,

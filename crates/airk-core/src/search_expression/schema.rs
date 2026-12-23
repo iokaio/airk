@@ -43,6 +43,14 @@ fn semantic_cases() -> Value {
             json!({"op":"parse","expr":"payout NOT language:rust"}),
         ),
         (
+            "pasted-qualified-name",
+            json!({"op":"parse","expr":"Auth::authenticate"}),
+        ),
+        (
+            "quoted-qualified-name",
+            json!({"op":"parse","expr":"\"Auth::authenticate\" match:terms"}),
+        ),
+        (
             "quoted-language",
             json!({"op":"parse","expr":"form language:\"visual basic\""}),
         ),

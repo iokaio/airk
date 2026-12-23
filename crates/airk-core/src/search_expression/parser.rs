@@ -105,7 +105,7 @@ impl Parsed {
         let key = read_key(&name.value).ok_or_else(|| {
             let error = Error::new(
                 Code::UnknownKey,
-                "Use a lowercase qualifier: match, kind, language, type or ext.",
+                "Use lowercase match, kind, language, type or ext before a colon. If the colon belongs to your search text, quote the text and add match:terms to keep terms matching.",
                 None,
             )
             .at(name.span.clone());
