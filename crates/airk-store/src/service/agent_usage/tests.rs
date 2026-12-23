@@ -66,14 +66,21 @@ fn failure(outcome: Outcome<()>) -> Option<ErrorCode> {
     }
 }
 
-/// Damage the pages after the first, as a bad disk does.
-fn damage(root: &TempDir) -> Vec<u8> {
+/// Damage the pages after the first, as a bad disk does. The file was last
+/// written on the day `on`, whatever the real date is.
+fn damage(root: &TempDir, on: UtcDay) -> Vec<u8> {
     let path = root.path().join(DATABASE);
     let mut bytes = fs::read(&path).unwrap();
     for byte in &mut bytes[4096..] {
         *byte = 0x5a;
     }
     fs::write(&path, &bytes).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(UNIX_EPOCH + Duration::from_secs(u64::from(on.number()) * 86_400))
+        .unwrap();
     bytes
 }
 
@@ -188,7 +195,7 @@ fn a_damaged_database_is_set_aside_and_counting_goes_on() {
     let yesterday = day("2026-12-20");
     let today = day("2026-12-21");
     file.save(yesterday, &search("2026-12-20", &[1])).unwrap();
-    let first = damage(&root);
+    let first = damage(&root, today);
     fs::write(suffixed(&root.path().join(DATABASE), JOURNAL), b"left").unwrap();
     file.save(today, &search("2026-12-21", &[1])).unwrap();
     assert_eq!(fs::read(&copy).unwrap(), first);
@@ -199,7 +206,7 @@ fn a_damaged_database_is_set_aside_and_counting_goes_on() {
 
     // A read finds the damage as well, and there is only ever one copy.
     file.save(today, &search("2026-12-21", &[2, 3])).unwrap();
-    let second = damage(&root);
+    let second = damage(&root, today);
     assert_ne!(first, second);
     let stored = file.read(today).unwrap();
     assert_eq!(calls(&stored, None), [0, 0]);
@@ -237,10 +244,9 @@ fn a_text_file_in_the_databases_place_is_damage_and_an_empty_one_is_none() {
 fn a_damaged_copy_ends_after_thirty_days() {
     let root = root();
     let file = file(&root);
-    let written =
-        UtcDay::from_unix_ms(u64::try_from(UNIX_EPOCH.elapsed().unwrap().as_millis()).unwrap());
+    let written = day("2026-12-21");
     file.save(written, &Batch::default()).unwrap();
-    damage(&root);
+    damage(&root, written);
     file.save(written, &Batch::default()).unwrap();
     let copy = root.path().join(DAMAGED);
     let later = |days| UtcDay::from_number(written.number() + days);
@@ -257,14 +263,7 @@ fn a_damaged_copy_expires_when_the_clock_returns_from_the_future() {
     let future = day("2036-12-21");
     let today = day("2026-12-21");
     file.save(future, &Batch::default()).unwrap();
-    damage(&root);
-    let timestamp = UNIX_EPOCH + Duration::from_secs(u64::from(future.number()) * 86_400);
-    fs::File::options()
-        .write(true)
-        .open(root.path().join(DATABASE))
-        .unwrap()
-        .set_modified(timestamp)
-        .unwrap();
+    damage(&root, future);
     file.save(future, &Batch::default()).unwrap();
     let copy = root.path().join(DAMAGED);
     assert!(copy.exists());
