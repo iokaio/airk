@@ -1,0 +1,212 @@
+{
+  "cases": [
+    {
+      "id": "terms-and-filters",
+      "reply": {
+        "bytes": 56,
+        "expr": "settle_batch kind:reference language:rust NOT type:tests",
+        "fields": {
+          "filters": {
+            "exclude_categories": [
+              "tests"
+            ],
+            "languages": [
+              "rust"
+            ]
+          },
+          "kind": "reference",
+          "match": "terms",
+          "query": "settle_batch"
+        }
+      },
+      "request": {
+        "expr": "settle_batch kind:reference language:rust NOT type:tests",
+        "op": "parse"
+      }
+    },
+    {
+      "id": "single-quote-phrase",
+      "reply": {
+        "bytes": 29,
+        "expr": "'settlement date' NOT ext:.md",
+        "fields": {
+          "filters": {
+            "exclude_extensions": [
+              ".md"
+            ]
+          },
+          "kind": null,
+          "match": "phrase",
+          "query": "settlement date"
+        }
+      },
+      "request": {
+        "expr": "'settlement date' NOT ext:.md",
+        "op": "parse"
+      }
+    },
+    {
+      "id": "unsupported-lowercase-not",
+      "reply": {
+        "error": {
+          "code": "not_case",
+          "end": 9,
+          "message": "Use uppercase NOT to exclude a category or file extension.",
+          "replacement": "NOT",
+          "start": 6
+        }
+      },
+      "request": {
+        "expr": "café not type:tests",
+        "op": "parse"
+      }
+    },
+    {
+      "id": "unsupported-field",
+      "reply": {
+        "error": {
+          "code": "invalid_negation",
+          "end": 19,
+          "field": "language",
+          "message": "You can exclude a type or file extension. To exclude Rust source files by suffix, use NOT ext:.rs.",
+          "start": 11
+        }
+      },
+      "request": {
+        "expr": "payout NOT language:rust",
+        "op": "parse"
+      }
+    },
+    {
+      "id": "quoted-language",
+      "reply": {
+        "bytes": 28,
+        "expr": "form language:\"visual basic\"",
+        "fields": {
+          "filters": {
+            "languages": [
+              "visual basic"
+            ]
+          },
+          "kind": null,
+          "match": "terms",
+          "query": "form"
+        }
+      },
+      "request": {
+        "expr": "form language:\"visual basic\"",
+        "op": "parse"
+      }
+    },
+    {
+      "id": "format-literal-terms",
+      "reply": {
+        "bytes": 32,
+        "expr": "\"Auth::authenticate\" match:terms",
+        "fields": {
+          "filters": {},
+          "kind": null,
+          "match": "terms",
+          "query": "Auth::authenticate"
+        }
+      },
+      "request": {
+        "fields": {
+          "match": "terms",
+          "query": "Auth::authenticate"
+        },
+        "op": "format"
+      }
+    },
+    {
+      "id": "format-ordered-filters",
+      "reply": {
+        "bytes": 98,
+        "expr": "payout match:exact kind:text language:C++ language:rust NOT type:tests ext:.ts ext:.rs NOT ext:.md",
+        "fields": {
+          "filters": {
+            "exclude_categories": [
+              "tests"
+            ],
+            "exclude_extensions": [
+              ".md"
+            ],
+            "extensions": [
+              ".ts",
+              ".rs"
+            ],
+            "languages": [
+              "C++",
+              "rust"
+            ]
+          },
+          "kind": "text",
+          "match": "exact",
+          "query": "payout"
+        }
+      },
+      "request": {
+        "fields": {
+          "filters": {
+            "exclude_categories": [
+              "tests"
+            ],
+            "exclude_extensions": [
+              ".md"
+            ],
+            "extensions": [
+              ".ts",
+              ".rs"
+            ],
+            "languages": [
+              "C++",
+              "rust"
+            ]
+          },
+          "kind": "text",
+          "match": "exact",
+          "query": "payout"
+        },
+        "op": "format"
+      }
+    },
+    {
+      "id": "format-invalid-suffix",
+      "reply": {
+        "error": {
+          "code": "invalid_value",
+          "field": "exclude_ext",
+          "message": "Use a literal lower-case file suffix starting with a dot, such as .rs."
+        }
+      },
+      "request": {
+        "fields": {
+          "filters": {
+            "exclude_extensions": [
+              ".MD"
+            ]
+          },
+          "query": "payout"
+        },
+        "op": "format"
+      }
+    },
+    {
+      "id": "format-missing-query",
+      "reply": {
+        "error": {
+          "code": "invalid_target",
+          "field": "query",
+          "message": "a query is 1 to 512 bytes of text"
+        }
+      },
+      "request": {
+        "fields": {
+          "query": ""
+        },
+        "op": "format"
+      }
+    }
+  ],
+  "schema": "airk.search-expression/1"
+}

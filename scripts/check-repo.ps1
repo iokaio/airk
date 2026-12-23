@@ -51,6 +51,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Generated I3 TypeScript differs from its schema' }
     & python (Join-Path $PSScriptRoot 'dev/contract_types.py') evidence --check
     if ($LASTEXITCODE -ne 0) { throw 'Generated evidence read TypeScript differs from its schema' }
+    & python (Join-Path $PSScriptRoot 'dev/contract_types.py') search_expression --check
+    if ($LASTEXITCODE -ne 0) { throw 'Generated search expression TypeScript differs from its schema' }
     & python (Join-Path $PSScriptRoot 'dev/check-workbench-help.py') --check
     if ($LASTEXITCODE -ne 0) { throw 'Workbench Help does not cover the committed surface' }
     git check-ignore temp/README.md | Out-Null

@@ -213,11 +213,15 @@ impl SearchInput {
     /// needs only the text, so both the service and a worker ask it before
     /// anything else.
     pub fn check_terms(&self) -> Result<(), EvidenceRefused> {
-        if crate::lexical::terms(&self.query).len() > crate::lexical::MAX_QUERY_TERMS {
-            return Err(EvidenceRefused::InvalidArguments);
-        }
-        Ok(())
+        check_query_terms(&self.query)
     }
+}
+
+pub(crate) fn check_query_terms(query: &str) -> Result<(), EvidenceRefused> {
+    if crate::lexical::terms(query).len() > crate::lexical::MAX_QUERY_TERMS {
+        return Err(EvidenceRefused::InvalidArguments);
+    }
+    Ok(())
 }
 
 fn search_page() -> u32 {
@@ -226,15 +230,18 @@ fn search_page() -> u32 {
 
 fn query<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     let query = String::deserialize(deserializer)?;
-    if query.trim().is_empty()
-        || query.len() > MAX_QUERY_BYTES
-        || query.chars().any(char::is_control)
-    {
-        return Err(D::Error::custom(format!(
-            "a query is 1 to {MAX_QUERY_BYTES} bytes of text"
-        )));
-    }
+    validate_query_text(&query).map_err(D::Error::custom)?;
     Ok(query)
+}
+
+pub(crate) fn validate_query_text(query: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !query.trim().is_empty()
+            && query.len() <= MAX_QUERY_BYTES
+            && !query.chars().any(char::is_control),
+        "a query is 1 to {MAX_QUERY_BYTES} bytes of text"
+    );
+    Ok(())
 }
 
 fn page<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {

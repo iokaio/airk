@@ -71,6 +71,7 @@ pub mod runtime_metadata;
 mod scope_records;
 pub mod scoped_reads;
 pub mod search_execution;
+pub mod search_expression;
 pub mod service;
 pub mod service_checkpoint;
 pub mod service_cleanup;

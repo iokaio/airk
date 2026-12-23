@@ -26,6 +26,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = {
     "evidence": ROOT / "packages/contracts-gen/evidence.schema.json",
+    "search_expression": ROOT / "packages/contracts-gen/search_expression.schema.json",
     "i2": ROOT / "packages/vscode/src/generated/i2.schema.json",
     "i3": ROOT / "packages/contracts-gen/i3.schema.json",
 }
@@ -128,6 +129,17 @@ def generate(contract):
     document = json.loads(path.read_text(encoding="utf-8"))
     output = [HEADER.format(schema=path.relative_to(ROOT).as_posix(), title=document["title"])]
     output.append(f"export const {contract.upper()}_CONTRACT = {int(document[contract + '_contract'])};\n")
+    if contract == "search_expression":
+        for key, export in (
+            ("keys", "SEARCH_EXPRESSION_KEYS"),
+            ("match", "SEARCH_EXPRESSION_MATCH_VALUES"),
+            ("kind", "SEARCH_EXPRESSION_KIND_VALUES"),
+            ("type", "SEARCH_EXPRESSION_TYPE_VALUES"),
+        ):
+            values = document["expression_vocabulary"][key]
+            if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+                raise Unsupported(f"expression vocabulary {key!r} must be a list of strings")
+            output.append(f"export const {export} = {json.dumps(values)} as const;\n")
     for name, schema in sorted(document["$defs"].items()):
         if not IDENTIFIER.fullmatch(name):
             raise Unsupported(f"definition {name!r}")

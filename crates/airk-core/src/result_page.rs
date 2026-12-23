@@ -129,6 +129,37 @@ pub enum ResultTotal {
     Unknown {},
 }
 
+// The expression builder reports semantic failures against an individual
+// field. Decode its filter fields first, without the native read's eager
+// semantic checks. The expression formatter then uses the same validators.
+pub(crate) fn deserialize_filter_fields<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<ResultFilters, D::Error> {
+    #[derive(Default, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    struct Fields {
+        categories: Vec<ResultCategory>,
+        exclude_categories: Vec<ResultCategory>,
+        languages: Vec<String>,
+        extensions: Vec<String>,
+        exclude_extensions: Vec<String>,
+    }
+    let Fields {
+        categories,
+        exclude_categories,
+        languages,
+        extensions,
+        exclude_extensions,
+    } = Fields::deserialize(deserializer)?;
+    Ok(ResultFilters {
+        categories,
+        exclude_categories,
+        languages,
+        extensions,
+        exclude_extensions,
+    })
+}
+
 fn categories<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<ResultCategory>, D::Error> {
     let values = Vec::deserialize(deserializer)?;
     unique_bounded(&values, MAX_FILTER_VALUES).map_err(D::Error::custom)?;
@@ -138,25 +169,30 @@ fn categories<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<ResultCa
 fn languages<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
     let values = Vec::<String>::deserialize(deserializer)?;
     unique_bounded(&values, MAX_FILTER_VALUES).map_err(D::Error::custom)?;
-    if values
-        .iter()
-        .any(|value| value.is_empty() || value.len() > 128)
-    {
-        return Err(D::Error::custom("a language must contain 1..128 bytes"));
+    for value in &values {
+        validate_language(value).map_err(D::Error::custom)?;
     }
     Ok(values)
+}
+
+pub(crate) fn validate_language(value: &str) -> anyhow::Result<()> {
+    ensure!(
+        !value.is_empty() && value.len() <= 128,
+        "a language must contain 1..128 bytes"
+    );
+    Ok(())
 }
 
 fn extensions<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
     let values = Vec::<String>::deserialize(deserializer)?;
     unique_bounded(&values, MAX_FILTER_VALUES).map_err(D::Error::custom)?;
     for value in &values {
-        extension(value).map_err(D::Error::custom)?;
+        validate_extension(value).map_err(D::Error::custom)?;
     }
     Ok(values)
 }
 
-fn extension(value: &str) -> anyhow::Result<()> {
+pub(crate) fn validate_extension(value: &str) -> anyhow::Result<()> {
     ensure!(
         value.len() <= 64
             && value.strip_prefix('.').is_some_and(|rest| !rest.is_empty())
