@@ -110,9 +110,14 @@ async function checkExpression() {
       query: 'root', kind: 'text', limit: 4, filters: { languages: ['python'], exclude_extensions: ['.md'] },
     } },
   };
-  const first = await evidence(request);
+  const read = async request => {
+    const result = await evidence(request);
+    assert.equal(result.status, 'evidence_read');
+    return result.reply;
+  };
+  const first = await read(request);
   assert.ok(first.continuation, 'The expression fixture needs a second page');
-  const second = await evidence({ ...request, continuation: first.continuation });
+  const second = await read({ ...request, continuation: first.continuation });
   await call('Page.navigate', { url: origin.origin + '/admin/workbench' });
   const browser = { evaluate, call, observation };
   await workbenchExpressionJourney(person(browser), browser, 'munarium',
