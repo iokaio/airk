@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Finite child supervision; allocation survives timeout until child exit is proven.
 use crate::{
+    activity::Activity,
     local_ipc,
     project_protocol::{self as protocol, Command as WorkerCommand, Reply},
     service_ipc,
@@ -641,7 +642,7 @@ struct ResourceCache {
     snapshot: airk_core::service_resources::ResourceSnapshot,
     observed: Instant,
     configuration_error: bool,
-    idle_safe: bool,
+    activity: Activity,
     workers: BTreeMap<ProjectBinding, WorkerIdentity>,
     restarting: std::collections::BTreeSet<ProjectBinding>,
     blocked: std::collections::BTreeSet<ProjectBinding>,
@@ -1095,6 +1096,22 @@ fn stopping_project(project: ProjectBinding) -> bool {
     })
 }
 
+/// Whether the registry holds work that a worker has not taken yet.
+fn saved_work(registry: &ServiceRegistry) -> Activity {
+    let kinds: [fn(&ServiceRegistry) -> Result<bool>; 5] = [
+        |registry| Ok(!registry.pending_projects(1)?.is_empty()),
+        ServiceRegistry::has_recovery_waits,
+        ServiceRegistry::has_background_work,
+        |registry| Ok(!registry.pending_project_removals(None, 1)?.is_empty()),
+        |registry| {
+            Ok(!registry
+                .due_source_projects(None, i64::MAX as u64, 1)?
+                .is_empty())
+        },
+    ];
+    Activity::of(kinds.into_iter().map(|kind| kind(registry)))
+}
+
 fn stopping_is_empty() -> bool {
     STOPPING.with(|entries| entries.borrow().is_empty())
 }
@@ -1483,7 +1500,7 @@ impl Supervisor {
             snapshot: initial.snapshot(),
             observed: Instant::now(),
             configuration_error,
-            idle_safe: false,
+            activity: Activity::Working,
             workers: BTreeMap::new(),
             restarting: Default::default(),
             blocked: Default::default(),
@@ -1616,14 +1633,11 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: 
                     resources.observe(rss, available, complete && available.is_some());
                     // Registry I/O must never occur while cached observations
                     // are locked by health/console readers.
-                    let idle_safe = workers.is_empty() && resource_drains.is_empty() && restarting.is_empty() && stopping_is_empty()
-                        && registry.as_ref().is_some_and(|registry| {
-                            registry.pending_projects(1).is_ok_and(|page| page.is_empty())
-                                && registry.has_recovery_waits().is_ok_and(|pending|!pending)
-                                && registry.has_background_work().is_ok_and(|pending| !pending)
-                                && registry.pending_project_removals(None,1).is_ok_and(|pending| pending.is_empty())
-                                && registry.due_source_projects(None, i64::MAX as u64, 1).is_ok_and(|page| page.is_empty())
-                        });
+                    let activity = if !workers.is_empty() || !resource_drains.is_empty() || !restarting.is_empty() || !stopping_is_empty() {
+                        Activity::Working
+                    } else {
+                        registry.as_ref().map_or(Activity::Unknown, saved_work)
+                    };
                     let mut sampled_waits = waiting.clone();
                     for (project, worker) in &workers {
                         if let Some(grant) = resources.running(*project) {
@@ -1653,7 +1667,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: 
                         cache.snapshot = resources.snapshot();
                         cache.observed = Instant::now();
                         cache.configuration_error = configuration_error;
-                        cache.idle_safe = idle_safe;
+                        cache.activity = activity;
                         cache.waiting = sampled_waits;
                     }
                     if predecessors.is_none()
@@ -2417,10 +2431,10 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: 
             .map_err(|_| anyhow::anyhow!("worker checkpoint acknowledgment pending"))?
             .map_err(|_| anyhow::anyhow!("worker checkpoint owner closed"))?
     }
-    pub fn can_idle_exit(&self) -> bool {
-        self.resources
-            .lock()
-            .is_ok_and(|cache| cache.idle_safe && cache.observed.elapsed() < Duration::from_secs(2))
+    pub fn activity(&self) -> Activity {
+        self.resources.lock().map_or(Activity::Unknown, |cache| {
+            cache.activity.aged(cache.observed.elapsed())
+        })
     }
     pub fn resource_status(&self) -> ControlResponse {
         match self.resources.lock() {

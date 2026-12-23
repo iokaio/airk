@@ -151,9 +151,11 @@ fn fixture_login(
     static REGISTERED: AtomicBool = AtomicBool::new(false);
     let root = airk_process::user_folders::i4_fixture_root()?;
     let result = (|| {
+        // A runtime fixture keeps its control folder below the state folder.
         let state = root.join("state").canonicalize()?;
+        let control = control.canonicalize()?;
         anyhow::ensure!(
-            control.canonicalize()? == state,
+            control == state || control == state.join("control"),
             "login_startup_not_installed"
         );
         if action != LoginStartupAction::Status {
@@ -256,7 +258,9 @@ async fn owner_settings(
     allowed: NativeDispatchCheck,
 ) -> Result<StartupStatus, Box<ControlResponse>> {
     reviewed_startup(request, state.instance, super::unix_ms, |write| {
-        startup_settings(Some(Arc::clone(state)), write, Arc::clone(&allowed))
+        // The request is admitted already. A second admission would name it as
+        // work that keeps AIRK running.
+        settings(Arc::clone(state), write, Arc::clone(&allowed))
     })
     .await
 }
@@ -327,6 +331,7 @@ fn failure(code: &str) -> ControlResponse {
     ControlResponse::Failure { code: code.into() }
 }
 
+/// The browser's entry, whose request is not admitted before.
 pub(super) async fn startup_settings(
     state: Option<Arc<State>>,
     write: Option<StartupWrite>,
@@ -337,6 +342,14 @@ pub(super) async fn startup_settings(
         .checkpoint
         .admit()
         .map_err(|_| Box::new(failure("runtime_upgrade_in_progress")))?;
+    settings(state, write, allowed).await
+}
+
+async fn settings(
+    state: Arc<State>,
+    write: Option<StartupWrite>,
+    allowed: NativeDispatchCheck,
+) -> Result<StartupStatus, Box<ControlResponse>> {
     let changed = if let Some(write) = write {
         let to = write.change.to;
         let result = match write.change.setting {

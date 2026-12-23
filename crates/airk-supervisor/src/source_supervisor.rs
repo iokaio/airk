@@ -2,6 +2,7 @@
 //! The supervisor of the one source watcher, which runs on a thread of the service:
 //! bounded control, metadata-only delivery and independent cached observations.
 use crate::{
+    activity::Activity,
     source_protocol::{self as protocol, Command, Reply},
     worker_host::{OwnerThread, StopStep, WorkerHost},
     worker_transport::{FrameSink, FrameSource},
@@ -701,6 +702,8 @@ struct Cache {
     watching: usize,
     blocked: bool,
     predecessor: bool,
+    /// The folders that wait for their removal could not be read.
+    removals_unread: bool,
     coordinated: Option<Instant>,
     configuration_revision: u64,
 }
@@ -967,6 +970,7 @@ impl SourceSupervisor {
                 let mut removal_in_flight = None;
                 let mut next_removal_page = Instant::now();
                 let mut removals_pending = false;
+                let mut removals_unread = false;
                 let mut failed_removals = BTreeSet::new();
                 let mut sent = BTreeMap::<ProjectBinding, (u64, Option<Sha256Digest>)>::new();
                 let mut periodic = BTreeMap::<ProjectBinding, Instant>::new();
@@ -1299,6 +1303,7 @@ impl SourceSupervisor {
                         if removal_in_flight.is_none() && Instant::now() >= next_removal_page {
                             match registry.pending_project_removals(removal_after, 1) {
                                 Ok(removals) => {
+                                    removals_unread = false;
                                     if let Some(registration) = removals.first() {
                                         removals_pending = true;
                                         if child.is_none()
@@ -1322,12 +1327,12 @@ impl SourceSupervisor {
                                         removals_pending = removal_after.take().is_some();
                                     }
                                 }
-                                Err(_) => removals_pending = true,
+                                Err(_) => removals_unread = true,
                             }
                             // The bounded retirement turn gives watching a chance to run;
                             // it does not wait for the slower registration census.
                             next_removal_page = Instant::now()
-                                + if removals_pending { Duration::from_millis(250) } else { Duration::from_secs(10) };
+                                + if removals_pending || removals_unread { Duration::from_millis(250) } else { Duration::from_secs(10) };
                         }
                         if Instant::now() >= next_page
                             && let Ok(projects) = registry.watch_projects(after, 32)
@@ -1444,6 +1449,7 @@ impl SourceSupervisor {
                         cache.coordinated = Some(Instant::now());
                         cache.configuration_revision = configuration_snapshot;
                         cache.watching = enabled.len();
+                        cache.removals_unread = removals_unread;
                         let no_background_intent =
                             scanned && enabled.is_empty() && !removals_pending
                                 && fences.entries.lock().is_ok_and(|entries| entries.is_empty());
@@ -1591,14 +1597,28 @@ impl SourceSupervisor {
     pub fn watched_folders(&self) -> usize {
         self.cache.lock().map_or(0, |cache| cache.watching)
     }
-    pub fn can_idle_exit(&self) -> bool {
-        self.idle_safe.load(Ordering::Acquire)
-            && self.cache.lock().is_ok_and(|cache| {
-                cache.configuration_revision == self.configuration_revision.load(Ordering::Acquire)
-                    && cache
-                        .coordinated
-                        .is_some_and(|time| time.elapsed() < Duration::from_secs(2))
-            })
+    /// A supervisor that has not read the saved choices, or their last change,
+    /// is working: they can hold a folder to watch.
+    pub fn activity(&self) -> Activity {
+        if !self.idle_safe.load(Ordering::Acquire) {
+            return Activity::Working;
+        }
+        let Ok(cache) = self.cache.lock() else {
+            return Activity::Unknown;
+        };
+        match cache.coordinated {
+            Some(time)
+                if cache.configuration_revision
+                    == self.configuration_revision.load(Ordering::Acquire) =>
+            {
+                if cache.removals_unread {
+                    Activity::Unknown
+                } else {
+                    Activity::Idle.aged(time.elapsed())
+                }
+            }
+            _ => Activity::Working,
+        }
     }
     pub fn wake_handle(&self) -> SourceWake {
         SourceWake {

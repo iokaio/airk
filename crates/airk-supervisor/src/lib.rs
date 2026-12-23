@@ -9,6 +9,7 @@ pub(crate) use airk_host::source_protocol;
 pub use airk_ipc as ipc;
 pub use ipc::endpoint as local_ipc;
 pub use ipc::frame as service_ipc;
+pub mod activity;
 pub mod derived_worker;
 pub mod project_supervisor;
 pub mod project_worker;

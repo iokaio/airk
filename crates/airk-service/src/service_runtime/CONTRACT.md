@@ -185,6 +185,16 @@ off, and for 180 seconds no client was connected and nothing needed it
 starting, work, an open connection of an agent or a browser, or a signed-in
 browser needs it. A health or settings request does not.
 
+Once a second the service looks at these needs. Each one starts the 180 seconds
+again. Sometimes a look has no answer: the registry owner is just looking for
+work in a maintenance turn, the registry cannot be read, the last report of a
+supervisor is two seconds old, or a health or settings request is open. Such a
+look only holds the end back until the next one. It starts nothing again, and
+`needed_by` does not name it. Work that was known before a look without an
+answer stays work (`airk_supervisor::activity`). Without this rule the service
+never ended: its own maintenance turn comes back about once a second and met
+one of the looks several times in 180 seconds.
+
 One lock (`checkpoint::Coordinator::ended`) covers the decision to end and the
 admission of every HTTP connection and every request. Whatever was admitted
 before the decision prevents it, so it is never cut, and nothing is admitted

@@ -80,6 +80,7 @@ impl Actor {
         self.recovery_closed()
             || self.checkpoint_freeze.load(Ordering::Acquire)
                 && self.context.active.load(Ordering::Acquire) == 0
+                && !self.context.unread.load(Ordering::Acquire)
                 && !self.context.plans.load(Ordering::Acquire)
                 && state.missing_work.is_empty()
     }
@@ -104,12 +105,12 @@ impl Actor {
                 }
                 self.checkpoint_ack.store(false, Ordering::Release);
                 if !offer_queued && Instant::now() >= state.next_tick {
-                    ctx.active.fetch_add(1, Ordering::AcqRel);
+                    ctx.unread.store(true, Ordering::Release);
                     if jobs
                         .send(owner.take().expect("settled registry owner"))
                         .is_err()
                     {
-                        ctx.active.fetch_sub(1, Ordering::AcqRel);
+                        ctx.unread.store(false, Ordering::Release);
                         break;
                     }
                 }
@@ -125,8 +126,9 @@ impl Actor {
                 .next(wait, owner.as_ref().map(|state| state.next_tick))
             {
                 Event::Maintenance(turn) => {
-                    ctx.active.fetch_sub(1, Ordering::AcqRel);
                     let Turn::Finished(state) = turn else {
+                        // Nothing reads the registry any more.
+                        ctx.unread.store(false, Ordering::Release);
                         break;
                     };
                     owner = Some(state);

@@ -102,6 +102,8 @@ struct State {
     last_client_activity: Mutex<Instant>,
     /// The saved choice, as the running service uses it.
     keep_running: Mutex<bool>,
+    /// The admitted requests that only read the startup settings.
+    settings_reads: std::sync::atomic::AtomicUsize,
     login_startup: Mutex<()>,
     user: String,
     executable_sha256: String,
@@ -547,7 +549,7 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
     };
     if request.protocol == PROTOCOL_VERSION
         && instance_matches
-        && !matches!(request.method, ControlMethod::Health)
+        && !keep_running::is_question(&request.method)
         && let Ok(mut activity) = state.last_client_activity.lock()
     {
         *activity = Instant::now();
@@ -577,6 +579,9 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
     } else {
         None
     };
+    let _settings_read = _checkpoint_admission
+        .as_ref()
+        .and_then(|_| keep_running::SettingsRead::of(&state, &request.method));
     let response = if request.protocol != PROTOCOL_VERSION {
         ControlResponse::Incompatible {
             protocol: PROTOCOL_VERSION,
@@ -1762,6 +1767,7 @@ async fn run_resident(
         started: Instant::now(),
         last_client_activity: Mutex::new(Instant::now()),
         keep_running: Mutex::new(lifecycle::keep_running(root)),
+        settings_reads: Default::default(),
         login_startup: Mutex::new(()),
         user: local_ipc::current_user()?,
         executable_sha256: airk_host::runtime_pair::current_executable_sha256()?,

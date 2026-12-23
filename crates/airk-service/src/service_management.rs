@@ -19,6 +19,7 @@ use airk_store::service::registry::{
     ServiceRegistry,
     catalog::look::{self, Eyes, Look},
 };
+use airk_supervisor::activity::Activity;
 use anyhow::{Context, Result};
 use std::{
     path::PathBuf,
@@ -453,6 +454,7 @@ pub struct Management {
     thread: Option<std::thread::JoinHandle<()>>,
     pending: Arc<AtomicUsize>,
     plans: Arc<AtomicBool>,
+    unread: Arc<AtomicBool>,
     missing: Arc<AtomicUsize>,
 }
 
@@ -1434,6 +1436,8 @@ impl Management {
         let active = pending.clone();
         let plans = Arc::new(AtomicBool::new(true));
         let runnable_plans = plans.clone();
+        let unread = Arc::new(AtomicBool::new(true));
+        let unread_work = unread.clone();
         let checkpoint_pause = Arc::new(AtomicBool::new(false));
         let checkpoint_observed = Arc::new(AtomicBool::new(false));
         let checkpoint_freeze = checkpoint_pause.clone();
@@ -1503,6 +1507,7 @@ impl Management {
                         active,
                         missing: accepted_missing,
                         plans: runnable_plans,
+                        unread: unread_work,
                     },
                     checkpoint_freeze,
                     checkpoint_ack,
@@ -1531,6 +1536,7 @@ impl Management {
             thread: Some(thread),
             pending,
             plans,
+            unread,
             missing,
         };
         if strict_catalog {
@@ -1748,8 +1754,23 @@ impl Management {
     pub(crate) fn checkpoint_observed(&self) -> bool {
         self.checkpoint_observed.load(Ordering::Acquire)
     }
+    /// A maintenance turn looks for work and reports what it finds when it ends.
+    /// Until then only the work that was known before it counts.
+    pub fn activity(&self) -> Activity {
+        // In the opposite order of the reports: a request saves its plan before
+        // it settles, and a turn reports its plans before it ends.
+        let pending = self.pending.load(Ordering::Acquire) != 0;
+        let unread = self.unread.load(Ordering::Acquire);
+        if pending || self.plans.load(Ordering::Acquire) {
+            Activity::Working
+        } else if unread {
+            Activity::Unknown
+        } else {
+            Activity::Idle
+        }
+    }
     pub fn can_idle_exit(&self) -> bool {
-        self.pending.load(Ordering::Acquire) == 0 && !self.plans.load(Ordering::Acquire)
+        self.activity() == Activity::Idle
     }
     pub(crate) fn missing_reporter(
         &self,
@@ -2045,6 +2066,7 @@ mod tests {
                 thread: Some(actor),
                 pending,
                 plans: Arc::new(AtomicBool::new(false)),
+                unread: Arc::new(AtomicBool::new(false)),
                 missing: Arc::new(AtomicUsize::new(0)),
             });
             let valid = Arc::new(AtomicBool::new(true));
@@ -2108,6 +2130,7 @@ mod tests {
             thread: None,
             pending: Arc::new(AtomicUsize::new(0)),
             plans: Arc::new(AtomicBool::new(false)),
+            unread: Arc::new(AtomicBool::new(false)),
             missing: Arc::new(AtomicUsize::new(0)),
         };
         let id = airk_core::identity::Sha256Digest::from_bytes([171; 32]);
@@ -2130,6 +2153,59 @@ mod tests {
             serde_json::to_value(response)?,
             serde_json::json!({"status":"retry","code":"registry_busy","retry_after_ms":100})
         );
+        Ok(())
+    }
+
+    /// The registry owner looks for work about once a second for as long as the
+    /// service runs. A service that called each look work could never end.
+    #[test]
+    fn a_maintenance_turn_that_finds_nothing_is_not_work() -> Result<()> {
+        let owner = airk_host::test_support::tempdir()?;
+        let root = owner.path().join("runtime");
+        crate::local_ipc::prepare_root(&root)?;
+        let instance = Incarnation::from_bytes([95; 16]);
+        let lease = Arc::new(airk_store::service::ServiceLease::acquire(&root)?);
+        let (log, _logs) = airk_host::service_logs::Log::start(root.clone(), instance);
+        let sources = airk_supervisor::source_supervisor::SourceSupervisor::start(
+            root.clone(),
+            instance,
+            log.clone(),
+        )?;
+        let (entered, maintenance) = sync_channel(1);
+        let (release, held) = sync_channel::<()>(1);
+        let management = Management::start_with_catalog(
+            root,
+            instance,
+            sources.wake_handle(),
+            log,
+            lease,
+            None,
+            Some(Box::new(move || {
+                let _ = entered.send(());
+                let _ = held.recv();
+            })),
+        )?;
+        maintenance.recv_timeout(Duration::from_secs(30))?;
+        // Before the first turn has read the plans, there may be some.
+        assert_eq!(management.activity(), Activity::Working);
+        release.send(())?;
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut settled = false;
+        let mut turns = 0;
+        let mut before = Activity::Working;
+        while turns < 8 {
+            anyhow::ensure!(Instant::now() < until, "only {turns} maintenance turns ran");
+            let now = management.activity();
+            settled |= now == Activity::Idle;
+            anyhow::ensure!(
+                !settled || now != Activity::Working,
+                "turn {turns} without any work was reported as work"
+            );
+            // While it runs, a turn still holds the end of the service back.
+            turns += usize::from(settled && now == Activity::Unknown && before == Activity::Idle);
+            before = now;
+            std::thread::yield_now();
+        }
         Ok(())
     }
 
@@ -2421,6 +2497,7 @@ mod tests {
                 thread: Some(thread),
                 pending,
                 plans: Arc::new(AtomicBool::new(false)),
+                unread: Arc::new(AtomicBool::new(false)),
                 missing: Arc::new(AtomicUsize::new(0)),
             };
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -2535,6 +2612,7 @@ mod tests {
             thread: None,
             pending: Arc::new(AtomicUsize::new(0)),
             plans: Arc::new(AtomicBool::new(false)),
+            unread: Arc::new(AtomicBool::new(false)),
             missing: Arc::new(AtomicUsize::new(0)),
         };
         let mut apply = |method| match method {

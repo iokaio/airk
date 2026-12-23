@@ -1736,8 +1736,35 @@ fn keep_running_reply(
     Ok((keep_running, needed_by))
 }
 
-/// Without a watched folder only the setting decides. A health request is no
-/// use of the service, and an open connection of an agent is one.
+/// What the two settings answers of the owner name as needs. They must agree.
+fn named_needs(root: &Path) -> Result<Vec<airk_core::service_lifecycle::ServiceNeed>> {
+    use airk_core::{
+        service::{ControlMethod, ControlResponse},
+        startup_settings::StartupRequest,
+    };
+    let (_, needed_by) = keep_running_reply(root, None)?;
+    if !needed_by.is_empty() {
+        return Ok(needed_by);
+    }
+    let reply = tokio::runtime::Runtime::new()?.block_on(crate::common::registry::request(
+        root,
+        ControlMethod::StartupSettings {
+            request: StartupRequest::Status {},
+        },
+    ))?;
+    match reply {
+        ControlResponse::StartupSettings { settings } => Ok(settings.needed_by),
+        reply => anyhow::bail!("no startup settings: {}", serde_json::to_string(&reply)?),
+    }
+}
+
+/// Without a watched folder only the setting decides. A health or settings
+/// request is no use of the service, and an open connection of an agent is one.
+///
+/// The limit here is much shorter than the real one, so an event that comes
+/// back only every few seconds and restarts the time would not show at the end.
+/// The settings answer comes from the same rule: it is read many times while
+/// nothing uses the service, and must never name a need.
 #[test]
 fn the_service_ends_when_idle_only_after_keep_running_is_off() -> Result<()> {
     let owner = tempfile::tempdir()?;
@@ -1752,7 +1779,7 @@ fn the_service_ends_when_idle_only_after_keep_running_is_off() -> Result<()> {
     let child = foreground
         .args(["__airk_role", "service-foreground", "--runtime-dir"])
         .arg(&root)
-        .args(["--idle-exit-seconds", "1"])
+        .args(["--idle-exit-seconds", "3"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -1763,14 +1790,26 @@ fn the_service_ends_when_idle_only_after_keep_running_is_off() -> Result<()> {
         keep_running(&root, None)?,
         "keep running is not the default"
     );
-    let watched_until = Instant::now() + Duration::from_secs(4);
+    let settled_until = Instant::now() + Duration::from_secs(30);
+    while !named_needs(&root)?.is_empty() {
+        ensure!(
+            Instant::now() < settled_until,
+            "the start of the service did not settle"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let watched_until = Instant::now() + Duration::from_secs(5);
+    let mut looks = 0;
     while Instant::now() < watched_until {
         ensure!(
             children.0[0].try_wait()?.is_none(),
             "the service ended although keep running is on"
         );
-        std::thread::sleep(Duration::from_millis(100));
+        let needed_by = named_needs(&root)?;
+        ensure!(needed_by.is_empty(), "look {looks}: {needed_by:?}");
+        looks += 1;
     }
+    ensure!(looks >= 100, "only {looks} looks at an idle service");
     // The service publishes its address a moment after it answers natively.
     let runtime = tokio::runtime::Runtime::new()?;
     let published_until = Instant::now() + Duration::from_secs(30);
@@ -1788,7 +1827,7 @@ fn the_service_ends_when_idle_only_after_keep_running_is_off() -> Result<()> {
     };
     let agent = std::net::TcpStream::connect(("127.0.0.1", endpoint.url.port()))?;
     ensure!(!keep_running(&root, Some((true, false)))?);
-    let connected_until = Instant::now() + Duration::from_secs(4);
+    let connected_until = Instant::now() + Duration::from_secs(5);
     while Instant::now() < connected_until {
         ensure!(
             children.0[0].try_wait()?.is_none(),
@@ -1805,13 +1844,14 @@ fn the_service_ends_when_idle_only_after_keep_running_is_off() -> Result<()> {
     let until = Instant::now() + Duration::from_secs(10);
     loop {
         let _ = control(&root, "health");
+        let _ = named_needs(&root);
         if let Some(status) = children.0[0].try_wait()? {
             ensure!(status.success(), "idle service did not exit cleanly");
             break;
         }
         ensure!(
             Instant::now() < until,
-            "read-only health polling prevented idle shutdown"
+            "health and settings requests prevented idle shutdown"
         );
         std::thread::sleep(Duration::from_millis(100));
     }
