@@ -2686,3 +2686,11 @@ The packets and full rulings are in the private run folder, P202.
   - In two private services with the real limit the service ended after 180.06 s and 180.07 s, exit code 0. An installed repeat of 16C-IDLE is due with 1.9.204.
   - Writer Opus 5.6, reviewer Antigravity (P202/FINAL/r87, P202/FINAL/review/row87-review.md).
   - Windows gate: the shared gate of the stack for 1.9.204, see row 81 above. All tests passed.
+
+### The installed checks are corrected for 1.9.204 (22 December, generation 24)
+
+- **Harness 204, landed as 27b1ad517** (tree f9008019). Test runners and their documents only. The Map change, stopped-service and interrupted-replacement cases passed again on signed 1.9.203. The kept-data cases need a signed 1.9.204.
+  - Row 88: the VS Code extension checks the service after an interrupted read, not in an idle window. This is by design, and the case now reads first. Row 89 was Git's own prompt over the button.
+  - Case 9.2 removes a running service and requires Setup to start the reused one. The 15.4 cases stop it first and require that Setup leaves it stopped. A removal with Keep saves no Stop: it asks the service to shut down, and only a lifecycle request saves one. No product test states this outcome, so 9.2 is its proof. The portable browser journeys on Windows still have no automatic run.
+  - Writer gpt-6.2-sol. Sonnet 5.6 found two checks that a broken product could pass and repaired them. Antigravity reviewed the repair (P202/FINAL/review/harness-204-review.md, harness-204b-review.md), and the coordinator read the last corrections (204c).
+  - Windows gate: the shared gate of the stack for 1.9.204, see row 81 above. All tests passed.
