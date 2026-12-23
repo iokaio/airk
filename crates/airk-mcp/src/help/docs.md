@@ -46,7 +46,7 @@ On Linux and macOS, use `--login-startup` during a fresh installation to start A
 
 ### Check the result
 
-Run `airk doctor`. It shows the versions, the locations and the service. Installing AIRK indexes nothing. Approve each folder yourself: `airk help indexing`. If a program file is missing or changed: `airk help repair`.
+Run `airk doctor` for the versions and service status, or `airk doctor --json` for the exact installed paths under `data.location`. Installing AIRK indexes nothing. Approve each folder yourself: `airk help indexing`. If a program file is missing or changed: `airk help repair`.
 
 ## existing-vsix
 action: If you already installed the VS Code extension
@@ -91,7 +91,7 @@ words: upgrade, update, new version, newer, version, roll back, rollback, downgr
 
 These steps cover upgrades from AIRK 1.10 and private test builds from 1.9.201. See **Moving from AIRK 1.9** below for released 1.9 versions.
 
-1. **Check first.** Open **Diagnostics** in Admin or run `airk doctor`. For a portable copy use its own launcher. Note the version, the program folder and the data folder. Let indexing finish. Keep the old package.
+1. **Check first.** Open **Diagnostics** in Admin or run `airk doctor --json` and look under `data.location` for the installed paths. For a portable copy use its own launcher. Note the version, the program folder and the data folder. Let indexing finish. Keep the old package.
 2. **Upgrade with the steps for your package.** Updating the extension never replaces the AIRK service by itself.
 3. **Check again.** Compare the service and command versions, the folders and groups, the exclusions, the shortcut and the MCP choices. Open a citation that you know in Workbench. Delete nothing until this works.
 
@@ -138,6 +138,8 @@ Setup replaces the managed 1.9 program on Windows, macOS and Linux and starts 1.
 | Windows | `%LOCALAPPDATA%\AIRK Service\data\indexes` | `%LOCALAPPDATA%\AIRK Service\state\service` |
 | macOS | `~/Library/Application Support/AIRK/data/indexes` | `~/Library/Application Support/AIRK/state/service` |
 | Linux | `~/.local/share/airk/indexes` | `~/.local/state/airk/service` |
+
+AIRK 1.10 keeps its own data in a `trim` folder alongside the old storage, so do not delete the parent folders `AIRK Service`, `AIRK` or `airk`.
 
 ## upgrade-portable
 action: Upgrade the portable ZIP
@@ -466,7 +468,7 @@ Add lowercase qualifiers after the target. Use `kind` for definition, reference,
 
 ```
 SearchInput kind:definition language:rust
-query_name kind:reference NOT type:tests
+SearchInput kind:reference NOT type:tests
 PAY-1047 kind:text match:exact ext:.xlsx
 'settlement date' NOT ext:.md
 Cargo.toml kind:file match:exact
@@ -864,7 +866,7 @@ Start with a check. It changes nothing.
 airk doctor
 ```
 
-It shows the versions, the locations, the service and the storage. Add `--in Exporter` to check one folder. **Admin**, then **Diagnostics**, shows the same facts and can copy them as a report.
+It shows the versions, service and service state folder. Use `--json` for the exact installed paths under `data.location`, or add `--in Exporter` to check one folder. **Admin**, then **Diagnostics**, shows the same facts and can copy them as a report.
 
 - The service does not run: `airk help ts-service-down`
 - A folder gives no results: `airk help ts-not-indexed`

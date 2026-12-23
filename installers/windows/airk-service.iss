@@ -1403,17 +1403,17 @@ procedure InitializeWizard;
 begin
   LoadUnattendedChoices;
   DataPage := CreateInputDirPage(wpSelectDir, 'AIRK data locations',
-    'Where should AIRK keep its indexes, service state, cache and logs?',
-    'AIRK keeps index data and service state in one folder, and cache and logs in another. ' +
-    'Choose folders that only your account uses. Index data moves later only through the ' +
-    'AIRK Management Storage page or airk, never by this installer.' + #13#10 + #13#10 +
+    'Choose the parent folders for new AIRK storage.',
+    'Choose folders that only your account uses. Setup creates new storage below trim in ' +
+    'each parent and shows the exact folders in the plan. An in-place update uses the ' +
+    'recorded folders.' + #13#10 + #13#10 +
     'If VS Code is open, update the AIRK extension to {#AirkVersion} or later first, or close ' +
     'VS Code. With an up-to-date extension, open VS Code windows release AIRK while setup ' +
     'runs and reconnect when it finishes; an older extension keeps AIRK in use or sets up ' +
     'the old AIRK again.',
     False, '');
-  DataPage.Add('Index data and service state');
-  DataPage.Add('Cache and logs');
+  DataPage.Add('Parent folder for index data and service state');
+  DataPage.Add('Parent folder for cache and logs');
   DataPage.Values[0] := ExpandConstant('{param:DATA|' +
     GetPreviousData('DataRoot', DefaultRoot) + '}');
   DataPage.Values[1] := ExpandConstant('{param:CACHE|' +

@@ -26,6 +26,8 @@ Setup replaces the managed 1.9 program on Windows, macOS and Linux and starts 1.
 | macOS | `~/Library/Application Support/AIRK/data/indexes` | `~/Library/Application Support/AIRK/state/service` |
 | Linux | `~/.local/share/airk/indexes` | `~/.local/state/airk/service` |
 
+AIRK 1.10 keeps its own data in a `trim` folder alongside the old storage, so do not delete the parent folders `AIRK Service`, `AIRK` or `airk`.
+
 Approve your source folders again to rebuild their indexes. Setup refuses retired portable registrations and preserves the extracted files. Follow the recovery steps if Setup reports one. [Installation and recovery](../product/setup/service-installation.md#retired-portable-registrations)
 
 On Windows, a new installation uses the data of the last uninstall with **Keep my indexes and settings** again. Your folders, groups, settings and indexes are back. If an index has an older format, AIRK indexes its folder again, and the new index replaces the old one. If Setup cannot use the data of another version, it says so, leaves the files in place and starts with new storage; add your folders again. Setup shows its choice and the folders in its review. Choose other folders to start empty. This also holds after the uninstall of AIRK 1.8.213 or earlier, where Setup used to ask for a reset of the old data. [Keep indexes and settings](../product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)

@@ -6,27 +6,35 @@ VS Code. The VS Code package is separate and reuses this installation.
 
 Open "Install AIRK.command" to start setup in Terminal. No administrator
 password is required. Setup verifies the disk image payload and the Developer
-ID signature of AIRK.app before running the packaged program. It asks for the
-program folder and the index data, cache and log locations (defaults below),
-then shows the installation plan. If setup finds an earlier installation to
-remove, the plan shows what it will remove, including that installation's
-indexes. Setup asks before proceeding. For an unattended install, use
---acknowledge-reset when the plan requires removal. After a reset, rebuild the
-indexes and reconnect coding agents. Source files are preserved. Use --silent
-for an unattended install. --yes remains an alias.
+ID signature of AIRK.app before running the packaged program.
 
 A current AIRK installation made from a disk image can upgrade in place.
-Open "Install AIRK.command" from the newer disk image.
-Setup keeps the indexes and settings. If AIRK does not start after an
-interrupted upgrade, run the same installer again and follow the recovery
-command it prints.
+Open "Install AIRK.command" from the newer disk image. Setup keeps the
+indexes and settings, including the approved folders, and uses the same
+storage folders for index data, service state, cache and logs. If AIRK does
+not start after an interrupted upgrade, run the same installer again and
+follow the recovery command it prints.
+
+Replacing a managed AIRK 1.9 installation keeps its program folder, leaves
+its old index data, service state, cache and logs in place, and starts AIRK
+with an empty folder list. Approve your source folders and review agent
+access again. If the plan lists an older installation for removal, review what
+it will remove before you approve it. Use --silent for an unattended install
+(--yes also works) and pass --acknowledge-reset if the plan requires it.
+
+Setup asks for the program folder and the parent folders for storage, then
+shows the exact locations in its plan. In these default paths for a new
+installation, <id> stands for the installation ID.
 
   Program folder  ~/Library/Application Support/AIRK/program
                   (AIRK.app, notices/, the install record)
-  Index data      ~/Library/Application Support/AIRK/data/indexes
-  Service state   ~/Library/Application Support/AIRK/state/service
-  Cache           ~/Library/Caches/AIRK/service
-  Logs            ~/Library/Logs/AIRK/service
+  Index data      ~/Library/Application Support/AIRK/trim/<id>/state-3/data/indexes
+  Service state   ~/Library/Application Support/AIRK/trim/<id>/state-3/state/service
+  Cache           ~/Library/Caches/AIRK/trim/<id>/state-3/cache/service
+  Logs            ~/Library/Logs/AIRK/trim/<id>/state-3/logs/service
+
+After setup, run airk doctor --json and look under data.location for the exact
+paths.
 
 A new installation starts AIRK now, and not when you sign in. After a restart,
 run "airk service start". To start AIRK when you sign in, run

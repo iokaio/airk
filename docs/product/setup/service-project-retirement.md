@@ -135,6 +135,6 @@ This operation owns only the selected 1.4 collection. [Explicit legacy 1.3 retir
 
 ## Reviewing retained AIRK data
 
-Open **Diagnostics → Storage** in Admin or run `airk doctor` to inspect service locations. Use **Folders → Removed folders** to review stored indexes of removed folders.
+Open **Diagnostics → Storage** in Admin or run `airk doctor --json` and look under `data.location` to inspect service locations. Use **Folders → Removed folders** to review stored indexes of removed folders.
 
 In AIRK 1.10, use the [separate remove and purge reviews](#remove-a-folder-or-purge-its-index-in-airk-110) for a folder's index. Use `airk doctor` for installation and storage observations.

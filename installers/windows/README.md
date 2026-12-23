@@ -39,10 +39,11 @@ that application first.
 ## Upgrading an existing 1.9 installation
 
 Setup keeps the verified program folder. It creates fresh index data,
-service state, cache and log folders under the selected bases. The
-previous data stays in its original folders. After setup, open AIRK
-Management and approve source folders to rebuild indexes. Review MCP
-access separately. Repairing a Trim installation uses its recorded folders.
+service state, cache and log folders under `trim` in the selected parent
+folders. The previous data stays in its original folders. To find the exact
+paths after setup, run `airk doctor --json` and look under `data.location`. Open
+AIRK Management and approve source folders to rebuild indexes. Review MCP
+access separately. Repairing a 1.10 installation uses its recorded folders.
 
 Windows Settings removal uses the current installation's verified storage
 locations. To resume an interruption, use the original installer and the

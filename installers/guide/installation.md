@@ -6,7 +6,7 @@ AIRK comes in three forms for each platform. Each one works offline and needs no
 - Standalone installer: the AIRK service, the airk command and the browser pages. VS Code is not needed.
 - Portable ZIP: extract it and run it. It installs nothing.
 
-The VS Code package and the standalone installer share one AIRK installation. Use either first. The second one finds the installation and reuses it.
+The VS Code package and the standalone installer share one AIRK installation. Use either first. The second one finds the installation and reuses it. For new storage, Setup creates the index, service state, cache and log folders below trim in the chosen parent folders. For the exact paths after setup, run airk doctor --json and look under data.location.
 
 ## If you already installed the VS Code extension
 

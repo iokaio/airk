@@ -326,7 +326,7 @@ class ShellFinish(unittest.TestCase):
             with self.subTest(relative=relative):
                 readme = (ROOT / relative).read_text(encoding="utf-8")
                 self.assertEqual(readme.splitlines()[0], heading)
-                self.assertIn("(defaults below)", readme)
+                self.assertIn("default paths for a new", readme)
                 self.assertIn(
                     "When your folder is indexed, go to it and run "
                     "airk open workbench to open Workbench.",
@@ -338,12 +338,37 @@ class ShellFinish(unittest.TestCase):
                 self.assertNotIn("portable CLI --resume", readme)
                 self.assertIn("airk service uninstall --yes --purge-indexes", readme)
                 self.assertIn("upgrade in place", readme)
-                self.assertIn("keeps the indexes and settings", readme)
+                self.assertIn("keeps the indexes and settings", " ".join(readme.split()))
                 self.assertIn(
                     "If AIRK does not start after an interrupted upgrade, run the same installer "
                     "again and follow the recovery command it prints.",
                     " ".join(readme.split()),
                 )
+
+    def test_package_readmes_list_current_default_storage(self):
+        for platform, expected in (
+            ("linux", {
+                "Index data": "~/.local/share/airk/trim/<id>/state-3/data/indexes",
+                "Service state": "~/.local/state/airk/trim/<id>/state-3/state/service",
+                "Cache": "~/.cache/airk/trim/<id>/state-3/cache/service",
+                "Logs": "~/.local/state/airk/trim/<id>/state-3/logs/service",
+            }),
+            ("macos", {
+                "Index data": "~/Library/Application Support/AIRK/trim/<id>/state-3/data/indexes",
+                "Service state": "~/Library/Application Support/AIRK/trim/<id>/state-3/state/service",
+                "Cache": "~/Library/Caches/AIRK/trim/<id>/state-3/cache/service",
+                "Logs": "~/Library/Logs/AIRK/trim/<id>/state-3/logs/service",
+            }),
+        ):
+            with self.subTest(platform=platform):
+                readme = (ROOT / "installers" / platform / "README.txt.in").read_text(encoding="utf-8")
+                for role, expected_path in expected.items():
+                    paths = [
+                        line.removeprefix("  " + role).strip()
+                        for line in readme.splitlines()
+                        if line.startswith("  " + role + "  ")
+                    ]
+                    self.assertEqual(paths, [expected_path], role)
 
     def test_real_finish_states_against_private_commands(self):
         finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")

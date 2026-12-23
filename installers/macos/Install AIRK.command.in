@@ -101,8 +101,34 @@ while [[ $# -gt 0 ]]; do
         --login-startup) overrides=true; login=true; shift ;;
         --no-start) overrides=true; start=false; shift ;;
         -h|--help)
-            printf '%s\n' 'Options: --resume ORIGINAL-REQUEST (no overrides), --program-dir, --data-dir, --state-dir, --cache-dir, --logs-dir DIR;' \
-                '--acknowledge-reset (unattended, when earlier AIRK installations are found); --silent (or --yes); --review; --approve install|repair|upgrade|replace; --result FILE; --login-startup; --no-start; --cli-alias NAME; --no-cli-alias.'
+            cat <<'EOF'
+Usage: ./"Install AIRK.command" [options]
+
+  --resume FILE       resume the original private operation; no option overrides
+  --program-dir DIR   program folder (default ~/Library/Application Support/AIRK/program)
+  --data-dir DIR      index data parent (default ~/Library/Application Support/AIRK)
+  --state-dir DIR     service state parent (default ~/Library/Application Support/AIRK)
+  --cache-dir DIR     cache parent (default ~/Library/Caches/AIRK)
+  --logs-dir DIR      logs parent (default ~/Library/Logs/AIRK)
+  --acknowledge-reset approve removal of the older installations listed
+                      for removal in the plan (required unattended)
+  --silent            unattended: no prompts (--yes also works)
+  --review            show what setup would do, change nothing and exit
+  --approve ACTION    continue only when setup still offers the reviewed action:
+                      install, repair, upgrade or replace
+  --result FILE       write the setup result (JSON) to this new file (absolute path)
+  --login-startup     also start AIRK Service when you sign in (interactive only)
+  --no-start          do not start AIRK Service after installing
+  --cli-alias NAME    choose an unoccupied short command for airk
+  --no-cli-alias      install no shortcut; keep the airk command
+  --help              show this help
+
+For new storage, setup creates the folders under trim in the chosen parents
+and shows the exact paths in the plan. Repairs and compatible updates keep
+the recorded folders. Omit the folder options for an in-place update.
+Replacing managed AIRK 1.9 leaves its data in place and starts with an empty
+folder list. Approve your source folders and review agent access again.
+EOF
             exit 0 ;;
         *) fail "unknown option $1 (see --help)." ;;
     esac
@@ -328,10 +354,13 @@ ask_base() {
 if [ -z "$resume" ]; then
     if [ -z "$program" ]; then ask_base program 'Program folder' "$d_program"; fi
     review_data_base=$data review_state_base=$state review_cache_base=$cache review_logs_base=$logs
-    if [ -z "$data" ]; then ask_base data 'Index data base' "$d_data"; fi
-    if [ -z "$state" ]; then ask_base state 'Service state base' "$d_state"; fi
-    if [ -z "$cache" ]; then ask_base cache 'Cache base' "$d_cache"; fi
-    if [ -z "$logs" ]; then ask_base logs 'Logs base' "$d_logs"; fi
+    if [ "$interactive" = true ]; then
+        printf '%s\n' 'Choose parent folders for new storage, or press Enter to keep the defaults or the recorded folders for an in-place update.' >&2
+    fi
+    if [ -z "$data" ]; then ask_base data 'Index data parent' "$d_data"; fi
+    if [ -z "$state" ]; then ask_base state 'Service state parent' "$d_state"; fi
+    if [ -z "$cache" ]; then ask_base cache 'Cache parent' "$d_cache"; fi
+    if [ -z "$logs" ]; then ask_base logs 'Logs parent' "$d_logs"; fi
     # Probe storage locations only supply syntactically valid paths.
     data="$d_data/indexes" state="$d_state/service" cache="$d_cache/service" logs="$d_logs/logs"
 fi
@@ -435,8 +464,8 @@ printf 'AIRK Service %s will be installed in %s\n  index data %s\n  state %s\n  
     "$version" "$program" "$data" "$state" "$cache" "$logs"
 if [[ $needs_acknowledgement == true && $acknowledged == false ]]; then
     [[ $interactive == true ]] \
-        || fail 'pass --acknowledge-reset to confirm that earlier AIRK installations and their indexes are removed.'
-    read -r -p 'Type "yes" to remove the earlier AIRK installations and their indexes: ' reply || reply=''
+        || fail 'pass --acknowledge-reset to approve the removals shown in the plan.'
+    read -r -p 'Type "yes" to approve the removals shown in the plan: ' reply || reply=''
     [[ $reply == yes ]] || fail 'cancelled; nothing was changed.'
     acknowledged=true
 fi

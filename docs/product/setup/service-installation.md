@@ -4,7 +4,9 @@ Choose one of three packages for your platform from [AIRK downloads](https://air
 
 The [installation guide](../../../installers/guide/installation.md) and the [upgrade guide](../../../installers/guide/upgrades.md) are also inside every package. When the same release is already installed and healthy, setup offers **Reuse** and changes nothing. If it finds damage, it offers **Repair** and keeps your indexes, settings and shortcut. To check an installation yourself, run `airk service repair`.
 
-Setup upgrades a compatible managed installation at its recorded location. When replacing a managed 1.9 installation, Setup uses fresh storage. Approve your original source folders again to build fresh indexes. If Setup refuses an older portable registration, see [retired portable registrations](#retired-portable-registrations).
+Setup upgrades a compatible managed installation in place, keeping the recorded locations, indexes and settings. When replacing a managed 1.9 installation, Setup leaves the earlier storage in place and starts with an empty folder list. Approve your original source folders again to build fresh indexes. If Setup refuses an older portable registration, see [retired portable registrations](#retired-portable-registrations).
+
+For new managed storage, Setup puts each location under `trim/<installation ID>/state-3` in its chosen parent folder. The plan shows the exact folders. After setup, run `airk doctor --json` and look under `data.location`.
 
 ## Historical installer implementation
 
