@@ -2694,3 +2694,9 @@ The packets and full rulings are in the private run folder, P202.
   - Case 9.2 removes a running service and requires Setup to start the reused one. The 15.4 cases stop it first and require that Setup leaves it stopped. A removal with Keep saves no Stop: it asks the service to shut down, and only a lifecycle request saves one. No product test states this outcome, so 9.2 is its proof. The portable browser journeys on Windows still have no automatic run.
   - Writer gpt-6.2-sol. Sonnet 5.6 found two checks that a broken product could pass and repaired them. Antigravity reviewed the repair (P202/FINAL/review/harness-204-review.md, harness-204b-review.md), and the coordinator read the last corrections (204c).
   - Windows gate: the shared gate of the stack for 1.9.204, see row 81 above. All tests passed.
+
+### 1.9.204 private build version lands (22 December, generation 25)
+
+- **Version 1.9.204, landed as 6443846a1** (tree 96c5585d): version literals, regenerated Help, UI pilot fixture, Help manifest and sealed Admin assets, and the prose that names the current build. It carries every repair since 1.9.203: rows 52, 53, 60 to 66, 69 to 71, 74, 76, 77, 81, 82, 84 to 87 and 94, and the reuse of kept data (Decision 193).
+  - Writer gpt-6.2-sol (P202/FINAL/inst/version-204-receipt.md). The coordinator read the whole difference and accepted it. Strict Clippy, the debug pair, 3,498 library tests, the version-sensitive live cases and all generator checks passed. The code below it passed the shared gate of refs/trim/stack-204.
+  - The owner approved on 22 December that Claude Sonnet, Grok and Copilot run the open skill checks from the normal signed-in profiles, with per-run settings only.
