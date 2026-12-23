@@ -489,8 +489,11 @@ class ServiceInstallerSource(unittest.TestCase):
     def test_an_unchanged_run_removes_only_its_own_copies(self):
         text = SCRIPT.read_text(encoding="utf-8")
         finish = text[text.index("procedure FinishUnchanged"):text.index("function InstalledAlreadyText")]
-        self.assertEqual(re.findall(r"DelTree\(([^,]+),", finish), ["PrivateFolder", "ExpandConstant('{tmp}')"])
-        self.assertLess(finish.index("if not DeliverResult then"), finish.index("DelTree("))
+        own = text[text.index("procedure DeletePrivateFolder"):text.index("procedure FinishUnchanged")]
+        self.assertEqual(re.findall(r"DelTree\(([^,]+),", own), ["'\\\\?\\' + PrivateFolder", "PrivateFolder"])
+        self.assertEqual(re.findall(r"DelTree\(([^,]+),", finish), ["ExpandConstant('{tmp}')"])
+        self.assertLess(finish.index("if not DeliverResult then"), finish.index("DeletePrivateFolder;"))
+        self.assertLess(finish.index("DeletePrivateFolder;"), finish.index("DelTree("))
         self.assertLess(finish.index("DelTree(ExpandConstant"), finish.index("ExitProcess(Code);"))
         reuse = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
         self.assertRegex(reuse, r"if Result and \(RecoveryOperation = ''\) and \(PlanAction = 'reuse'\) and ChooseReuse then begin\s+LeaveUnchanged := True;")

@@ -296,7 +296,9 @@ and `airk service repair`. Wrappers copy it and never compose or change it.
 
 `installed` holds `version`, `program`, `service`, `cli` and `shortcut`, or
 null. `action` also has the value `resume` when Windows finds this package's
-own unfinished setup. A placing run withdraws an older result only when its exact
+own unfinished setup. When the wrapper itself fails between the native review
+and the approval, the result is `failed` with its reason, not that review. A
+placing run withdraws an older result only when its exact
 request owns setup, and only this user's own file in that slot. A refused or
 invalid operation never removes a result. `--report-complete` first confirms the settled receipt and
 the installed pair. A resumed operation publishes a new result, also when only

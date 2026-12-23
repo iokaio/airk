@@ -36,7 +36,10 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Web.Script.Serialization;
+// Native setup writes paths of any length, so this stand-in does too.
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.6.2")]
 class Stub {
+ static string AnyLength(string path) { return path.Length<260?path:@"\\?\"+path; }
  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
  [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr p,int c,IntPtr b,int n,out int r);
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern IntPtr CreateMutex(IntPtr a,bool o,string n);
@@ -191,7 +194,7 @@ class Stub {
   return at>=0 && at+1<args.Length ? args[at+1] : null;
  }
  static void Scalar(string folder,string field,string value) {
-  File.WriteAllText(Path.Combine(folder,field+".txt"),value+"\n",new UTF8Encoding(false));
+  File.WriteAllText(AnyLength(Path.Combine(folder,field+".txt")),value+"\n",new UTF8Encoding(false));
  }
  static int Dispatch(string[] args) {
   if (args.Length < 4 || args[0] != "__airk_role") return 90;
@@ -271,7 +274,7 @@ class Stub {
    }
    else if(field=="start") projected=(bool)((Dictionary<string,object>)value["options"])["start"]?"true":"false";
    else projected=(string)((Dictionary<string,object>)value["locations"])[field];
-   File.WriteAllText(Path.Combine(folder,"recovery-"+field+".txt"),projected,new UTF8Encoding(false));
+   File.WriteAllText(AnyLength(Path.Combine(folder,"recovery-"+field+".txt")),projected,new UTF8Encoding(false));
    Console.Write(projected); return 0;
   }
   if (Array.IndexOf(args,"--finish-inno-removal")>=0) {
@@ -1116,9 +1119,17 @@ def setup_choices_journey(work, program, install_args):
         expect(label, observed, code, *result, contains=contains)
         unchanged(label, before)
 
-    offered.write_text("install", encoding="utf-8")
+    # Native setup finished its review, and Setup itself then stopped. The
+    # caller must not get that review as the result of this run.
+    offered.write_text("unknown action", encoding="utf-8")
     registered.unlink()
     registration.unlink()
+    before = set(private.rglob("*"))
+    observed = attempt("stopped review", "/AIRKREVIEW=1")
+    expect("stopped review", observed, 7, "failed", "", contains="Invalid native AIRK setup action.")
+    unchanged("stopped review", before)
+
+    offered.write_text("install", encoding="utf-8")
     for label, refusal, code, result in (
         ("another installer won", "setup_already_current: another installer already set up AIRK. Nothing was changed.",
          0, ("reviewed", "reuse")),
@@ -1157,6 +1168,27 @@ def setup_choices_journey(work, program, install_args):
     if json.loads(prepared.read_bytes())["kind"] != "repair":
         raise AssertionError("the approved repair used another operation kind")
     return {"name": "setup-choices", "exit": 0, "review_changed_nothing": True}
+
+
+def long_profile_journey(work, program, install_args):
+    """A profile folder so long that Setup's own files pass 259 characters."""
+    private = work / "private"
+    deepest = private / ("airk-setup-recovery-" + "0" * 32) / ("airk-setup-" + "0" * 32)
+    if len(str(deepest)) < 220 or len(str(deepest / "recovery-matching-inno-request.txt")) < 260:
+        raise AssertionError("the fixture profile is not long enough")
+    before = set(private.rglob("*"))
+    for label, choice, state in (("review", "/AIRKREVIEW=1", "reviewed"), ("install", "/AIRKAPPROVE=install", "complete")):
+        delivered, log = work / (label + ".json"), work / (label + ".log")
+        result = run_installer(work, work / "fixture.exe", *install_args, choice,
+                               "/AIRKRESULT=" + str(delivered), "/LOG=" + str(log))
+        fields = json.loads(delivered.read_bytes()) if delivered.exists() else {}
+        if (result.returncode, fields.get("state"), fields.get("action")) != (0, state, "install"):
+            raise AssertionError(f"{label}: exit {result.returncode}, result {fields}; {log.read_text(encoding='utf-8')[-2000:]}")
+        if label == "review" and set(private.rglob("*")) != before:
+            raise AssertionError("the review left files in the long profile")
+    if not (program / "service/airksvc.exe").is_file():
+        raise AssertionError("the installation placed nothing")
+    return {"name": "long-profile", "exit": 0, "deepest_folder": len(str(deepest))}
 
 
 def kept_data_journey(work, program):
@@ -1274,7 +1306,10 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
     source_path=source_path or SOURCE
     source_bytes=source_path.read_bytes()
     work = root / name
-    work.mkdir()
+    if name == "long-profile":
+        # As long as the private profile in which VS Code first met this.
+        work /= "p" * max(1, 130 - len(str(work / "p" / "private")) + 1)
+    work.mkdir(parents=True)
     payload = work / "payload"
     for item in ("service", "bin", "notices"):
         (payload / item).mkdir(parents=True, exist_ok=True)
@@ -1375,8 +1410,9 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
         return {"name": name, "exit": result.returncode, "predecessor_preserved": True}
     if name == "kept-data":
         return kept_data_journey(work, program)
-    if name == "setup-choices":
-        return setup_choices_journey(work, program, [item for item in command if not item.startswith("/LOG=")])
+    if name in ("setup-choices", "long-profile"):
+        journey = setup_choices_journey if name == "setup-choices" else long_profile_journey
+        return journey(work, program, [item for item in command if not item.startswith("/LOG=")])
     result = run_installer(work, work / "fixture.exe", *command)
     expected = 11 if native_exit or path_failure or name=="seal-failure" else 0
     if result.returncode != expected:
@@ -1669,7 +1705,7 @@ def main():
                  "uninstall-handoff", "resume-placement", "resume-finalization", "uninstall-resume",
                  "resume-native-completion", "skip-path-alias-check", "predecessor-removal-required",
                  "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags", "uninstall-discover",
-                 "uninstall-visible-leftovers", "trim-scalar-placement-recovery", "setup-choices", "kept-data")
+                 "uninstall-visible-leftovers", "trim-scalar-placement-recovery", "setup-choices", "long-profile", "kept-data")
     parser.add_argument("--scenario", action="append", choices=scenarios)
     parser.add_argument("--emit-utf8",action="store_true",help="Also emit a stable inert canonical I4 operation from the compiled serializer")
     args=parser.parse_args()

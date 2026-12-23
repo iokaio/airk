@@ -472,12 +472,20 @@ begin
     InventorySha, DeleteIndexes, UnixMillis, Acknowledged, LoginStartup, Start, Retain);
 end;
 
+{ Windows reads a path of 260 characters or more only in this form. Native
+  setup writes such paths when the profile folder is long. }
+function LongPath(const Path: String): String;
+begin
+  Result := Path;
+  if (Length(Path) > 259) and (Copy(Path, 2, 2) = ':\') then Result := '\\?\' + Path;
+end;
+
 function ReadText(const Path: String): String;
 var
   Value: AnsiString;
 begin
   Result := '';
-  if FileExists(Path) and LoadStringFromFile(Path, Value) then
+  if FileExists(LongPath(Path)) and LoadStringFromFile(LongPath(Path), Value) then
     Result := Utf8Decode(Value);
 end;
 
@@ -491,10 +499,10 @@ var
   Stream: TFileStream;
   Count: Integer;
 begin
-  Attributes := GetFileAttributesW(Path);
+  Attributes := GetFileAttributesW(LongPath(Path));
   if (Attributes = $FFFFFFFF) or ((Attributes and $410) <> 0) then
     RaiseException('Missing or invalid native AIRK projection: ' + Path);
-  Stream := TFileStream.Create(Path, fmOpenRead or fmShareDenyWrite);
+  Stream := TFileStream.Create(LongPath(Path), fmOpenRead or fmShareDenyWrite);
   try
     SetLength(Value, 16385);
     Count := Stream.Read(Value, 16385);
@@ -1149,15 +1157,29 @@ end;
 { Record a failure that native setup did not see. Its result replaces nothing
   the caller already has. }
 procedure ReportFailure(const Message: String);
+var
+  Operation: String;
 begin
-  if (ResultTarget = '') or (SetupOperation = '') then Exit;
+  { A run that stopped before approval has only its review. That review is not
+    the result of this run. }
+  Operation := SetupOperation;
+  if Operation = '' then Operation := ReviewOperation;
+  if (ResultTarget = '') or (Operation = '') then Exit;
   try
-    if not SaveStringToFile(ExtractFileDir(SetupOperation) + '\failure.txt', Utf8Encode(Message), False) or
-      (RunSetup(PreflightImage(SetupOperation), SetupOperation, '--report-failure') <> 0) then
+    if not SaveStringToFile(ExtractFileDir(Operation) + '\failure.txt', Utf8Encode(Message), False) or
+      (RunSetup(PreflightImage(Operation), Operation, '--report-failure') <> 0) then
       Log('AIRK could not record this setup failure.');
   except
     Log('AIRK could not record this setup failure: ' + GetExceptionMessage);
   end;
+end;
+
+procedure DeletePrivateFolder;
+begin
+  if PrivateFolder = '' then Exit;
+  { The folder name is short enough, but not every file in it. }
+  if Copy(PrivateFolder, 2, 2) = ':\' then DelTree('\\?\' + PrivateFolder, True, True, True)
+  else DelTree(PrivateFolder, True, True, True);
 end;
 
 { End a run that changed nothing. Setup has no successful exit before
@@ -1170,7 +1192,7 @@ begin
   Code := 0;
   if not DeliverResult then Code := ResultUndeliveredExit;
   ReleaseWrapperLease;
-  if PrivateFolder <> '' then DelTree(PrivateFolder, True, True, True);
+  DeletePrivateFolder;
   DelTree(ExpandConstant('{tmp}'), True, True, True);
   ExitProcess(Code);
 end;
@@ -1236,7 +1258,7 @@ begin
     ReportFailure('Setup stopped before it finished. ' + SetupRecoveryInstruction(SetupOperation));
   DeliverResult;
   ReleaseWrapperLease;
-  if not Admitted and (PrivateFolder <> '') then DelTree(PrivateFolder, True, True, True);
+  if not Admitted then DeletePrivateFolder;
 end;
 
 procedure DeinitializeUninstall;
