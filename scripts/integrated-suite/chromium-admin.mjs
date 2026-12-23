@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
-import { attachPageCdp, cdpCall } from '../../packages/ui/test/browserCdp.mjs';
+import { attachPageCdp, cdpCall, redactBrowserAddresses } from '../../packages/ui/test/browserCdp.mjs';
 import { person } from '../../packages/admin/test/person.mjs';
 import { workbenchExpressionJourney } from '../ui-review/workbench-steps.mjs';
 
@@ -39,7 +39,7 @@ async function socket(address, type) {
 
 function onEvent(method, params) {
   if (method === 'Runtime.exceptionThrown') {
-    errors.push(params.exceptionDetails?.text ?? 'Uncaught runtime exception');
+    errors.push(redactBrowserAddresses(params.exceptionDetails?.text ?? 'Uncaught runtime exception'));
   } else if (method === 'Runtime.consoleAPICalled' && params.type === 'error') {
     errors.push('Browser console.error (see Chromium DevTools)');
   } else if (method === 'Log.entryAdded' && params.entry?.level === 'warning') {
@@ -78,7 +78,7 @@ async function attach() {
 let call;
 async function evaluate(expression) {
   const reply = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-  assert.ok(!reply.exceptionDetails, reply.exceptionDetails?.text ?? 'Browser action failed.');
+  assert.ok(!reply.exceptionDetails, redactBrowserAddresses(reply.exceptionDetails?.text ?? 'Browser action failed.'));
   return reply.result.value;
 }
 

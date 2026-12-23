@@ -39,6 +39,12 @@ export async function readBrowserEndpoint(directory, stopped, { read = readFile,
   }
 }
 
+/** Keep browser paths in diagnostics while removing arguments and anchors. */
+export function redactBrowserAddresses(text) {
+  return text.replace(/(?:\b[a-z][a-z\d+.-]*:\/\/|(?<![\w:/])\/)[^\s`"'<>\\]+/gi,
+    address => address.split(/[?#]/, 1)[0]);
+}
+
 function diagnosticUrl(url) {
   if (url === 'about:blank') return url;
   return URL.parse(url ?? '')?.origin ?? undefined;
@@ -62,7 +68,8 @@ export function cdpCall(socket, observation, { page, onProtocolEvent, now = () =
         const { frame, frameId, loaderId, timestamp, url, reason } = reply.params ?? {};
         record('event', {
           method: reply.method, frame_id: frameId ?? frame?.id, loader_id: loaderId ?? frame?.loaderId,
-          url_origin: diagnosticUrl(url ?? frame?.url), cdp_seconds: timestamp, reason,
+          url_origin: diagnosticUrl(url ?? frame?.url), cdp_seconds: timestamp,
+          reason: typeof reason === 'string' ? redactBrowserAddresses(reason) : undefined,
         });
       }
       onProtocolEvent?.(reply.method, reply.params);
@@ -78,10 +85,10 @@ export function cdpCall(socket, observation, { page, onProtocolEvent, now = () =
     if (request.navigation) {
       record('navigation_reply', {
         id: reply.id, frame_id: reply.result?.frameId, loader_id: reply.result?.loaderId,
-        error: reply.error?.code ?? reply.result?.errorText,
+        error: reply.error?.code ?? (reply.result?.errorText && redactBrowserAddresses(reply.result.errorText)),
       });
     }
-    if (reply.error) request.reject(Error(JSON.stringify(reply.error)));
+    if (reply.error) request.reject(Error(redactBrowserAddresses(JSON.stringify(reply.error))));
     else request.ready(reply.result);
   });
   socket.addEventListener('close', ({ code, wasClean }) => {
@@ -117,7 +124,7 @@ export function cdpCall(socket, observation, { page, onProtocolEvent, now = () =
 }
 
 /** What the browser reported about the page most recently, for the message of a test whose page did not open. */
-export const pageEvents = browser => 'The browser reported: ' + JSON.stringify(browser.observation?.page_events ?? 'nothing recorded');
+export const pageEvents = browser => 'The browser reported: ' + redactBrowserAddresses(JSON.stringify(browser.observation?.page_events ?? 'nothing recorded'));
 
 export async function createFixtureTarget(browserCall, listTargets) {
   const { targetId } = await browserCall('Target.createTarget', { url: 'about:blank' });

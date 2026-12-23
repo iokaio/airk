@@ -3,7 +3,7 @@
 // controls that are visible and enabled, and waits for what the page shows.
 // A condition or control is a JavaScript expression that is evaluated on the page.
 import assert from 'node:assert/strict';
-import { pageEvents } from '../../ui/test/browserCdp.mjs';
+import { pageEvents, redactBrowserAddresses } from '../../ui/test/browserCdp.mjs';
 
 /** How long a person would wait for one result on a local page before calling it stuck. */
 export const PATIENCE_MS = 15_000;
@@ -35,7 +35,7 @@ export function person(browser, { between = async () => {} } = {}) {
     const text = await browser.evaluate(`document.querySelector('main')?.innerText.slice(0, 1500) ?? ''`).catch(() => '');
     const page = text || await browser.evaluate(`[location.href, document.readyState, document.title,
       ...performance.getEntriesByType('resource').slice(0, 20).map(entry => entry.responseStatus + ' ' + entry.name)].join('\\n')`).catch(error => error.message) + '\n' + pageEvents(browser);
-    assert.fail(`After ${patience / 1000} s the page does not show: ${expression}\n${last?.error ?? 'It gave ' + JSON.stringify(last?.value)}\nThe page shows: ${page}`);
+    assert.fail(redactBrowserAddresses(`After ${patience / 1000} s the page does not show: ${expression}\n${last?.error ?? 'It gave ' + JSON.stringify(last?.value)}\nThe page shows: ${page}`));
   }
 
   /** Where a person can press the control: shown, enabled, at rest and not covered. */
@@ -85,7 +85,7 @@ export function person(browser, { between = async () => {} } = {}) {
       return { inPage: node.isConnected, disabled: node.matches(':disabled'), movedBy: Math.round(node.getBoundingClientRect().top - top),
         under: under?.outerHTML.slice(0, 200) };
     })()`).catch(() => null);
-    assert.equal(missed, null, `The press did not click ${control}: ${JSON.stringify(missed)}`);
+    if (missed !== null) assert.fail(redactBrowserAddresses(`The press did not click ${control}: ${JSON.stringify(missed)}`));
   }
 
   async function key(name, { modifiers = 0, commands } = {}) {

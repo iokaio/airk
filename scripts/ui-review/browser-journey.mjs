@@ -20,6 +20,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { person } from '../../packages/admin/test/person.mjs';
 import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
+import { redactBrowserAddresses } from '../../packages/ui/test/browserCdp.mjs';
 import { adminSteps, named, text } from './admin-steps.mjs';
 import { button, field, workbenchJourney, workbenchSteps } from './workbench-steps.mjs';
 
@@ -623,7 +624,7 @@ async function journey(directory, skipped, agentSetup) {
       try { await run(); } catch (error) {
         const { data } = await browser.call('Page.captureScreenshot', { format: 'png' }).catch(() => ({ data: '' }));
         await writeFile(join(directory, 'failed-page.png'), Buffer.from(data, 'base64'));
-        await writeFile(join(directory, 'failed-page.txt'), [await read().catch(() => ''), ...replies].join('\n\n'));
+        await writeFile(join(directory, 'failed-page.txt'), redactBrowserAddresses([await read().catch(() => ''), ...replies].join('\n\n')));
         throw new Error(`"${name}" failed after ${done.length} cases`, { cause: error });
       }
       done.push(name);
