@@ -41,7 +41,7 @@ function checkOperations() {
     table.operations.filter((row) => row.surfaces.includes('admin')).map((row) => row.operation),
   );
   const block = readFileSync(join(here, 'src/operations.ts'), 'utf8').match(/export const CALLS = \{([\s\S]*?)\} as const;/);
-  const used = [...(block?.[1] ?? '').matchAll(/'([a-z_]+\.[a-z_]+)'/g)].map((m) => m[1]);
+  const used = [...(block?.[1] ?? '').matchAll(/'([a-z_]+\.[a-z_]+|airk\.search-expression\/1)'/g)].map((m) => m[1]);
   if (used.length === 0) throw new Error('src/operations.ts: CALLS has no operations');
   const missing = used.filter((op) => !admin.has(op));
   if (missing.length > 0) {

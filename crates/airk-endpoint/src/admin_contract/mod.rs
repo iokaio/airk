@@ -82,8 +82,13 @@ fn is_snake_code(value: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
-/// `segment(.segment)+`, each segment `[a-z][a-z0-9_]*`, at most 64 bytes.
+/// A dotted operation ID, or the versioned search expression operation.
 pub fn is_operation_id(value: &str) -> bool {
+    value == local::SEARCH_EXPRESSION_OPERATION || is_dotted_operation_id(value)
+}
+
+/// `segment(.segment)+`, each segment `[a-z][a-z0-9_]*`, at most 64 bytes.
+fn is_dotted_operation_id(value: &str) -> bool {
     value.len() <= MAX_OPERATION_BYTES
         && value.split('.').count() >= 2
         && value.split('.').all(|segment| {

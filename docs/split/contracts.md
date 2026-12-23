@@ -817,7 +817,7 @@ critical finding stops for the user.**
 | `/admin/assets/<name>` | GET | no | Embedded files looked up by exact name in the sealed inventory; no filesystem path, so no traversal |
 | `/admin/api/v1/session` | POST | no (code) | Exchange code → cookie + anti-forgery token |
 | `/admin/api/v1/session/logout` | POST | valid browser cookie | Expire that cookie under decision 142. No parameters or body. |
-| `/admin/api/v1/call/<operation>` | POST | yes | Operations with the `admin` surface (`evidence.read` and `evidence.locations` require a signed-in browser) |
+| `/admin/api/v1/call/<operation>` | POST | yes | Operations with the `admin` surface (`evidence.read`, `evidence.locations` and `airk.search-expression/1` require a signed-in browser) |
 
 Any other path under `/admin` → 404. Path rules: ASCII only; refuse `..`,
 `%2e`, `%2f`, `%5c`, backslash, `//`, trailing dot segments, query on API
@@ -882,6 +882,8 @@ no `never_over_http` row has a route.
   result carries no added note.
 - **Destructive rows** answered `not_yet_served` until U98 (§4.3b) defined
   the typed confirmation.
+- A signed-in browser uses `airk.search-expression/1` to parse or format search
+  expressions. Core checks the request independently of the index and scope.
 - A signed-in browser uses `evidence.read` and `evidence.locations`. Each request names its own base.
 
 #### 4.3d Amendment (decision 124, 13 December 2026): watch state in Admin

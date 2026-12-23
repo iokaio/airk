@@ -14,6 +14,8 @@ import type {
 import type { FilterField, Problem } from './words';
 
 /** A request as it was sent. Paging, previews and the copied command take it from here, not from the controls. */
+import type { ExpressionError, ExpressionFields } from './expression';
+
 export type Asked = { base: EvidenceBase; locations: LocationRequest; operation: EvidenceOperation };
 export type Preview = {
   source: Source;
@@ -94,6 +96,15 @@ export type RefreshView = {
 /** `derived`: the text came from a reply, and this is the folder it names. It is evidence: it is never kept, and it goes when access goes. */
 type Question = { query: string; asked: string | null; derived: string | null; order: ResultOrder };
 
+export type FindExpression = {
+  draft: string;
+  fields: ExpressionFields | null;
+  pending: boolean;
+  failure: Problem | null;
+  error: ExpressionError | null;
+};
+export const initialExpression = (): FindExpression => ({ draft: '', fields: null, pending: false, failure: null, error: null });
+
 export type State = {
   layout: 'wide' | 'narrow'; now: number;
   /** The service does not answer. What is on the page is from the last check. */
@@ -109,6 +120,8 @@ export type State = {
   overview: { component: string | null; at: LocationSelector | null; focus: ProfileFocus | null };
   /** `asked` is the submitted question, `query` the text in the box. `limit` null is the user's page size. */
   find: Question & { match: MatchMode; kind: HitKind | null; limit: number | null; detail: boolean };
+  findMode: 'plain' | 'expression';
+  expression: FindExpression;
   map: Question & { change: boolean; focus: RelationshipFocus | null };
   filters: ResultFilters; preferences: Preferences;
   panes: { overview: OverviewPane; find: ListPane; map: ListPane };
@@ -227,6 +240,7 @@ export function viewToSave(state: State, waiting: Partial<Record<Tab, Kept>>): S
   // A question that came from a reply is in memory only, and its revisions mean nothing without it.
   const unkept = TABS.filter(tab => tab === 'overview' ? overview.component !== null || overview.at !== null : state[tab].derived !== null && state[tab].asked !== null);
   for (const tab of TABS) {
+    if (tab === 'find' && state.findMode === 'expression') continue;
     const pane = state.panes[tab], earlier = waiting[tab];
     if (tab !== 'overview' && state[tab].derived !== null || unkept.includes(tab)) continue;
     if (earlier) { const { asked: _, ...own } = earlier; positions[tab] = own; }

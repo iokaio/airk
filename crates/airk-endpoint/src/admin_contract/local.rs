@@ -12,6 +12,7 @@ pub const SESSION_OPENING: &str = "/admin/api/v1/session/opening";
 pub const INDEX_STATUS_OPERATION: &str = "indexes.status";
 pub const EVIDENCE_READ_OPERATION: &str = "evidence.read";
 pub const EVIDENCE_LOCATIONS_OPERATION: &str = "evidence.locations";
+pub use airk_core::search_expression::SEARCH_EXPRESSION_OPERATION;
 pub const SKILLS_LIST_OPERATION: &str = "skills.list";
 pub const SKILLS_PREVIEW_OPERATION: &str = "skills.preview";
 pub const SKILLS_APPLY_OPERATION: &str = "skills.apply";

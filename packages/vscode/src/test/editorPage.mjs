@@ -71,7 +71,9 @@ export async function editorPage(browser, name, { state, view = {}, theme = 'dar
     },
     async control(method, _deadline, signal) {
       if (method === 'health') return {};
-      const [kind] = Object.keys(method), result = await reply(kind === 'evidence_read' ? 'evidence.read' : 'evidence.locations', method[kind].request, signal);
+      const [kind] = Object.keys(method);
+      const operation = kind === 'evidence_read' ? 'evidence.read' : kind === 'location_tree' ? 'evidence.locations' : kind;
+      const result = await reply(operation, method[kind].request, signal);
       if (result === undefined) return { status: 'failure', code: 'control_method_refused' };
       if (result.cut) throw new SessionError('session_closed', true);
       if (result.drop) return { status: 'failure', code: 'service_unavailable' };
@@ -87,8 +89,8 @@ export async function editorPage(browser, name, { state, view = {}, theme = 'dar
       const own = await onAsk?.(question, signal, request => admins.request(request, context), request => relayRead(session, 'evidence', request, signal, code => log.push(code)));
       if (own !== undefined) return own;
       switch (question.kind) {
-        case 'evidence': case 'tree': {
-          const answer = await relayRead(session, question.kind, question.request, signal, code => log.push(code));
+        case 'evidence': case 'tree': case 'expression': {
+          const answer = await relayRead(session, question.kind, question.request, signal, question.kind === 'expression' ? undefined : code => log.push(code));
           // As the window does, before discovery finds the new process.
           if (answer.kind === 'restarted') page.post({ type: 'restarted' });
           return answer;

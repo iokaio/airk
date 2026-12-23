@@ -355,8 +355,9 @@ pub enum SessionMethod {
     /// Relay of one reviewed request to the installed service (found through
     /// the install pointer; no control directory is named): the metadata
     /// methods, `evidence_read` and `location_tree`. The session sets the
-    /// client and the time limit of a read. Brokerage and methods that return
-    /// a token are refused.
+    /// client and the time limit of a read. The session also handles
+    /// `airk.search-expression/1` for its open window. Brokerage and methods
+    /// that return a token are refused.
     Control {
         #[schemars(schema_with = "schema::native_value")]
         method: ControlMethod,
@@ -443,6 +444,9 @@ pub enum SessionOutcome {
     Control {
         #[schemars(schema_with = "schema::native_value")]
         response: ControlResponse,
+    },
+    SearchExpression {
+        reply: airk_core::search_expression::SearchExpressionReply,
     },
     /// The command ran; the three channels a one-shot would have produced.
     Invoked {

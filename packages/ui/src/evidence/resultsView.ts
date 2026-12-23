@@ -46,7 +46,16 @@ function rowList<N>(context: Context<N>, pane: ListPane): Child<N>[] {
 }
 
 export function chipRow<N>(context: Context<N>): Child<N> {
-  const { h, c, s } = context, chips = filterChips(s.filters);
+  const { h, c, s } = context;
+  if (s.tab === 'find' && s.findMode === 'expression') {
+    const operation = s.panes.find.sent?.operation;
+    if (operation?.op !== 'search') return null;
+    const { match, kind, filters } = operation.input;
+    const labels = [MATCHES[match], kind ? 'Only ' + HITS[kind].toLowerCase() : 'Everything', ...filterChips(filters).map(chip => chip.label)];
+    return h('div', { class: 'ev-chips', 'aria-label': 'Search settings' },
+      ...labels.map(label => h('span', { class: 'ev-chip ev-chip-fixed' }, label)));
+  }
+  const chips = filterChips(s.filters);
   const extra = s.tab === 'find' ? [s.find.match === 'terms' ? null : MATCHES[s.find.match], s.find.kind ? `Only ${HITS[s.find.kind].toLowerCase()}` : null]
     : [s.map.focus ? `Only ${MAP_FOCUS[s.map.focus].toLowerCase()}` : null];
   if (chips.length === 0 && extra.every(item => item === null)) return null;
@@ -73,7 +82,8 @@ export function coverageNotice<N>(context: Context<N>, status: ReadStatus): Chil
 
 function emptyView<N>(context: Context<N>, pane: ListPane, status: ReadStatus): N {
   const { c, h, s } = context, { include } = status.selection;
-  if (pane.hidEveryMatch) return message(context, 'filter', 'No matches with these filters', 'Matches exist outside them.', button(context, 'Clear filters', c.clearFilters, { kind: 'primary', fallback: 'filter' }));
+  if (pane.hidEveryMatch) return message(context, 'filter', 'No matches with these filters', 'Matches exist outside them.',
+    s.tab === 'find' && s.findMode === 'expression' ? null : button(context, 'Clear filters', c.clearFilters, { kind: 'primary', fallback: 'filter' }));
   // A map request cannot name a folder. So the user chooses one when several places hold the target, when the only one
   // is not in the folder where the user started, and when a limit ended the lookup before it could tell.
   const unsettled = pane.missing.filter(gap => gap.evidence === 'unique_definition'), stray = strayed(pane.origin, pane.targets), several = unsettled.some(gap => gap.gap === 'ambiguous');
@@ -95,7 +105,9 @@ function emptyView<N>(context: Context<N>, pane: ListPane, status: ReadStatus): 
 
 export function resultsView<N>(context: Context<N>): N {
   const { h, c, s } = context, tab = s.tab as 'find' | 'map', pane = s.panes[tab], { status } = pane;
-  const asked = s[tab].asked, active = filterCount(s.filters);
+  const expression = tab === 'find' && s.findMode === 'expression', search = pane.sent?.operation;
+  const asked = expression ? search?.op === 'search' ? search.input.query : null : s[tab].asked;
+  const active = filterCount(expression && search?.op === 'search' ? search.input.filters : s.filters);
   const wrap = (...children: Child<N>[]) => h('section', { class: 'ev-results', 'data-scroll': 'results', 'aria-label': 'Results', 'aria-busy': String(pane.phase === 'loading' || pane.phase === 'more'),
     onKeyDown: arrowKeys('.ev-row-open'), onScroll: (event: Event) => c.setScroll((event.currentTarget as HTMLElement).scrollTop) }, ...children);
   if (pane.phase === 'loading' && pane.rows.length === 0) {

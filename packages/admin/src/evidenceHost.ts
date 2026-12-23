@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The browser side of the shared Workbench: it carries requests to the local
 // service and passes the replies on unchanged.
+import type { ExpressionReply } from '../../ui/src/evidence/expression';
 import type { ApiResult } from '../../ui/src/apiPort';
 import {
   accessEnd, type EvidenceHost, type FolderScope, type GroupDraft, type GroupRule, type GroupScope, type HostFailure, type HostReply, type RefreshFolder, type RefreshOutcome, type RefreshPhase, type RefreshProgress, type RefreshState,
@@ -8,10 +9,10 @@ import {
 } from '../../ui/src/evidence/host';
 import type { EvidenceReadReply, LocationTreeReply, ReadContext } from '../../ui/src/evidence/wire';
 import { allRules, groupRules, itemOf } from './catalogRequests';
-import { body, newProjectId, type CatalogKind } from './operations';
+import { body, CALLS, newProjectId, type CatalogKind } from './operations';
 import type { createKeptViews } from './workbenchKept';
 
-export type HostOperation = 'catalog.page' | 'catalog.preview' | 'jobs.enqueue' | 'jobs.get' | 'jobs.cancel' | 'indexes.progress' | 'evidence.read' | 'evidence.locations';
+export type HostOperation = 'catalog.page' | 'catalog.preview' | 'jobs.enqueue' | 'jobs.get' | 'jobs.cancel' | 'indexes.progress' | 'evidence.read' | 'evidence.locations' | typeof CALLS.searchExpression;
 /** `call` of api.ts. */
 export type HostCall = (operation: HostOperation, body: unknown, signal?: AbortSignal, limit?: number) => Promise<ApiResult>;
 export type BrowserHostPorts = {
@@ -333,6 +334,7 @@ export function createBrowserEvidenceHost(ports: BrowserHostPorts): EvidenceHost
     kind: 'browser', shell: ports.shell,
     read: (request, signal) => told(askRead('evidence.read', request, signal, result => result.status === 'evidence_read' ? rec(result.reply) as unknown as EvidenceReadReply | null : null,
       request.operation.op === 'search' || request.operation.op === 'read', request.operation.op === 'read' ? LIMIT_MS.read : LIMIT_MS.search)),
+    expression: (request, signal) => told(ask(CALLS.searchExpression, request, signal, result => rec(result.reply) as unknown as ExpressionReply | null, false, LIMIT_MS.read)),
     tree: (request, signal) => told(askRead('evidence.locations', request, signal, result => rec(result.reply) as unknown as LocationTreeReply | null, false, LIMIT_MS.tree)),
     scopes: async signal => {
       const first = await told(readScopes(signal));
@@ -344,6 +346,7 @@ export function createBrowserEvidenceHost(ports: BrowserHostPorts): EvidenceHost
     openHelp(topic) { ports.go(topic === '' ? '/admin/help' : `/admin/help/${topic}`); },
     navigate(to) { ports.go(to === 'add-folder' ? '/admin/manage/folders#add' : `/admin/manage/${to}`); },
     loadState: ports.kept.load, saveState: ports.kept.save,
+    loadExpressionView: ports.kept.loadExpression, saveExpressionView: ports.kept.saveExpression,
     clearState() { ports.kept.clear(); bindings.clear(); },
     loadPreferences: () => stored(ports.lasting, PREFERENCES),
     savePreferences(preferences) { store(ports.lasting, PREFERENCES, preferences); },

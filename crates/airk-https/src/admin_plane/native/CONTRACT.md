@@ -7,7 +7,7 @@ proof. Browser HTTP admission remains in `admin_contract`.
 
 The native session serves operations whose rows have the Admin surface.
 `indexes.status` gives the same reply as in the browser, from the same handler.
-`evidence.read` and `evidence.locations` are served to the page only and
+`evidence.read`, `evidence.locations` and `airk.search-expression/1` are served to the page only and
 answer `admin_malformed_request` here. A native client uses the owner pipe's
 own `EvidenceRead`.
 

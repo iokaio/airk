@@ -8,7 +8,7 @@ import { CALLS } from './adminCalls';
  * owner CLI through its dedicated host.
  */
 export const WITHHELD: ReadonlySet<string> = new Set(Object.values(CALLS).filter(operation =>
-    operation === CALLS.evidenceRead || operation === CALLS.evidenceLocations
+    operation === CALLS.evidenceRead || operation === CALLS.evidenceLocations || operation === CALLS.searchExpression
     || operation.startsWith('skills.') || operation.startsWith('agents.') || operation.startsWith('service.startup')));
 /** What a view may send as an Admin call. */
 export const OPERATIONS: ReadonlySet<string> = new Set(Object.values(CALLS).filter(operation => !WITHHELD.has(operation)));

@@ -794,6 +794,43 @@ fn hello_opens_a_window_renews_it_and_closes_it_without_leaking_the_lease() {
 }
 
 #[test]
+fn search_expression_requires_an_open_window_and_does_not_relay_to_the_pipe() {
+    let clock = Arc::new(ManualClock::default());
+    let mut script = pipe("open_lease_held_by_session", &["window_open"], 1);
+    script.extend(close_a0());
+    let service = FakeService::new(E1, script.clone());
+    let mut client = Client::start(options(&clock, Some(service.clone()), unused));
+    let expression = |byte, expr| {
+        frame(
+            byte,
+            json!({
+                "control": {"method": {"airk.search-expression/1": {"request": {"op": "parse", "expr": expr}}}}
+            }),
+        )
+    };
+
+    assert_eq!(
+        client.ask(&expression(0x91, "sentinel"))["outcome"]["status"],
+        "failed"
+    );
+    let hello = client.ask(&hello());
+    assert_eq!(hello["outcome"]["status"], "hello");
+    assert!(hello["outcome"]["window_id"].is_string());
+    let parsed = client.ask(&expression(0x92, "settlement kind:text"));
+    assert_eq!(parsed["outcome"]["status"], "search_expression");
+    assert_eq!(parsed["outcome"]["reply"]["fields"]["query"], "settlement");
+    assert_eq!(parsed["outcome"]["reply"]["fields"]["kind"], "text");
+
+    let bad = client.ask(&expression(0x93, "private_sentinel not type:tests"));
+    assert!(bad["outcome"]["reply"]["error"].is_object());
+    assert!(!bad.to_string().contains("private_sentinel"));
+    let (rest, code, _) = client.eof();
+    assert!(rest.is_empty());
+    assert_eq!(code, 0);
+    service.finished(&script);
+}
+
+#[test]
 fn editor_session_renews_its_original_window_while_a_read_is_held() {
     struct HeldCalls {
         service: Arc<FakeService>,

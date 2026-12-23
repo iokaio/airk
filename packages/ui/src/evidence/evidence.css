@@ -111,6 +111,8 @@
   border-radius: 6px; background: var(--ev-card); color: var(--ev-muted);
 }
 .ev-query input[type='text'] { flex: 1 1 auto; border: 0; outline: 0; background: none; font-family: var(--ev-mono); font-size: 14px; }
+.ev-expression-error pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--ev-mono); }
+.ev-expression-error mark { color: inherit; background: transparent; text-decoration: underline wavy var(--ev-accent); }
 .ev-query:focus-within { outline: 2px solid var(--ev-accent); }
 .ev-query:has(button:focus-visible) { outline-color: transparent; }
 .ev-submit { min-width: 118px; }

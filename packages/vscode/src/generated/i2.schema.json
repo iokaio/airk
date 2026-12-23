@@ -430,6 +430,16 @@
         }
       ]
     },
+    "HitKind": {
+      "description": "What kind of hit a result is.",
+      "enum": [
+        "definition",
+        "reference",
+        "file",
+        "text"
+      ],
+      "type": "string"
+    },
     "IndexWatchState": {
       "description": "Content-free observation for an admitted Project's index.",
       "enum": [
@@ -519,6 +529,27 @@
       ],
       "type": "string"
     },
+    "MatchMode": {
+      "description": "How a query's text must match.",
+      "oneOf": [
+        {
+          "enum": [
+            "terms"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "phrase",
+          "description": "Contiguous text.",
+          "type": "string"
+        },
+        {
+          "const": "exact",
+          "description": "One identifier or requirement ID.",
+          "type": "string"
+        }
+      ]
+    },
     "NativeAdminChunk": {
       "additionalProperties": false,
       "properties": {
@@ -571,6 +602,55 @@
       ],
       "type": "string"
     },
+    "ResultCategory": {
+      "description": "One category per result, declared in display order. A test is `Tests`\nwhatever its language, and an unclassified file is `Misc`.",
+      "enum": [
+        "code",
+        "tests",
+        "configuration",
+        "documents",
+        "misc"
+      ],
+      "type": "string"
+    },
+    "ResultFilters": {
+      "additionalProperties": false,
+      "description": "Values in one list combine with OR, lists combine with AND, and an excluded\nvalue wins. An empty list does not filter. Extensions are literal, lower-case\nfile-name suffixes that start with a dot, such as `.d.ts`. They are compared\nwithout regard to case.",
+      "properties": {
+        "categories": {
+          "items": {
+            "$ref": "#/$defs/ResultCategory"
+          },
+          "type": "array"
+        },
+        "exclude_categories": {
+          "items": {
+            "$ref": "#/$defs/ResultCategory"
+          },
+          "type": "array"
+        },
+        "exclude_extensions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "extensions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "languages": {
+          "description": "Exact indexed language labels.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "ResyncReason": {
       "enum": [
         "overflow",
@@ -585,6 +665,160 @@
         "user"
       ],
       "type": "string"
+    },
+    "SearchExpressionError": {
+      "additionalProperties": false,
+      "description": "Neutral guidance. A parse range is zero-based, half-open UTF-8 bytes.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/SearchExpressionErrorCode"
+        },
+        "end": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "field": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SearchExpressionField"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "replacement": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "SearchExpressionErrorCode": {
+      "enum": [
+        "too_long",
+        "missing_target",
+        "invalid_target",
+        "too_many_terms",
+        "expected_space",
+        "invalid_word",
+        "invalid_escape",
+        "unterminated_quote",
+        "reserved_word",
+        "not_case",
+        "invalid_negation",
+        "unknown_key",
+        "missing_value",
+        "invalid_value",
+        "duplicate_value",
+        "too_many_values",
+        "unrepresentable"
+      ],
+      "type": "string"
+    },
+    "SearchExpressionField": {
+      "enum": [
+        "query",
+        "match",
+        "kind",
+        "language",
+        "type",
+        "ext",
+        "exclude_type",
+        "exclude_ext"
+      ],
+      "type": "string"
+    },
+    "SearchExpressionFields": {
+      "additionalProperties": false,
+      "description": "The part of SearchInput supplied by an expression or the query builder.",
+      "properties": {
+        "filters": {
+          "$ref": "#/$defs/ResultFilters",
+          "default": {}
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HitKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "match": {
+          "$ref": "#/$defs/MatchMode",
+          "default": "terms"
+        },
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "SearchExpressionReply": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bytes": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "expr": {
+              "type": "string"
+            },
+            "fields": {
+              "$ref": "#/$defs/SearchExpressionFields"
+            }
+          },
+          "required": [
+            "expr",
+            "bytes",
+            "fields"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "error": {
+              "$ref": "#/$defs/SearchExpressionError"
+            }
+          },
+          "required": [
+            "error"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "ServiceState": {
       "description": "Whether the service answers, and what it reports when it does.",
@@ -907,7 +1141,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Relay of one reviewed request to the installed service (found through\nthe install pointer; no control directory is named): the metadata\nmethods, `evidence_read` and `location_tree`. The session sets the\nclient and the time limit of a read. Brokerage and methods that return\na token are refused.",
+          "description": "Relay of one reviewed request to the installed service (found through\nthe install pointer; no control directory is named): the metadata\nmethods, `evidence_read` and `location_tree`. The session sets the\nclient and the time limit of a read. The session also handles\n`airk.search-expression/1` for its open window. Brokerage and methods\nthat return a token are refused.",
           "properties": {
             "control": {
               "additionalProperties": false,
@@ -1238,6 +1472,23 @@
           "required": [
             "status",
             "response"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reply": {
+              "$ref": "#/$defs/SearchExpressionReply"
+            },
+            "status": {
+              "const": "search_expression",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "reply"
           ],
           "type": "object"
         },

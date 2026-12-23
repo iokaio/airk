@@ -2,11 +2,14 @@
 // The views that this tab keeps while the user reads Help or another page. The
 // views are in this tab's session storage. A history entry holds only a random
 // name, so an old entry has nothing to show once the views are forgotten.
+import type { ExpressionVisit } from '../../ui/src/evidence/host';
 import { takeWaitingOpening } from './workbenchOpening';
 
 const KEY = 'airk-workbench-view';
 /** Entries of the browser's history that keep a view of their own. */
 const MOST = 16;
+/** Expressions never enter the session storage record. Back restores them within this document. */
+const expressions = new Map<string, ExpressionVisit>();
 type Kept = { last: string | null; views: Record<string, unknown> };
 export type KeptPorts = {
   /** False once the address belongs to another page, so its history entry stays that page's own. */
@@ -41,7 +44,18 @@ export function createKeptViews({ here, history, session, name }: KeptPorts) {
       if (!here() || named() === own) return;
       try { history.replaceState({ ...(isRecord(history.state) ? history.state : {}), workbench: own }, ''); } catch { /* The latest view still opens. */ }
     },
+    loadExpression(): ExpressionVisit | null {
+      const from = own ?? stored().last;
+      return from === null ? null : expressions.get(from) ?? null;
+    },
+    saveExpression(view: ExpressionVisit): void {
+      if (own === null) return;
+      expressions.delete(own);
+      if (view.mode === 'expression' || view.draft !== '') expressions.set(own, view);
+      if (expressions.size > MOST) expressions.delete(expressions.keys().next().value!);
+    },
     clear(): void {
+      expressions.clear();
       own = null;
       try { session.removeItem(KEY); } catch { /* Nothing was kept. */ }
     },
@@ -50,5 +64,6 @@ export function createKeptViews({ here, history, session, name }: KeptPorts) {
 /** For the shell, at sign-out and when another session takes over: this tab keeps no view and no waiting question. */
 export function forgetWorkbenchViews(session: Pick<Storage, 'removeItem'> = window.sessionStorage): void {
   takeWaitingOpening();
+  expressions.clear();
   try { session.removeItem(KEY); } catch { /* Nothing was kept. */ }
 }

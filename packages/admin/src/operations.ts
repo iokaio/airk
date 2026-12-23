@@ -17,6 +17,7 @@
 export const CALLS = {
   evidenceRead: 'evidence.read',
   evidenceLocations: 'evidence.locations',
+  searchExpression: 'airk.search-expression/1',
   health: 'service.health',
   serviceStop: 'service.stop',
   serviceRestart: 'service.restart',

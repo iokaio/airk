@@ -521,6 +521,8 @@ def operations():
     # The signed-in browser reads as the owner: no other loopback route may name a base.
     for operation, method in (("evidence.read", "EvidenceRead"), ("evidence.locations", "LocationTree")):
         yield row(operation, method, "evidence", ["admin"], "read", "read", read_e, local_read=True)
+    yield row("airk.search-expression/1", "SearchExpression", "evidence", ["admin"],
+              "read", "read", read_e, local_read=True)
     # Personal skills belong to the signed-in browser: no pipe, session or program route has them.
     for operation, method in (("skills.list", "SkillsList"), ("skills.preview", "SkillsPreview"),
                               ("skills.compare", "SkillsCompare")):

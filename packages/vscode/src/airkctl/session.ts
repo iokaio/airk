@@ -18,6 +18,7 @@ import { airkctlEnvironment } from './runner';
 import { createAdminChunks } from './adminChunks';
 import { READ_TRANSPORT_DEADLINE_MS } from '../generated/readBudget';
 
+export const SEARCH_EXPRESSION_OPERATION = 'airk.search-expression/1';
 export const SESSION_PROTOCOL = 2;
 export const CLIENT_NAME = 'airk-vscode';
 export const MAX_REQUEST_FRAME_BYTES = 192 * 1024;
@@ -139,7 +140,7 @@ function encodeBody(id: string, request: SessionMethod): Buffer {
     return frame;
 }
 
-const OUTCOMES = new Set(['hello', 'control', 'refused', 'failed', 'cancelled', 'admin_chunk', 'admin_closed']);
+const OUTCOMES = new Set(['hello', 'control', 'search_expression', 'refused', 'failed', 'cancelled', 'admin_chunk', 'admin_closed']);
 const EVENTS = new Set(['status', 'job', 'resync', 'closing']);
 export type Frame = { kind: 'reply'; id: string; outcome: SessionOutcome } | { kind: 'event'; event: SessionEvent };
 /** Decode one reply or event frame; anything else is a protocol violation. */
@@ -200,9 +201,10 @@ export class FrameReader {
 
 // ---- Client ----------------------------------------------------------------
 
-type Kind = 'control' | 'admin';
+type Kind = 'control' | 'expression' | 'admin';
 const ALLOWED: Record<Kind, readonly string[]> = {
     control: ['control', 'failed', 'cancelled'],
+    expression: ['search_expression', 'control', 'failed', 'cancelled'],
     admin: ['admin_chunk', 'admin_closed', 'refused', 'failed', 'cancelled'],
 };
 interface Exchange {
@@ -283,8 +285,10 @@ export class AirkctlSession {
     /** One relayed control method of the installation's service. An evidence read names its
      * base; the session process adds the client name and the read attempt itself. */
     async control(method: unknown, timeoutMs = 20_000, signal?: AbortSignal): Promise<Record<string, unknown>> {
-        const outcome = await this.exchange({ control: { method } }, 'control', timeoutMs, signal);
+        const kind = isRec(method) && Object.hasOwn(method, SEARCH_EXPRESSION_OPERATION) ? 'expression' : 'control';
+        const outcome = await this.exchange({ control: { method } }, kind, timeoutMs, signal);
         if (outcome.status === 'control') { return outcome.response as Record<string, unknown>; }
+        if (kind === 'expression' && outcome.status === 'search_expression') return outcome;
         throw this.failure(outcome);
     }
     /** Retire a stale Admin transport. A fresh greeting and Admin call must establish new authority. */

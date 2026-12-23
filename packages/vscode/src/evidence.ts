@@ -3,7 +3,7 @@
 //! reply pass through unchanged. This file never ranks, filters or counts; it
 //! only names what stopped a reply that did not arrive.
 import type { AirkctlSession } from './airkctl/session';
-import { SessionError } from './airkctl/session';
+import { SEARCH_EXPRESSION_OPERATION, SessionError } from './airkctl/session';
 import { AirkctlUnavailable, errorOf, type Failure } from './airkctl/index';
 import { READ_TRANSPORT_DEADLINE_MS } from './generated/readBudget';
 
@@ -46,8 +46,9 @@ function thrown(known: Failure, error: unknown): RelayReply {
 }
 
 /** One relayed read. `expected` is the status of the reply that carries the value. `note` gets the native code of a read that failed. */
-export async function relayRead(session: Pick<AirkctlSession, 'control'>, kind: 'evidence' | 'tree', request: unknown, signal: AbortSignal, note: (code: string) => void = () => {}): Promise<RelayReply> {
-    const [method, expected] = kind === 'evidence' ? ['evidence_read', 'evidence_read'] : ['location_tree', 'location_tree'];
+export async function relayRead(session: Pick<AirkctlSession, 'control'>, kind: 'evidence' | 'tree' | 'expression', request: unknown, signal: AbortSignal, note: (code: string) => void = () => {}): Promise<RelayReply> {
+    const method = kind === 'evidence' ? 'evidence_read' : kind === 'tree' ? 'location_tree' : SEARCH_EXPRESSION_OPERATION;
+    const expected = kind === 'expression' ? 'search_expression' : method;
     if (signal.aborted) { return { kind: 'cancelled' }; }
     let response: Rec;
     try { response = await session.control({ [method]: { request } }, READ_TRANSPORT_DEADLINE_MS, signal); }

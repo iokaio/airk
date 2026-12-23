@@ -10,6 +10,7 @@ use hyper::{body::Incoming, client::conn::http1};
 use serde_json::{Value, json};
 
 const READ: &str = "/admin/api/v1/call/evidence.read";
+const EXPRESSION: &str = "/admin/api/v1/call/airk.search-expression/1";
 /// More than the sockets of one connection hold, so a reply is still being
 /// written when the browser signs out.
 const LONG_TEXT: usize = 12 * 1024 * 1024;
@@ -170,6 +171,42 @@ impl Browser {
         self.cookie = cookie.split_once(';').map(|(cookie, _)| cookie.to_owned());
         Ok(headers[http::header::LOCATION].to_str()?.to_owned())
     }
+}
+
+#[tokio::test]
+async fn search_expression_requires_a_live_session_over_the_loopback_listener() -> anyhow::Result<()>
+{
+    let listener = Listener::start(
+        |_, _| Box::pin(async { panic!("expressions do not read evidence") }),
+        Arc::new(PassDelivery),
+    )?;
+    let journey = async {
+        let mut browser = Browser { port: listener.port, cookie: None };
+        let parse = json!({"op": "parse", "expr": "'settlement date' NOT ext:.md"});
+        let ask = |browser: &Browser, body: &Value| browser.request("POST", EXPRESSION, body);
+        assert_eq!(browser.text(ask(&browser, &parse)).await?.0, 401);
+        browser.sign_in(&listener.token, json!({"base": null, "search": null})).await?;
+        let (status, response) = browser.text(ask(&browser, &parse)).await?;
+        assert_eq!(status, 200, "{response}");
+        let response: Value = serde_json::from_str(&response)?;
+        let fields = json!({"query": "settlement date", "match": "phrase", "kind": null, "filters": {"exclude_extensions": [".md"]}});
+        assert_eq!(response["result"]["reply"]["fields"], fields);
+        let format = json!({"op": "format", "fields": fields});
+        let (status, canonical) = browser.text(ask(&browser, &format)).await?;
+        assert_eq!(status, 200, "{canonical}");
+        let canonical: Value = serde_json::from_str(&canonical)?;
+        assert_eq!(canonical["result"]["reply"]["expr"], "\"settlement date\" NOT ext:.md");
+        assert_eq!(canonical["result"]["reply"]["fields"], fields);
+
+        let oversized = json!({"op": "parse", "expr": "x".repeat(64 * 1024)});
+        assert_eq!(browser.text(ask(&browser, &oversized)).await?.0, 413);
+        let logout = browser.request("POST", "/admin/api/v1/session/logout", &Value::Null);
+        assert_eq!(browser.text(logout).await?.0, 204);
+        assert_eq!(browser.text(ask(&browser, &parse)).await?.0, 401);
+        Ok(())
+    }.await;
+    listener.stop().await?;
+    journey
 }
 
 #[tokio::test]

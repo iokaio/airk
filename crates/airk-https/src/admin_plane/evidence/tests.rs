@@ -12,6 +12,7 @@ use std::{
 
 pub(in crate::admin_plane) const PORT: u16 = 41234;
 const READ: &str = "/admin/api/v1/call/evidence.read";
+const EXPRESSION: &str = "/admin/api/v1/call/airk.search-expression/1";
 const LOCATIONS: &str = "/admin/api/v1/call/evidence.locations";
 const PRIVATE: &str = "pub fn settle_payout()";
 
@@ -183,6 +184,29 @@ async fn a_signed_in_page_names_a_base_and_receives_the_native_reply() {
             "result": written_reply()
         })
     );
+}
+
+#[tokio::test]
+async fn search_expression_requires_a_session_and_opens_no_evidence() {
+    let plane = plane(Arc::new(|_, _| panic!("expression opened an index")));
+    let body = json!({"op": "parse", "expr": "settlement kind:text"}).to_string();
+    let bearer = ("authorization", format!("Bearer {TEST_SECRET}"));
+    let (status, refused) = answer(&plane, post(EXPRESSION, bearer, body.clone())).await;
+    assert_eq!(
+        (status, refused["error"]["code"].as_str()),
+        (401, Some("admin_session_invalid"))
+    );
+    let (status, answered) = answer(&plane, post(EXPRESSION, cookie(), body)).await;
+    assert_eq!(status, 200, "{answered}");
+    assert_eq!(answered["operation"], "airk.search-expression/1");
+    assert_eq!(answered["result"]["reply"]["fields"]["query"], "settlement");
+    assert_eq!(answered["result"]["reply"]["fields"]["kind"], "text");
+
+    let bad = json!({"op": "parse", "expr": "private_sentinel not type:tests"}).to_string();
+    let (status, answered) = answer(&plane, post(EXPRESSION, cookie(), bad)).await;
+    assert_eq!(status, 200);
+    assert!(answered["result"]["reply"]["error"].is_object());
+    assert!(!answered.to_string().contains("private_sentinel"));
 }
 
 #[tokio::test]

@@ -183,9 +183,13 @@ COPY packages/admin/src/workbenchOpening.ts ./packages/admin/src/workbenchOpenin
 COPY packages/admin/src/workbenchPage.css ./packages/admin/src/workbenchPage.css
 COPY packages/admin/test/watchStopped.json ./packages/admin/test/watchStopped.json
 COPY packages/contracts-gen/i3.routes.ts ./packages/contracts-gen/i3.routes.ts
+COPY packages/contracts-gen/search_expression.cases.json ./packages/contracts-gen/search_expression.cases.json
+COPY packages/contracts-gen/search_expression.schema.json ./packages/contracts-gen/search_expression.schema.json
+COPY packages/contracts-gen/search_expression.ts ./packages/contracts-gen/search_expression.ts
 COPY packages/ui/src/evidence/command.ts ./packages/ui/src/evidence/command.ts
 COPY packages/ui/src/evidence/controller.ts ./packages/ui/src/evidence/controller.ts
 COPY packages/ui/src/evidence/evidence.css ./packages/ui/src/evidence/evidence.css
+COPY packages/ui/src/evidence/expression.ts ./packages/ui/src/evidence/expression.ts
 COPY packages/ui/src/evidence/frame.ts ./packages/ui/src/evidence/frame.ts
 COPY packages/ui/src/evidence/host.ts ./packages/ui/src/evidence/host.ts
 COPY packages/ui/src/evidence/icons.ts ./packages/ui/src/evidence/icons.ts

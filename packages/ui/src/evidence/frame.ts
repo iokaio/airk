@@ -2,6 +2,7 @@
 // The page around the evidence: Where, the three tabs, the question, freshness,
 // refresh, and the dialogs.
 import { cliCommand, SHELLS } from './command';
+import { expressionSpan } from './expression';
 import type { Shell, Tab } from './host';
 import { icon } from './icons';
 import { isRoot } from './locator';
@@ -43,13 +44,40 @@ function tabs<N>(context: Context<N>): N {
 function queryForm<N>(context: Context<N>): Child<N> {
   const { h, c, s } = context;
   if (s.tab === 'overview') return null;
-  const tab = s.tab, { query } = s[tab], label = tab === 'find' ? 'Search' : 'Map change';
-  const hint = tab === 'find' ? 'Words, a symbol or a requirement ID' : s.map.change ? 'Describe the change' : 'A symbol, a path and line, or a requirement ID';
+  const tab = s.tab, expression = tab === 'find' && s.findMode === 'expression', label = tab === 'find' ? 'Search' : 'Map change';
+  const query = expression ? s.expression.draft : s[tab].query;
+  const hint = expression ? 'retry kind:text NOT type:tests' : tab === 'find' ? 'Words, a symbol or a requirement ID'
+    : s.map.change ? 'Describe the change' : 'A symbol, a path and line, or a requirement ID';
   return h('form', { class: 'ev-ask', role: 'search', onSubmit: (event: Event) => { event.preventDefault(); c.submit(tab); } },
-    h('div', { class: 'ev-query' }, icon(h, 'search'), h('input', { type: 'text', value: query, placeholder: hint, 'aria-label': tab === 'find' ? 'What to find' : 'What to map', maxlength: 512, autocomplete: 'off', autocapitalize: 'off', spellcheck: false,
+    h('div', { class: 'ev-query' }, icon(h, 'search'), h('input', { type: 'text', value: query, placeholder: hint, 'aria-label': tab === 'find' ? 'What to find' : 'What to map', maxlength: expression ? undefined : 512,
+      'aria-invalid': expression && s.expression.error !== null ? 'true' : undefined,
+      'aria-describedby': expression && s.expression.error !== null ? 'ev-expression-error' : undefined, autocomplete: 'off', autocapitalize: 'off', spellcheck: false,
       'data-focus': 'query', onInput: (event: Event) => c.setQuery(tab, (event.currentTarget as HTMLInputElement).value) }),
     query ? button(context, null, () => c.setQuery(tab, ''), { kind: 'bare', icon: 'close', label: 'Clear the question', focus: 'clear', fallback: 'query' }) : null),
     h('button', { type: 'submit', class: 'ev-button ev-primary ev-submit', 'data-focus': 'submit' }, h('span', null, label), icon(h, 'arrow')));
+}
+
+function correction<N>(context: Context<N>): Child<N> {
+  const { h, c, s } = context, { draft, error, failure, pending } = s.expression;
+  if (s.tab !== 'find' || s.findMode !== 'expression') return null;
+  if (pending) return h('p', { class: 'ev-note', role: 'status' }, 'Checking the expression…');
+  if (failure) return problemMessage(context, failure);
+  if (!error) return null;
+  const span = expressionSpan(draft, error);
+  const focus = (event: MouseEvent, replace: boolean) => {
+    const query = (event.currentTarget as HTMLElement).closest('.ev')?.querySelector<HTMLInputElement>('input[data-focus="query"]');
+    if (replace) c.correctExpression();
+    query?.focus();
+    if (span) query?.setSelectionRange(replace ? span[0] + (error.replacement?.length ?? 0) : span[0], replace ? span[0] + (error.replacement?.length ?? 0) : span[1]);
+  };
+  return h('section', { class: 'ev-expression-error ev-message', role: 'alert' },
+    icon(h, 'warning', 30), h('h2', { id: 'ev-expression-error' }, error.message),
+    span ? h('pre', null, draft.slice(0, span[0]), h('mark', null, draft.slice(span[0], span[1])), draft.slice(span[1])) : null,
+    h('p', null, 'Nothing was searched. Correct the expression and search again.'),
+    h('div', { class: 'ev-actions' },
+      span && error.replacement != null ? h('button', { type: 'button', class: 'ev-button ev-primary', onClick: (event: MouseEvent) => focus(event, true) },
+        error.replacement ? 'Replace with ' + error.replacement : 'Remove selected text') : null,
+      h('button', { type: 'button', class: 'ev-button ev-link', onClick: (event: MouseEvent) => focus(event, false) }, 'Edit expression')));
 }
 
 /** One check for each distinct file that the answer cites, at either end. Null where the reply reported none. */
@@ -85,8 +113,10 @@ function controls<N>(context: Context<N>): N {
   if (s.tab === 'overview') return h('div', { class: 'ev-controls' }, h('span', { class: 'ev-grow' }), freshnessLine(context), button(context, 'Copy briefing', c.openBriefing, { kind: 'primary', icon: 'copy', focus: 'briefing', disabled: s.base === null || s.panes.overview.reply === null }));
   return h('div', { class: 'ev-controls' },
     s.tab === 'map' ? select(context, 'Question type', s.map.change ? 'change' : 'target', [['target', 'Symbol or location'], ['change', 'Planned change']] as const, value => c.setChange(value === 'change'), { hideLabel: true, focus: 'question-type' }) : null,
+    s.tab === 'find' ? select(context, 'Input', s.findMode, [['plain', 'Plain'], ['expression', 'Expression']] as const, c.setFindMode, { focus: 'find-mode' }) : null,
     select(context, 'Sort by', s[s.tab].order, ORDER_VALUES.map(order => [order, ORDERS[order]] as const), c.setOrder, { focus: 'sort' }),
-    button(context, active ? `Filter (${active})` : 'Filter', c.openFilter, { icon: 'filter', focus: 'filter', popup: 'dialog' }),
+    s.tab === 'find' && s.findMode === 'expression' ? null :
+      button(context, active ? `Filter (${active})` : 'Filter', c.openFilter, { icon: 'filter', focus: 'filter', popup: 'dialog' }),
     freshnessLine(context), s.layout === 'narrow' ? null : citationsButton(context));
 }
 
@@ -178,6 +208,7 @@ function dialogView<N>(context: Context<N>, dialog: Dialog): Child<N> {
 function body<N>(context: Context<N>): Child<N>[] {
   const { h, c, s } = context, { list, phase, problem } = s.scopes, pane = s.panes[s.tab];
   const whole = (...children: Child<N>[]) => [h('div', { class: 'ev-whole', id: 'ev-panel', role: 'tabpanel', 'aria-labelledby': `ev-tab-${s.tab}` }, ...children)];
+  if (s.tab === 'find' && s.findMode === 'expression' && (s.expression.pending || s.expression.error || s.expression.failure)) return whole(correction(context));
   if (list === null) return whole(phase === 'failed' && problem ? problemMessage(context, problem) : message(context, 'clock', 'Opening Workbench…', ''));
   if (list.folders.length === 0) return whole(message(context, 'folder', 'Add your first folder', s.tab !== 'overview' && s[s.tab].query ? 'AIRK searches only folders that you approve. Your question is kept.' : 'AIRK searches only folders that you approve.', button(context, 'Add folder', () => c.navigate('add-folder'), { kind: 'primary', icon: 'plus' })));
   if (s.base === null) {

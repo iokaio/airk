@@ -2,6 +2,7 @@
 // The entry point. It draws the state, watches the width and keeps focus where
 // the user left it.
 import { createController } from './controller';
+import { expressionSpan } from './expression';
 import { frame } from './frame';
 import type { EvidenceHost, Opening } from './host';
 import type { State } from './state';
@@ -79,6 +80,11 @@ export function mountWorkbench<N>(
     if (was === null && now !== null) opener = name;
     if (now === 'where' && was !== 'where') { root.querySelector<HTMLElement>('#ev-where-title')?.focus(); return; }
     if (was !== null && now === null) { restoreScroll(state); (find(opener) ?? find(OPENERS[was]) ?? find('where'))?.focus(); opener = undefined; return; }
+    if (state.tab === 'find' && state.findMode === 'expression' && state.expression.error && state.expression.error !== before?.expression.error) {
+      const query = find('query') as HTMLInputElement | null, span = expressionSpan(state.expression.draft, state.expression.error);
+      if (query) { query.focus({ preventScroll: true }); if (span) query.setSelectionRange(...span); }
+      return;
+    }
     const old = before?.panes[before.tab].preview ?? null, next = state.panes[state.tab].preview, title = () => root.querySelector<HTMLElement>('#ev-preview-title')?.focus();
     if (before && before.tab === state.tab && next && name && /^(cite|start|ends)/.test(name) && next.source !== old?.source) source = name;
     if (before && before.tab === state.tab) {

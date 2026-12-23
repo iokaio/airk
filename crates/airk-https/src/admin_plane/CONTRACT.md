@@ -273,6 +273,7 @@ The authenticated `service.health` operation returns the native Health observati
   | `indexes.status` | `IndexStatus` | the plane's own handler (`Served::Local`), for the page and the private native session |
   | `evidence.read` | `EvidenceRead` | the plane's own handler (`Served::Local`), for the page only |
   | `evidence.locations` | `LocationTree` | the plane's own handler (`Served::Local`), for the page only |
+  | `airk.search-expression/1` | `SearchExpression` | the plane's own handler (`Served::Local`), for the page only |
   | `skills.list`, `skills.preview`, `skills.apply`, `skills.compare` | `SkillsList`, `SkillsPreview`, `SkillsApply`, `SkillsCompare` | the plane's own handler (`Served::Local`), for the page only |
   | `usage.read` | `AgentUsage` | the plane's own handler (`Served::Local`), for the page and the private native session |
 
@@ -419,6 +420,11 @@ The authenticated `service.health` operation returns the native Health observati
     - `recovery.plan_execute`: the first 12 hex characters of the plan id.
   - The request is then sent once, and the native digest decides whether the
     reviewed draft is current.
+- A signed-in browser uses `airk.search-expression/1` to parse a draft or
+  format structured fields. Admission and the JSON body limit apply, the
+  session guards delivery, and the operation consults no index or scope.
+  The reply carries Core's result under `reply`. The expression and
+  corrections never enter usage or diagnostics.
 - A signed-in browser uses `evidence.read` and `evidence.locations`. Each
   request names its own base and holds read authority through delivery.
 - Embedded assets: `crates/airk-cli/admin-assets/` files listed in its

@@ -59,6 +59,7 @@ export type HostMessage =
 export type Ask =
     | { readonly kind: 'evidence'; readonly request: unknown }
     | { readonly kind: 'tree'; readonly request: unknown }
+    | { readonly kind: 'expression'; readonly request: unknown }
     | { readonly kind: 'open-original' } & OriginalAsk
     | { readonly kind: 'copy'; readonly text: string }
     | { readonly kind: 'save'; readonly name: string; readonly text: string }

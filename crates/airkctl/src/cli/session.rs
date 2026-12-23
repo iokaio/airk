@@ -734,6 +734,7 @@ enum Work {
     },
     Control(Box<ControlMethod>),
     Read(Box<read::Relayed>),
+    Expression(Box<airk_core::search_expression::SearchExpressionRequest>),
     Subscribe {
         topics: Vec<EventTopic>,
         native: Option<EventCursor>,
@@ -1110,6 +1111,19 @@ impl Worker {
                 Some(context) => self.read(snapshot, *read, &mut effects, context),
                 None => unexpected(),
             },
+            Work::Expression(request) => {
+                if snapshot.instance.is_some() && snapshot.window.is_some() {
+                    SessionOutcome::SearchExpression {
+                        reply: airk_core::search_expression::handle(*request),
+                    }
+                } else {
+                    SessionOutcome::Control {
+                        response: ControlResponse::Failure {
+                            code: "service_unavailable".into(),
+                        },
+                    }
+                }
+            }
             Work::Subscribe { topics, native } => {
                 self.subscribe(snapshot, topics, native, &mut effects)
             }
@@ -2039,10 +2053,11 @@ impl Session {
             .is_some_and(|hello| hello.protocol != u64::from(SESSION_PROTOCOL));
         let Ok(request) = serde_json::from_str::<SessionRequest>(raw.get()) else {
             if self.greeted
-                && let Some((id, read)) = read::decode(raw.get())
+                && let Some((id, work)) = read::decode(raw.get())
                 && !self.in_use(id)
             {
-                self.start(id, None, Work::Read(Box::new(read)));
+                let deadline = matches!(work, Work::Expression(_)).then_some(5_000);
+                self.start(id, deadline, work);
                 return;
             }
             match id {
@@ -2182,7 +2197,7 @@ impl Session {
             Work::Read(read) => Some(read.allowance_ms()),
             _ => None,
         };
-        let evidence = matches!(work, Work::Read(_));
+        let evidence = matches!(work, Work::Read(_) | Work::Expression(_));
         let read_context = allowance_ms.map(|allowance_ms| {
             super::InvocationReadContext::new(
                 id,

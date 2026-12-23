@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // What the shared Workbench asks of the browser or of VS Code. A host moves
 // requests and replies. It never ranks, filters, counts or merges.
+import type { ExpressionFields, ExpressionReply, ExpressionRequest } from './expression';
 import type {
   ChangeSubject, DocumentLocation, EvidenceBase, EvidenceReadReply, EvidenceReadRequest, HitKind, Location,
   LocationRequest, LocationTreeReply, LocationTreeRequest, MatchMode, ProfileFocus, ReadContext, RelationshipFocus,
@@ -128,11 +129,20 @@ export type SavedView = {
   unkept: readonly Tab[];
 };
 
+/** A live view in the same browser document or editor renderer. This is held only in memory. */
+export type ExpressionVisit = {
+  mode: 'plain' | 'expression';
+  draft: string;
+  fields: ExpressionFields | null;
+  position?: Position;
+};
+
 export interface EvidenceHost {
   readonly kind: 'browser' | 'editor';
   readonly shell: Shell;
   read(request: EvidenceReadRequest, signal: AbortSignal): Promise<HostReply<EvidenceReadReply>>;
   tree(request: LocationTreeRequest, signal: AbortSignal): Promise<HostReply<LocationTreeReply>>;
+  expression(request: ExpressionRequest, signal: AbortSignal): Promise<HostReply<ExpressionReply>>;
   scopes(signal: AbortSignal): Promise<HostReply<ScopeList>>;
   saveGroup(draft: GroupDraft, signal: AbortSignal): Promise<HostReply<{ name: string }>>;
   /** Indexes whole folders and answers when every job has ended. */
@@ -146,6 +156,8 @@ export interface EvidenceHost {
   /** Validated by the shared code, so a host returns what it stored. */
   loadState(): unknown;
   saveState(state: SavedView): void;
+  loadExpressionView?(): ExpressionVisit | null;
+  saveExpressionView?(view: ExpressionVisit): void;
   /** Removes every view that this host keeps, of this visit and of earlier ones. */
   clearState(): void;
   loadPreferences(): unknown;

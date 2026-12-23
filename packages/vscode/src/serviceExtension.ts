@@ -169,7 +169,7 @@ export class AirkWindow implements vscode.Disposable, PageHost {
     }
     async ask(ask: Ask, signal: AbortSignal): Promise<unknown> {
         switch (ask.kind) {
-            case 'evidence': case 'tree': return this.read(ask.kind, ask.request, signal);
+            case 'evidence': case 'tree': case 'expression': return this.read(ask.kind, ask.request, signal);
             case 'open-original': return this.original(ask, signal);
             case 'agent-setup': {
                 const access = this.access;
@@ -190,9 +190,9 @@ export class AirkWindow implements vscode.Disposable, PageHost {
             default: return null;
         }
     }
-    private async read(kind: 'evidence' | 'tree', request: unknown, page: AbortSignal): Promise<RelayReply> {
+    private async read(kind: 'evidence' | 'tree' | 'expression', request: unknown, page: AbortSignal): Promise<RelayReply> {
         const { access } = this, signal = AbortSignal.any([page, access.signal]);
-        const reply = await relayRead(this.airkctl.session, kind, request, signal, code => this.log(`AIRK ${kind}: ${code}`));
+        const reply = await relayRead(this.airkctl.session, kind, request, signal, kind === 'expression' ? undefined : code => this.log(`AIRK ${kind}: ${code}`));
         // Another reply ended the access while this read waited.
         if (reply.kind === 'cancelled' && !page.aborted && access.signal.aborted) { return { kind: 'signed_out' }; }
         if (reply.kind === 'restarted') { this.restarted(access); }

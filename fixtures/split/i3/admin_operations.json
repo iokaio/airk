@@ -899,6 +899,26 @@
    ]
   },
   {
+   "operation": "airk.search-expression/1",
+   "method": "SearchExpression",
+   "plane": "evidence",
+   "surfaces": [
+    "admin"
+   ],
+   "authorization": [
+    "admin_local_read"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P6",
+    "P7",
+    "P8"
+   ]
+  },
+  {
    "operation": "skills.list",
    "method": "SkillsList",
    "plane": "management",

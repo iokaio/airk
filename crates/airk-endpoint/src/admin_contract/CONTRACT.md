@@ -36,7 +36,9 @@ the browser.
 ## Evidence
 
 `POST /admin/api/v1/call/evidence.read` accepts the Core `EvidenceRead`
-object, and `POST /admin/api/v1/call/evidence.locations` accepts the Core
+object, and `POST /admin/api/v1/call/airk.search-expression/1` accepts Core's
+parse or format request as a closed object. The versioned ID is admitted by
+exact name. `POST /admin/api/v1/call/evidence.locations` accepts the Core
 `LocationTree` request. Both are admin-only reads with
 `admin_local_read` authorization and no request key. They need the browser
 cookie. A Bearer is refused with `admin_session_invalid`. This is the only

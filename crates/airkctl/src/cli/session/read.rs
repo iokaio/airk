@@ -8,6 +8,7 @@
 //! supplies either one is malformed. So is a frame that names a member twice,
 //! at any depth: the later value would silently replace the reviewed one. No
 //! request field names an audience or a grant.
+use airk_core::search_expression::SearchExpressionRequest;
 use airk_core::{
     evidence_read::{EvidenceOperation, EvidenceResult},
     identity::Incarnation,
@@ -41,8 +42,16 @@ enum Request {
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Method {
-    EvidenceRead { request: Map<String, Value> },
-    LocationTree { request: Map<String, Value> },
+    EvidenceRead {
+        request: Map<String, Value>,
+    },
+    LocationTree {
+        request: Map<String, Value>,
+    },
+    #[serde(rename = "airk.search-expression/1")]
+    SearchExpression {
+        request: Box<SearchExpressionRequest>,
+    },
 }
 
 /// Any JSON value whose objects name each member once.
@@ -172,7 +181,7 @@ fn evidence(response: &ControlResponse, own: fn(&EvidenceResult) -> bool) -> boo
 /// The read of a frame that is not an ordinary session request. `None` when
 /// the frame is no read, or when its body is malformed: the caller answers
 /// both as an invalid request.
-pub(super) fn decode(raw: &str) -> Option<(Incarnation, Relayed)> {
+pub(super) fn decode(raw: &str) -> Option<(Incarnation, super::Work)> {
     let Frame {
         id,
         request: Request::Control { method },
@@ -206,6 +215,9 @@ pub(super) fn decode(raw: &str) -> Option<(Incarnation, Relayed)> {
                 request: serde_json::from_value(Value::Object(request)).ok()?,
             }
         }
+        Method::SearchExpression { request } => {
+            return Some((id, super::Work::Expression(request)));
+        }
         _ => return None,
     };
     let tool = match &method {
@@ -215,9 +227,9 @@ pub(super) fn decode(raw: &str) -> Option<(Incarnation, Relayed)> {
     let allowance_ms = u64::try_from(read_budget_for_tool(tool).as_millis()).ok()?;
     Some((
         id,
-        Relayed {
+        super::Work::Read(Box::new(Relayed {
             method,
             allowance_ms,
-        },
+        })),
     ))
 }

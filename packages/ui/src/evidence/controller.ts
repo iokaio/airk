@@ -3,6 +3,7 @@
 // This decides which question is current, drops late replies and removes evidence
 // when access ends.
 import { answersFor, sameContext, soundReply, soundTree } from './boundary';
+import { expressionSpan } from './expression';
 import type { EvidenceHost, HostFailure, HostReply, Opening, PageSize, Preferences, RefreshOutcome, RefreshProgress, Shell, Tab } from './host';
 import { absolutePath, citationKey, positionText, previewInput, selectorPath, type Source } from './locator';
 import { briefingMarkdown, citationsMarkdown } from './markdown';
@@ -12,7 +13,7 @@ import {
   toRequest, whereWords, type ChoiceMode, type WhereDraft,
 } from './selection';
 import {
-  emptyPanes, filterCount, listPane, MOST_PAGES, NOT_KEPT, overviewPane, preferencesOf, savedView, viewToSave, type Asked, type Branch, type Dialog, type FilterDraft,
+  emptyPanes, filterCount, initialExpression, listPane, MOST_PAGES, NOT_KEPT, overviewPane, preferencesOf, savedView, viewToSave, type Asked, type Branch, type Dialog, type FilterDraft,
   strayed, type Kept, type ListPane, type Preview, type State, type WhereDialog,
 } from './state';
 import type {
@@ -61,6 +62,7 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
     layout: 'wide', now: clock(), away: false, tab: 'overview', access: 'open', check: null, scopes: { phase: 'loading', list: null, problem: null },
     base: null, locations: {}, overview: { component: null, at: null, focus: null },
     find: { query: '', asked: null, derived: null, match: 'terms', kind: null, order: 'best', limit: null, detail: false },
+    findMode: 'plain', expression: initialExpression(),
     map: { query: '', asked: null, derived: null, change: false, focus: null, order: 'best' },
     filters: {}, preferences: preferencesOf(host.loadPreferences(), host.shell), panes: emptyPanes(),
     showing: 'list', dialog: null, refresh: null, note: null, returned: {}, announcement: '',
@@ -76,7 +78,16 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
     }
   }
   /** Only an open page is written down, so a page that is away or signed out cannot write over what it kept. */
-  function save() { if (!disposed && state.access === 'open' && state.scopes.phase !== 'loading') host.saveState(viewToSave(state, kept)); }
+  function save() {
+    if (disposed || state.access !== 'open' || state.scopes.phase === 'loading') return;
+    host.saveState(viewToSave(state, kept));
+    const { findMode, expression, panes: { find } } = state, earlier = kept.find;
+    const position = findMode !== 'expression' ? undefined : earlier ?? (find.context === null ? undefined : {
+      context: find.context, opened: find.preview && (find.preview.row ?? 'other' as const),
+      checked: find.checked, pages: find.pages, scroll: find.scroll,
+    });
+    host.saveExpressionView?.({ mode: findMode, draft: expression.draft, fields: expression.fields, ...(position && { position }) });
+  }
   const setPane = <T extends Tab>(tab: T, patch: Partial<State['panes'][T]>, more: Partial<State> = {}) =>
     set({ ...more, panes: { ...state.panes, [tab]: { ...state.panes[tab], ...patch } } });
   const setPreview = (tab: Tab, preview: Preview | null, more: Partial<State> = {}) =>
@@ -104,7 +115,7 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
     endAll();
     kept = {};
     if (ended) { host.clearState(); waiting = null; }
-    set({ ...undriven(), access: ended ? 'ended' : 'open', check: null, panes: emptyPanes(), scopes: { phase: 'failed', list: null, problem }, dialog: null, refresh: null, note: null,
+    set({ ...undriven(), expression: { ...state.expression, fields: null, pending: false, error: null, failure: null }, access: ended ? 'ended' : 'open', check: null, panes: emptyPanes(), scopes: { phase: 'failed', list: null, problem }, dialog: null, refresh: null, note: null,
       returned: {}, showing: 'list', announcement: `${problem.title}. ${problem.text}` });
     if (!ended && !first) openWaiting();
   }
@@ -146,6 +157,7 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
     if (disposed || state.access === 'ended') return;
     save();
     endAll();
+    if (state.expression.pending) set({ expression: { ...state.expression, pending: false } });
     if (how === 'leaving') {
       left = true;
       kept = {};
@@ -248,6 +260,10 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
   // Questions
   const findInput = (query: string): EvidenceOperation => ({ op: 'search', input: { query, match: state.find.match, kind: state.find.kind, filters: state.filters, order: state.find.order,
     limit: state.find.limit ?? state.preferences.per_page_find, detail: state.find.detail } });
+  function expressionInput(): EvidenceOperation | null {
+    const { fields } = state.expression, { order, limit, detail } = state.find;
+    return fields && { op: 'search', input: { ...fields, order, limit: limit ?? state.preferences.per_page_find, detail } };
+  }
   const mapInput = (query: string): EvidenceOperation => ({ op: 'map', input: { subject: state.map.change ? { kind: 'change', change: query } : { kind: 'target', target: query },
     focus: state.map.focus, filters: state.filters, order: state.map.order, limit: state.preferences.per_page_map } });
   function profile(brief: boolean): EvidenceOperation {
@@ -256,7 +272,9 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
   }
   /** What the controls of a tab ask now, or null when there is no question or no place to ask it. */
   function request(tab: Tab): Asked | null {
-    const asked = tab === 'overview' ? profile(false) : state[tab].asked === null ? null : tab === 'find' ? findInput(state.find.asked!) : mapInput(state.map.asked!);
+    const asked = tab === 'overview' ? profile(false)
+      : tab === 'find' && state.findMode === 'expression' ? expressionInput()
+        : state[tab].asked === null ? null : tab === 'find' ? findInput(state.find.asked!) : mapInput(state.map.asked!);
     return asked === null || state.base === null ? null : { base: state.base, locations: state.locations, operation: asked };
   }
   const signature = (asked: Asked | null): string | null => asked && JSON.stringify([asked.base, asked.locations, asked.operation]);
@@ -471,7 +489,7 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
     void ensure(state.tab);
   }
   async function start(opening: Opening | null) {
-    const saved = savedView(host.loadState());
+    const saved = savedView(host.loadState()), expression = host.loadExpressionView?.();
     first = true;
     left = false;
     waiting = opening;
@@ -480,7 +498,11 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
       const { tab, base, locations, overview, find, map, filters, positions, unkept } = saved;
       set({ tab, base, locations, overview: { component: null, at: null, focus: overview.focus }, find: { ...find, derived: null }, map: { ...map, derived: null }, filters,
         returned: Object.fromEntries(unkept.map(name => [name, NOT_KEPT[name]])) });
-      for (const name of ALL) { const own = positions[name], asked = signature(request(name)); if (own && asked) kept[name] = { ...own, asked }; }
+      if (expression) set({ findMode: expression.mode, expression: { ...initialExpression(), draft: expression.draft, fields: expression.fields } });
+      for (const name of ALL) {
+        const own = name === 'find' && expression?.mode === 'expression' ? expression.position : positions[name], asked = signature(request(name));
+        if (own && asked) kept[name] = { ...own, asked };
+      }
     }
     await reopen();
   }
@@ -491,7 +513,10 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
     const { search, target } = opening, patch: Partial<State> = { note: opening.note ?? null, dialog: null, showing: 'list' };
     if (opening.base !== undefined) Object.assign(patch, { base: opening.base, locations: opening.locations ?? {}, overview: { component: null, at: null, focus: null } });
     if (search) {
+      end('expression');
       patch.tab = 'find';
+      patch.findMode = 'plain';
+      patch.expression = { ...state.expression, pending: false, error: null, failure: null };
       patch.filters = search.filters;
       patch.find = { query: search.query, asked: search.query, derived: null, match: search.match, kind: search.kind, order: search.order, limit: search.limit ?? null, detail: search.detail ?? false };
     } else if (target) {
@@ -511,14 +536,58 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
   function selectTab(tab: Tab) {
     if (tab === state.tab || state.access === 'ended') return;
     // An empty box takes the question of the tab the user comes from. It is not sent.
-    const from = state.tab === 'overview' ? null : state[state.tab];
-    const patch: Partial<State> = tab !== 'overview' && state[tab].query === '' && from?.query ? { [tab]: { ...state[tab], query: from.query, derived: from.derived } } : {};
+    const from = state.tab === 'overview' || state.tab === 'find' && state.findMode === 'expression' ? null : state[state.tab];
+    const patch: Partial<State> = tab !== 'overview' && !(tab === 'find' && state.findMode === 'expression') && state[tab].query === '' && from?.query
+      ? { [tab]: { ...state[tab], query: from.query, derived: from.derived } } : {};
+    if (state.expression.pending) {
+      end('expression');
+      patch.expression = { ...state.expression, pending: false };
+    }
     endDialog();
     set({ tab, showing: 'list', dialog: null, ...patch });
     void ensure(tab);
   }
-  const setQuery = (tab: ListTab, query: string) => set({ [tab]: { ...state[tab], query, derived: null } } as Partial<State>);
+  function setFindMode(mode: State['findMode']) {
+    if (mode === state.findMode || state.access !== 'open') return;
+    end('expression');
+    endDialog();
+    changeQuestion(['find'], { findMode: mode, find: { ...state.find, asked: null },
+      expression: { ...initialExpression(), draft: state.expression.draft }, dialog: null, showing: 'list', note: null, announcement: '' });
+  }
+  function setQuery(tab: ListTab, query: string) {
+    if (tab === 'find' && state.findMode === 'expression') {
+      end('expression');
+      set({ expression: { ...state.expression, draft: query, pending: false, error: null, failure: null }, announcement: '' });
+      return;
+    }
+    set({ [tab]: { ...state[tab], query, derived: null } } as Partial<State>);
+  }
+  function correctExpression() {
+    const { draft, error } = state.expression;
+    if (error?.replacement == null) return;
+    const span = expressionSpan(draft, error);
+    if (span) setQuery('find', draft.slice(0, span[0]) + error.replacement + draft.slice(span[1]));
+  }
+  async function submitExpression() {
+    if (state.access !== 'open') return;
+    const draft = state.expression.draft, read = begin('expression');
+    changeQuestion(['find'], { expression: { ...initialExpression(), draft, pending: true }, showing: 'list', note: null, announcement: '' });
+    const reply = await answer(read, host.expression({ op: 'parse', expr: draft }, read.signal), 'The search expression');
+    if (reply === null) return;
+    end('expression');
+    const next = { ...state.expression, pending: false };
+    if (reply.kind !== 'ok') {
+      set({ expression: { ...next, failure: problemOf(reply, 'The search expression') ?? UNEXPECTED } });
+    } else if ('error' in reply.value) {
+      set({ expression: { ...next, error: reply.value.error } });
+    } else {
+      set({ expression: { ...next, fields: reply.value.fields } });
+      if (state.base === null) setPane('find', { problem: CHOOSE });
+      void ensure('find');
+    }
+  }
   function submit(tab: ListTab) {
+    if (tab === 'find' && state.findMode === 'expression') { void submitExpression(); return; }
     const query = state[tab].query.trim();
     if (query === '') { set({ announcement: tab === 'find' ? 'Type what to find.' : 'Type a symbol, a path or a requirement ID.' }); return; }
     if (new TextEncoder().encode(query).length > 512) {
@@ -965,7 +1034,7 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
     start, open, suspend, resume, endSession, serviceAway, save, dispose,
     scopesChanged() { if (state.access === 'open' && state.scopes.list !== null) void loadScopes(); },
     partial: () => isPartial(state.base, state.locations, state.scopes.list),
-    selectTab, setQuery, submit, cancel, retry, reload: () => { if (state.scopes.list === null) again(); else void run(state.tab); }, more, setOrder, setPageSize, removeChip, clearFilters, toggle,
+    selectTab, setFindMode, setQuery, correctExpression, submit, cancel, retry, reload: () => { if (state.scopes.list === null) again(); else void run(state.tab); }, more, setOrder, setPageSize, removeChip, clearFilters, toggle,
     focusSection(focus: ProfileFocus) { showOverview({ ...state.overview, focus }); },
     wholeOverview() { showOverview({ component: null, at: null, focus: null }); },
     openComponent(subject: Subject) { showOverview({ component: subject.name, at: null, focus: null }); },

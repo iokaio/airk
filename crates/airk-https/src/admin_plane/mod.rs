@@ -489,6 +489,21 @@ impl AdminPlane {
                     (_, None) => refusal(AdminCode::AdminSessionInvalid),
                 }
             }
+            Route::Call { operation }
+                if operation == contract::local::SEARCH_EXPRESSION_OPERATION =>
+            {
+                match (
+                    read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await,
+                    session,
+                ) {
+                    (Ok(body), Some(session)) => self
+                        .search_expression(&body, session)
+                        .await
+                        .unwrap_or_else(refusal),
+                    (Err(code), _) => refusal(code),
+                    (_, None) => refusal(AdminCode::AdminSessionInvalid),
+                }
+            }
             Route::Call { operation } if is_evidence(&operation) => {
                 match (
                     read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await,
@@ -1160,7 +1175,11 @@ fn needs_session(route: &Route) -> bool {
             is_evidence(operation)
                 || skills::is_skills(operation)
                 || contract::agent_setup::OPERATIONS.contains(&operation.as_str())
-                || operation == contract::local::USAGE_READ_OPERATION
+                || matches!(
+                    operation.as_str(),
+                    contract::local::USAGE_READ_OPERATION
+                        | contract::local::SEARCH_EXPRESSION_OPERATION
+                )
         }
         _ => false,
     }

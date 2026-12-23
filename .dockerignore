@@ -218,9 +218,13 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/src/workbenchOpening.ts
 !packages/admin/src/workbenchPage.css
 !packages/contracts-gen/i3.routes.ts
+!packages/contracts-gen/search_expression.cases.json
+!packages/contracts-gen/search_expression.schema.json
+!packages/contracts-gen/search_expression.ts
 !packages/ui/src/evidence/command.ts
 !packages/ui/src/evidence/controller.ts
 !packages/ui/src/evidence/evidence.css
+!packages/ui/src/evidence/expression.ts
 !packages/ui/src/evidence/frame.ts
 !packages/ui/src/evidence/host.ts
 !packages/ui/src/evidence/icons.ts

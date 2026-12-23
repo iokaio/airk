@@ -1451,6 +1451,18 @@
       "description": "Find a name, phrase, ID or value in the indexed code and documents. Each result has the path, the place in the original file and a citation. Open one with read_source.",
       "inputSchema": {
         "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "query"
+            ]
+          },
+          {
+            "required": [
+              "expr"
+            ]
+          }
+        ],
         "properties": {
           "continuation": {
             "description": "From the previous reply; repeat the other arguments.",
@@ -1487,6 +1499,11 @@
               ]
             },
             "type": "array"
+          },
+          "expr": {
+            "description": "Human-supplied expression, up to 512 UTF-8 bytes.",
+            "maxLength": 512,
+            "type": "string"
           },
           "ext": {
             "description": "File-name endings with the dot, such as .cs.",
@@ -1574,9 +1591,6 @@
             "type": "array"
           }
         },
-        "required": [
-          "query"
-        ],
         "type": "object"
       },
       "name": "search"
@@ -2083,6 +2097,18 @@
       "description": "Find a name, phrase, ID or value in the indexed code and documents. Each result has the path, the place in the original file and a citation. Open one with read_source.",
       "inputSchema": {
         "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "query"
+            ]
+          },
+          {
+            "required": [
+              "expr"
+            ]
+          }
+        ],
         "properties": {
           "continuation": {
             "description": "From the previous reply; repeat the other arguments.",
@@ -2119,6 +2145,11 @@
               ]
             },
             "type": "array"
+          },
+          "expr": {
+            "description": "Human-supplied expression, up to 512 UTF-8 bytes.",
+            "maxLength": 512,
+            "type": "string"
           },
           "ext": {
             "description": "File-name endings with the dot, such as .cs.",
@@ -2206,9 +2237,6 @@
             "type": "array"
           }
         },
-        "required": [
-          "query"
-        ],
         "type": "object"
       },
       "name": "search"
@@ -2896,6 +2924,18 @@
         "description": "Find a name, phrase, ID or value in the indexed code and documents. Each result has the path, the place in the original file and a citation. Open one with read_source.",
         "inputSchema": {
           "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": [
+                "query"
+              ]
+            },
+            {
+              "required": [
+                "expr"
+              ]
+            }
+          ],
           "properties": {
             "continuation": {
               "description": "From the previous reply; repeat the other arguments.",
@@ -2932,6 +2972,11 @@
                 ]
               },
               "type": "array"
+            },
+            "expr": {
+              "description": "Human-supplied expression, up to 512 UTF-8 bytes.",
+              "maxLength": 512,
+              "type": "string"
             },
             "ext": {
               "description": "File-name endings with the dot, such as .cs.",
@@ -3019,9 +3064,6 @@
               "type": "array"
             }
           },
-          "required": [
-            "query"
-          ],
           "type": "object"
         },
         "name": "search"
@@ -4225,6 +4267,18 @@
         "description": "Find a name, phrase, ID or value in the indexed code and documents. Each result has the path, the place in the original file and a citation. Open one with read_source.",
         "inputSchema": {
           "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": [
+                "query"
+              ]
+            },
+            {
+              "required": [
+                "expr"
+              ]
+            }
+          ],
           "properties": {
             "continuation": {
               "description": "From the previous reply; repeat the other arguments.",
@@ -4261,6 +4315,11 @@
                 ]
               },
               "type": "array"
+            },
+            "expr": {
+              "description": "Human-supplied expression, up to 512 UTF-8 bytes.",
+              "maxLength": 512,
+              "type": "string"
             },
             "ext": {
               "description": "File-name endings with the dot, such as .cs.",
@@ -4348,9 +4407,6 @@
               "type": "array"
             }
           },
-          "required": [
-            "query"
-          ],
           "type": "object"
         },
         "name": "search"

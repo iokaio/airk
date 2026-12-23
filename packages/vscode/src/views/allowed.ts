@@ -29,7 +29,7 @@ export const ALLOWED: Readonly<Record<ViewName, Allowed>> = {
     },
     /** Its reads, a refresh and a saved group. */
     workbench: {
-        messages: [...ALWAYS, 'ask', 'cancel'], asks: ['evidence', 'tree', 'open-original', 'copy'], actions: [...SERVICE, 'appearance', 'preferences'],
+        messages: [...ALWAYS, 'ask', 'cancel'], asks: ['evidence', 'tree', 'expression', 'open-original', 'copy'], actions: [...SERVICE, 'appearance', 'preferences'],
         operations: named('catalogPage', 'catalogPreview', 'catalogApply', 'jobsEnqueue', 'jobsGet', 'jobsCancel', 'indexProgress'),
     },
     admin: {
@@ -82,7 +82,7 @@ function askAllowed(view: ViewName, value: unknown): boolean {
     const kind = record(value)?.kind as Ask['kind'];
     if (!one(kind, ALLOWED[view].asks)) { return false; }
     switch (kind) {
-        case 'evidence': case 'tree': return record(exact(value, 'kind', 'request')?.request) !== null;
+        case 'evidence': case 'tree': case 'expression': return record(exact(value, 'kind', 'request')?.request) !== null;
         case 'copy': return typeof exact(value, 'kind', 'text')?.text === 'string';
         case 'agent-setup': {
             const row = exact(value, 'kind', 'operation', 'body');

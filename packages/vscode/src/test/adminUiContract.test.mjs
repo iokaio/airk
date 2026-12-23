@@ -59,7 +59,7 @@ test('the shared pages reserve evidence and Agent setup operations for their own
   const pages = Object.values(CALLS);
   const withheld = [
     'agents.apply', 'agents.config', 'agents.preview', 'agents.status', 'agents.test',
-    'evidence.locations', 'evidence.read', 'service.startup', 'service.startup_set',
+    'airk.search-expression/1', 'evidence.locations', 'evidence.read', 'service.startup', 'service.startup_set',
     'skills.apply', 'skills.compare', 'skills.list', 'skills.preview',
   ];
   assert.deepEqual(pages.filter(operation => !actual.OPERATIONS.has(operation)).sort(), withheld);

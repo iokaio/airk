@@ -312,6 +312,29 @@ impl AdminPlane {
         })
     }
 
+    /// Interpret a draft for a live page, independent of its evidence scope.
+    pub(super) async fn search_expression(
+        &self,
+        body: &[u8],
+        session: access::SessionWatch,
+    ) -> Result<HttpResponse, AdminCode> {
+        use airk_core::search_expression::{SearchExpressionRequest, handle};
+
+        let operation = local::SEARCH_EXPRESSION_OPERATION;
+        self.require_native_admission()?;
+        self.require_local_row(operation, Authorization::AdminLocalRead)?;
+        self.for_session(session.clone(), async {
+            if !self.browser_access.holds(&session).await {
+                return Err(AdminCode::AdminSessionInvalid);
+            }
+            let request: SearchExpressionRequest = local::decode_object(body)?;
+            let reply =
+                serde_json::to_value(handle(request)).map_err(|_| AdminCode::AdminInternal)?;
+            Ok(success(operation, serde_json::json!({ "reply": reply })))
+        })
+        .await
+    }
+
     /// `POST /admin/api/v1/session/opening`: the opening of the session that
     /// entered, once. Another session gets the ordinary empty answer.
     pub(super) async fn opening(

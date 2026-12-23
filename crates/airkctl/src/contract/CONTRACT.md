@@ -541,6 +541,13 @@ grant, and none is added.
 Sizes are unchanged. The native request limits (128 KiB for a read, 64 KiB
 for a tree) fit in the 192 KiB request frame. The native reply limits (4 MiB
 and 2 MiB) fit in the 16 MiB reply frame.
+The same control frame can carry `"airk.search-expression/1": {"request": …}`.
+It requires a greeted session with an open native window. The session uses
+the existing frame size, in-flight limit and cancellation. It parses or
+formats through Core in the session process with no scope or index access.
+It answers `search_expression` with Core's `reply`. Neither the expression
+nor Core's error text goes to diagnostics.
+
 [Tests](../cli/session/tests/read.rs)
 
 ### The VS Code extension (Trim T13)
@@ -584,7 +591,7 @@ without a selection. When the service refuses or cannot finish the check,
 nothing opens.
 
 **Admin.** The window has one Admin host. `evidence.read` and
-`evidence.locations` are withheld there, because the Workbench has its own
+`evidence.locations` and `airk.search-expression/1` are withheld there, because the Workbench has its own
 relay. A reviewed operation needs the token of its review. Whether a read is
 current is decided when its reply is delivered. What a person typed into a form
 of Admin stays when the service stops or starts again, because nobody signs in

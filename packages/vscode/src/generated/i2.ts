@@ -168,6 +168,11 @@ export type EventTopic = "status" | "jobs";
 export type ExitClass = "success" | "refused" | "usage" | "service_missing" | "incompatible_pair" | "unsupported_capability" | "outcome_unknown" | "installation_unverified" | "internal";
 
 /**
+ * What kind of hit a result is.
+ */
+export type HitKind = "definition" | "reference" | "file" | "text";
+
+/**
  * Content-free observation for an admitted Project's index.
  */
 export type IndexWatchState = "watching" | "paused" | "not_watching" | "unavailable";
@@ -187,6 +192,11 @@ export type ManualFormat = "json" | "toml";
 
 export type ManualScope = "project" | "user";
 
+/**
+ * How a query's text must match.
+ */
+export type MatchMode = "terms" | "phrase" | "exact";
+
 export type NativeAdminChunk = {
     data: Array<number>;
     done: boolean;
@@ -197,9 +207,66 @@ export type NativeAdminChunk = {
 
 export type PairState = "exact" | "mismatch";
 
+/**
+ * One category per result, declared in display order. A test is `Tests`
+ * whatever its language, and an unclassified file is `Misc`.
+ */
+export type ResultCategory = "code" | "tests" | "configuration" | "documents" | "misc";
+
+/**
+ * Values in one list combine with OR, lists combine with AND, and an excluded
+ * value wins. An empty list does not filter. Extensions are literal, lower-case
+ * file-name suffixes that start with a dot, such as `.d.ts`. They are compared
+ * without regard to case.
+ */
+export type ResultFilters = {
+    categories?: Array<ResultCategory>;
+    exclude_categories?: Array<ResultCategory>;
+    exclude_extensions?: Array<string>;
+    extensions?: Array<string>;
+    /**
+     * Exact indexed language labels.
+     */
+    languages?: Array<string>;
+};
+
 export type ResyncReason = "overflow" | "native_gap" | "service_restarted";
 
 export type Scope = "project" | "user";
+
+/**
+ * Neutral guidance. A parse range is zero-based, half-open UTF-8 bytes.
+ */
+export type SearchExpressionError = {
+    code: SearchExpressionErrorCode;
+    end?: number | null;
+    field?: SearchExpressionField | null;
+    message: string;
+    replacement?: string | null;
+    start?: number | null;
+};
+
+export type SearchExpressionErrorCode = "too_long" | "missing_target" | "invalid_target" | "too_many_terms" | "expected_space" | "invalid_word" | "invalid_escape" | "unterminated_quote" | "reserved_word" | "not_case" | "invalid_negation" | "unknown_key" | "missing_value" | "invalid_value" | "duplicate_value" | "too_many_values" | "unrepresentable";
+
+export type SearchExpressionField = "query" | "match" | "kind" | "language" | "type" | "ext" | "exclude_type" | "exclude_ext";
+
+/**
+ * The part of SearchInput supplied by an expression or the query builder.
+ */
+export type SearchExpressionFields = {
+    filters?: ResultFilters;
+    kind?: HitKind | null;
+    match?: MatchMode;
+    query: string;
+};
+
+export type SearchExpressionReply = {
+    bytes: number;
+    expr: string;
+    fields: SearchExpressionFields;
+} | {
+    error: SearchExpressionError;
+};
 
 /**
  * Whether the service answers, and what it reports when it does.
@@ -356,6 +423,9 @@ export type SessionOutcome = {
      */
     response: unknown;
     status: "control";
+} | {
+    reply: SearchExpressionReply;
+    status: "search_expression";
 } | {
     class: ExitClass;
     error?: ErrorLine | null;

@@ -73,6 +73,7 @@ pub(super) const MAPPINGS: &[(&str, Served)] = &[
     ("IndexStatus", Served::Local),
     ("EvidenceRead", Served::Local),
     ("LocationTree", Served::Local),
+    ("SearchExpression", Served::Local),
     ("AgentsStatus", Served::Local),
     ("AgentsConfig", Served::Local),
     ("AgentsTest", Served::Local),
