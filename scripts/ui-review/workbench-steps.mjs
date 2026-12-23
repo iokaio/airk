@@ -102,15 +102,17 @@ export async function workbenchExpressionJourney(user, browser, scope, first, se
   const input = field('What to find');
   const rows = "document.querySelectorAll('.ev-row-open')";
   const matches = page => page.map(hit => hit.path.split('/').at(-1));
-  let action = 'select the fixture';
+  let action = 'validate the comparison pages';
   try {
     assert.equal(first.length, 4);
     assert.ok(second.length > 0);
     const cited = first[0].citation;
     assert.ok(cited.location.Lines?.start > 0);
-    if (await browser.evaluate("document.querySelector('.ev-where-name strong')?.innerText") !== scope) {
-      await steps.choose(scope);
-    }
+    action = 'select the fixture';
+    const selected = `document.querySelector('.ev-where-name strong')?.innerText === ${text(scope)}`;
+    const initial = await user.see(`(${selected}) ? 'selected' : (${button(scope)}) ? 'choose' : false`);
+    if (initial === 'choose') await steps.choose(scope);
+    action = 'open Find';
     await steps.tab('Find');
     action = 'correct the expression';
     await user.choose(field('Input'), 'expression');
