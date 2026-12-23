@@ -2781,3 +2781,36 @@ The packets and full rulings are in the private run folder, P202.
   - Strict Clippy, the debug pair and the drift checks passed. Of 3,509 library tests in the affected crates 3,508 passed; the one failure was the outdated test corrected above, which passed on the new base. The three live version tests passed too.
   - Writer gpt-6.2-sol; the coordinator reviewed the mechanical change (P202/FINAL/inst/version-205-receipt.md).
   - Signed packages, the installed set, and the Linux and Mac packages of 1.9.205 are still owed.
+
+### The 1.9.205 packages and their installed runs (23 December, generation 27)
+
+- **Windows, signed, installed on this computer.** The upgrade from 1.9.204 kept folders, settings, identity and citations, and the indexes corrected themselves about 35 seconds after Setup finished (rows 106 and 109). The guarded suite gave 154 passed, 5 skipped and 2 not applicable; its exit 1 comes from the skipped sign-in case, which only a person can do. Idle stop, a refused port, the VS Code journeys and the upgrade from a stopped 1.9.15 passed.
+- **Package driver.** 15 of 16 cases passed. The last one stopped in the seed of the old private 1.9.202; 1.9.205 then recovered that pending installation and kept its data.
+- **Portable ZIP.** Direct start, use beside an installation, and stop and remove passed. The two browser cases cannot run in the private browser, because Windows opens the owner's default browser. Add folder and Clear cache in portable copies stay a hand check.
+- **Known red, all after 1.10:** rows 93, 99 and 101.
+- **Kept data.** 9.1, 9.2, 15.4 with windows and silent, and 15.10 passed in focused signed runs. The stock runner stays red on the known test faults of row 101; one run also stopped because drive C: lost more space than it had reserved. Afterwards 1.9.205 was installed again in the default location, healthy, with Munarium as its only folder.
+- **Linux x86-64, accepted:** 18 of 18 cases, and the journey without a network 11 of 11. **Mac arm64, built and unsigned:** the client, installation and process-death checks passed on the Mac Neo.
+- **Source tests on the other platforms:** Mac 2,863 of 2,864 and Linux 2,860 of 2,864 (P202/FINAL/lx/stack-205.md, races-205.md). The failures are explained there; the outdated rebuild test is corrected in d51365350.
+- Reports: P202/FINAL/stage3/win/results-205.md, stage3/lx, stage3/mac/results-205.md.
+
+### Search expressions, the query builder and suggestions (23 December, generations 27 and 28)
+
+- **Plan C of Decision 193, landed as d787618cf to 2a83124e2** (tree a478e7bb). The owner approved it on 23 December as a Preview in 1.10. Plain search is unchanged and stays the default; there is no `OR`.
+  - Core reads and formats an expression; the CLI (`--expr`), agent search, Find and VS Code send the same native request. One test ran all four routes against one service: the results, citations, totals and notices were equal.
+  - Find has the builder, suggestions and a restored view. Help, README, the release note, the skills and the installed cases describe the feature.
+  - The only existing test of plain search that changed is the list of search options, which gained `expr`.
+  - Writers gpt-6.2-sol (three); reviewer Grok 4.7, and the coordinator read each part: accepted (P202/FINAL/ql, P202/FINAL/review/ql-*.md). The layout commit is accepted too. Grok also reviewed the commits made in the join; two faults of a new test script were corrected, and a failed browser test no longer prints a sign-in address (P202/FINAL/review/ql-join-review.md).
+  - Windows checks of the join (P202/FINAL/ql/stack2.md): 4,735 of 4,736 library tests, 70 of 70 selected live tests, 483 of 483 Admin and 419 of 419 VS Code page tests, and three private journeys. The one failure was a Help fixture, which its Rust owner made again.
+  - Windows gate on 54abba7c7: format, strict Clippy, both builds and all script checks passed; library 4,732 of 4,733 and live 1,132 of 1,133. The library failure, `a_publication_during_a_page_leaves_the_page_with_its_own_publication`, is the known one under load and passed alone. The live failure was a Help test that expected the definition of `search` on one page of 4,096 bytes; 2a83124e2 lets the test follow the pages, and it passed.
+  - Installed proof (section 4.9 and the VS Code case `search-expression`) waits for 1.9.206.
+- **Copied Git Bash command, test only.** Windows cuts a long `bash -c` argument after about 8,190 characters. The test now sends the script through standard input; the product was right.
+
+### A busy registry says that it is busy (23 December, generation 27)
+
+- **Row 112, landed as 0a28d96ba.** When another connection held the registry for a moment, `airk folder add` and `airk index refresh` could answer `invalid_registry_request`. They now answer `registry_busy`, which is marked as retryable, with a text that says to wait. Typed refusals, unknown outcomes and other database errors are unchanged, and there is no new wire code.
+  - Writer gpt-6.2-sol, reviewer Grok 4.7: accepted (P202/FINAL/lx/row112.md, P202/FINAL/review/row112-review.md). Focused tests and Clippy passed on Windows and Ubuntu.
+- **Linux restart test, landed as cfb307e76.** The test waits for durable jobs before it provokes the restart of a closed project.
+
+### The package driver starts portable copies as a user does (23 December, generation 27)
+
+- **Row 111, test correction, landed as 166235913.** Python 3.13 makes a folder with mode 0700 with an OWNER RIGHTS entry, and AIRK refuses a portable copy there. The driver now inherits the rights of the folder above on Windows, as Explorer does. All 40 driver tests passed. Whether AIRK should accept such a folder is row 111, after 1.10.
