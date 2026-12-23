@@ -22,6 +22,7 @@ use std::{
 use transaction::tests::{Fixture, RetainedFixture, fixture, seed_retained, write};
 
 mod kept;
+mod setup_temporaries;
 
 const CHILD_ROOT: &str = "AIRK_TEST_IN_PLACE_INTERRUPTED_ROOT";
 const INTERRUPTED: i32 = 91;

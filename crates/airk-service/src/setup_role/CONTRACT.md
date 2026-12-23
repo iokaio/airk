@@ -432,6 +432,15 @@ handoff, and a surviving EXE must pass the original signer check. Startup
 still requires both original uninstaller files. Inno recreates its own files
 and native setup verifies them when it seals the repaired installation.
 
+A Setup that is killed while it places files leaves Inno's temporary files in the
+program folder. Native setup removes them when it seals the next finished run, and
+before an uninstall checks the program folder. `inno/temporaries.rs` holds the
+proof. The name `is-XXXXXXXXXX.tmp` alone is none. The file must also be private,
+lie in the folder of a file of this package and have its exact length. Its content
+must be the start of that installed, verified file with only zeros after it. The
+installed uninstaller counts as such a file. Everything else stays, for example an
+empty file or a part of another version's package, and the uninstall names it.
+
 The Windows repair and interrupted-upgrade regressions use a private I4
 pointer and an activated catalog with a searchable index. They run native
 plan, prepare, recovery projections, completion, sealing and startup

@@ -1692,7 +1692,11 @@ impl Setup {
         if let Some(installed) = &self.existing
             && installed.record.installed_by.installer == Installer::Inno
         {
-            inno::preflight_removal(installed, &self.inventory)?;
+            inno::preflight_removal(
+                installed,
+                &self.inventory,
+                self.operation.payload_inventory_sha256,
+            )?;
         }
         if !plan::purges(self.operation.kind, &self.operation.options) {
             return Ok(());
@@ -2572,7 +2576,11 @@ impl Setup {
         }
         #[cfg(windows)]
         if installed.record.installed_by.installer == Installer::Inno {
-            inno::preflight_removal(installed, &self.inventory)?;
+            inno::preflight_removal(
+                installed,
+                &self.inventory,
+                self.operation.payload_inventory_sha256,
+            )?;
         }
         Ok(())
     }

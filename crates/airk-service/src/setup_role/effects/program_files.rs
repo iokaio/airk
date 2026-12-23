@@ -51,6 +51,15 @@ pub(crate) fn remove(
     digest: Sha256Digest,
     bytes: Option<u64>,
 ) -> Result<Removal> {
+    remove_where(root, relative, |file| matches(file, digest, bytes))
+}
+
+/// Remove one private file if `ours` recognizes its content.
+pub(crate) fn remove_where(
+    root: &OpenedDirectory,
+    relative: &str,
+    ours: impl FnOnce(&mut File) -> io::Result<bool>,
+) -> Result<Removal> {
     let (parent, name) = match parent(root, relative) {
         Ok(parent) => parent,
         Err(error)
@@ -67,10 +76,10 @@ pub(crate) fn remove(
         airk_ipc::endpoint::require_private_pending_metadata_handle(file, proof)
             .map_err(|error| io::Error::other(format!("{error:#}")))?;
         parent.require_default_stream(OsStr::new(&name), file)?;
-        matches(file, digest, bytes)
+        ours(file)
     });
     #[cfg(unix)]
-    let outcome = unix(&parent, &name, digest, bytes);
+    let outcome = unix(&parent, &name, ours);
     match outcome {
         Ok(true) => Ok(Removal::Removed),
         Ok(false) => Ok(Removal::Changed),
@@ -83,8 +92,7 @@ pub(crate) fn remove(
 fn unix(
     parent: &OpenedDirectory,
     name: &str,
-    digest: Sha256Digest,
-    bytes: Option<u64>,
+    ours: impl FnOnce(&mut File) -> io::Result<bool>,
 ) -> io::Result<bool> {
     use std::{
         ffi::CString,
@@ -108,7 +116,7 @@ fn unix(
     // SAFETY: successful openat returned an unowned fresh descriptor.
     let mut file = unsafe { File::from_raw_fd(fd) };
     let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.nlink() != 1 || !matches(&mut file, digest, bytes)? {
+    if !metadata.is_file() || metadata.nlink() != 1 || !ours(&mut file)? {
         return Ok(false);
     }
     // Approved tracked name inside the original parent object; not an atomic

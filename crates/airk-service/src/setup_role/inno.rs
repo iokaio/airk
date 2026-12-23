@@ -9,6 +9,8 @@ use airk_core::install_record::{inno_handoff::InnoHandoff, setup_recovery::Insta
 
 #[cfg(windows)]
 pub(super) mod locked_data;
+#[cfg(windows)]
+mod temporaries;
 
 #[cfg(windows)]
 use {
@@ -416,7 +418,11 @@ pub(super) fn messages_name(handoff: &InnoHandoff) -> String {
 /// Inno removes its EXE, DAT and optional messages file. Verify the remaining
 /// files before releasing the native handoff, and retain the proof for retry.
 #[cfg(windows)]
-pub(super) fn preflight_removal(installed: &Installed, inventory: &PayloadInventory) -> Result<()> {
+pub(super) fn preflight_removal(
+    installed: &Installed,
+    inventory: &PayloadInventory,
+    inventory_sha256: Sha256Digest,
+) -> Result<()> {
     let program = Path::new(&installed.record.locations.program);
     let root = OpenedDirectory::open(program)?;
     airk_ipc::endpoint::require_private_directory_handle(root.as_file())?;
@@ -428,6 +434,13 @@ pub(super) fn preflight_removal(installed: &Installed, inventory: &PayloadInvent
     let handoff = InnoHandoff::decode(&raw, &image)
         .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
     let messages = messages_name(&handoff);
+    temporaries::retire(
+        &root,
+        program,
+        inventory,
+        inventory_sha256,
+        &handoff.uninstaller,
+    )?;
     let (present, directories, untrusted) = files::program_entries(program, true)?;
     let target = plan::program_file(program, &installed.record.executables.airkctl.path);
     let shortcuts = Setup::alias_home().map_or_else(
@@ -840,7 +853,9 @@ pub(super) fn seal(request: &SetupRequest) -> Result<()> {
             "inno_seal_refused: current I4 changed"
         );
         verify_existing(&pointer)?;
-        write(&operation, &image)?;
+        let uninstaller = write(&operation, &image)?;
+        // Setup is finished. What cannot be cleaned up now is named by the uninstall.
+        let _ = retire_temporaries(&operation, &uninstaller);
         println!(
             "{}",
             json!({"schema":"airk-inno-handoff-result/1","operation_id":operation.operation_id,"handoff":Path::new(&image.record.locations.program).join(HANDOFF_FILE)})
@@ -865,7 +880,7 @@ pub(super) fn seal_published(setup: &mut Setup) -> Result<()> {
             setup.owner.as_mut().context("published owner missing")?,
             &setup.operation,
             &files::pointer_path()?,
-            write,
+            |operation, image| write(operation, image).map(|_| ()),
         )
     }
     #[cfg(not(windows))]
@@ -1060,7 +1075,17 @@ fn require_placed_executables(program: &Path, record: &InstallRecord) -> Result<
 }
 
 #[cfg(windows)]
-fn write(operation: &SetupOperation, image: &InstallationImage) -> Result<()> {
+fn retire_temporaries(operation: &SetupOperation, uninstaller: &Executable) -> Result<()> {
+    let program = Path::new(&operation.locations.program);
+    let digest = operation.payload_inventory_sha256;
+    let inventory = files::read_inventory(&program.join(INVENTORY_FILE), digest)?;
+    let root = OpenedDirectory::open(program)?;
+    temporaries::retire(&root, program, &inventory, digest, uninstaller)
+}
+
+/// Seal the finished uninstaller and return its verified identity.
+#[cfg(windows)]
+fn write(operation: &SetupOperation, image: &InstallationImage) -> Result<Executable> {
     ensure!(
         image.record.installed_by.installer == Installer::Inno
             && image.record.installed_by.operation_id == operation.operation_id,
@@ -1129,7 +1154,7 @@ fn write(operation: &SetupOperation, image: &InstallationImage) -> Result<()> {
         MAX_HANDOFF_BYTES,
         true,
     )?;
-    Ok(())
+    Ok(handoff.uninstaller)
 }
 
 #[cfg(all(test, windows))]
