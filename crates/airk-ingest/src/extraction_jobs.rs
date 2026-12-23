@@ -57,20 +57,24 @@ fn prepare(
     input: &CapturedExtraction,
 ) -> std::result::Result<ExtractionPayload, ExtractionFailure> {
     use ExtractionFailure::{Fatal, Skip};
-    if input.bytes.len() <= crate::MAX_STRUCTURED_BYTES
-        && crate::composite::is_host(&input.profile.adapter_id)
-    {
-        // Composite preparation has always belonged to fallible per-file extraction.
-        let payload =
-            crate::composite::extract(&input.path, &input.bytes, &input.profile).map_err(Skip)?;
-        // Both preparation paths call payload.validate(), including its serialized
-        // MAX_PAYLOAD_BYTES check, before any completed result can enter the pool.
-        return Ok(payload);
-    }
     let producer =
         crate::retention::producer_profile(&input.path, &input.profile).map_err(Fatal)?;
-    let extracted =
-        crate::documents::extract_selected(&input.path, &input.bytes, &producer).map_err(Skip)?;
+    let extracted = if input.bytes.len() <= crate::MAX_STRUCTURED_BYTES
+        && crate::composite::is_host(&input.profile.adapter_id)
+    {
+        match crate::composite::extract(&input.path, &input.bytes, &input.profile) {
+            Ok(payload) => return Ok(payload),
+            Err(error) => Err(error),
+        }
+    } else {
+        crate::documents::extract_selected(&input.path, &input.bytes, &producer)
+    }
+    .or_else(|error| {
+        crate::documents::after_analysis_failure(&input.path, &input.bytes, &producer, error)
+    })
+    .map_err(Skip)?;
+    // The same conversion, retention and binding path as oversized UTF-8. Its
+    // invariant failures remain fatal, and the lexical result is reusable.
     let artifact = Artifact {
         path: input.path.clone(),
         content_hash: input.hash.to_string(),
@@ -158,15 +162,24 @@ where
 
     /// Keep one file's artifact. `source_bytes` is the size of its source,
     /// which an unopened file does not carry in `input`.
-    pub fn retain(
+    fn retain(
         &mut self,
         input: &CapturedExtraction,
         artifact: &Artifact,
         payload: Option<&ExtractionPayload>,
         source_bytes: usize,
+        report: &mut crate::IndexReport,
     ) -> Result<()> {
         self.retain_inner(input, artifact, payload, source_bytes)
-            .inspect_err(|_| self.failed = true)
+            .inspect_err(|_| self.failed = true)?;
+        if let Some(code) = crate::documents::analysis_failure_code(&artifact.parse_status) {
+            report.selection_warning(crate::SkippedFile {
+                path: input.path.clone(),
+                reason: artifact.parse_status.clone(),
+                code: Some(code.into()),
+            });
+        }
+        Ok(())
     }
 
     fn retain_inner(
@@ -245,7 +258,7 @@ where
                 );
                 report.reused += 1;
                 observation.checked.unopened_files += 1;
-                return self.retain(&captured, &old, None, old.bytes);
+                return self.retain(&captured, &old, None, old.bytes, report);
             }
             PreparedExtraction::Reused(reused) => {
                 let old = reused.artifact;
@@ -273,28 +286,35 @@ where
                     }
                 }
                 keep_opened(&captured, observation);
-                return self.retain(&captured, &old, None, captured.bytes.len());
+                return self.retain(&captured, &old, None, captured.bytes.len(), report);
             }
         };
         let outcome = payload.and_then(|payload| {
             let _stage = airk_core::stage_timing::scope("scan.bind");
             bind(&captured, &payload)
-                .map(|artifact| (payload, artifact))
                 .map_err(|error| {
                     if crate::composite::is_host(&captured.profile.adapter_id)
                         && captured.bytes.len() <= crate::MAX_STRUCTURED_BYTES
+                        && crate::documents::analysis_failure_code(&payload.parse_status).is_none()
                     {
                         ExtractionFailure::Skip(error)
                     } else {
                         ExtractionFailure::Fatal(error)
                     }
                 })
+                .map(|artifact| (payload, artifact))
         });
         match outcome {
             Ok((payload, artifact)) => {
                 report.indexed += 1;
                 keep_opened(&captured, observation);
-                self.retain(&captured, &artifact, Some(&payload), captured.bytes.len())
+                self.retain(
+                    &captured,
+                    &artifact,
+                    Some(&payload),
+                    captured.bytes.len(),
+                    report,
+                )
             }
             Err(ExtractionFailure::Fatal(error)) => Err(error),
             Err(ExtractionFailure::Skip(error)) => {

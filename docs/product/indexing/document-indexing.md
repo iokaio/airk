@@ -4,7 +4,7 @@ AIRK adds deterministic document facts alongside lexical text. Markdown, plain/o
 
 ## What is extracted
 
-Structured XML/SVG parsing and expanded Office XML parts reject elements with more than 1,024 attributes. Duplicate attribute names remain errors. MSBuild retains its stricter 256-attribute limit. In UTF-8 XML, including MSBuild and solution files, spans count an initial byte-order mark in the original source. Values and citation line numbers are the same with or without the mark. These limits supplement the patched XML parser and existing extraction byte/depth limits; rejected input is reported as an extraction failure rather than silently truncated evidence.
+Structured XML/SVG parsing and expanded Office XML parts reject elements with more than 1,024 attributes. Duplicate attribute names remain errors. MSBuild retains its stricter 256-attribute limit. In UTF-8 XML, including MSBuild and solution files, spans count an initial byte-order mark in the original source. Values and citation line numbers are the same with or without the mark. These limits supplement the XML parser and existing extraction byte and depth limits. When XML, SVG or build structure is refused, eligible UTF-8 source remains available as lexical text with no structural facts. A damaged Office package or an Office package over its extraction budget remains an extraction failure.
 
 | Evidence | Parsing and returned details |
 |---|---|

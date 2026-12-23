@@ -70,7 +70,7 @@ An exact match precedes scoped matches. Among scoped matches, the longest prefix
 
 Without an override, selection uses the registry's known basenames, registered compound suffixes, ordinary suffixes, bounded content discriminators, then text fallback. Available adapters and their capability limitations appear in `show`. Selecting an adapter does not expand its supported dialects or turn syntax references into resolved references. For ambiguous formats, choose a qualified adapter explicitly rather than assuming a filename establishes project semantics.
 
-Index reports expose bounded `selection_diagnostics` warnings, including the adapter actually selected, and `selection_diagnostics_truncated` when the list exceeds its limit. These warnings are regenerated during scans, including extraction reuse. They do not mean the file was skipped and do not replace native parse status.
+Index reports expose bounded `selection_diagnostics` warnings, including the adapter actually selected, and `selection_diagnostics_truncated` when the list exceeds its limit. These warnings are regenerated during scans, including extraction reuse. If a text adapter fails, the warning uses `extraction_failed` or `extraction_budget_exceeded` and the file retains its lexical text with `partial-text-only` status. They do not mean the file was skipped and do not replace native parse status.
 
 ### Captured header context
 

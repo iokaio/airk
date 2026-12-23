@@ -85,7 +85,7 @@ All six settings are required; unknown fields are rejected. Explicit validation 
 
 ## Extraction, storage and failure behavior
 
-Raw source size and extraction cost have separate bounds. UTF-8 sources above 4 MiB and up to 32 MiB retain their complete text and original line locations, with `partial-text-only` status. They do not run syntax, structured-data, embedded-language or prose-fact extraction and do not claim symbols, relationships or continuity. Smaller files keep their normal adapters. Binary/non-UTF-8 content does not receive this fallback. Files beyond the text limit are explicitly skipped, never silently truncated.
+Raw source size and extraction cost have separate bounds. UTF-8 sources above 4 MiB and up to 32 MiB retain their complete text and original line locations, with `partial-text-only` status. They do not run syntax, structured-data, embedded-language or prose-fact extraction and do not claim symbols, relationships or continuity. Smaller files also retain lexical-only text if their text or composite adapter fails or exceeds a structured work limit. The same text size and publication limits apply. Office packages, non-UTF-8 and NUL-containing input, and files excluded by policy are ineligible for lexical fallback. Files beyond the text limit are explicitly skipped, never silently truncated.
 
 Office sources can be admitted up to the raw file limit. Extracted text and individual OOXML parts remain bounded to 32 MiB. Slide, sheet, cell, aggregate XLSX XML, fact and nesting limits also apply. Office parser calls run to completion. Byte ceilings limit input and output sizes.
 

@@ -1870,6 +1870,74 @@ fn visual_studio_solution_with_bom_and_empty_line_is_searchable() -> Result<()> 
     Ok(())
 }
 
+#[test]
+fn malformed_msbuild_stays_lexically_readable_and_citable() -> Result<()> {
+    let source = concat!(
+        "<!DOCTYPE Project SYSTEM 'urn:fixture'>\r\n",
+        "<Project><!-- Beacon --></Project>\r\n",
+    );
+    let folder = folder(
+        &owned(&[("broken.csproj", source), ("notes.txt", "other text")]),
+        None,
+    )?;
+    let grant = folder.grant("", &[]);
+    let found = folder.search(&grant, input("Beacon"), 16)?;
+    let hit = found
+        .search
+        .hits
+        .iter()
+        .find(|hit| hit.result.path == "broken.csproj")
+        .context("MSBuild source remains searchable")?;
+    let citation = hit.result.citation.as_ref().context("source citation")?;
+    assert_eq!(
+        citation.location,
+        DocumentLocation::Lines { start: 2, end: 2 }
+    );
+    let info = folder.owner.file_info("broken.csproj")?;
+    assert_eq!(citation.content_hash.to_string(), info.content_hash);
+    assert_eq!(info.facts, 0);
+    assert!(info.parse_status.starts_with("partial-text-only:"));
+    assert_eq!(
+        folder.owner.read_file("broken.csproj", 1, 2, 4096)?.hits[0].text,
+        source
+    );
+    assert!(found.gaps.is_empty());
+    let coverage = folder.owner.coverage(true)?;
+    assert!(coverage.scan_complete);
+    assert_eq!(
+        (
+            coverage.current,
+            coverage.extraction_failed,
+            coverage.percent
+        ),
+        (2, 0, Some(100))
+    );
+    Ok(())
+}
+
+#[test]
+fn overview_does_not_reparse_a_lexical_only_project() -> Result<()> {
+    let source = concat!(
+        "<Project xmlns:v=\"urn:fixture\">\r\n",
+        "<PropertyGroup><AssemblyName>HiddenStructure</AssemblyName></PropertyGroup>\r\n",
+        "<v:Unsupported />\r\n",
+        "</Project>\r\n",
+    );
+    let folder = folder(&owned(&[("prefix.csproj", source)]), None)?;
+    assert!(
+        folder
+            .owner
+            .file_info("prefix.csproj")?
+            .parse_status
+            .starts_with("partial-text-only:")
+    );
+    let grant = folder.grant("", &[]);
+    let (part, _) = folder.profile(&grant, None)?;
+    assert_eq!(count(&part, ProfileFocus::Components), Some((0, false)));
+    assert!(!serde_json::to_string(&part)?.contains("HiddenStructure"));
+    Ok(())
+}
+
 /// Row 16: the roster samples names over the whole root, so files that an
 /// agent may not read move what it holds of the ones it may. The agent's reply
 /// is the same bytes either way. An owner's count is the owner's to see.

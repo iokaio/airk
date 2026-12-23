@@ -255,7 +255,7 @@ fn count_is_zero(value: &usize) -> bool {
 pub struct SkippedFile {
     pub path: String,
     pub reason: String,
-    /// Stable cause for extraction skips, such as `extraction_budget_exceeded`.
+    /// Stable cause for an extraction skip or lexical fallback.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
 }
@@ -1168,15 +1168,11 @@ fn scan_observed_profiled_controlled(
                     end -= 1;
                 }
                 reason.truncate(end);
-                if report.selection_diagnostics.len() < 1000 {
-                    report.selection_diagnostics.push(SkippedFile {
-                        path: path.clone(),
-                        reason,
-                        code: None,
-                    });
-                } else {
-                    report.selection_diagnostics_truncated += 1;
-                }
+                report.selection_warning(SkippedFile {
+                    path: path.clone(),
+                    reason,
+                    code: None,
+                });
             }
             let cached = if full_reindex {
                 None
@@ -1495,6 +1491,14 @@ fn unopened(
 }
 
 impl IndexReport {
+    fn selection_warning(&mut self, file: SkippedFile) {
+        if self.selection_diagnostics.len() < 1000 {
+            self.selection_diagnostics.push(file);
+        } else {
+            self.selection_diagnostics_truncated += 1;
+        }
+    }
+
     fn skip(&mut self, file: SkippedFile) {
         // Bound diagnostic payloads even when a tree contains many unsupported files.
         if self.skipped.len() < 1000 {

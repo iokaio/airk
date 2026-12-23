@@ -76,20 +76,72 @@ pub(crate) fn large_text(
     {
         return Ok(None);
     }
+    lexical_text(
+        bytes,
+        profile,
+        "partial-text-only: source exceeds 4 MiB structured parsing budget; symbols, relationships and document facts unavailable",
+    )
+    .map(Some)
+}
+
+const ANALYSIS_FAILED: &str = "partial-text-only: structured analysis failed; symbols, relationships and document facts unavailable";
+const ANALYSIS_OVER_BUDGET: &str = "partial-text-only: structured analysis exceeded its work budget; symbols, relationships and document facts unavailable";
+
+pub(crate) fn analysis_failure_code(parse_status: &str) -> Option<&'static str> {
+    match parse_status {
+        ANALYSIS_FAILED => Some("extraction_failed"),
+        ANALYSIS_OVER_BUDGET => Some("extraction_budget_exceeded"),
+        _ => None,
+    }
+}
+
+/// Recover only native text. Preserve the original per-file failure if this
+/// source is ineligible for lexical extraction or its profile was refused.
+pub(crate) fn after_analysis_failure(
+    path: &str,
+    bytes: &[u8],
+    profile: &airk_core::extraction::ExtractionProfile,
+    error: anyhow::Error,
+) -> Result<Extracted> {
+    if matches!(
+        profile.adapter_id.as_str(),
+        "docx" | "pptx" | "xlsx" | "pdf"
+    ) || is_pdf_input(path)
+        || not_text(&error)
+        || crate::adapters::registry::AdapterRegistry::baseline()
+            .validate_effective_profile(path, profile)
+            .is_err()
+    {
+        return Err(error);
+    }
+    let status = if budget_exceeded(&error) {
+        ANALYSIS_OVER_BUDGET
+    } else {
+        ANALYSIS_FAILED
+    };
+    lexical_text(bytes, profile, status).or(Err(error))
+}
+
+fn lexical_text(
+    bytes: &[u8],
+    profile: &airk_core::extraction::ExtractionProfile,
+    status: &str,
+) -> Result<Extracted> {
     within(
         bytes.len() <= MAX_EXTRACTED,
         "text exceeds 32 MiB extraction limit",
     )?;
     let text = source_text(bytes)?;
-    Ok(Some(Extracted {
+    Ok(Extracted {
         chunks: crate::chunk(text),
         language: profile.language.clone(),
         method: "utf8".into(),
-        parse_status: "partial-text-only: source exceeds 4 MiB structured parsing budget; symbols, relationships and document facts unavailable".into(),
+        parse_status: status.into(),
         facts: vec![],
         semantic_seeds: Some(crate::semantic_projection::SemanticSeeds::default()),
-    }))
+    })
 }
+
 pub struct Extracted {
     pub chunks: Vec<Chunk>,
     pub language: String,
@@ -132,6 +184,7 @@ pub fn extract(path: &str, bytes: &[u8]) -> Result<Extracted> {
     };
     let selected = policy.select_with_prefix(&registry, path, bytes)?;
     extract_selected(path, bytes, &selected.profile)
+        .or_else(|error| after_analysis_failure(path, bytes, &selected.profile, error))
 }
 
 pub(crate) fn extract_selected(
@@ -1624,7 +1677,12 @@ mod tests {
         let svg=extract("a.svg",br#"<svg viewBox="0 0 10 10"><title>Mark</title><path id="logo" d="M0 0 L10 10"/></svg>"#)?;
         assert!(svg.facts.iter().any(|f| f.name == "id=logo"));
         assert!(svg.facts.iter().any(|f| f.name == "viewBox=0 0 10 10"));
-        assert!(extract("a.svg", b"<!DOCTYPE svg SYSTEM 'file:///private'><svg/>").is_err());
+        let refused = "<!DOCTYPE svg SYSTEM 'urn:fixture'><svg/>";
+        assert!(xml_facts(refused).is_err());
+        let lexical = extract("a.svg", refused.as_bytes())?;
+        assert!(lexical.facts.is_empty());
+        assert_eq!(lexical.parse_status, ANALYSIS_FAILED);
+        assert_eq!(lexical.chunks[0].text, refused);
         Ok(())
     }
 
@@ -1635,14 +1693,17 @@ mod tests {
                 .map(|i| format!(" a{i}=\"v\""))
                 .collect::<String>();
             let xml = format!("<root{attrs}/>");
+            assert_eq!(xml_facts(&xml).is_ok(), count == MAX_XML_ATTRIBUTES);
             for path in ["a.xml", "a.svg"] {
-                let result = extract(path, xml.as_bytes());
-                assert_eq!(
-                    result.is_ok(),
-                    count == MAX_XML_ATTRIBUTES,
-                    "{path}: {:?}",
-                    result.err()
-                );
+                let result = extract(path, xml.as_bytes())?;
+                assert_eq!(result.chunks[0].text, xml);
+                if count == MAX_XML_ATTRIBUTES {
+                    assert_eq!(result.parse_status, "structured-xml", "{path}");
+                    assert_eq!(result.facts[0].name, "root");
+                } else {
+                    assert_eq!(result.parse_status, ANALYSIS_OVER_BUDGET, "{path}");
+                    assert!(result.facts.is_empty());
+                }
             }
             // All Office adapters validate each expanded XML part through read_part.
             for name in [
@@ -1672,7 +1733,8 @@ mod tests {
         }
         // Keep duplicate-name rejection: disabling checks would change valid-input semantics.
         let xml = "<root a=\"1\" a=\"2\"/>";
-        assert!(extract("a.xml", xml.as_bytes()).is_err());
+        assert!(xml_facts(xml).is_err());
+        assert!(extract("a.xml", xml.as_bytes())?.facts.is_empty());
         let bytes = archive(&[("word/document.xml", xml)])?;
         let mut zipped = zip::ZipArchive::new(Cursor::new(bytes.as_slice()))?;
         assert!(read_part(&mut zipped, "word/document.xml").is_err());
@@ -1709,5 +1771,7 @@ mod tests {
         assert!(extract("a.docx", b"not a zip").is_err());
         assert!(extract("a.pptx", b"not a zip").is_err());
         assert!(extract("a.unknown", &[0, 255]).is_err());
+        assert!(extract("a.xml", b"<root/>\0").is_err());
+        assert!(extract("a.svg", b"<root/>\xff").is_err());
     }
 }

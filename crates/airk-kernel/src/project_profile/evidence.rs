@@ -91,8 +91,9 @@ pub(crate) trait ProfileEvidence {
         admits: &dyn Fn(&Location) -> bool,
         expired: &dyn Fn() -> bool,
     ) -> Result<FileList>;
-    /// The saved text of an indexed file, or `None` when it is not kept as
-    /// UTF-8 text or is larger than either bound. A failed read is an error.
+    /// The saved text usable for overview rules. Lexical-only sources, files
+    /// without retained UTF-8, and oversized files yield `None`. A failed
+    /// read is an error.
     fn text(&self, at: &Location, limits: TextLimits) -> Result<Option<SavedText>>;
     /// Whether a file is published at exactly `at`. A directory is not one,
     /// also when it is the top of what is admitted.
@@ -326,7 +327,10 @@ impl CurrentEvidence {
         let Some(compact) = self.read.artifact(&path)? else {
             return Ok(None);
         };
-        if compact.bytes > limits.text || !self.read.retained_source_available(&compact) {
+        if compact.parse_status.starts_with("partial-text-only:")
+            || compact.bytes > limits.text
+            || !self.read.retained_source_available(&compact)
+        {
             return Ok(None);
         }
         // The stored object has its own bound: a text within its limit can

@@ -36,7 +36,7 @@ bind their validators to the version 2 file-info representation.
 
 Ingest reports admitted PDF paths as unsupported before choosing an adapter or
 reusing an artifact. Office extraction keeps its file and parser budgets and
-reports malformed files as extraction failures. The `office-facts/1` adapter
+reports malformed packages as extraction failures. A failed text or composite analysis retains eligible UTF-8 under the existing lexical limits, with `partial-text-only` status and no structural facts. The index report's bounded selection diagnostics describe the fallback. Overview does not read structure from lexical-only files. The `office-facts/1` adapter
 version covers worksheet table ranges, header rows and hidden columns, DOCX
 row paragraph numbers, and the slide content that extraction leaves out. Every
 detail level, Search Only included, keeps the `hidden_cells`, `unknown_cells` and
@@ -239,7 +239,8 @@ check a day.
   writes it only with the final batch of a complete scan, so an interrupted
   progressive scan leaves the old producer and the next scan still reuses
   nothing. `native-facts/11` advances this identity for byte-order mark
-  corrections in XML and related text extraction. The next complete scan
+  corrections in XML and related text extraction, including lexical retention
+  after failed structured analysis. The next complete scan
   re-extracts earlier output from approved sources using the existing state
   format.
 - **What a scan stores.** A complete scan stores, in the transaction of its
