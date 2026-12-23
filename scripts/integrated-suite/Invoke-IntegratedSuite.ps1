@@ -145,8 +145,8 @@ function Record-Conditional([string]$Id, [string]$Reason) {
     if (!$WhatIf) { Record-Step (New-Step $Id '' $empty @()) NOT_APPLICABLE $Reason | Out-Null }
 }
 
-function Start-Logged([string]$Id, [string]$Exe, [string[]]$Arguments, [string]$Directory) {
-    $words = @($Exe) + $Arguments
+function Start-Logged([string]$Id, [string]$Exe, [string[]]$Arguments, [string]$Directory, [switch]$PrivateRead) {
+    $words = if ($PrivateRead) { @($Exe, $Arguments[0]) } else { @($Exe) + $Arguments }
     $step = New-Step $Id (Format-Command $words) $Directory $words
     if (Test-OperatorSkip $Id) {
         if ($WhatIf) { Skip-Step $Id 'Omitted by -Skip.' $step.command }
@@ -172,12 +172,12 @@ function Start-Logged([string]$Id, [string]$Exe, [string[]]$Arguments, [string]$
         $child = [Diagnostics.Process]::Start($settings)
         $child.StandardInput.Close()
         return @{
-            step = $step; clock = $clock; child = $child
+            step = $step; clock = $clock; child = $child; privateRead = $PrivateRead
             out = $child.StandardOutput.ReadToEndAsync(); err = $child.StandardError.ReadToEndAsync()
         }
     } catch {
         $step.stderr = $_.Exception.Message
-        return @{ step = $step; clock = $clock; child = $null }
+        return @{ step = $step; clock = $clock; child = $null; privateRead = $PrivateRead }
     }
 }
 
@@ -199,10 +199,16 @@ function Complete-Logged($Run, [scriptblock]$ResultCheck, [int]$Seconds) {
         if ($Run.err.Wait(2000)) { $step.stderr = $Run.err.Result }
         Require $finished "Command exceeded its $Seconds second wall deadline."
         $step.data = & $ResultCheck $step
+        if ($Run.privateRead) { $step.stdout = ''; $step.stderr = '' }
         Record-Step $step PASS 'Observed the expected result.'
     } catch {
         $step.elapsed_ms = $Run.clock.ElapsedMilliseconds
-        Record-Step $step FAIL $_.Exception.Message
+        if ($Run.privateRead) {
+            $step.stdout = ''; $step.stderr = ''
+            Record-Step $step FAIL 'Private search returned an unexpected result.'
+        } else {
+            Record-Step $step FAIL $_.Exception.Message
+        }
     } finally {
         if ($Run.child) { $Run.child.Dispose() }
     }
@@ -210,9 +216,10 @@ function Complete-Logged($Run, [scriptblock]$ResultCheck, [int]$Seconds) {
 
 function Run-Native(
     [string]$Id, [string]$Exe, [string[]]$Arguments, [string]$Directory,
-    [scriptblock]$ResultCheck = { param($nativeResult) Assert-Exit $nativeResult }, [int]$Seconds = 120
+    [scriptblock]$ResultCheck = { param($nativeResult) Assert-Exit $nativeResult }, [int]$Seconds = 120,
+    [switch]$PrivateRead
 ) {
-    Complete-Logged (Start-Logged $Id $Exe $Arguments $Directory) $ResultCheck $Seconds
+    Complete-Logged (Start-Logged $Id $Exe $Arguments $Directory -PrivateRead:$PrivateRead) $ResultCheck $Seconds
 }
 
 function Assert-Exit($Step, [int]$Code = 0) {
@@ -227,7 +234,7 @@ function Read-Json([string]$Text) {
 # One public command: its airk.cli/1 data, or the error of an expected refusal.
 function Air(
     [string]$Id, [string[]]$Arguments, [string]$Directory = $empty,
-    [scriptblock]$BodyCheck = { param($body) }, [int]$Seconds = 120, [hashtable]$Refusal
+    [scriptblock]$BodyCheck = { param($body) }, [int]$Seconds = 120, [hashtable]$Refusal, [switch]$PrivateRead
 ) {
     Run-Native $Id $cli ($Arguments + @('--json')) $Directory {
         param($nativeResult)
@@ -235,7 +242,7 @@ function Air(
         $reply = Read-PublicReply (Get-PublicName $Arguments) $nativeResult.stdout $nativeResult.stderr $nativeResult.exit_code $Refusal
         & $BodyCheck $reply | Out-Null
         $reply
-    } $Seconds
+    } $Seconds -PrivateRead:$PrivateRead
 }
 
 # Setup's own commands, and every command of a 1.9 predecessor, print a bare document.
@@ -1262,6 +1269,62 @@ function Read-Parity {
     }
 }
 
+# The expression, the refusal and both replies stay in memory. The receipts
+# record the status of each check and no search input or correction text.
+function Read-SearchExpression {
+    $scope = @('--in','folder:munarium','--limit','1')
+    $plain = @('search','root','--kind','text','--language','python','--exclude-ext','.md') + $scope
+    $bad = 'root kind:text language:python not ext:.md'
+    $expr = @('search','--expr',$bad.Replace(' not ', ' NOT ')) + $scope
+    Need-Pass (Air '4.9-correction' (@('search','--expr',$bad) + $scope) -PrivateRead -Refusal @{
+        code = 'invalid_argument'; exit = 2; retryable = $false
+    } -BodyCheck {
+        param($refused)
+        Require ($refused.message -cmatch 'Bytes \[31, 34\)' -and $refused.message.Contains('Use uppercase NOT') -and
+            !$refused.message.Contains($bad)) 'Expected a byte range and a neutral correction.'
+    })
+    $control = Air '4.9-fields' $plain
+    Need-Pass $control
+    $first = Air '4.9-expression' $expr -PrivateRead -BodyCheck {
+        param($body)
+        Require (@($body.results).Count -eq 1 -and $body.continuation) 'The expression needs a cited hit and a continuation.'
+        if (!$WhatIf) {
+            $citation = $body.results[0].citation
+            Require ($citation.location.Lines.start -gt 0 -and $citation.revision -and $citation.content_hash) 'Missing cited line.'
+            Assert-SameCitation $citation $control.data.results[0].citation
+            Require ($body.continuation -ceq $control.data.continuation) 'The expression gave a different continuation.'
+        }
+    }
+    Need-Pass $first
+    $token = if ($WhatIf) { '<page token>' } else { $first.data.continuation }
+    $second = Air '4.9-resume-fields' ($plain + @('--continue',$token))
+    Need-Pass $second
+    Need-Pass (Air '4.9-resume-expression' ($expr + @('--continue',$token)) -PrivateRead -BodyCheck {
+        param($body)
+        Require (@($body.results).Count -eq 1 -and @($second.data.results).Count -eq 1) 'Expected one hit on the second page.'
+        Assert-SameCitation $body.results[0].citation $second.data.results[0].citation
+        $a = $body.results[0].citation
+        $b = $first.data.results[0].citation
+        Require ($a.at.path -cne $b.at.path -or $a.location.Lines.start -ne $b.location.Lines.start) 'Page two repeated the first hit.'
+    })
+    $bookmark = Air '4.9-bookmark' @('open','admin','--url')
+    Need-Pass $bookmark
+    if (!$AdminDebugPort -and !$WhatIf) {
+        Need-Pass (Observe '4.9-browser-input' 'Bind expression search to the private Chromium debugging port' {
+            throw 'admin_debug_port_required: 4.9 requires the signed-in private Chromium profile.'
+        })
+    }
+    $origin = if ($WhatIf) { 'http://127.0.0.1:<AIRK port>' } else { ([uri]$bookmark.data.url).GetLeftPart('Authority') }
+    $port = if ($AdminDebugPort) { [string]$AdminDebugPort } else { '<private Chromium debugging port>' }
+    Need-Pass (Run-Native '4.9-browser' 'node' @((Join-Path $PSScriptRoot 'chromium-admin.mjs'),'expression',$origin,$port) $empty {
+        param($step)
+        Assert-Exit $step
+        $proof = Read-Json $step.stdout
+        Require ($proof.correction -eq $true -and $proof.cited_line -eq $true -and $proof.second_page -eq $true) 'Incomplete browser expression search.'
+        $proof
+    })
+}
+
 function Read-Munarium {
     Search-Cases '4.1'
     foreach ($symbol in $cases.symbols) {
@@ -1318,6 +1381,7 @@ function Read-Munarium {
         Invoke-SuiteGroup '4.7' { Review-IndexSet }
     }
     Invoke-SuiteGroup '4.8' { Read-Parity }
+    Invoke-SuiteGroup '4.9' { Read-SearchExpression }
 }
 
 function Assert-DisposableInstallation([string]$Step, [string]$InstalledVersion) {

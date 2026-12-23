@@ -9,6 +9,7 @@
 | `update` | no | A newer version appears beside the running one. The open Workbench and Admin go on with it, the window stays open and Admin keeps one tab. |
 | `views` | yes | The folder list, the Workbench in the Secondary Side Bar and the Admin tab show what the CLI answers. |
 | `investigation` | yes | Overview, Find, the preview, the citations, the copied command and Map change. The files, positions, order, revisions and coverage are those of the CLI. **Open original** then shows the cited file and selects its lines in the editor, beside the list. |
+| `search-expression` | yes | Find corrects a qualifier in the expression, shows the same second page as the CLI and opens the cited line. Use a scope with at least five Python text hits for `root`, such as the qualification fixture. This case omits screenshots from its receipt. |
 | `map-change` | yes | Map change from a selected symbol with its keys, then from the Command Palette with a file that is not saved. Both times the page shows the map of the CLI, and a target without one fails. |
 | `service` | yes | After the service stops, the person opens a result preview. The interrupted read shows the banner and **Start service**, and the displayed results stay. **Start service** starts another process, and a restart follows. Each time the earlier results go, and the page reads the question again. |
 | `review` | without it, or another version | Setup reads what the installer would do, is declined, and is opened again later. The record of the installation, its programs and the running services stay as they were. |
@@ -52,7 +53,7 @@ The other cases use the AIRK of the user account. Install the [disposable seed](
 
 `upgrade` is not in the default selection either. It also needs `-PreviousVsix` and `-PreviousVsixSha256`, and a release that [`extension-inventory.py`](extension-inventory.py) knows: 1.8.230 or 1.9.0.
 
-The windows are visible for a short time. Do not use the keyboard or the mouse in them. Receipts and pictures are in a new folder under `temp/integrated-suite`: `summary.json` names the version, the VSIX digest, the source commit, and the result and duration of each case. A failed case keeps `failure.png`.
+The windows are visible for a short time. Do not use the keyboard or the mouse in them. Receipts and pictures are in a new folder under `temp/integrated-suite`: `summary.json` names the version, the VSIX digest, the source commit, and the result and duration of each case. A failed case keeps `failure.png` when its receipt includes screenshots.
 
 ## Check the suite itself
 

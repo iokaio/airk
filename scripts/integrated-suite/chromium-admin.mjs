@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { attachPageCdp, cdpCall } from '../../packages/ui/test/browserCdp.mjs';
+import { person } from '../../packages/admin/test/person.mjs';
+import { workbenchExpressionJourney } from '../ui-review/workbench-steps.mjs';
 
 const [mode, originArg, portArg] = process.argv.slice(2);
-assert.equal(mode, 'evidence', 'Expected evidence');
+assert.ok(['evidence', 'expression'].includes(mode), 'Expected evidence or expression');
 const origin = new URL(originArg);
 assert.match(origin.origin, /^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/);
 assert.equal(originArg, origin.origin);
@@ -101,10 +103,31 @@ async function collectReads() {
   console.log(describe({ reads: observed }));
 }
 
+async function checkExpression() {
+  const request = {
+    base: { kind: 'named', name: 'folder:munarium' },
+    operation: { op: 'search', input: {
+      query: 'root', kind: 'text', limit: 4, filters: { languages: ['python'], exclude_extensions: ['.md'] },
+    } },
+  };
+  const first = await evidence(request);
+  assert.ok(first.continuation, 'The expression fixture needs a second page');
+  const second = await evidence({ ...request, continuation: first.continuation });
+  await call('Page.navigate', { url: origin.origin + '/admin/workbench' });
+  const browser = { evaluate, call, observation };
+  await workbenchExpressionJourney(person(browser), browser, 'munarium',
+    first.result.output.results, second.result.output.results);
+  assert.equal(errors.length, 0, 'Admin console reported an error during expression search');
+  console.log(describe({ correction: true, cited_line: true, second_page: true }));
+}
+
 try {
   call = await attach();
-  await collectReads();
-  assert.deepEqual(errors, [], 'Admin console reported an error during read parity');
+  if (mode === 'expression') await checkExpression();
+  else {
+    await collectReads();
+    assert.deepEqual(errors, [], 'Admin console reported an error during read parity');
+  }
 } finally {
   for (const ws of connection) ws.close();
 }

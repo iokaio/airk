@@ -19,6 +19,8 @@ AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your 
 
 Workbench searches the selected indexes and opens cited source passages at their indexed revisions. Use the browser or editor to browse evidence, compare results and review the source. Coding agents connect to the AIRK service through their own MCP client.
 
+**Search expressions (Preview).** In Find, choose **Expression** to combine words and filters in one line. Use **Query builder** to assemble an expression. The syntax may change. Run `airk help search-expressions` for examples.
+
 [Workbench decisions](docs/campaigns/workbench-v2/decisions.md) · [Known issues](docs/campaigns/workbench-v2/known-issues.md)
 
 ## Install

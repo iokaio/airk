@@ -12,12 +12,12 @@ param(
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PreviousVsixSha256,
     [string]$Editor = (Join-Path $env:LOCALAPPDATA 'Programs/Microsoft VS Code/Code.exe'),
     [string]$ExpectedSid = 'S-1-5-21-3678370870-3858642417-826968105-1002',
-    [ValidateSet('setup', 'update', 'views', 'investigation', 'service', 'review', 'removal', 'map-change', 'upgrade')][string[]]$Case = @('setup', 'update', 'views', 'investigation', 'service', 'removal', 'map-change')
+    [ValidateSet('setup', 'update', 'views', 'investigation', 'search-expression', 'service', 'review', 'removal', 'map-change', 'upgrade')][string[]]$Case = @('setup', 'update', 'views', 'investigation', 'search-expression', 'service', 'removal', 'map-change')
 )
 $ErrorActionPreference = 'Stop'
 $needsAirk = @($Case | Where-Object { $_ -notin 'setup', 'update', 'review' }).Count -gt 0
 if ($needsAirk -and !($Airk -and $DisposableInstallId -and $Journey)) {
-    throw 'extension_suite_input_required: views, investigation, service, removal, map-change and upgrade need -Airk, -DisposableInstallId and -Journey.'
+    throw 'extension_suite_input_required: views, investigation, search-expression, service, removal, map-change and upgrade need -Airk, -DisposableInstallId and -Journey.'
 }
 if ('review' -in $Case -and $needsAirk) {
     throw 'extension_suite_input_required: run review by itself. It needs an account without AIRK, or one with an AIRK of another version.'

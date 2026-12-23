@@ -22,7 +22,7 @@ Save-SeedReceipt $start $env:LOCALAPPDATA $seedReceipt
 
 The receipt stays valid after a repair or replacement, because both keep the install ID and the root. After a removal, create a new seed.
 
-Run 4.8 while catalog writers are idle. It compares exact publications.
+Run 4.8 and 4.9 while catalog writers are idle. They compare exact publications. Case 4.9 runs an installed expression search, corrects a qualifier and checks a cited line and page two in the CLI and signed-in browser. Its receipts omit the expression and correction text.
 
 Prepare the pinned Node dependencies under this directory and a Python environment with pywin32, pywinpty, pyte, Pillow and psutil. Browser sign-in uses a matching test-support CLI. Supply the installed shipping CLI separately. The desktop cases use private browser or editor profiles.
 
@@ -32,7 +32,7 @@ Prepare the pinned Node dependencies under this directory and a Python environme
 | --- | --- |
 | `Invoke-IntegratedSuite.ps1` | Sections 1–4, 8 and 10. Set `-Version` and `-PredecessorVersion` explicitly. These sections need AIRK 1.10 or later. Section 10 replaces a 1.9 predecessor. It stops the predecessor, records its store with `store_census.py` and compares the files afterwards. It takes the predecessor as `-Version`, the new version as `-UpgradeVersion`, the signed installer with its digest and the reviewed payload-inventory digest. Supply `-DisposableInstallId` from the predecessor receipt when replacing an existing installation. For section 8 supply the current fixture install ID. |
 | `../ui-review/browser-journey.mjs` | The browser checks are one journey through the Workbench, Admin and Help against a private service. The [review README](../ui-review/README.md) gives the command. |
-| `Invoke-ExtensionSuite.ps1` | Supply the candidate VSIX and its SHA-256. The cases `setup` and `update` need nothing else. `views`, `investigation`, `map-change` and `upgrade` also need `-Airk`, `-DisposableInstallId` and `-Journey`, and `upgrade` the VSIX of an earlier release with its digest. [Cases and inputs](vscode-extension.md) |
+| `Invoke-ExtensionSuite.ps1` | Supply the candidate VSIX and its SHA-256. The cases `setup` and `update` need nothing else. `views`, `investigation`, `search-expression`, `map-change` and `upgrade` also need `-Airk`, `-DisposableInstallId` and `-Journey`, and `upgrade` the VSIX of an earlier release with its digest. [Cases and inputs](vscode-extension.md) |
 | `capture.py` | Generate four privacy-checked PNGs using the release screenshot runner. [Capture inputs and output filenames](../release-screenshots/README.md) |
 
 

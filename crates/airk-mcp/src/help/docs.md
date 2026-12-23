@@ -109,7 +109,7 @@ Run the same installer again. It continues the saved operation or prints the com
 
 ### Moving from AIRK 1.9
 
-Setup replaces the managed 1.9 program and uses fresh storage. Earlier data stays in its original folders. Approve your source folders again, review what agents can read and wait for the indexes. A new portable ZIP starts with its own storage. If Setup refuses a portable registration, see `airk help portable-registration`. For scripts, see `airk help moving-to-1-10`.
+Setup replaces the managed 1.9 program and opens with an empty folder list. For the old folders and what happens to them after uninstall, see `airk help upgrade-installer`. Approve your source folders again, review what agents can read and wait for the indexes. A new portable ZIP starts with its own storage. If Setup refuses a portable registration, see `airk help portable-registration`. For scripts, see `airk help moving-to-1-10`.
 
 ## portable-registration
 action: Setup refuses an old portable registration
@@ -128,6 +128,16 @@ Run the newer installer for the same platform. It offers **Upgrade** at the reco
 Before and after the upgrade, follow the checks in `airk help upgrades`.
 
 If setup refuses the storage schema of an earlier test build, your files stay in place. Uninstall with **Remove everything**, install again and add your folders.
+
+### Storage from AIRK 1.9
+
+Setup replaces the managed 1.9 program on Windows, macOS and Linux and starts 1.10 with an empty folder list. The upgrade leaves the 1.9 indexes and service state in place without reading them, and uninstalling 1.10 leaves them there too. Once 1.10 works, you can delete the old folders at the defaults below or at the locations you configured in 1.9.
+
+| Default 1.9.0 folders | Index data | Service state |
+| --- | --- | --- |
+| Windows | `%LOCALAPPDATA%\AIRK Service\data\indexes` | `%LOCALAPPDATA%\AIRK Service\state\service` |
+| macOS | `~/Library/Application Support/AIRK/data/indexes` | `~/Library/Application Support/AIRK/state/service` |
+| Linux | `~/.local/share/airk/indexes` | `~/.local/state/airk/service` |
 
 ## upgrade-portable
 action: Upgrade the portable ZIP
@@ -432,14 +442,9 @@ Names such as `settlementDate` and `settlement_date` also match each other. An e
 
 ### Search expressions (Preview)
 
-Use `--expr` to give the search text and filters in one argument. The syntax may change during the preview.
-
-```
-airk search --expr "'settlement date' NOT ext:.md" --in group:Payments
-```
+Combine your search text and filters in one line. See `airk help search-expressions` for the syntax and shell examples.
 
 ### Narrow and order the results
-
 - Hide files for this search: `airk help search-hide-files`.
 - Choose file types and languages: `airk help search-file-types`.
 - Choose locations with `--path`, `--repo` and `--exclude-path`.
@@ -448,6 +453,37 @@ airk search --expr "'settlement date' NOT ext:.md" --in group:Payments
 A page holds eight results. Select **More results**, or repeat the command with the `--continue` value that it printed.
 
 An empty result means that nothing matched in the locations and file types that were searched. AIRK names what it could not search.
+
+## search-expressions
+action: Use search expressions (Preview)
+words: search expression, query builder, qualifier, syntax, preview, quoted phrase, expr
+
+Search expressions are a Preview. Their syntax may change. In Find, choose **Expression** from **Input**. Type an expression or choose **Query builder** to assemble one. Plain is the default.
+
+Start with words separated by spaces, or quote one phrase with single or double quotes. Quote punctuation such as `Auth::authenticate`. Inside quotes, use a backslash to escape a backslash or the opening quote. Unquoted words match as terms. A quoted target matches as a phrase. Set `match:terms`, `match:phrase` or `match:exact` to choose.
+
+Add lowercase qualifiers after the target. Use `kind` for definition, reference, file or text, `language` for an indexed language, `type` for a category, and `ext` for a literal suffix. Only `type` and `ext` take uppercase `NOT`. Repeat list values for alternatives within a list. Different lists must all match. Exclusions win.
+
+```
+SearchInput kind:definition language:rust
+query_name kind:reference NOT type:tests
+PAY-1047 kind:text match:exact ext:.xlsx
+'settlement date' NOT ext:.md
+Cargo.toml kind:file match:exact
+retry budget type:tests
+payout ext:.rs ext:.ts
+'Auth::authenticate' match:terms
+```
+
+Expressions fit in 512 UTF-8 bytes. Correct any marked text and choose Search again. For `OR` between words, run separate searches. For a pattern such as `*.rs`, use the literal qualifier `ext:.rs`.
+
+In Command Prompt, PowerShell 5.1 or 7, and `sh`, wrap the expression in double quotes and quote the phrase inside with single quotes.
+
+```
+airk search --expr "'settlement date' NOT ext:.md" --in group:Payments
+```
+
+Use `rk.cmd` in place of `airk` with the managed Windows shortcut. In Command Prompt, `%VAR%` expands before AIRK runs. With delayed expansion on, `!VAR!` expands too. Give `--in` separately. The expression takes the place of the query and its match, kind and filter options.
 
 ## search-hide-files
 action: Exclude Markdown from a search

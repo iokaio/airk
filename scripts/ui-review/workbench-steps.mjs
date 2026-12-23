@@ -94,6 +94,56 @@ export function workbenchSteps(user, browser) {
 }
 
 /**
+ * Exercise the expression editor through the installed host. The comparison
+ * pages are from a field-based search of the same fixture.
+ */
+export async function workbenchExpressionJourney(user, browser, scope, first, second) {
+  const steps = workbenchSteps(user, browser);
+  const input = field('What to find');
+  const rows = "document.querySelectorAll('.ev-row-open')";
+  const matches = page => page.map(hit => hit.path.split('/').at(-1));
+  let action = 'select the fixture';
+  try {
+    assert.equal(first.length, 4);
+    assert.ok(second.length > 0);
+    const cited = first[0].citation;
+    assert.ok(cited.location.Lines?.start > 0);
+    if (await browser.evaluate("document.querySelector('.ev-where-name strong')?.innerText") !== scope) {
+      await steps.choose(scope);
+    }
+    await steps.tab('Find');
+    action = 'correct the expression';
+    await user.choose(field('Input'), 'expression');
+    await user.type(input, 'root kind:text language:python not ext:.md');
+    await steps.press('Search');
+    await user.see("document.querySelector('.ev-expression-error mark')?.textContent === 'not'");
+    await steps.press('Replace with NOT');
+    await user.see(`(${input}).value.endsWith(' NOT ext:.md') && ${rows}.length === 0`);
+    action = 'compare the first page';
+    await steps.press('Search');
+    await steps.settled();
+    await user.choose(field('Per page'), '4');
+    await steps.settled();
+    const pageMatches = expected => `[...${rows}].length === ${expected.length} &&
+      ${text(matches(expected))}.every((file, i) => ${rows}[i].innerText.includes(file))`;
+    await user.see(pageMatches(first));
+    action = 'compare the second page';
+    await steps.more();
+    await steps.settled();
+    await user.see(pageMatches([...first, ...second]));
+    action = 'open the cited line';
+    await steps.open(matches(first)[0]);
+    const passage = await steps.shownPassage();
+    assert.equal(passage.path, cited.at.path);
+    assert.equal(passage.revision, cited.revision);
+    assert.equal(passage.lines[0][0], cited.location.Lines.start);
+  } catch {
+    // The page can show the expression and its correction. Record only the failed step.
+    throw new Error(`Installed expression search could not ${action}.`);
+  }
+}
+
+/**
  * The investigation of docs/drastically-simplify against any service: overview, find, preview, citations,
  * map change, the command and Help and back. It returns what each view showed, for the caller to check
  * against the service's own answers. In VS Code Help opens in another tab, so `help: false` ends before it.

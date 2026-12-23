@@ -1,5 +1,6 @@
 [
   {"question":"How do I exclude Markdown files from a search?","topic":"search-hide-files"},
+  {"question":"How do I write a search expression?","topic":"search-expressions"},
   {"question":"leave node_modules out of the index","topic":"index-exclude"},
   {"question":"Which folders can my agents read?","topic":"sharing"},
   {"question":"Show me the consumers and tests before editing a function","topic":"map-change"},

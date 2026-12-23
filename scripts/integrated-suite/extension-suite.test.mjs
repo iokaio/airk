@@ -56,7 +56,7 @@ test('the next version of an extension is sealed again and marks its pages', asy
 });
 
 test('the suite has one case for each duty of a real window', () => {
-  assert.deepEqual(Object.keys(CASES), ['setup', 'update', 'views', 'investigation', 'service', 'review', 'removal', 'map-change', 'upgrade']);
+  assert.deepEqual(Object.keys(CASES), ['setup', 'update', 'views', 'investigation', 'search-expression', 'service', 'review', 'removal', 'map-change', 'upgrade']);
   assert.deepEqual([WITHOUT_AIRK, EITHER], [['setup', 'update'], ['review']]);
 });
 

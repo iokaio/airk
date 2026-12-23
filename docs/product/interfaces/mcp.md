@@ -13,6 +13,8 @@ The AIRK service advertises six read-only tools to coding agents.
 
 Project calls read the client's configured scope or workspace default, subject to the folders and paths shared with agents. A missing scope returns `scope_required`. The [agent setup guide](../setup/agent-integration.md#select-scope-and-provision-the-actual-client) explains how to set one.
 
+Use `query` and typed options when composing a search. To run a person's expression, send `expr` in place of `query`, `match`, `kind` and the result filters. Scope and page controls apply to either form. Search expressions are a Preview and their syntax may change. Ask `airk_help` for the `search-expressions` topic.
+
 Keep citations, revisions and coverage with any finding. If a tool returns a continuation, use the same selection and the returned continuation. Partial coverage cannot establish that a match is absent. The service's `tools/list` is the authority for request schemas. The [MCP developer guide](mcp-developer-guide.md) shows how to inspect them. For index status, use `airk index status --in <folder>` or Admin. Both use the same owner status reader and report publication, readiness and retry details.
 
 ## Earlier transports and evidence contracts

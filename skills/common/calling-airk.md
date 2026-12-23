@@ -11,10 +11,11 @@
 | Reopen a citation | `read_source` with the issued `ref` |
 | Recheck a citation | The read that issued it, with verification required |
 
-`airk_help` gives the exact arguments. If a tool refuses a form shown here, or Help and the service name different releases, report the mismatch and follow the tool's own description.
+`airk_help` gives arguments. Report any mismatch and follow the live tool description.
 
 - **Commands only.** `airk mcp call <tool> --in <location> --input <file>` has the same limit. Take the location from the user. `airk mcp describe <tool>` shows the arguments.
 - **Direct commands see more.** `airk search`, `airk read`, `airk map` and `airk verify` use the user's own access and can show what is closed to you. Use them only if the user clearly gave you that access. Otherwise offer them: `airk read --ref <citation>` reopens, `airk verify <citation>` rechecks, `airk map --change <description>` maps a written change.
+- **Search.** Use typed fields. For a person's expression, use `expr` (Preview).
 - **More results.** Continue a request only if the missing results matter.
 - **Old or unknown index.** State the date or gap. `airk index refresh` covers the whole folder, so only the user decides to run it.
 - **Changed source.** Read the current text once before you rely on the citation.

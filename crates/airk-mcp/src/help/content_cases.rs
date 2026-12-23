@@ -142,6 +142,7 @@ fn help_content_manifest_matches_native_owners() {
         "index-exclude",
         "groups",
         "searching",
+        "search-expressions",
         "search-hide-files",
         "search-citations",
         "architecture",
@@ -224,6 +225,16 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
             ],
         ),
         (
+            "upgrade-installer",
+            vec![
+                "empty folder list",
+                "uninstalling 1.10",
+                r"%LOCALAPPDATA%\AIRK Service\state\service",
+                "~/Library/Application Support/AIRK/state/service",
+                "~/.local/state/airk/service",
+            ],
+        ),
+        (
             "repair",
             vec!["airk service repair", "--installer", "--sha256"],
         ),
@@ -294,7 +305,25 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
         ),
         (
             "searching",
-            vec!["--match exact", "--kind definition", "--continue"],
+            vec![
+                "--match exact",
+                "--kind definition",
+                "--continue",
+                "airk help search-expressions",
+            ],
+        ),
+        (
+            "search-expressions",
+            vec![
+                "Preview",
+                "syntax may change",
+                "Query builder",
+                "payout ext:.rs ext:.ts",
+                "double quotes",
+                "uppercase `NOT`",
+                "512 UTF-8 bytes",
+                "airk search --expr",
+            ],
         ),
         (
             "search-hide-files",

@@ -37,6 +37,8 @@ The Workbench opens in the Secondary Side Bar. You can move it, and AIRK opens i
 
 **Where to search** selects a group, folders or parts of a folder. Select a result to read the passage, and open the original beside the list. Results show when their files have changed since the index was built.
 
+**Search expressions (Preview).** In Find, choose **Expression** from **Input**, or use **Query builder** to assemble the expression. The syntax may change. Open Help and look for **Use search expressions (Preview)**.
+
 To start from code, select a symbol and choose **Map Change** from the context menu, or press `Ctrl+K Alt+M` (`Cmd+K Alt+M` on macOS). AIRK reads saved files. The Workbench says so when the file has unsaved changes.
 
 ## Manage folders, groups and the service

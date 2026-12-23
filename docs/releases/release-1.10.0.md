@@ -5,8 +5,8 @@ AIRK indexes approved folders and searches their code and documents locally. Thi
 ## Search and review evidence
 
 - Workbench has **Overview**, **Find** and **Map change**. Select a folder or a group, search its contents and open cited source at its original location.
+- **Search expressions (Preview)** combine words and filters in one line. Find in the browser and VS Code offers **Expression**, suggestions and **Query builder**. In a terminal, use `airk search --expr`. A connected agent can pass a person's expression to `search`. Plain search is the default and the expression syntax may change. Run `airk help search-expressions` for examples.
 - The CLI groups folder, index and job operations under `airk folder`, `airk index` and `airk job`. Use `airk overview`, `airk search`, `airk read`, `airk map` and `airk verify` to work with evidence. [CLI reference](../cli-reference.md)
-- Search expressions are a preview. Use Expression in Find or pass `--expr` to `airk search` to carry the query and filters together. Plain search remains the default. [Search expression guide](../roadmap/querylang.md)
 - MCP offers `project_overview`, `search`, `read_source`, `map_change`, `related_code` and `airk_help`. [MCP tools](../product/interfaces/mcp.md)
 
 ## Connect an agent and see its usage
@@ -18,7 +18,15 @@ AIRK indexes approved folders and searches their code and documents locally. Thi
 
 Choose a standalone installer, a VSIX that contains the matching platform installer, or a portable ZIP. The portable launcher runs the extracted copy without registering it with Setup.
 
-When replacing a managed 1.9 installation, approve the source folders again to rebuild their indexes. The old Workbench records stay on disk. Setup refuses retired portable registrations and preserves the extracted files. Follow the recovery steps if Setup reports one. [Installation and recovery](../product/setup/service-installation.md#retired-portable-registrations)
+Setup replaces the managed 1.9 program on Windows, macOS and Linux and starts 1.10 with an empty folder list. The upgrade leaves the 1.9 indexes and service state in place without reading them, and uninstalling 1.10 leaves them there too. Once 1.10 works, you can delete the old folders at the defaults below or at the locations you configured in 1.9.
+
+| Default 1.9.0 folders | Index data | Service state |
+| --- | --- | --- |
+| Windows | `%LOCALAPPDATA%\AIRK Service\data\indexes` | `%LOCALAPPDATA%\AIRK Service\state\service` |
+| macOS | `~/Library/Application Support/AIRK/data/indexes` | `~/Library/Application Support/AIRK/state/service` |
+| Linux | `~/.local/share/airk/indexes` | `~/.local/state/airk/service` |
+
+Approve your source folders again to rebuild their indexes. Setup refuses retired portable registrations and preserves the extracted files. Follow the recovery steps if Setup reports one. [Installation and recovery](../product/setup/service-installation.md#retired-portable-registrations)
 
 On Windows, a new installation uses the data of the last uninstall with **Keep my indexes and settings** again. Your folders, groups, settings and indexes are back. If an index has an older format, AIRK indexes its folder again, and the new index replaces the old one. If Setup cannot use the data of another version, it says so, leaves the files in place and starts with new storage; add your folders again. Setup shows its choice and the folders in its review. Choose other folders to start empty. This also holds after the uninstall of AIRK 1.8.213 or earlier, where Setup used to ask for a reset of the old data. [Keep indexes and settings](../product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
 

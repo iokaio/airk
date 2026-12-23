@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { named } from '../ui-review/admin-steps.mjs';
 import { editorSteps } from '../ui-review/editor-steps.mjs';
-import { workbenchSteps } from '../ui-review/workbench-steps.mjs';
+import { workbenchExpressionJourney, workbenchSteps } from '../ui-review/workbench-steps.mjs';
 import { EXTENSION, installExtension, openWindow, privateEditor, removeExtension } from './editor-window.mjs';
 
 const execute = promisify(execFile), sha = bytes => createHash('sha256').update(bytes).digest('hex'), text = value => JSON.stringify(value);
@@ -139,6 +139,19 @@ export const CASES = {
     assert.ok(await window.evaluate(shown('.part.auxiliarybar')) && await window.evaluate(shown('.part.editor .monaco-editor')), 'The Workbench stays beside the editor');
     await steps.list(workbench, answer);
     await window.capture('original');
+  },
+  /** An expression in the installed Find view keeps the host's citations and paging. */
+  async 'search-expression'(c) {
+    const args = ['search', 'root', '--kind', 'text', '--language', 'python',
+      '--exclude-ext', '.md', '--limit', '4', '--in', c.journey.scope];
+    const first = await c.cli(...args);
+    assert.ok(first.continuation, 'The expression fixture needs a second page');
+    const second = await c.cli(...args, '--continue', first.continuation);
+    const window = await c.open();
+    await window.command('AIRK: Open Workbench');
+    const { user, browser } = await window.page('workbench');
+    await workbenchExpressionJourney(user, browser, c.journey.scope.replace(/^(folder|group):/, ''),
+      first.results, second.results);
   },
   /** The service stops and starts again under an open window, and then restarts. */
   async service(c) {
@@ -336,7 +349,9 @@ export async function runCases(names, { editor, directory, install, more = {} })
       receipt.result = 'passed';
     } catch (error) {
       Object.assign(receipt, { result: 'failed', error: error.stack });
-      await window?.capture(join(directory, name, 'failure.png')).catch(() => {});
+      if (name !== 'search-expression') {
+        await window?.capture(join(directory, name, 'failure.png')).catch(() => {});
+      }
     }
     await window?.close().catch(error => { receipt.result = 'failed'; receipt.error ??= error.stack; });
     receipt.seconds = Math.round((performance.now() - started) / 100) / 10;
