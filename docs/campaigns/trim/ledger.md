@@ -2599,3 +2599,10 @@ The packets and full rulings are in the private run folder, P202.
   - The status test now adds its folder without watching. Adding a watched folder stays covered by the Store setup tests, the browser journey and the installed suite.
   - Follow-up after 1.10 (row 79): plain `airk index status` shows "unknown" after a failed automatic refresh without the reason; `--json`, `airk job list` and Admin show it.
   - Full Windows gate on c24e3348c, which stacks this change with rows 77, 74, 72 and the load rows: fmt, strict Clippy, test build, pair, i4_console, all script checks and the installer source tests passed. Live 1,126/1,126 (13 skipped). Library 4,678/4,679 (28 skipped): `a_damaged_database_is_set_aside_and_counting_goes_on` used a fixed day with the real file date and fails on every run from 23 December UTC (row 82). With its repair the 37 tests of that module passed.
+
+### The PR skill explains what a compatibility test proves (22 December, generation 24)
+
+- **Row 77, landed as 786e5aa29** (tree 4421c6fd, the guide airk-pr with its generated catalog and Admin bundle). In the judged skill runs, answers named a stored sample as proof and did not say what the consumer test would do with the changed output. Step 4 now asks for that. The guide reply is 6,993 of 7,000 bytes, so the next addition must remove text.
+  - The condition for a change of airk-troubleshoot was not met, and that guide is unchanged.
+  - Writer gpt-6.2-sol; the coordinator reviewed the text (P202/FINAL/stage3/skills/results.md). No agent has run the new wording yet.
+  - Full Windows gate on c24e3348c, which stacks this change with rows 77, 74, 72 and the load rows: fmt, strict Clippy, test build, pair, i4_console, all script checks and the installer source tests passed. Live 1,126/1,126 (13 skipped). Library 4,678/4,679 (28 skipped): `a_damaged_database_is_set_aside_and_counting_goes_on` used a fixed day with the real file date and fails on every run from 23 December UTC (row 82). With its repair the 37 tests of that module passed.
