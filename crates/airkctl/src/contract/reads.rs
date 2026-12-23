@@ -20,6 +20,10 @@ use airk_core::{
         HitKind, MAP_PAGE, MAX_PAGE, MatchMode, ResultCategory, ResultFilters, ResultOrder,
         SEARCH_PAGE,
     },
+    search_expression::{
+        self, KIND_VALUES as HIT_KINDS, MATCH_VALUES as MATCH_MODES, SearchExpressionFields,
+        TYPE_VALUES as CATEGORIES,
+    },
 };
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -38,9 +42,6 @@ pub const MAX_SHEET_BYTES: usize = 256;
 // The spellings each Core enum accepts on the command line. A value decodes
 // through the Core type's serde form with `-` read as `_`, so a wrong entry
 // here fails to decode instead of inventing a value.
-const MATCH_MODES: &[&str] = &["terms", "phrase", "exact"];
-const HIT_KINDS: &[&str] = &["definition", "reference", "file", "text"];
-const CATEGORIES: &[&str] = &["code", "tests", "configuration", "documents", "misc"];
 const ORDERS: &[&str] = &["best", "code-first", "documents-first", "category", "path"];
 const PROFILE_FOCUSES: &[&str] = &[
     "locations",
@@ -135,13 +136,30 @@ pub struct ResultOptions {
     pub continuation: Option<String>,
 }
 
-/// `search <query>`.
+/// `search <query>` or `search --expr <expression>`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, clap::Args, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SearchArgs {
     /// The text to find. Shell quotes only group words.
-    #[arg(value_name = "QUERY")]
+    #[arg(
+        value_name = "QUERY",
+        required = false,
+        required_unless_present = "expr",
+        default_value = "",
+        hide_default_value = true
+    )]
     pub query: String,
+    /// Search expression preview. Give the expression as one shell argument.
+    #[arg(
+        long,
+        value_name = "EXPRESSION",
+        conflicts_with_all = [
+            "query", "match_mode", "kind", "types", "exclude_types", "languages",
+            "extensions", "exclude_extensions", "code_only", "hide_documents"
+        ]
+    )]
+    #[serde(skip)]
+    pub expr: Option<String>,
     /// terms (default) finds passages with every word, so use a few words, not a question;
     /// phrase finds contiguous text; exact finds one identifier or requirement ID.
     #[arg(long = "match", value_name = "MODE", value_parser = core_value::<MatchMode>(MATCH_MODES))]
@@ -429,6 +447,9 @@ impl ReadRequest {
         }
         match self {
             Self::Search(args) => {
+                if args.expression_fields()?.is_some() {
+                    return args.results.check_token();
+                }
                 text("query", &args.query, MAX_QUERY_BYTES)?;
                 if args.query.chars().any(char::is_control) {
                     return Err(invalid_argument(
@@ -478,6 +499,19 @@ impl ReadRequest {
             }
             Self::Verify(args) => reference(&args.citation),
         }
+    }
+}
+
+impl SearchArgs {
+    pub(crate) fn expression_fields(&self) -> Result<Option<SearchExpressionFields>, CliFailure> {
+        self.expr
+            .as_deref()
+            .map(search_expression::parse)
+            .transpose()
+            .map_err(|error| {
+                CliFailure::usage("invalid_argument", &format!("--expr: {error}"))
+                    .with_hint("airk search --help")
+            })
     }
 }
 

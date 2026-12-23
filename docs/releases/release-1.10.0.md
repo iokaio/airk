@@ -6,6 +6,7 @@ AIRK indexes approved folders and searches their code and documents locally. Thi
 
 - Workbench has **Overview**, **Find** and **Map change**. Select a folder or a group, search its contents and open cited source at its original location.
 - The CLI groups folder, index and job operations under `airk folder`, `airk index` and `airk job`. Use `airk overview`, `airk search`, `airk read`, `airk map` and `airk verify` to work with evidence. [CLI reference](../cli-reference.md)
+- Search expressions are a preview. Use Expression in Find or pass `--expr` to `airk search` to carry the query and filters together. Plain search remains the default. [Search expression guide](../roadmap/querylang.md)
 - MCP offers `project_overview`, `search`, `read_source`, `map_change`, `related_code` and `airk_help`. [MCP tools](../product/interfaces/mcp.md)
 
 ## Connect an agent and see its usage

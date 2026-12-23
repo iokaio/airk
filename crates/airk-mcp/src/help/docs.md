@@ -430,6 +430,24 @@ Type a few words that stand together in the text. A full question often finds no
 
 Names such as `settlementDate` and `settlement_date` also match each other. An exact spelling comes first.
 
+### Search expressions (preview)
+
+Use `--expr` to put the words, match mode, hit kind and filters into one
+argument. The syntax may change during the preview.
+
+```
+airk search --expr "query_name kind:reference NOT type:tests" --in group:Payments
+airk search --expr "'settlement date' NOT ext:.md" --in group:Payments
+```
+
+Use `match:`, `kind:`, `language:`, `type:` and `ext:` as qualifiers.
+Use uppercase `NOT` before `type:` or `ext:` to exclude a category or
+suffix. Bare words use terms matching. A quoted target uses phrase
+matching unless you specify `match:`. Give the expression instead of the
+plain query, match, kind and filter flags. Scope, sort and page options
+still use flags. An error points to the bytes to fix. The expression limit
+is 512 UTF-8 bytes.
+
 ### Narrow and order the results
 
 - Hide files for this search: `airk help search-hide-files`.

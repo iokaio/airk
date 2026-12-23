@@ -91,6 +91,51 @@ fn refusal(arguments: &[&str]) -> (String, String) {
     (failure.error.code.clone(), failure.error.message.clone())
 }
 
+#[test]
+fn search_expression_refuses_plain_arguments_and_keeps_diagnostics_neutral() {
+    for forbidden in [
+        &["private-target"][..],
+        &["--match", "terms"],
+        &["--kind", "text"],
+        &["--type", "code"],
+        &["--exclude-type", "tests"],
+        &["--language", "rust"],
+        &["--ext", ".rs"],
+        &["--exclude-ext", ".rs"],
+        &["--code-only"],
+        &["--hide-documents"],
+    ] {
+        let args = [
+            &["search", "--expr", "private-query kind:text", "--json"],
+            forbidden,
+        ]
+        .concat();
+        let (code, stdout, stderr) = airk(&args);
+        assert_eq!((code, stderr.as_str()), (2, ""), "{forbidden:?}");
+        assert!(!stdout.contains("private-query"));
+        assert!(!stdout.contains("private-target"));
+    }
+    let (code, stdout, stderr) = airk(&["search", "--expr", "café not type:tests", "--json"]);
+    assert_eq!((code, stderr.as_str()), (2, ""));
+    let reply = envelope(&stdout);
+    assert_eq!(reply["error"]["code"], "invalid_argument");
+    let message = reply["error"]["message"].as_str().unwrap();
+    assert!(message.contains("Bytes [6, 9)") && message.contains("uppercase NOT"));
+    assert!(!stdout.contains("café") && !stdout.contains("type:tests"));
+
+    let (code, stdout, _) = airk(&["search", "--json"]);
+    assert_eq!(code, 2);
+    assert!(
+        envelope(&stdout)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("<QUERY>")
+    );
+
+    let args = json!({"expr":"private-query"}).as_object().unwrap().clone();
+    assert!(ReadRequest::from_line("search", args).is_err());
+}
+
 /// A damaged reference is refused before any service is looked for.
 #[test]
 fn a_damaged_reference_is_refused_before_any_service_contact() {

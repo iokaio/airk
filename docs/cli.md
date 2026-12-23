@@ -7,6 +7,11 @@
 3. Check readiness with `airk index status --in <name>`. Use `airk search <query> --in <name>` to find a known term in that folder.
 4. Use `airk read <path> --lines 10:24 --in <name>` to read a source range. A prior result's citation reference can be reopened with `airk read --ref <reference>` or checked with `airk verify <reference>`.
 
+For search expressions, a 1.10 preview, pass the expression as one argument.
+For example, use `airk search --expr "'settlement date' NOT ext:.md" --in group:Payments`.
+Use either an expression or the plain query and its match, kind and filter
+options. See `airk help searching` for the expression syntax.
+
 Use `airk group` to name scopes over folders and paths. Open the browser Workbench with `airk open workbench`. For agent setup, `airk mcp status` shows the endpoint and `airk mcp tools` lists the six agent tools over loopback HTTP. `airk mcp call` uses the same catalog under the named scope. `airk search` and `airk index status` use the service's typed owner reads. [Agent setup](product/setup/agent-integration.md) · [Running AIRK headless](headless-cli.md)
 
 ## Run commands with rk

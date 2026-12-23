@@ -288,6 +288,117 @@ fn search_sends_every_option_and_prints_the_native_reply_once() {
 }
 
 #[test]
+fn search_expression_sends_the_same_input_and_request_digest_as_flags() {
+    let reply = found(one_folder("current"), Vec::new(), Some("p_2"));
+    let mut expression = scripted([reply.clone()]);
+    let mut plain = scripted([reply]);
+    let controls = [
+        "--in",
+        "folder:Payments",
+        "--path",
+        "src",
+        "--sort",
+        "path",
+        "--limit",
+        "2",
+        "--detail",
+        "--max-bytes",
+        "65536",
+        "--timeout",
+        "30s",
+        "--json",
+    ];
+    let expressed = [
+        "search",
+        "--expr",
+        "'settlement date' kind:text language:rust NOT ext:.md ext:.rs ext:.ts",
+    ];
+    let structured = [
+        "search",
+        "settlement date",
+        "--match",
+        "phrase",
+        "--kind",
+        "text",
+        "--language",
+        "rust",
+        "--exclude-ext",
+        ".md",
+        "--ext",
+        ".rs",
+        "--ext",
+        ".ts",
+    ];
+    let actual = ask(&mut expression, &[&expressed[..], &controls].concat());
+    let expected = ask(&mut plain, &[&structured[..], &controls].concat());
+    assert_eq!(actual.0, 0, "{}", actual.2);
+    assert_eq!(actual, expected);
+    assert_eq!(expression.sent.len(), 1);
+    assert_eq!(plain.sent.len(), 1);
+    let actual = &expression.sent[0];
+    let expected = &plain.sent[0];
+    assert_eq!(actual.operation, expected.operation);
+    assert_eq!(
+        actual.digest(&actual.check().unwrap()).unwrap(),
+        expected.digest(&expected.check().unwrap()).unwrap()
+    );
+    let input = &serde_json::to_value(&actual.operation).unwrap()["input"];
+    assert_eq!(input["filters"]["extensions"], json!([".rs", ".ts"]));
+    assert_eq!(input["query"], "settlement date");
+}
+
+#[test]
+fn search_expression_more_preserves_the_argument_and_scope() {
+    let reply = found(one_folder("current"), Vec::new(), Some("p_2"));
+    let (code, stdout, stderr) = ask(
+        &mut scripted([reply.clone()]),
+        &[
+            "search",
+            "--expr",
+            "'settlement date' NOT ext:.md",
+            "--in",
+            "folder:Payments",
+            "--limit",
+            "2",
+        ],
+    );
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let more = stdout
+        .lines()
+        .last()
+        .unwrap()
+        .strip_prefix("More  ")
+        .unwrap();
+    let expected = if cfg!(windows) {
+        "airk search --expr '''settlement date'' NOT ext:.md' --in folder:Payments --limit 2 --continue p_2"
+    } else {
+        r"airk search --expr ''\''settlement date'\'' NOT ext:.md' --in folder:Payments --limit 2 --continue p_2"
+    };
+    assert_eq!(more, expected);
+
+    let argument = r#""settlement date" NOT ext:.md"#;
+    let (code, stdout, stderr) = ask(&mut scripted([reply]), &["search", "--expr", argument]);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let more = stdout
+        .lines()
+        .last()
+        .unwrap()
+        .strip_prefix("More  ")
+        .unwrap();
+    if cfg!(windows) {
+        assert_eq!(
+            disclosed(more, REASON),
+            json!({"arguments":["search","--expr",argument,"--continue","p_2"]})
+        );
+    } else {
+        assert_eq!(
+            more,
+            r#"airk search --expr '"settlement date" NOT ext:.md' --continue p_2"#
+        );
+    }
+}
+
+#[test]
 fn limits_are_sent_only_when_given_and_stay_under_the_operation_ceiling() {
     for (arguments, time_ms, remaining) in [
         // The page token binds the limits, so a default is left to the service.

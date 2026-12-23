@@ -98,6 +98,14 @@ the folder and `@alias/…` below an additional root, as S0's
 `LocationSelector` decodes it. The last `:` separates the folder.
 `--timeout` is a whole number of `ms`, `s` or `m`, at most 120 s.
 
+**Search expressions (preview).** `search --expr <EXPRESSION>` takes one
+shell argument. It excludes the query and all match, kind and filter flags,
+including `--code-only` and `--hide-documents`. Scope, locations, order, page
+and output controls are separate. Core decodes the expression into the
+ordinary native search input before any read. It refuses errors with exit 2
+and reports a zero-based half-open UTF-8 byte range without repeating the
+expression. A batch line keeps the structured search fields.
+
 **Read selectors.** Exactly one of a path or `--ref`. `--ref` takes no other
 selector. `--lines` and `--outline` stand alone; `--outline` also takes
 `--continue`, and no `--detail`. At most one of `--section`,
@@ -196,7 +204,9 @@ come from one renderer, `cli/reads/overview.rs`, for the detail and for
 to run again comes from `cli/printed.rs`: the next page of `search`, `read` and
 `folder tree`, the follow-ups of `overview`, `--confirm` after a preview and the
 `--sheet` choices of a read. It quotes for PowerShell on Windows and for a POSIX
-shell elsewhere. PowerShell can change an argument that is empty, holds a double
+shell elsewhere. A search's `More` line carries the original `--expr` argument
+and independent controls with the new continuation. PowerShell can change an
+argument that is empty, holds a double
 quote, or has whitespace and ends with a backslash. Such a command is not
 printed: the reason and the complete request stand in its place. An argument
 that is not Unicode, such as a service folder, stays exact: a POSIX command

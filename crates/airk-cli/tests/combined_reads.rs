@@ -3182,6 +3182,147 @@ async fn configured_group_search_narrows_paths_and_refuses_retired_selectors() -
     assert!(!pipe::renew_if_known(&fixture.control, &window).await?);
     Ok(())
 }
+#[tokio::test]
+async fn cli_search_expression_matches_flags_and_crosses_the_same_continuations() -> Result<()> {
+    use airk_core::{
+        evidence_read::{EvidenceOperation, SEARCH_VERSIONS},
+        read_continuation::{issue, request_digest},
+        read_scope::EvidenceBase,
+    };
+
+    let fixture = Fixture::new(true)?;
+    let registration = &fixture.registrations[0];
+    let root = Path::new(&registration.root);
+    let tests = root.join("tests");
+    fs::create_dir(&tests)?;
+    let test_path = tests.join("hidden.rs");
+    let test_source =
+        b"#[test]\nfn test_boundary() { assert_eq!(\"boundaryneedle\", \"boundaryneedle\"); }\n";
+    fs::write(&test_path, test_source)?;
+    let kernel = airk_kernel::Kernel::open_service_collection(
+        root,
+        Some(PathBuf::from(&registration.data_root)),
+        &registration.collection,
+    )?;
+    kernel.configure_vectors(false)?;
+    kernel.index()?;
+    drop(kernel);
+    let _service = fixture.start().await?;
+
+    let expression = [
+        "search",
+        "--expr",
+        "'boundaryneedle' kind:text NOT type:tests",
+    ];
+    let flags = [
+        "search",
+        "boundaryneedle",
+        "--kind",
+        "text",
+        "--match",
+        "phrase",
+        "--exclude-type",
+        "tests",
+    ];
+    let scope = [
+        "--in",
+        "folder:combined0",
+        "--sort",
+        "path",
+        "--limit",
+        "1",
+        "--detail",
+        "--json",
+    ];
+    async fn read(fixture: &Fixture, args: Vec<&str>) -> Result<Value> {
+        let mut data = common::ctl::data(&public(fixture, &args).await?)?;
+        // A non-current observation in the CLI's folders list can carry
+        // this call's clock. Keep reconciliation dates, publications,
+        // evidence and tokens exact.
+        let folders = data["folders"]
+            .as_array_mut()
+            .context("search freshness folders")?;
+        assert_eq!(folders.len(), 1);
+        common::native::drop_freshness_time(&mut folders[0])?;
+        Ok(data)
+    }
+
+    let expression_first = read(&fixture, [&expression[..], &scope].concat()).await?;
+    let flags_first = read(&fixture, [&flags[..], &scope].concat()).await?;
+    assert_eq!(expression_first, flags_first);
+    let expression_token = expression_first["continuation"]
+        .as_str()
+        .context("expression page one token")?;
+    let flag_token = flags_first["continuation"]
+        .as_str()
+        .context("flags page one token")?;
+    // Pin both bindings to the known typed request and the live publication
+    // context rather than comparing two tokens with no independent control.
+    let typed = json!({
+        "op":"search",
+        "input":{
+            "query":"boundaryneedle","match":"phrase","kind":"text",
+            "filters":{"exclude_categories":["tests"]},"order":"path","limit":1,"detail":true
+        }
+    });
+    let native = common::native::owner_evidence(
+        &fixture.control,
+        "folder:combined0",
+        typed.clone(),
+        None,
+        None,
+    )
+    .await?
+    .map_err(|error| anyhow::anyhow!("typed control search refused: {error:?}"))?;
+    let typed: EvidenceOperation = serde_json::from_value(typed)?;
+    let limits = typed.settle(Default::default())?;
+    let digest = request_digest(
+        &EvidenceBase::Named {
+            name: "folder:combined0".into(),
+        },
+        &Default::default(),
+        &typed,
+        &limits,
+    )?;
+    let token = issue(&digest, &native.context.state(SEARCH_VERSIONS)?, 1)?;
+    assert_eq!(native.continuation.as_deref(), Some(token.as_str()));
+    assert_eq!(expression_token, token);
+    assert_eq!(flag_token, token);
+    let expression_second = read(
+        &fixture,
+        [&expression[..], &scope, &["--continue", flag_token]].concat(),
+    )
+    .await?;
+    let flags_second = read(
+        &fixture,
+        [&flags[..], &scope, &["--continue", expression_token]].concat(),
+    )
+    .await?;
+    assert_eq!(expression_second, flags_second);
+
+    for (page, path) in [
+        (&expression_first, "api/policy.md"),
+        (&expression_second, "api-other/policy.md"),
+    ] {
+        assert_eq!(page["total"], json!({"kind":"exact","count":4}));
+        assert_eq!(
+            page["filtered"],
+            json!({"hid_every_match":false,"hidden":["tests"]})
+        );
+        let hits = page["results"].as_array().context("search hits")?;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["path"], path);
+        assert!(hits[0]["citation"].is_object());
+        assert!(
+            hits[0]["ref"]
+                .as_str()
+                .is_some_and(|reference| !reference.is_empty())
+        );
+    }
+    assert_eq!(fs::read(&test_path)?, test_source);
+    fixture.assert_sources_unchanged()
+}
+
 /// One in-process public `airk` command on the fixture's control root.
 async fn public(f: &Fixture, arguments: &[&str]) -> Result<std::process::Output> {
     let mut command = Ctl::new();

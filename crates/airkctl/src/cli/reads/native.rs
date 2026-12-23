@@ -74,14 +74,20 @@ fn overview(args: &OverviewArgs) -> Result<ProfileRequest, CliFailure> {
 }
 
 fn search(args: &SearchArgs) -> Result<SearchInput, CliFailure> {
+    let order = args.results.sort.unwrap_or_default();
+    let limit = args.results.page_size("search") as u32;
+    let detail = args.controls.detail;
+    if let Some(fields) = args.expression_fields()? {
+        return Ok(fields.into_search_input(order, limit, detail));
+    }
     Ok(SearchInput {
         query: args.query.clone(),
         match_mode: args.match_mode.unwrap_or_default(),
         kind: args.kind,
         filters: args.results.filters()?,
-        order: args.results.sort.unwrap_or_default(),
-        limit: args.results.page_size("search") as u32,
-        detail: args.controls.detail,
+        order,
+        limit,
+        detail,
     })
 }
 

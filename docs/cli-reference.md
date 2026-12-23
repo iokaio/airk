@@ -1450,13 +1450,16 @@ Options:
 ```text
 Search code and documents; results carry original locators, revisions and citations
 
-Usage: airk search [OPTIONS] <QUERY>
+Usage: airk search [OPTIONS] [QUERY]
 
 Arguments:
-  <QUERY>
+  [QUERY]
           The text to find. Shell quotes only group words
 
 Options:
+      --expr <EXPRESSION>
+          Search expression preview. Give the expression as one shell argument
+
       --match <MODE>
           terms (default) finds passages with every word, so use a few words, not a question; phrase finds contiguous text; exact finds one identifier or requirement ID
 
