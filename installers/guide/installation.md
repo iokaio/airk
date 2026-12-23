@@ -29,7 +29,7 @@ Removing the extension leaves the AIRK service, the airk command and your data i
 
 ## Use the portable ZIP
 
-Extract the whole ZIP into a new private folder that you can write to, and keep its files together. Use the real folder path, not a link to it. On macOS, use /private/tmp instead of /tmp. Open a terminal in that folder.
+Extract the whole ZIP into a new private folder that you can write to, and keep its files together. Use the real folder path, not a link to it. Choose a folder where it can stay: the copy does not start after its folder is moved or renamed. On macOS, use /private/tmp instead of /tmp. Open a terminal in that folder.
 
 On Windows, in PowerShell:
 
@@ -47,7 +47,7 @@ Approve each source folder in Admin. The copy keeps its indexes, settings and lo
 
 If another AIRK copy is running, the launcher names it and stops. Stop that copy from its own Admin first. The ZIP also contains the VS Code package. Installing it is optional.
 
-Stop the portable copy before you move or delete its folder:
+Keep the folder where you first started the copy. It does not start after the folder is moved or renamed, or when its drive gets another letter. Move the folder back, or extract a new copy and add your folders again. Stop the copy before you delete its folder:
 
 ```
 .\rk.cmd service stop

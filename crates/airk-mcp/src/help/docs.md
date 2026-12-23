@@ -65,7 +65,7 @@ Open **AIRK**, then **Admin**, in a local VS Code window. Check the extension ve
 action: Run AIRK from a ZIP
 words: portable, zip, extract, without installing, usb, no installer, rk.cmd, launcher, second copy, try airk
 
-Extract the whole ZIP into a new private folder that you can write to, and keep its files together. Use the real folder path, not a link to it. On macOS, use `/private/tmp` instead of `/tmp`. Open a terminal in that folder.
+Extract the whole ZIP into a new private folder that you can write to, and keep its files together. Use the real folder path, not a link to it. Choose a folder where it can stay: the copy does not start after its folder is moved or renamed. On macOS, use `/private/tmp` instead of `/tmp`. Open a terminal in that folder.
 
 On Windows, in PowerShell:
 
@@ -135,7 +135,7 @@ words: portable upgrade, new zip, extract, copy, move folder, import portable da
 
 Stop the old copy. Extract the new ZIP into a different folder and start it there. The new copy has its own empty storage, so approve your source folders again and let AIRK build the indexes. The old folder is not changed. To go back, stop the new copy and start the old one.
 
-Stop the portable copy before you move or delete its folder:
+Keep the folder where you first started the copy. It does not start after the folder is moved or renamed, or when its drive gets another letter. Move the folder back, or extract a new copy and add your folders again. Stop the copy before you delete its folder:
 
 ```
 .\rk.cmd service stop
