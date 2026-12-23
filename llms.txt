@@ -4,7 +4,7 @@
 
 Read `docs/ai/README.md` first. The pages under `docs/ai/` are written for AI agents: they are short, mark each claim as current, plan or historical, and link to the authoritative contracts, decisions and code. Many other documents in this repository are dated records of past work; `docs/ai/current-and-historical.md` says which.
 
-The source implements AIRK 1.10.0 Trim. The final-round private Trim build is 1.9.203. See the [1.10.0 release notes](docs/releases/release-1.10.0.md).
+The source implements AIRK 1.10.0 Trim. The final-round private Trim build is 1.9.204. See the [1.10.0 release notes](docs/releases/release-1.10.0.md).
 
 ## Start here
 

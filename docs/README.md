@@ -4,7 +4,7 @@
 
 AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes code and documents and returns cited evidence to people and coding agents. This page is the map of its documentation. Each folder holds one kind of document, so you can tell from a path whether a page describes the current product or records past work.
 
-**AIRK 1.9.203** is the final-round private Trim build. [1.9.12 release notes](releases/release-1.9.12.md) · [Release history](releases/README.md)
+**AIRK 1.9.204** is the final-round private Trim build. [1.9.12 release notes](releases/release-1.9.12.md) · [Release history](releases/README.md)
 
 Search is lexical and needs no AI model. The service registry uses SQLite WAL. Coding agents connect through their own MCP client. The **Dark** switch in Workbench, Management and Help selects the Dark or Light palette. Both hosts default to Dark and remember their own choice. The release workflow signs and notarizes the macOS installers for Apple silicon and Intel. [What's new in 1.9.0](releases/release-1.9.0.md#whats-new)
 
