@@ -887,6 +887,10 @@ that qualification uses the matched pair.
 - A registry list, status or draft read that meets contention reports
   `registry_busy` as `refused` with `retryable: true` and 100 ms retry guidance.
   Retry with the original read inputs.
+- A registry write that returns contention is `registry_busy`, exit 1
+  (`refused`), with `retryable: true`. The reply has no read retry delay.
+  `folder add` and `index refresh` report a busy request epoch and stop
+  before preparing or submitting a change. The caller can try again.
 - An accepted registry mutation whose reply is unavailable reports
   `registry_response_unknown_retry_with_key` as `outcome_unknown` (exit 6).
   The error retains the complete native reply and sets `retryable: false`.

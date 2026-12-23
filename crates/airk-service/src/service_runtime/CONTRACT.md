@@ -292,8 +292,14 @@ status return their observed result or a typed `registry_busy` refusal with
 100 ms retry guidance when admission, SQLite contention or reply delivery
 prevents an answer. A retry keeps the original read inputs. A receipt read
 can still report uncertainty about the earlier operation it observes.
-Accepted mutations with unavailable replies keep their original key and
-three-second reply budget.
+SQLite Busy or Locked that prevents a registry write from committing uses
+the existing `registry_busy` failure response. Native clients with a busy
+retry retain the exact request and original deadline. Observations keep
+their 100 ms retry guidance. If Register, Pause or ConfigureWatch commits
+and SQLite contention prevents the reply read, use the existing unavailable
+reply response `registry_response_unknown_retry_with_key`. The client must
+observe the result before trying another write. An uncertain outcome retains
+its original recovery path and reply budget.
 
 Decision 89 gives the maintenance worker exclusive turns with the original
 writable registry and catalog coordinator. Plan advancement, catalog

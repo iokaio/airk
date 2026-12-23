@@ -800,6 +800,91 @@ pub(super) fn data(outcome: Outcome) -> Value {
     }
 }
 
+#[test]
+fn folder_add_and_index_refresh_expose_epoch_refusals_without_replaying() {
+    for (code, message, retryable) in [
+        (
+            "invalid_registry_request",
+            "invalid_registry_request",
+            false,
+        ),
+        (
+            "registry_busy",
+            "AIRK is already handling other work. Wait for the current work to finish, then try again.",
+            true,
+        ),
+    ] {
+        for command in ["folder add", "index refresh"] {
+            for json in [false, true] {
+                let native = Library::new().script("request_epoch", [failure(code)]);
+                let outcome = if command == "folder add" {
+                    review::setup(
+                        &native,
+                        &review::Change {
+                            command: "folder add",
+                            typed: json!({"path": "/work/New", "name": "New"}),
+                        },
+                        review::Step::Preview,
+                        &mut review::Terminal {
+                            input: &mut std::io::empty(),
+                            output: &mut std::io::sink(),
+                        },
+                        |_, _| panic!("an epoch refusal must stop before a setup draft"),
+                    )
+                } else {
+                    let folders = folders_of(&native, "Docs");
+                    index::refresh(&native, &folders, None, &mut |_| panic!("must not wait"))
+                };
+                let methods = native.methods.borrow();
+                assert_eq!(methods.last().map(String::as_str), Some("request_epoch"));
+                assert_eq!(
+                    methods
+                        .iter()
+                        .filter(|method| *method == "request_epoch")
+                        .count(),
+                    1,
+                    "{command}: {methods:?}"
+                );
+                assert!(native.changes.borrow().is_empty(), "{command}");
+                let mut stdout = Vec::new();
+                let mut stderr = Vec::new();
+                let mut io = crate::cli::Io {
+                    read_attempt: None,
+                    stdin: &mut std::io::empty(),
+                    stdout: &mut stdout,
+                    stderr: &mut stderr,
+                    full_responses: false,
+                    window_scope: false,
+                };
+                let mut context = Context {
+                    output: crate::cli::Output::Text,
+                    native_owner: true,
+                    io: &mut io,
+                };
+                assert_eq!(
+                    finish(&mut context, command, JsonOutput { json }, outcome),
+                    1
+                );
+                if json {
+                    assert!(stderr.is_empty());
+                    let reply: Value = serde_json::from_slice(&stdout).unwrap();
+                    assert_eq!(reply["command"], command);
+                    assert_eq!(reply["error"]["code"], code);
+                    assert_eq!(reply["error"]["message"], message);
+                    assert_eq!(reply["error"]["retryable"], retryable);
+                    assert!(reply["error"].get("retry_after_ms").is_none());
+                } else {
+                    assert!(stdout.is_empty());
+                    assert_eq!(
+                        String::from_utf8(stderr).unwrap(),
+                        format!("airk: {message}\n")
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// The exit class and code of a refusal.
 pub(super) fn refusal_of<T>(outcome: Result<T, CliFailure>) -> (ExitClass, String) {
     match outcome {

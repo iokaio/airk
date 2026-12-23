@@ -482,6 +482,20 @@ fn execute_request(registry: &mut ServiceRegistry, method: ControlMethod) -> Con
     execute(registry, method).unwrap_or_else(|error| failure_response(&error, read_only))
 }
 const INVALID_REGISTRY_REQUEST: &str = "invalid_registry_request";
+const REGISTRY_OUTCOME_UNKNOWN: &str = "registry_response_unknown_retry_with_key";
+
+/// A write already committed before this read. Even lock contention cannot
+/// make the original mutation safe for automatic replay.
+fn reply_after_registry_write(result: Result<ControlResponse>) -> Result<ControlResponse> {
+    match result {
+        Err(error) if airk_store::service::registry::is_sqlite_contention(&error) => {
+            Ok(ControlResponse::Failure {
+                code: REGISTRY_OUTCOME_UNKNOWN.into(),
+            })
+        }
+        other => other,
+    }
+}
 
 fn failure_response(error: &anyhow::Error, read_only: bool) -> ControlResponse {
     use airk_store::service::registry::{
@@ -609,7 +623,15 @@ fn failure_response(error: &anyhow::Error, read_only: bool) -> ControlResponse {
                 || error.is::<airk_store::service::data_scope::UnboundDataRoot>())
             .then(|| "data_root_scope_conflict".into())
         })
-        .unwrap_or_else(|| INVALID_REGISTRY_REQUEST.into());
+        .unwrap_or_else(|| {
+            // Keep the same refusal as a write blocked before mailbox admission.
+            // Typed uncertain outcomes and other refusals have already returned.
+            if !read_only && airk_store::service::registry::is_sqlite_contention(error) {
+                "registry_busy".into()
+            } else {
+                INVALID_REGISTRY_REQUEST.into()
+            }
+        });
     ControlResponse::Failure { code }
 }
 
@@ -989,9 +1011,11 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         ControlMethod::Register { project } => {
             airk_kernel::service_projects::validate(&project)?;
             registry.register(&project)?;
-            ControlResponse::Registered {
-                project: registry.get(project.binding)?,
-            }
+            return reply_after_registry_write(
+                registry
+                    .get(project.binding)
+                    .map(|project| ControlResponse::Registered { project }),
+            );
         }
         ControlMethod::Console {
             after,
@@ -1057,10 +1081,12 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         },
         ControlMethod::ConfigureWatch { project, enabled } => {
             registry.configure_watch(project, enabled)?;
-            ControlResponse::Watch {
-                project,
-                observation: registry.watch(project)?.observation,
-            }
+            return reply_after_registry_write(registry.watch(project).map(|saved| {
+                ControlResponse::Watch {
+                    project,
+                    observation: saved.observation,
+                }
+            }));
         }
         ControlMethod::RequestEpoch => {
             let (namespace, epoch) = registry
@@ -1131,9 +1157,11 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         },
         ControlMethod::Pause { project, paused } => {
             registry.pause(project, paused)?;
-            ControlResponse::Registered {
-                project: registry.get(project)?,
-            }
+            return reply_after_registry_write(
+                registry
+                    .get(project)
+                    .map(|project| ControlResponse::Registered { project }),
+            );
         }
         ControlMethod::Cancel { id } => ControlResponse::Job {
             job: registry.request_cancellation(id)?,
@@ -1667,7 +1695,7 @@ impl Management {
             Ok(Ok(response)) => response,
             _ if observation => ControlResponse::registry_busy(),
             _ => ControlResponse::Failure {
-                code: "registry_response_unknown_retry_with_key".into(),
+                code: REGISTRY_OUTCOME_UNKNOWN.into(),
             },
         }
     }
@@ -1894,10 +1922,13 @@ mod tests {
             rusqlite::ffi::SQLITE_CORRUPT,
             rusqlite::ffi::SQLITE_IOERR,
             rusqlite::ffi::SQLITE_CONSTRAINT,
+            rusqlite::ffi::SQLITE_FULL,
         ] {
             let error =
                 rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None).into();
             assert!(!airk_store::service::registry::is_read_contention(&error));
+            assert!(matches!(failure_response(&error, false),
+                ControlResponse::Failure { code } if code == "invalid_registry_request"));
         }
         // The source-review adapter can contend with the collection writer
         // before reaching SQL. Retry remains limited to an established read.
@@ -1982,15 +2013,24 @@ mod tests {
             matches!(execute_request(&mut registry, ControlMethod::Job { id: job.id }),
             ControlResponse::Retry(retry) if retry.code == "registry_busy" && retry.retry_after_ms.get() == 100)
         );
-        // A mutation must not acquire the read-only retry contract.
-        assert!(
-            matches!(execute_request(&mut registry, ControlMethod::Pause { project: project.binding, paused: true }),
-            ControlResponse::Failure { code } if code == "invalid_registry_request")
-        );
-        assert!(
-            matches!(execute_request(&mut registry, ControlMethod::RequestEpoch),
-            ControlResponse::Failure { code } if code == "invalid_registry_request")
-        );
+        // A contended write has the same refusal as a full mailbox, without
+        // the observation's native retry delay.
+        for method in [
+            ControlMethod::RequestEpoch,
+            ControlMethod::Pause {
+                project: project.binding,
+                paused: true,
+            },
+            ControlMethod::CancelPending { id: job.id },
+        ] {
+            let operation = serde_json::to_value(&method)?;
+            let blocked = registry_request(&mut registry, &root, method, None);
+            assert_eq!(
+                serde_json::to_value(blocked)?,
+                serde_json::json!({"status": "failure", "code": "registry_busy"}),
+                "{operation}"
+            );
+        }
         sql.execute_batch("ROLLBACK")?;
         assert_eq!(registry.saved_request_epoch()?, (namespace, epoch));
         let ControlResponse::Job { job: observed } =
@@ -2001,6 +2041,26 @@ mod tests {
         assert_eq!(observed.id, job.id);
         assert_eq!(observed.attempts, 0);
         assert!(!registry.get(project.binding)?.paused);
+
+        // A writer can block the reply read after the original write commits.
+        // Returning registry_busy here would let the native client replay it.
+        registry.pause(project.binding, true)?;
+        sql.execute_batch("BEGIN EXCLUSIVE")?;
+        let response = reply_after_registry_write(
+            registry
+                .get(project.binding)
+                .map(|project| ControlResponse::Registered { project }),
+        )?;
+        assert_eq!(
+            serde_json::to_value(response)?,
+            serde_json::json!({
+                "status": "failure",
+                "code": "registry_response_unknown_retry_with_key",
+            })
+        );
+        sql.execute_batch("ROLLBACK")?;
+        assert!(registry.get(project.binding)?.paused);
+
         // Incoherent stored state is still a failure, never retried as contention.
         sql.execute(
             "UPDATE service_jobs SET state='succeeded' WHERE id=?1",

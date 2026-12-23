@@ -75,22 +75,24 @@ pub fn validate_stopped_registry_files(database: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Identifies SQLite lock contention. It does not establish whether an
+/// enclosing operation has already performed any effects.
+pub fn is_sqlite_contention(error: &anyhow::Error) -> bool {
+    matches!(
+        error
+            .downcast_ref::<rusqlite::Error>()
+            .and_then(rusqlite::Error::sqlite_error_code),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
 /// Only callers that have established a read-only operation may retry this failure.
 /// Corruption, I/O, validation and missing records remain ordinary failures.
 ///
 /// The rules of a group can need the publication of a folder, so the folder's
 /// own lock counts as well as the registry's.
 pub fn is_read_contention(error: &anyhow::Error) -> bool {
-    error.is::<super::collection::SelectionContention>()
-        || error
-            .downcast_ref::<rusqlite::Error>()
-            .and_then(rusqlite::Error::sqlite_error)
-            .is_some_and(|error| {
-                matches!(
-                    error.code,
-                    rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
-                )
-            })
+    error.is::<super::collection::SelectionContention>() || is_sqlite_contention(error)
 }
 
 mod integrity_guard;
