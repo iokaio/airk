@@ -78,7 +78,7 @@
     },
     {
       "name": "search",
-      "description": "Find a name, phrase, ID or value in the indexed code and documents. Use query and typed options to compose a search. Use expr for an expression a person gave you.",
+      "description": "Find a name, phrase, ID or value in the indexed code and documents. Each result has the path, the place in the original file and a citation. Open one with read_source.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -212,23 +212,14 @@
         "additionalProperties": false,
         "oneOf": [
           {
-            "required": ["query"],
-            "not": {"required": ["expr"]}
+            "required": [
+              "query"
+            ]
           },
           {
-            "required": ["expr"],
-            "not": {
-              "anyOf": [
-                {"required": ["query"]},
-                {"required": ["match"]},
-                {"required": ["kind"]},
-                {"required": ["type"]},
-                {"required": ["exclude_type"]},
-                {"required": ["language"]},
-                {"required": ["ext"]},
-                {"required": ["exclude_ext"]}
-              ]
-            }
+            "required": [
+              "expr"
+            ]
           }
         ]
       },

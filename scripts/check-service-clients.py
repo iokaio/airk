@@ -1634,12 +1634,8 @@ class Fixture:
         combinators = ("oneOf", "anyOf", "allOf", "not", "if", "then", "else")
         groups = {item["name"]: {key: item["inputSchema"][key] for key in combinators if key in item["inputSchema"]}
                   for item in catalog}
-        expression_conflicts = ("query", "match", "kind", "type", "exclude_type", "language", "ext", "exclude_ext")
         assert {name: group for name, group in groups.items() if group} == {
-            "search": {"oneOf": [
-                {"required": ["query"], "not": {"required": ["expr"]}},
-                {"required": ["expr"], "not": {"anyOf": [{"required": [name]} for name in expression_conflicts]}},
-            ]},
+            "search": {"oneOf": [{"required": ["query"]}, {"required": ["expr"]}]},
             "read_source": {"oneOf": [{"required": ["path"]}, {"required": ["ref"]}]},
             "map_change": {"oneOf": [{"required": ["target"]}, {"required": ["change"]}]},
         }, groups

@@ -464,20 +464,12 @@ fn tool(name: &str, description: &str, required: &[&str], groups: &[Value]) -> V
     let mut schema =
         json!({"type": "object", "properties": properties, "additionalProperties": false});
     let alternatives = match name {
+        SEARCH => Some(["query", "expr"]),
         READ_SOURCE => Some(["path", "ref"]),
         MAP_CHANGE => Some(["target", "change"]),
         _ => None,
     };
-    if name == SEARCH {
-        let expression_conflicts: Vec<_> = SEARCH_FIELDS
-            .iter()
-            .map(|(name, _)| json!({"required": [name]}))
-            .collect();
-        schema["oneOf"] = json!([
-            {"required": ["query"], "not": {"required": ["expr"]}},
-            {"required": ["expr"], "not": {"anyOf": expression_conflicts}},
-        ]);
-    } else if let Some([first, second]) = alternatives {
+    if let Some([first, second]) = alternatives {
         schema["oneOf"] = json!([{"required": [first]}, {"required": [second]}]);
     }
     if !required.is_empty() {
@@ -534,7 +526,7 @@ fn definitions() -> Vec<Value> {
         ),
         tool(
             SEARCH,
-            "Find a name, phrase, ID or value in the indexed code and documents. Use query and typed options to compose a search. Use expr for an expression a person gave you.",
+            "Find a name, phrase, ID or value in the indexed code and documents. Each result has the path, the place in the original file and a citation. Open one with read_source.",
             &[],
             &[
                 json!({
