@@ -3191,7 +3191,7 @@ async fn cli_search_expression_matches_flags_and_crosses_the_same_continuations(
     };
 
     let fixture = Fixture::new(true)?;
-    let registration = &fixture.registrations[0];
+    let registration = &fixture.registrations[2];
     let root = Path::new(&registration.root);
     let tests = root.join("tests");
     fs::create_dir(&tests)?;
@@ -3226,7 +3226,7 @@ async fn cli_search_expression_matches_flags_and_crosses_the_same_continuations(
     ];
     let scope = [
         "--in",
-        "folder:combined0",
+        "folder:combined2",
         "--sort",
         "path",
         "--limit",
@@ -3267,7 +3267,7 @@ async fn cli_search_expression_matches_flags_and_crosses_the_same_continuations(
     });
     let native = common::native::owner_evidence(
         &fixture.control,
-        "folder:combined0",
+        "folder:combined2",
         typed.clone(),
         None,
         None,
@@ -3278,7 +3278,7 @@ async fn cli_search_expression_matches_flags_and_crosses_the_same_continuations(
     let limits = typed.settle(Default::default())?;
     let digest = request_digest(
         &EvidenceBase::Named {
-            name: "folder:combined0".into(),
+            name: "folder:combined2".into(),
         },
         &Default::default(),
         &typed,
@@ -3319,6 +3319,12 @@ async fn cli_search_expression_matches_flags_and_crosses_the_same_continuations(
                 .is_some_and(|reference| !reference.is_empty())
         );
     }
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    combined_reads::evidence_delivery::search_expression_transports(
+        &fixture,
+        [&expression_first, &expression_second],
+    )
+    .await?;
     assert_eq!(fs::read(&test_path)?, test_source);
     fixture.assert_sources_unchanged()
 }

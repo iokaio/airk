@@ -1113,6 +1113,148 @@ async fn browser_evidence_preserves_the_complete_native_reply() -> Result<()> {
     Ok(())
 }
 
+/// The live Windows service serves all four expression entry points.
+pub(crate) async fn search_expression_transports(
+    fixture: &Fixture,
+    cli: [&Value; 2],
+) -> Result<()> {
+    use bytes::Bytes;
+    use http_body_util::{BodyExt, Full};
+    use hyper::{Request, header};
+
+    const EXPR: &str = "'boundaryneedle' kind:text NOT type:tests";
+    let index = fixture.indexes[2];
+    let group = fixture.projects[2];
+    let typed = json!({
+        "query":"boundaryneedle", "match":"phrase", "kind":"text",
+        "filters":{"exclude_categories":["tests"]},
+    });
+
+    let mut mcp = McpSession::start_scope(fixture, http::Scope::indexes([index]))?;
+    let host = format!("127.0.0.1:{}", mcp.transport.endpoint.url.port());
+    let (mut browser, driver, cookie) = open_admin_browser(
+        &fixture.control,
+        &mcp.transport.endpoint,
+        "/admin/workbench",
+    )
+    .await?;
+    let mut i2 = AgentParitySession::start(fixture)?;
+    let catalog = pipe::clock(&fixture.control).await?;
+    let grant = i2.call(json!({"scope_select":{"selection":{
+        "namespace":catalog.namespace, "expected_catalog_revision":catalog.revision,
+        "index_ids":[index], "project_ids":[group]
+    }}}))?;
+    assert_eq!(grant["status"], "scope", "{grant}");
+
+    let post = |operation: &str, body: &Value| {
+        Request::post(format!("/admin/api/v1/call/{operation}"))
+            .header(header::HOST, &host)
+            .header(header::ORIGIN, format!("http://{host}"))
+            .header(header::COOKIE, &cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("sec-fetch-site", "same-origin")
+            .header("x-airk-request", "1")
+            .body(Full::new(Bytes::from(body.to_string())))
+    };
+    let parse = json!({"op":"parse","expr":EXPR});
+    let response = browser
+        .send_request(post("airk.search-expression/1", &parse)?)
+        .await?;
+    assert_eq!(response.status(), 200);
+    let parsed: Value = serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+    let browser_fields = &parsed["result"]["reply"]["fields"];
+    assert_eq!(browser_fields, &typed);
+
+    let parsed = i2.call(json!({"control":{"method":{
+        "airk.search-expression/1":{"request":parse}
+    }}}))?;
+    assert_eq!(parsed["status"], "search_expression", "{parsed}");
+    let editor_fields = &parsed["reply"]["fields"];
+    assert_eq!(editor_fields, &typed);
+
+    let operation = |fields: &Value| {
+        let mut input = fields.clone();
+        input["order"] = json!("path");
+        input["limit"] = json!(1);
+        input["detail"] = json!(true);
+        json!({"op":"search","input":input})
+    };
+    let mut cursors = [Value::Null, Value::Null, Value::Null];
+    for (page, expected) in cli.into_iter().enumerate() {
+        let mut expression = json!({"expr":EXPR,"sort":"path","limit":1,"detail":true});
+        let mut options = json!({
+            "query":"boundaryneedle","match":"phrase","kind":"text",
+            "exclude_type":["tests"],"sort":"path","limit":1,"detail":true
+        });
+        if !cursors[0].is_null() {
+            expression["continuation"] = cursors[0].clone();
+            options["continuation"] = cursors[0].clone();
+        }
+        let expressed = agent_parity_body(
+            &mcp.call_mcp(20 + page as u64 * 2, "search", expression)?["result"],
+        )?;
+        let structured =
+            agent_parity_body(&mcp.call_mcp(21 + page as u64 * 2, "search", options)?["result"])?;
+        assert_eq!(expressed["result"], structured["result"]);
+        assert_eq!(expressed["continuation"], structured["continuation"]);
+        cursors[0] = expressed["continuation"].clone();
+
+        let mut browser_page = None;
+        let mut editor_page = None;
+        for (browser_input, editor_input) in [(browser_fields, editor_fields), (&typed, &typed)] {
+            let input = json!({
+                "base":{"kind":"named","name":"folder:combined2"},
+                "operation":operation(browser_input),"continuation":cursors[1],
+            });
+            let response = browser.send_request(post("evidence.read", &input)?).await?;
+            assert_eq!(response.status(), 200);
+            let body: Value =
+                serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+            assert_eq!(body["result"]["status"], "evidence_read", "{body}");
+            let reply = &body["result"]["reply"];
+            let item = (reply["result"].clone(), reply["continuation"].clone());
+            if let Some(earlier) = &browser_page {
+                assert_eq!(&item, earlier);
+            } else {
+                browser_page = Some(item);
+            }
+
+            let frame = i2.call(json!({"control":{"method":{"evidence_read":{"request":{
+                "base":{"kind":"named","name":group},
+                "operation":operation(editor_input),"continuation":cursors[2],
+            }}}}}))?;
+            assert_eq!(frame["response"]["status"], "evidence_read", "{frame}");
+            let reply = &frame["response"]["reply"];
+            let item = (reply["result"].clone(), reply["continuation"].clone());
+            if let Some(earlier) = &editor_page {
+                assert_eq!(&item, earlier);
+            } else {
+                editor_page = Some(item);
+            }
+        }
+        let (browser_result, browser_cursor) = browser_page.context("browser page")?;
+        let (editor_result, editor_cursor) = editor_page.context("editor page")?;
+        cursors[1] = browser_cursor;
+        cursors[2] = editor_cursor;
+
+        for result in [&expressed["result"], &browser_result, &editor_result] {
+            let output = &result["output"];
+            for key in ["results", "total", "filtered", "verification"] {
+                assert_eq!(
+                    output.get(key),
+                    expected.get(key),
+                    "page {} field {key}",
+                    page + 1
+                );
+            }
+        }
+        assert!(cursors.iter().all(Value::is_string));
+    }
+    drop(browser);
+    driver.await??;
+    Ok(())
+}
+
 /// Scan one folder and publish it, without the job of the service that saves
 /// afterwards what the folder's groups and agents need reviewed.
 async fn scan(fixture: &Fixture, folder: usize) -> Result<()> {
