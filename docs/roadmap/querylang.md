@@ -8,7 +8,7 @@ The stronger reason to add a language is a question such as “Where does config
 
 ## Why wait
 
-Private build 1.9.205 is the 1.10 candidate. Even the smallest shortcut, treating a whole quoted query as a phrase, would change existing searches. A shell may strip those quotes while a search box preserves them. The change would require a contract decision, a fresh signed candidate and repeat checks of affected search, Help, installed clients and continuations before the [owner's final check](../campaigns/workbench-v2/decisions.md#decision-183--the-owner-tests-only-the-final-installer). The existing `--match phrase` already does the job.
+Private build 1.9.205 is the 1.10 candidate. Even the smallest shortcut, treating a whole quoted query as a phrase, would change existing searches. A shell may strip those quotes while a search box preserves them. The change would require a contract decision, a fresh signed candidate and repeat checks of affected search, Help, installed clients and continuations before the [owner's final check](../campaigns/workbench-v2/decisions.md#decision-183--the-owner-tests-only-the-final-installer). To find words together today, use `--match phrase` in the console or choose **Filter → Match → This phrase** in Find. In the default search, quotes around the words do not turn on phrase matching.
 
 For 1.11, try the questions below with and without expressions. Compare time, corrections and unintended changes in scope or results when moving between clients. Keep it only if people can repeat a search faster or with fewer mistakes and get equivalent answers. Neither a pilot nor a release date has been approved.
 
@@ -17,6 +17,62 @@ For 1.11, try the questions below with and without expressions. Compare time, co
 1. **[GitHub Code Search](https://docs.github.com/en/search-github/github-code-search/understanding-github-code-search-syntax).** Borrow space-separated words, named qualifiers and `NOT`. Its bare terms can match a path or content, and it has a qualifier for symbol definitions. This gives the closest starting point for AIRK's mix of files, code and documents. Use AIRK's own names for its kinds and filters.
 2. **[Sourcegraph](https://sourcegraph.com/docs/code-search/queries).** Short filters such as `lang:` and minus exclusions save typing. Its `file:` accepts a regular expression. That invites searches a literal suffix or a selected directory cannot faithfully answer.
 3. **[Kibana Query Language (KQL)](https://www.elastic.co/docs/reference/query-languages/kql).** Explicit conjunctions and lists such as `ext:(.rs OR .ts)` make filter logic clear. They also take more typing and invite grouping across fields that one AIRK request cannot express.
+
+## How it would look
+
+Find the Rust references to `settle_batch` outside tests in the fictional Payments folder. The 1.11 pilot would include the input choice, results and corrections. The pictures also show two later additions, suggestions and the builder. [Mockup sources and capture instructions](querylang/README.md) are available.
+
+### Find in the browser
+
+![Find set to Expression with kind suggestions and reference highlighted](querylang/typing.png)
+
+*Mock 1. After typing `kind:`, use the arrow keys to highlight a value and Tab to insert it. Otherwise Tab moves to the next control.*
+
+![Three Rust references with the matching line in payouts.rs selected beside the results](querylang/results.png)
+
+*Mock 2. Read the effective settings above the results. The warning says the filters hid matches in tests.*
+
+![Find selects lowercase not and offers Replace with NOT](querylang/correction.png)
+
+*Mock 3. Nothing ran. Replace just the selected word, then press Search.*
+
+### Windows Terminal
+
+![PowerShell search of Payments with three references, the total and a hidden tests note](querylang/console.png)
+
+*Mock 4. Pass the expression as one argument. The existing [search output](../../crates/airkctl/src/cli/reads/view.rs) stays the same.*
+
+![PowerShell identifies the wrong case at bytes 42 through 44 and gives a neutral example](querylang/refusal.png)
+
+*Mock 5. The range `[42, 45)` counts UTF-8 bytes from zero and excludes the end. The [CLI error](../../crates/airkctl/src/contract/CONTRACT.md) gives the fix without repeating the rejected query.*
+
+### The same dialog in both hosts
+
+![Light browser dialog showing the words, unchecked Tests, Rust language, References and the resulting expression](querylang/builder.png)
+
+*Mock 6. Clear Tests and see `NOT type:tests` appear in the expression.*
+
+![Dark VS Code Secondary Side Bar with the same builder fields stacked beside payouts.rs](querylang/vscode.png)
+
+*Mock 7. The expression wraps in the narrower VS Code view. Copy still takes one line.*
+
+## Query builder
+
+**Extend Filter after the pilot.** A separate dialog would duplicate [Filter results](../../packages/ui/src/evidence/frame.ts). It already has Match, Look in, Categories, Languages and File types, and Find can copy the equivalent CLI command. The extra value is seeing how each choice is written and copying that expression for another person or agent.
+
+**In the pilot**, keep Plain as the default. Switching to Expression opens a separate draft with an example placeholder. During the pilot, Expression mode hides Filter and has no builder button. Keep the plain filters shared with Map change intact and out of the expression. Switching back restores the plain draft with its current filters. Clear the previous list, preview and continuation when changing modes. Show the settings from the submitted expression as fixed labels. Edit the text to change them. On a syntax error, clear the results, select the offending text and offer a correction without submitting it.
+
+**After the pilot**, show **Query builder** in place of **Filter** in Expression mode. Open it with the current draft, or empty Words and the defaults for a new search. Keep the Find box as the only expression editor.
+
+- **Fields.** Words holds the target. Match selects terms, phrase or exact text. Look in chooses everything or one hit kind. Check the categories to include. As in [Find today](../../packages/ui/src/evidence/controller.ts), use the shorter list of included or excluded categories when that choice changes. Type language labels in Languages. Each label must match the indexed spelling. You can include languages but cannot exclude them. File types switches between Only and Exclude, keeps both suffix lists and shows the other list when populated.
+- **Preview.** Parse on open. Each edit asks Rust Core to format the fields into a read-only line and count its bytes. Keep untouched filters in their original form. Quote reserved words and punctuation as needed, adding `match:terms` when quotes would otherwise request a phrase. Accept only the latest reply and check that parsing it gives the same request.
+- **Errors.** Keep the original text if parsing fails or a field cannot represent it faithfully. For example, today's Languages control would split `language:"visual basic"`. Explain why, disable the fields, Apply and Copy, and offer **Edit expression** or **Start over**. Start over resets only the dialog draft. For invalid field edits, keep editing enabled and show the correction beside the field. Block Apply and Copy until validation finishes and the expression meets all limits, including 512 bytes after quoting.
+- **Actions.** Apply writes the preview to Find, closes the dialog and searches from page one. Where, sort and page size stay put. Cancel, close and Escape discard edits. Copy takes only the expression, leaves the dialog open and never searches. Keep **Copy CLI command** for the last submitted request.
+- **Access.** Start focus on Words. Tab and Shift+Tab stay inside the dialog. Return focus to its opener on close, or to the selected error in Find for **Edit expression**. Label each field, associate errors with it and announce errors and copy status without reading the preview on every keystroke. Below 720 px stack controls, wrap the preview and allow vertical scrolling.
+
+**Cost beyond the pilot.** The builder is a small extension of the shared dialog. Add a fields-to-expression request, reply and validation errors beside the pilot's parser on both bridges. Generate the bindings and test round trips, stale replies, keyboard use and clipboard failures in both hosts. Each host keeps its navigation, Appearance choice and clipboard integration.
+
+Suggestions are a separate medium change. Use an accessible combobox backed by Core's field and value definitions. Offer fixed choices for match, kind and type, with examples for language and extension. Announce the highlighted option. Arrow keys move, Tab accepts an active suggestion and Escape dismisses the list. Test focus, typing and screen reader feedback in both hosts.
 
 ## Eight familiar ways to search
 
@@ -53,7 +109,7 @@ For example, to repeat the workbook search in the [Payouts group](../drastically
 
 ## How the pilot would work
 
-Add `airk search --expr 'query_name kind:reference NOT type:tests'`, an **Expression** choice in Find, and an optional `expr` alternative in MCP `search`. Never detect the language from punctuation. Accept either an expression or the existing query with its match, kind and filter options. Refuse mixtures, including shortcuts such as `--code-only`. Show the effective fields in Find before replacing any existing filters. Keep order, page size, detail, locations and read controls separate.
+Add `airk search --expr 'query_name kind:reference NOT type:tests'`, an **Expression** choice in Find, and an optional `expr` alternative in MCP `search`. Never detect the language from punctuation. Accept either an expression or the existing query with its match, kind and filter options. Refuse mixtures, including shortcuts such as `--code-only`. Keep the plain filters separate and show the effective expression fields in Find. Keep order, page size, detail, locations and read controls separate.
 
 ```text
 expression = target { space [ "NOT" space ] field ":" value }

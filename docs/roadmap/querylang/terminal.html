@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en"><meta charset="utf-8"><title>PowerShell</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; color:#ccc; background:#0c0c0c; font:16px/22px "Cascadia Mono",Consolas,monospace }
+header { display:flex; align-items:center; gap:15px; padding:7px 14px 0 8px; background:#202020;
+  color:#ededed; font:13px "Segoe UI",sans-serif; height:43px }
+.tab { display:flex; align-items:center; gap:10px; padding:0 12px; background:#0c0c0c; align-self:stretch;
+  min-width:238px; border-radius:8px 8px 0 0 }
+.window { margin-left:auto; font:15px "Segoe UI Symbol",sans-serif; word-spacing:26px }
+.tab span { margin-left:auto }
+pre { margin:0; padding:14px 18px; font:inherit }
+b { font-weight:400; color:#f9f1a5 } i { font-style:normal; color:#9bdaff }
+.cursor { border-left:2px solid #eee }
+#refusal:not(:target), #refusal:target + pre { display:none }
+</style>
+<header><div class="tab"><svg width="19" height="17" viewBox="0 0 22 18"><path fill="#2678ce" d="M4 1h18l-4 16H0z"/>
+<path d="m7 5 4 4-6 4m6 0h5" stroke="white" stroke-width="1.6" fill="none"/></svg>PowerShell<span>×</span></div>
+<span style="font-size:20px">+</span>⌄<span class="window">─ □ ×</span></header>
+<pre id="refusal" class="terminal">PS C:\Dev\Payments&gt; <b>airk</b> search --expr <i>'settle_batch kind:reference language:rust not type:tests'</i> --in Payments
+airk: --expr requires uppercase NOT at bytes [42, 45).
+Try: airk search --expr 'retry NOT type:tests'
+PS C:\Dev\Payments&gt; <span class="cursor"></span></pre>
+<pre class="terminal">PS C:\Dev\Payments&gt; <b>airk</b> search --expr <i>'settle_batch kind:reference language:rust NOT type:tests'</i> --in Payments
+folder:Payments   1 folder   Index current   Coverage complete
+
+  1  src/payouts.rs  line 48  [code, reference]
+     let receipt = settle_batch(batch, ledger)?;
+     in submit_payouts, lines 41 to 52
+
+  2  src/retry.rs  line 76  [code, reference]
+     settle_batch(pending, ledger)
+     in retry_pending, lines 71 to 77
+
+  3  src/worker.rs  line 32  [code, reference]
+     let result = settle_batch(ready, ledger);
+     in close_day, lines 24 to 39
+
+Total 3
+
+Note  The filters hid matches in tests.
+
+Refs  --json and --markdown give each citation a reference for airk read --ref and airk verify.
+PS C:\Dev\Payments&gt; <span class="cursor"></span></pre>
+</html>

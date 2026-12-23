@@ -1,0 +1,51 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en"><meta charset="utf-8"><title>Payments — Visual Studio Code</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#1f1f1f; color:#ccc; font:13px "Segoe UI",sans-serif; height:100vh;
+  display:grid; grid-template-rows:36px 1fr 23px }
+header,footer,.tab,.trail,.title,.status { display:flex; align-items:center; gap:14px; padding:0 12px }
+header,footer,.tab,.title { background:#181818; border-bottom:1px solid #303030 }
+.grow { flex:1 }
+.search { border:1px solid #444; border-radius:5px; text-align:center; padding:3px 84px; background:#252526 }
+main { display:grid; grid-template-columns:minmax(0,1fr) 492px; min-height:0 }
+main > section { display:grid; grid-template-rows:36px 1fr; border-left:1px solid #383838; min-height:0 }
+.title { font-size:12px; font-weight:600; gap:10px }
+.title svg { flex:none }
+.tab { padding-left:0 }
+.tab span:first-child { border-top:1px solid #0078d4; padding:8px 14px; background:#1f1f1f; color:#eee }
+.trail { color:#aaa; height:30px; gap:8px }
+pre { margin:0; font:15px/23px "Cascadia Mono",Consolas,monospace; tab-size:4 }
+.row { display:block; color:#d4d4d4 }
+.row b { display:inline-block; text-align:right; width:48px; padding-right:16px; color:#999; font-weight:400 }
+.active { background:#282828 }
+em { font-style:normal; color:#569cd6 } i { font-style:normal; color:#4ec9b0 }
+strong { font-weight:400; color:#dcdcaa }
+mark { color:inherit; background:#264f78 }
+aside { overflow:hidden }
+iframe { width:100%; height:100%; border:0 }
+footer { border-top:1px solid #303030; font-size:12px }
+</style>
+<header><svg width="18" height="18" viewBox="0 0 24 24"><path fill="#279bea" d="M17 2 7 10 3 7 1 9l4 3-4 4 2 2 4-3 10 8 6-3V4zM17 8v9l-6-5z" fill-rule="evenodd"/></svg>
+File　 Edit　 Selection　 View　 Go　 Run　 Terminal　 Help <span class="grow"></span>←　 → <div class="search">Payments</div>
+<span class="grow"></span>─　　 □　　 ×</header>
+<main>
+  <aside>
+    <div class="tab"><span>rs　 payouts.rs　 ×</span>rs　 retry.rs <span class="grow"></span>◫　 …</div>
+    <div class="trail">src　›　payouts.rs　›　submit_payouts</div>
+    <pre><span class="row"><b>30</b><em>pub</em> <em>struct</em> <i>Receipt</i> {</span><span class="row"><b>31</b>    <em>pub</em> id: <i>BatchId</i>,</span><span class="row"><b>32</b>    <em>pub</em> total: <i>Amount</i>,</span><span class="row"><b>33</b>}</span><span class="row"><b>34</b></span><span class="row"><b>35</b><em>impl</em> <i>Receipt</i> {</span><span class="row"><b>36</b>    <em>pub</em> <em>fn</em> <strong>total</strong>(&amp;<em>self</em>) -> <i>Amount</i> {</span><span class="row"><b>37</b>        <em>self</em>.total</span><span class="row"><b>38</b>    }</span><span class="row"><b>39</b>}</span><span class="row"><b>40</b></span><span class="row"><b>41</b><em>pub</em> <em>fn</em> <strong>submit_payouts</strong>(</span><span class="row"><b>42</b>    batch: <i>Batch</i>,</span><span class="row"><b>43</b>    ledger: &amp;<em>mut</em> <i>Ledger</i>,</span><span class="row"><b>44</b>) -> <i>Result</i>&lt;<i>Receipt</i>> {</span><span class="row"><b>45</b>    <em>let</em> id = batch.<strong>id</strong>();</span><span class="row"><b>46</b>    ledger.<strong>validate</strong>(id)?;</span><span class="row"><b>47</b></span><span class="row active"><b>48</b>    <em>let</em> receipt = <strong><mark>settle_batch</mark></strong>(batch, ledger)?;</span><span class="row"><b>49</b>    ledger.<strong>record</strong>(id, &amp;receipt)?;</span><span class="row"><b>50</b></span><span class="row"><b>51</b>    <i>Ok</i>(receipt)</span><span class="row"><b>52</b>}</span><span class="row"><b>53</b></span><span class="row"><b>54</b><em>pub</em> <em>fn</em> <strong>reverse_payout</strong>(</span><span class="row"><b>55</b>    id: <i>BatchId</i>,</span><span class="row"><b>56</b>    ledger: &amp;<em>mut</em> <i>Ledger</i>,</span><span class="row"><b>57</b>) -> <i>Result</i>&lt;()> {</span><span class="row"><b>58</b>    <em>let</em> entry = ledger.<strong>entry</strong>(id)?;</span><span class="row"><b>59</b>    ledger.<strong>reverse</strong>(entry)</span><span class="row"><b>60</b>}</span></pre>
+  </aside>
+  <section>
+    <div class="title">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m2.5 19 6-14 6 14M5 13.5h7"/><path d="m17 7 5 5-5 5"/>
+      </svg>AIRK Workbench<span class="grow"></span>
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-label="Appearance"><circle cx="8" cy="8" r="6" stroke="currentColor" fill="none"/><path fill="currentColor" d="M8 2a6 6 0 0 1 0 12Z"/></svg>
+      …　 ⛶　 ×
+    </div>
+    <iframe title="AIRK Workbench" src="find.html#sidebar"></iframe>
+  </section>
+</main>
+<footer>⑂　main　　ⓧ 0　 △ 0<span class="grow"></span>Ln 48, Col 19　 Spaces: 4　 UTF-8　 LF　 Rust</footer>
+</html>
