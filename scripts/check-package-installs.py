@@ -1184,12 +1184,31 @@ def rollback_after_takeover(machine):
     require_replaced(machine, seen, offer, before_data)
 
 
+def require_usage_only(before, after):
+    """The predecessor's cited search writes its usage ledger and no other file of its data."""
+    other = sorted(path for path in before.keys() | after.keys()
+                   if before.get(path) != after.get(path) and path.rsplit("/", 1)[-1] != "usage.sqlite3")
+    require(not other, f"The predecessor's read changed more than its usage ledger: {other}")
+
+
 @with_earlier
 def failed_replacement(machine):
     """A replacement that stops before it takes over leaves 1.9.201 working. The upgrade can be made later."""
     before, seen, offer, before_data = replacement_baseline(machine, "rollback source")
     frozen, known = machine.frozen(), recovery_folders(machine.custody)
     program = Path(offer["installed"]["program"])
+    old_data = Path(seen["locations"]["data"])
+    census_path = machine.work / "failed-replacement-data.jsonl"
+
+    def census(phase, current, baseline=before_data):
+        changed = {path: {"before": baseline.get(path), "observed": current.get(path)}
+                   for path in sorted(baseline.keys() | current.keys())
+                   if baseline.get(path) != current.get(path)}
+        with census_path.open("a", encoding="utf-8", newline="\n") as receipt:
+            print(json.dumps({"phase": phase, "root": str(old_data), "sha256_changes": changed}),
+                  file=receipt)
+
+    census("baseline", before_data)
 
     def prepared():
         # Linux and macOS stage the new files first. Windows writes its request first.
@@ -1197,16 +1216,25 @@ def failed_replacement(machine):
             return any(program.glob(".airk-replacement-*"))
         return any(any(folder.glob("airk-setup-*/operation.json")) for folder in recovery_folders(machine.custody) - known)
     stop_when(machine, machine.standalone, "replace", prepared)
+    interrupted_data = tree_state(old_data)
+    census("after-interruption", interrupted_data)
     require(machine.custody.operation is None, "The replacement already owned the installation. Run this case again.")
+    require(interrupted_data == before_data, "The interrupted replacement changed the predecessor's kept index")
     after = machine.frozen()
     after["program"] = program_files(program)
     require(after == frozen, "A failed replacement changed the installed release")
     cli = machine.cli()
     require(cli.earlier and cli.running() and cli.observe(before["index"]) == before,
             f"{EARLIER_VERSION} does not work after a failed replacement")
+    # The predecessor records usage when its cited search succeeds.
+    retry_data = tree_state(old_data)
+    census("after-predecessor-read", retry_data)
+    require_usage_only(before_data, retry_data)
     require(machine.standalone.review() == offer, "The original replacement is no longer offered")
+    census("after-second-preview", tree_state(old_data), retry_data)
     machine.approve(machine.standalone, "replace", replacement=offer["locations"])
-    require_replaced(machine, seen, offer, before_data)
+    census("after-approved-replacement", tree_state(old_data), retry_data)
+    require_replaced(machine, seen, offer, retry_data)
 
 
 @with_earlier
@@ -1421,6 +1449,18 @@ def run_cases(machine, names):
     return rows
 
 
+def verify_windows_signature(binary, signing):
+    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0"
+    require(shell.is_absolute(), "Expected an absolute Windows PowerShell system path")
+    verified = subprocess.run([
+        str(shell / "powershell.exe"), "-NoProfile", "-File", str(ROOT / "scripts/verify-authenticode.ps1"),
+        "-Binary", str(binary), "-Publisher", signing["publisher"],
+        "-IdentityEku", signing["identity_eku"],
+    ], env={**os.environ, "PSModulePath": str(shell / "Modules")},
+       capture_output=True, text=True, timeout=SETUP_SECONDS)
+    require(verified.returncode == 0, f"The same-format predecessor has no accepted signature: {verified.stderr.strip()}")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--packages", type=Path, required=True, help="folder that holds the three packages of this target")
@@ -1470,12 +1510,7 @@ def main(argv=None):
             "--same-format-earlier is not the file with that SHA-256")
     if args.same_format_earlier and WINDOWS:
         signing = json.loads((ROOT / "scripts/signing-identity.json").read_text(encoding="utf-8"))["windows"]
-        verified = subprocess.run([
-            "powershell.exe", "-NoProfile", "-File", str(ROOT / "scripts/verify-authenticode.ps1"),
-            "-Binary", str(packages["same_format"]), "-Publisher", signing["publisher"],
-            "-IdentityEku", signing["identity_eku"],
-        ], capture_output=True, text=True, timeout=SETUP_SECONDS)
-        require(verified.returncode == 0, f"The same-format predecessor has no accepted signature: {verified.stderr.strip()}")
+        verify_windows_signature(packages["same_format"], signing)
     setup, bundled = extract_vsix(packages["vsix"], work / "vsix", target, version)
     require(digest(bundled) == facts["installer"]["sha256"], "The VSIX holds another installer than the standalone package")
     # As the extension does, run a private copy of the bundled installer.

@@ -98,8 +98,34 @@ function Get-RecoveryParents {
     @(Get-ChildItem -LiteralPath $local -Force -Directory -Filter 'airk-setup-recovery-*').FullName
 }
 
+# Read the finish label only from the setup process we launched or one of its children.
+function Read-SetupFinish([int]$SetupPid, [string]$Expected) {
+    $roots = @($SetupPid)
+    $processes = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId)
+    do {
+        $previous = $roots.Count
+        $roots += @($processes | Where-Object { $_.ParentProcessId -in $roots -and $_.ProcessId -notin $roots } |
+            Select-Object -ExpandProperty ProcessId)
+    } while ($roots.Count -gt $previous)
+    $desktop = [Windows.Automation.AutomationElement]::RootElement
+    foreach ($owner in $roots) {
+        $windowCondition = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$owner)
+        foreach ($window in $desktop.FindAll([Windows.Automation.TreeScope]::Children, $windowCondition)) {
+            try {
+                $text = [Windows.Automation.PropertyCondition]::new(
+                    [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text)
+                foreach ($item in $window.FindAll([Windows.Automation.TreeScope]::Descendants, $text)) {
+                    $label = $item.Current
+                    if (!$label.IsOffscreen -and $label.Name.Contains($Expected)) { return $label.Name }
+                }
+            } catch [Windows.Automation.ElementNotAvailableException] { }
+        }
+    }
+}
+
 function Invoke-Logged([string]$Name, [string]$Exe, [string[]]$Words, [string]$Directory = $cwd,
-    [switch]$Gui, [switch]$Setup, [int]$Seconds = 120) {
+    [switch]$Gui, [switch]$Setup, [int]$Seconds = 120, [string]$FinishText) {
     Assert-AirkCurrentToken $identity
     Check-FreeSpace
     $script:serial++
@@ -137,6 +163,11 @@ function Invoke-Logged([string]$Name, [string]$Exe, [string[]]$Words, [string]$D
         RedirectStandardOutput = $stdout; RedirectStandardError = $stderr; PassThru = $true
     }
     if (!$Gui) { $options.WindowStyle = 'Hidden' }
+    if ($FinishText) {
+        Require ($Gui -and $Setup) 'Only an interactive setup has a visible finish page.'
+        Add-Type -AssemblyName UIAutomationClient
+        Add-Type -AssemblyName UIAutomationTypes
+    }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $oldTemp = $env:TEMP
     $oldTmp = $env:TMP
@@ -150,7 +181,12 @@ function Invoke-Logged([string]$Name, [string]$Exe, [string[]]$Words, [string]$D
     }
     try {
         $overBudget = $false
+        $observedFinish = $null
         do {
+            if ($FinishText -and !$observedFinish -and !$process.HasExited) {
+                $observedFinish = Read-SetupFinish $process.Id $FinishText
+                if ($observedFinish) { Write-Json "$label-finish" @{ text = $observedFinish } }
+            }
             $finished = $process.WaitForExit(1000)
             try { Check-FreeSpace } catch { $overBudget = $true }
         } until ($finished -or $clock.Elapsed.TotalSeconds -ge $Seconds)
@@ -173,7 +209,7 @@ function Invoke-Logged([string]$Name, [string]$Exe, [string[]]$Words, [string]$D
         }
         Get-OwnedEntries $privateTemp | Out-Null
         Require (!$overBudget) "$Name crossed the admitted disk budget."
-        [pscustomobject]@{ exitCode = $exitCode; stdout = $stdout; stderr = $stderr }
+        [pscustomobject]@{ exitCode = $exitCode; stdout = $stdout; stderr = $stderr; finish = $observedFinish }
     } finally { $process.Dispose() }
 }
 
@@ -193,6 +229,17 @@ function Invoke-Public([string]$Name, [string]$Cli, [string[]]$Words, [string]$D
 }
 
 function Read-Captured([string]$Path) { [IO.File]::ReadAllText($Path) }
+
+# With keep running off the service ends by itself after three idle minutes, and
+# `service stop` and `service settings` then refuse. Start it before either.
+function Start-FixtureService([string]$Name, [string]$Cli) {
+    Invoke-Public "$Name-start" $Cli @('service','start') | Out-Null
+}
+
+function Stop-FixtureService([string]$Name, [string]$Cli) {
+    Start-FixtureService $Name $Cli
+    Invoke-Public $Name $Cli @('service','stop') | Out-Null
+}
 
 # Setup chooses the storage folders of a managed installation. Name them once
 # its install ID is known.
@@ -253,12 +300,45 @@ function Test-EmptySlot {
     !$owner -or ($owner.stage -eq 'settled' -and $owner.operation.kind -in 'uninstall','purge')
 }
 
-function Read-Installation([string]$Name, $Layout, [string]$Kind, [string]$Version, [switch]$RetainedStorage) {
+# The receipt that the last setup wrote in the state folder it used.
+function Read-SetupReceipt([string]$Name, $Layout) {
+    $owner = Read-SetupOwner
+    Require ([bool]$owner) 'Setup left no operation record.'
+    $operation = $owner.operation.operation_id
+    $file = Get-LocalPath (Join-Path $Layout.state "setup/$operation.json")
+    Assert-AirkOutputPathObservation $file $local $identity | Out-Null
+    Require (Test-Path -LiteralPath $file -PathType Leaf) 'The kept state has no receipt of the last setup.'
+    $setup = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -AsHashtable -Depth 100
+    Require ($setup.schema -ceq 'airk-setup-receipt/1' -and $setup.operation_id -ceq $operation) 'The setup receipt is unreadable.'
+    Write-Json $Name $setup
+    $setup
+}
+
+# The last start step shows whether Setup started the service or kept a saved Stop.
+function Assert-SetupStart($Setup, [switch]$StaysStopped) {
+    Require ($Setup.closed -eq $true -and !$Setup.failure) 'Setup did not finish its receipt.'
+    $last = @($Setup.steps | Where-Object { $_.phase -cin 'started', 'healthy' }) | Select-Object -Last 1
+    $recorded = "$($last.phase)/$($last.outcome)"
+    $expected = if ($StaysStopped) { 'started/stays_stopped' } else { 'healthy/healthy' }
+    Require ($recorded -ceq $expected) "Setup recorded '$recorded' instead of '$expected'."
+}
+
+# `service status` never starts the service, so a running one here was started by Setup.
+function Assert-RunningAfterSetup([string]$Name, [string]$Cli) {
+    Assert-InnoSignature $Cli
+    $health = (Invoke-Public $Name $Cli @('service','status')).service.health
+    Require ($health.version -ceq $CandidateVersion -and $health.instance -and $health.build -and
+        !$health.build_error) 'Setup did not leave the reused service running and healthy.'
+}
+
+function Read-Installation([string]$Name, $Layout, [string]$Kind, [string]$Version, [switch]$RetainedStorage, [switch]$Start) {
     $cli = Get-LocalPath (Get-CliPath $Layout $Kind)
     Require ([IO.File]::Exists($cli) -and (Test-Path -LiteralPath $pointer) -and
         ((Test-Path -LiteralPath $app) -eq ($Kind -eq 'inno'))) "Expected a registered $Kind installation at $cli."
     Assert-AirkOutputPathObservation $cli $local $identity | Out-Null
     Assert-InnoSignature $cli
+    # A saved Stop stays with a kept store, so only a start by command brings that service up.
+    if ($Start) { Start-FixtureService $Name $cli }
     $form = if ($Version) { $Version }
         else { (Get-Content -LiteralPath (Join-Path $Layout.program 'install-record.json') -Raw | ConvertFrom-Json).version }
     $public = Test-PublicCli $form
@@ -266,12 +346,19 @@ function Read-Installation([string]$Name, $Layout, [string]$Kind, [string]$Versi
     Require ($installed.installation.state -eq 'complete' -and $installed.installation.pair -eq 'exact' -and
         $installed.installation.install_id -and (!$Version -or $installed.version -eq $Version)) "Expected an exact $Kind installation of $Version at $cli."
     if (!$RetainedStorage) { Set-ManagedStorage $Layout $form $installed.installation.install_id }
+    $slot = if ($public) { Read-SlotInstallation $local }
     if ($public) {
+        Require ($slot.install_id -ceq $installed.installation.install_id -and
+            $slot.version -ceq $installed.version -and $slot.program -ieq $Layout.program) "The verified pointer does not name the installation of $Name."
         $storage = (Invoke-Public "$Name-inventory" $cli @('doctor')).storage
         Require ($storage.state -eq 'available') "The storage inventory of $Name is unavailable."
         $locations = $storage.inventory.locations
     } else { $locations = (Invoke-Json "$Name-inventory" $cli @('service', 'inventory')).inventory.locations }
     foreach ($key in 'program', 'data', 'state', 'cache', 'logs') {
+        if ($public) {
+            Require ($slot.descriptor.locations.$key -ieq $Layout[$key]) "The install record has an unexpected $key location for $Name."
+            $Layout[$key] = $slot.descriptor.locations.$key
+        }
         $places = @($locations | Where-Object kind -eq $key)
         Require ($places.Count -eq 1 -and (Get-LocalPath ($places[0].path -replace '^\\\\\?\\', '')) -ieq $Layout[$key]) "Unverified $key location for $Name."
     }
@@ -305,7 +392,7 @@ function Approve-Layout($Layout) {
 }
 
 function Install-Inno([string]$Name, $Layout, [string]$Exe = $InstallerPath,
-    [string]$Sha256 = $InstallerSha256, [switch]$Gui, [string]$Refusal) {
+    [string]$Sha256 = $InstallerSha256, [switch]$Gui, [string]$Refusal, [switch]$Decision193) {
     Require (Test-EmptySlot) 'Inno setup requires an empty per-user slot.'
     Approve-Layout $Layout
     Resolve-Artifact $Exe $Sha256 -Signed | Out-Null
@@ -314,12 +401,47 @@ function Install-Inno([string]$Name, $Layout, [string]$Exe = $InstallerPath,
     $words = @("/DIR=$($Layout.program)", "/DATA=$($Layout.root)", "/CACHE=$($Layout.root)", "/LOG=$log")
     if (!$Gui) { $words = $silent + @('/SP-') + $words }
     else { Write-Host "In Setup, keep the supplied locations under $($Layout.root) and continue without reset consent." }
+    $publicResult = $null
+    $finish = if ($Decision193 -and $Gui) { 'Your indexes and settings were kept.' }
+    if ($Decision193) {
+        $publicResult = Join-Path $receipt "$Name-result.json"
+        Assert-AirkOutputPathObservation $publicResult $checkout $identity | Out-Null
+        $words += "/AIRKRESULT=$publicResult"
+        if ($Gui) { Write-Host 'Wait at Finish until the receipt records the finish label, then close Setup.' }
+    }
     $script:actionUnsettled = $true
-    $result = Invoke-Logged $Name $Exe $words -Gui:$Gui -Setup -Seconds 1800
+    $result = Invoke-Logged $Name $Exe $words -Gui:$Gui -Setup -Seconds 1800 -FinishText $finish
     Assert-AirkCreatedOutput $log $checkout $ExpectedSid | Out-Null
     if ($Refusal) { Check-Refusal $Name $result $Refusal $log }
     else { Require ($result.exitCode -eq 0) "Inno setup exited $($result.exitCode). See $log." }
     $script:actionUnsettled = $false
+    if ($Decision193) {
+        Assert-AirkCreatedOutput $publicResult $checkout $ExpectedSid | Out-Null
+        $result = @{ reply = (Get-Content -LiteralPath $publicResult -Raw | ConvertFrom-Json -AsHashtable)
+            finish = $result.finish; graphical = [bool]$Gui }
+        $result
+    }
+}
+
+function Assert-KeptFinish($Observation, $Old, [switch]$Fresh) {
+    $result = $Observation.reply
+    Require ($result.schema -ceq 'airk-installer-result/1' -and $result.state -ceq 'complete' -and
+        $result.package_version -ceq $CandidateVersion) 'Setup did not publish the completed candidate result.'
+    $text = if ($Fresh) { 'Add your folders again' } else { 'uses the kept indexes and settings' }
+    Require ($result.summary -clike "*$text*") "Setup summary omitted $text."
+    foreach ($role in 'data','state','cache','logs') {
+        Require ($result.summary -like "*$($Old[$role])*") "Setup summary did not name the $role location of the kept store."
+    }
+    if ($Observation.graphical) {
+        Require ($Observation.finish -clike '*Your indexes and settings were kept.*') 'The visible wizard finish label did not confirm reuse.'
+    }
+}
+
+function Read-IndexRequests([string]$Name, $Layout) {
+    $registry = Join-Path $Layout.state 'service-1.4.sqlite3'
+    Assert-AirkOutputPathObservation $registry $local $identity | Out-Null
+    (Read-JsonResult (Invoke-Logged $Name $python @('-B', (Join-Path $PSScriptRoot 'keep-data-evidence.py'),
+        'index-requests', $registry))).jobs
 }
 
 function Wait-Until([string]$Message, [scriptblock]$Probe, [int]$Seconds = 60) {

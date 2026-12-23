@@ -21,7 +21,7 @@ const observation = {};
 
 async function debugJson(path) {
   const reply = await fetch(debug + path, { redirect: 'error', signal: AbortSignal.timeout(5000) });
-  assert.ok(reply.ok, 'Edge DevTools endpoint unavailable.');
+  assert.ok(reply.ok, 'Chromium DevTools endpoint unavailable.');
   return reply.json();
 }
 
@@ -39,7 +39,7 @@ function onEvent(method, params) {
   if (method === 'Runtime.exceptionThrown') {
     errors.push(params.exceptionDetails?.text ?? 'Uncaught runtime exception');
   } else if (method === 'Runtime.consoleAPICalled' && params.type === 'error') {
-    errors.push('Browser console.error (see Edge DevTools)');
+    errors.push('Browser console.error (see Chromium DevTools)');
   } else if (method === 'Log.entryAdded' && params.entry?.level === 'warning') {
     warnings.push(params.entry.source);
   }
@@ -47,25 +47,26 @@ function onEvent(method, params) {
 
 const describe = value => JSON.stringify(value);
 // The requests that Invoke-IntegratedSuite.ps1 section 4.8 also sends with the CLI.
-// The first page is short enough to leave a page token.
+// The result limit leaves a search page token. The document phrase also exceeds the first page size.
 const { source, markdown } = queries.files;
 const reads = {
   search: { paged: true, operation: { op: 'search',
     input: { query: queries.symbols.find(row => row.id === 'function').name, limit: 1 } } },
   lines: { paged: false, operation: { op: 'read',
     input: { path: source.path, lines: { start: source.start, end: source.end } } } },
-  document: { paged: false, operation: { op: 'read', input: { path: markdown.path, phrase: markdown.phrase } } },
+  document: { paged: true, operation: { op: 'read', input: { path: markdown.path, phrase: markdown.phrase } } },
 };
 
 async function attach() {
   const info = await debugJson('/json/version');
-  assert.match(info.Browser + ' ' + info['User-Agent'], /Edg(e)?\/|Microsoft Edge/i, 'DevTools must belong to Edge.');
+  assert.match(info.Browser, /^(?:HeadlessChrome|Chrome|Chromium)\/\d/, 'DevTools must belong to Playwright Chromium.');
+  assert.doesNotMatch(info.Browser + ' ' + info['User-Agent'], /Edg(e)?\/|Microsoft Edge/i, 'Edge is outside this suite.');
   const browser = cdpCall(await socket(info.webSocketDebuggerUrl, 'browser'), observation);
   const targets = await debugJson('/json/list');
   const matching = targets.filter(row => row.type === 'page' && URL.parse(row.url)?.origin === origin.origin &&
     URL.parse(row.url).pathname.startsWith(pages));
   const target = matching[0];
-  assert.ok(target, 'Run airk open admin into this Edge profile first.');
+  assert.ok(target, 'Sign in to the managed fixture in this private Chromium profile first.');
   const call = await attachPageCdp(await socket(target.webSocketDebuggerUrl, 'page'), observation, browser, target, onEvent);
   await call('Runtime.enable');
   await call('Log.enable');

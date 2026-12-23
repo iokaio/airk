@@ -19,7 +19,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # Both the operator preview and the live runner use these exact rows and flags.
-$adoptionPending = 'The installer owner has not decided whether 1.10 reuses kept Inno data.'
+# Decision 193 defines the kept-store cases and their replacement behavior.
 $silent = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
 $matrix = @(
     @{ id = 'purge-only'; flags = @('/PURGE=1'); removes = $false; refusal = '/ACKNOWLEDGE-RESET=1' }
@@ -27,14 +27,14 @@ $matrix = @(
     @{ id = 'both'; flags = @('/PURGE=1', '/ACKNOWLEDGE-RESET=1'); removes = $true }
 )
 $plan = @(
-    @{ id = '9.1'; covers = @('9.1', '9.2'); seed = 'inno'; removal = 'keep'; next = 'fresh-inno'; cliRefusal = $true }
+    @{ id = '9.1'; covers = @('9.1', '9.2'); seed = 'inno'; removal = 'keep'; next = 'inno'; cliRefusal = $true; running = $true }
     @{ id = '9.3'; covers = @('9.3', '9.4'); seed = 'inno'; removal = 'purge'; next = 'fresh-inno' }
     @{ id = '15.1'; seed = 'inno'; removal = 'gui' }
     @{ id = '15.2'; seed = 'inno'; removal = 'keep' }
     @{ id = '15.3'; seed = 'inno'; removal = 'matrix' }
-    @{ id = '15.4-gui'; pending = $adoptionPending; seed = 'inno'; removal = 'gui'; next = 'gui' }
-    @{ id = '15.4-silent'; pending = $adoptionPending; seed = 'inno'; removal = 'keep'; next = 'inno' }
-    @{ id = '15.10-inno'; pending = $adoptionPending; seed = 'inno'; removal = 'format'; next = 'inno' }
+    @{ id = '15.4-gui'; seed = 'inno'; removal = 'gui'; next = 'gui' }
+    @{ id = '15.4-silent'; seed = 'inno'; removal = 'keep'; next = 'inno' }
+    @{ id = '15.10-inno'; seed = 'inno'; removal = 'format'; next = 'fresh-inno' }
 )
 function Release-SeedSlot {
     $null = Resolve-DisposableInstallation $Airk $DisposableInstallId $identity
@@ -57,15 +57,11 @@ if ($PSBoundParameters.ContainsKey('Case')) {
         $Case | Where-Object { $_ -in $row.covers -or $row.id -eq $_ -or $row.id.StartsWith("$_-") }
     })
 }
-$deferred = @($plan | Where-Object { $_.pending -and $_.id -notin $Case })
-$selected = @($plan | Where-Object { $_.id -notin $deferred.id })
-foreach ($row in $deferred) { Write-Host "NOT RUN $($row.id): $($row.pending) Select the exact case ID to investigate." }
-if (!$selected.Count -or !$PSCmdlet.ShouldProcess('the verified disposable installation slot', 'Remove the fixture seed with default keep and run installer cases')) {
+if (!$PSCmdlet.ShouldProcess('the verified disposable installation slot', 'Remove the fixture seed with default keep and run installer cases')) {
     foreach ($row in $plan) {
         [pscustomobject]@{
             Case = $row.id; AlsoCovers = $row.covers; Seed = $row.seed; Transition = $row.removal; Successor = $row.next
-            Verdict = if ($row.id -in $deferred.id) { 'NOT RUN' } elseif ($row.pending) { 'EXPLORATORY' } else { 'PLANNED' }
-            Reason = $row.pending
+            Verdict = 'PLANNED'
             UninstallFlags = if ($row.removal -eq 'matrix') {
                 @($matrix | ForEach-Object { [pscustomobject]@{ row = $_.id; flags = $silent + $_.flags; removes = $_.removes } })
             } elseif ($row.removal -in 'keep','format' -and $row.seed -eq 'inno') { $silent }
@@ -92,9 +88,7 @@ $receipt = Join-Path $checkout "temp/integrated-suite/keep-data-$runId"
 $scratch = Join-Path $local "AIRK KeepData Suite $runId"
 $cwd = $receipt
 $report = [Collections.Generic.List[object]]::new()
-foreach ($row in $deferred) {
-    $report.Add(@{ id = $row.id; covers = $row.covers; verdict = 'NOT RUN'; reason = $row.pending })
-}
+
 $serial = 0
 $actionUnsettled = $false
 $activeFixture = $null
@@ -102,7 +96,10 @@ $pendingCleanup = $null
 $started = [DateTime]::UtcNow
 
 Require ($InstallerPath -and $InstallerSha256 -and $CandidateVersion -and $SeedUninstallerDatSha256 -and $ReserveGiB) 'Supply candidate inputs, the disposable seed uninstall DAT digest and disk reservation.'
-Require (Test-PublicCli $CandidateVersion) 'suite_version_unsupported: these cases install AIRK 1.9.202 or later. Use the suite of that release for an earlier candidate.'
+Require (Test-PublicCli $CandidateVersion) 'suite_version_unsupported: these cases install AIRK 1.9.202 or later.'
+if ($plan | Where-Object { $_.id -in '9.1','15.4-gui','15.4-silent','15.10-inno' }) {
+    Require ([version]$CandidateVersion -ge [version]'1.9.204') 'decision_193_requires_candidate_1_9_204'
+}
 $InstallerPath = Resolve-Artifact $InstallerPath $InstallerSha256 -Signed
 $startFree = Get-FreeBytes $local
 Require ($startFree -ge ($FreeFloorGiB + $ReserveGiB) * 1GB) 'LocalAppData lacks the requested reserve above its free-space floor.'
@@ -120,14 +117,13 @@ try {
     $seedVersion = Read-Installation 'seed' $seed 'inno'
     Assert-DisposableVersion $seedVersion $DisposableInstallId
     Release-SeedSlot
-    foreach ($row in $selected) {
+    foreach ($row in $plan) {
         Check-FreeSpace
         $clock = [Diagnostics.Stopwatch]::StartNew()
         try {
             Invoke-Case $row
-            $verdict = if ($row.pending) { 'OBSERVED' } else { 'PASS' }
-            $report.Add(@{ id = $row.id; covers = $row.covers; verdict = $verdict; reason = $row.pending; elapsed_ms = $clock.ElapsedMilliseconds })
-            Write-Host "$verdict $($row.id)"
+            $report.Add(@{ id = $row.id; covers = $row.covers; verdict = 'PASS'; elapsed_ms = $clock.ElapsedMilliseconds })
+            Write-Host "PASS $($row.id)"
         } catch {
             $report.Add(@{ id = $row.id; covers = $row.covers; verdict = 'FAIL'; error = $_.Exception.Message; elapsed_ms = $clock.ElapsedMilliseconds })
             throw

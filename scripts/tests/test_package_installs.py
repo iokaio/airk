@@ -110,6 +110,20 @@ class PackageInstalls(unittest.TestCase):
             self.addCleanup(patch.stop)
         self.custody = driver.Custody(self.folders)
 
+    def test_windows_signature_check_uses_only_the_inbox_module_path(self):
+        system = self.root / "Windows"
+        windows_shell = system / "System32" / "WindowsPowerShell" / "v1.0"
+        signing = {"publisher": "fixture", "identity_eku": "1.2.3"}
+        with mock.patch.dict(os.environ, {"SystemRoot": str(system), "PSModulePath": "private-other",
+                                          "FIXTURE_OTHER": "preserved"}), mock.patch.object(driver.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            driver.verify_windows_signature(self.root / "package.exe", signing)
+            args, kwargs = run.call_args
+            self.assertEqual(Path(args[0][0]), windows_shell / "powershell.exe")
+            self.assertEqual(kwargs["env"]["PSModulePath"], str(windows_shell / "Modules"))
+            self.assertEqual(kwargs["env"]["FIXTURE_OTHER"], "preserved")
+            self.assertEqual(os.environ["PSModulePath"], "private-other")
+
     def machine(self, mode="correct"):
         script, work = self.root / "installer.py", self.root / "work"
         script.write_text(INSTALLER, encoding="utf-8")
@@ -557,6 +571,19 @@ class PackageInstalls(unittest.TestCase):
         file.write_bytes(b"changed publication")
         with self.assertRaisesRegex(driver.Failed, "changed the predecessor"):
             driver.require_replaced(machine, before, {"locations": new}, census)
+
+    def test_the_predecessors_read_may_change_only_its_usage_ledger(self):
+        before = {"collections-1.4/source/usage.sqlite3": "a", "collections-1.4/source/index": "b"}
+        driver.require_usage_only(before, {**before, "collections-1.4/source/usage.sqlite3": "c"})
+        driver.require_usage_only({"collections-1.4/source/index": "b"}, before)
+        for after in (
+            {**before, "collections-1.4/source/index": "c"},
+            {**before, "collections-1.4/source/added": "c"},
+            {"collections-1.4/source/usage.sqlite3": "a"},
+            {**before, "collections-1.4/source/old-usage.sqlite3": "c"},
+        ):
+            with self.assertRaisesRegex(driver.Failed, "more than its usage ledger"):
+                driver.require_usage_only(before, after)
 
     def test_the_retention_case_needs_the_second_installer_and_digest(self):
         arguments = ["--packages", str(self.root), "--work", str(self.root / "new"),

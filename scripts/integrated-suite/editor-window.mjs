@@ -19,7 +19,7 @@ const HOLDER = fileURLToPath(new URL('./editor-holder.cjs', import.meta.url));
 /** A window that asks nothing by itself, so a dialog is always one that AIRK opened. */
 const SETTINGS = {
   'airk.mcp.registrationEnabled': false, 'chat.disableAIFeatures': true, 'extensions.autoCheckUpdates': false, 'extensions.autoUpdate': false,
-  'extensions.ignoreRecommendations': true, 'security.workspace.trust.enabled': false, 'telemetry.telemetryLevel': 'off', 'update.mode': 'none',
+  'extensions.ignoreRecommendations': true, 'git.openRepositoryInParentFolders': 'never', 'security.workspace.trust.enabled': false, 'telemetry.telemetryLevel': 'off', 'update.mode': 'none',
   'window.dialogStyle': 'custom', 'window.restoreWindows': 'none', 'workbench.colorTheme': 'Default Dark Modern',
   'workbench.enableExperiments': false, 'workbench.startupEditor': 'none', 'workbench.tips.enabled': false,
 };

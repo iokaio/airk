@@ -34,10 +34,7 @@ def compare_controls(path):
 
 def future_registry(path):
     """Edit one stopped, harness-owned registry through SQLite's format API."""
-    if path.name != "service-1.4.sqlite3" or not path.is_file():
-        raise ValueError("Expected the disposable service registry.")
-    if any(path.with_name(path.name + suffix).exists() for suffix in ("-journal", "-wal", "-shm")):
-        raise ValueError("The disposable registry still has SQLite sidecars.")
+    check_stopped_registry(path)
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)) as db, db:
         original = db.execute("PRAGMA user_version").fetchone()[0]
         if original != CURRENT_VERSION:
@@ -48,6 +45,26 @@ def future_registry(path):
     return {"original_user_version": original, "fixture_user_version": FUTURE_VERSION}
 
 
+def check_stopped_registry(path):
+    if path.name != "service-1.4.sqlite3" or not path.is_file():
+        raise ValueError("Expected the disposable service registry.")
+    if any(path.with_name(path.name + suffix).exists() for suffix in ("-journal", "-wal", "-shm")):
+        raise ValueError("The disposable registry still has SQLite sidecars.")
+
+
+def index_requests(path):
+    """Read durable index requests without opening a writer or creating sidecars."""
+    check_stopped_registry(path)
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        if db.execute("PRAGMA user_version").fetchone()[0] != CURRENT_VERSION:
+            raise ValueError("The stopped fixture registry has an unexpected format.")
+        rows = db.execute(
+            "SELECT seq, id, kind, project FROM service_jobs "
+            "WHERE kind IN ('index', 'rebuild') ORDER BY seq"
+        ).fetchall()
+    return {"jobs": rows}
+
+
 def main():
     mode, raw_path = sys.argv[1:]
     path = Path(raw_path)
@@ -56,6 +73,8 @@ def main():
         observation = {"equal": True}
     elif mode == "future-registry":
         observation = future_registry(path)
+    elif mode == "index-requests":
+        observation = index_requests(path)
     else:
         raise ValueError(f"Unknown operation {mode!r}.")
     print(json.dumps(observation))

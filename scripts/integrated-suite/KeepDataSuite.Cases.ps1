@@ -115,6 +115,27 @@ function Compare-Index([string]$Name, $Before, $After) {
     Read-JsonResult (Invoke-Logged "$Name-compare" $python @('-B', (Join-Path $PSScriptRoot 'keep-data-evidence.py'), 'compare', $controls)) | Out-Null
 }
 
+function Read-SavedSettings([string]$Name, [string]$Cli) {
+    Start-FixtureService $Name $Cli
+    $settings = Invoke-Public "$Name-settings" $Cli @('service','settings')
+    Require ($settings.keep_running -is [bool] -and $settings.login.registered -is [bool]) 'The service did not report the saved settings.'
+    # needed_by is the current runtime observation, separate from the saved settings.
+    [ordered]@{ keep_running = $settings.keep_running; login = $settings.login }
+}
+
+# Keep running is on by default, so only a saved off shows whether Setup kept the choice.
+function Set-KeepRunningOff([string]$Name, [string]$Cli) {
+    Start-FixtureService $Name $Cli
+    Invoke-Public $Name $Cli @('service','settings','--keep-running','off') | Out-Null
+}
+
+# The sign-in choice stays at its default, so its equality does not show that Setup keeps it.
+function Assert-KeptSettings($Before, $After) {
+    Require ($Before.keep_running -eq $false) 'The fixture did not save keep running off before the removal.'
+    Require ($After.keep_running -eq $false) 'Setup did not keep the saved keep-running choice.'
+    Require ((ConvertTo-Json $Before -Compress) -ceq (ConvertTo-Json $After -Compress)) 'Setup changed saved service settings.'
+}
+
 function Capture-Removed([string]$Name, $Layout, [string]$Kind, $Baseline, [switch]$Keep) {
     Check-Removed $Layout $Kind -Keep:$Keep
     Write-Json $Name @{
@@ -203,6 +224,11 @@ function Invoke-Case($Row) {
     Require ($seedIntegration.path -and $seedIntegration.login.Count -eq 0) 'A fresh install must add its PATH entry and keep sign-in startup off.'
     Capture-Empty "$id-empty" $cli $source $query | Out-Null
     $seedNamespace = Start-FixtureIndex "$id-index" $cli $source $index $layout
+    $keepsIndex = $Row.next -in 'inno','gui'
+    $settingsBefore = if ($keepsIndex) {
+        Set-KeepRunningOff "$id-keep-running-off" $cli
+        Read-SavedSettings "$id-before" $cli
+    }
     $baseline = Capture-Index "$id-before" $cli $source $index @($query)
     Require ($baseline.files -eq 2) 'The fixture publication must include its two known files.'
 
@@ -236,19 +262,29 @@ function Invoke-Case($Row) {
             }
         }
         default {
-            # Stop to verify data bytes across removal without observing an open
-            # database. The previously captured publication stays the baseline.
-            Invoke-Public "$id-stop" $cli @('service', 'stop') | Out-Null
-            $dataBefore = @(Get-Census @($layout.data))
-            Write-Json "$id-data-before" $dataBefore
+            if ($Row.running) {
+                # Nobody stops this service, so the removal finds it running and the
+                # kept store holds no Stop. Its open files allow no byte census.
+                Start-FixtureService "$id-running" $cli
+            } else {
+                # Stop to verify data bytes across removal without observing an open
+                # database. The previously captured publication stays the baseline.
+                Stop-FixtureService "$id-stop" $cli
+                $dataBefore = @(Get-Census @($layout.data))
+                Write-Json "$id-data-before" $dataBefore
+            }
             Remove-Inno "$id-keep" $layout @() -Gui:($Row.removal -eq 'gui')
             Capture-Removed "$id-kept" $layout $currentKind "$id-before.json" -Keep
-            Assert-KeptData $layout $dataBefore
+            if (!$Row.running) { Assert-KeptData $layout $dataBefore }
             $script:activeFixture = $null
             $currentKind = $null
         }
     }
 
+    $oldStorage = $layout.Clone()
+    if ($keepsIndex) {
+        $beforeJobs = Read-IndexRequests "$id-requests-before" $oldStorage
+    }
     if ($Row.removal -eq 'format') {
         $db = Join-Path $layout.state 'service-1.4.sqlite3'
         foreach ($file in @($db, "$db-journal", "$db-wal", "$db-shm")) {
@@ -259,46 +295,56 @@ function Invoke-Case($Row) {
         Assert-AirkCreatedOutput $db $local $ExpectedSid | Out-Null
         Require (!(Test-Path -LiteralPath "$db-journal") -and !(Test-Path -LiteralPath "$db-wal") -and
             !(Test-Path -LiteralPath "$db-shm")) 'The format fixture has unsettled SQLite sidecars.'
-        $beforeRefusal = @(Get-Census @($layout.data, $layout.state))
-        # The registry's own typed refusal, with the schema number that the fixture wrote.
-        $unsupported = '\bservice_registry_schema_unsupported\b[^\r\n]*\b777077\b'
-        Install-Inno "$id-refused" $layout -Refusal $unsupported
-        Require (Test-EmptySlot) 'Unreadable data acquired the installation slot.'
-        $censusAfter = @(Get-Census @($layout.data, $layout.state))
-        Write-Json "$id-format-before" $beforeRefusal
-        Write-Json "$id-format-after" $censusAfter
-        # A refusal can add a diagnostic or receipt. Each protected original
-        # file must still exist with its original bytes.
-        $afterByPath = @{}
-        foreach ($entry in $censusAfter) { $afterByPath[$entry.path] = $entry.sha256 }
-        foreach ($entry in $beforeRefusal) {
-            Require ($afterByPath[$entry.path] -eq $entry.sha256) "Unreadable data changed: $($entry.path)"
-        }
-    } elseif ($Row.next) {
+        $beforeFormat = @(Get-Census @($layout.data, $layout.state))
+        Write-Json "$id-format-before" $beforeFormat
+    }
+    if ($Row.next) {
         $fresh = $Row.next -eq 'fresh-inno'
-        $kept = $layout.Clone()
-        if ($fresh -and $Row.removal -eq 'keep') {
-            $layout = New-Layout (Join-Path $root 'fresh') $kept.program
-        }
         $label = switch ($id) { '9.1' { '9.2' } '9.3' { '9.4' } default { "$id-adopt-current" } }
-        Install-Inno $label $layout -Gui:($Row.next -eq 'gui')
+        $keptCase = !$fresh -or $Row.removal -eq 'format'
+        $outcome = if ($keptCase) { Install-Inno $label $layout -Gui:($Row.next -eq 'gui') -Decision193 }
+            else { Install-Inno $label $layout -Gui:($Row.next -eq 'gui') }
         $currentKind = 'inno'
-        $successor = Read-Installation "$label-installation" $layout 'inno' $CandidateVersion -RetainedStorage:(!$fresh)
+        if (!$fresh) {
+            # Before anything else: did Setup start a service that nobody stopped,
+            # or leave one stopped that the person had stopped?
+            if ($Row.running) { Assert-RunningAfterSetup "$label-started-by-setup" (Get-CliPath $layout $currentKind) }
+            Assert-SetupStart (Read-SetupReceipt "$label-setup-receipt" $layout) -StaysStopped:(!$Row.running)
+        }
+        $successor = Read-Installation "$label-installation" $layout 'inno' $CandidateVersion -RetainedStorage:(!$fresh) -Start:(!$fresh -and !$Row.running)
         Require ($successor.installation.install_id -ne $seed.installation.install_id) 'Reinstall did not issue a fresh install ID.'
         $script:activeFixture = @{ layout = $layout.Clone(); kind = $currentKind }
         $cli = Get-CliPath $layout $currentKind
-        if ($fresh) {
+        if ($Row.removal -eq 'format') {
+            Assert-KeptFinish $outcome $oldStorage -Fresh
+            foreach ($role in 'data','state','cache','logs') {
+                Require ($layout[$role] -ine $oldStorage[$role]) "Unreadable predecessor reused $role."
+            }
+            Capture-Empty "$label-empty" $cli $source $query | Out-Null
+            Stop-FixtureService "$label-stop" $cli
+            Require ((Read-IndexRequests "$label-requests" $layout).Count -eq 0) 'Setup queued an index in fresh storage.'
+            $censusAfter = @(Get-Census @($oldStorage.data, $oldStorage.state))
+            Write-Json "$id-format-after" $censusAfter
+            Require ((ConvertTo-Json -InputObject $censusAfter -Compress) -ceq
+                (ConvertTo-Json -InputObject $beforeFormat -Compress)) 'Setup changed the unreadable predecessor files.'
+        } elseif ($fresh) {
             Capture-Empty "$label-empty" $cli $source $query | Out-Null
             $namespace = Start-FixtureIndex "$label-index" $cli $source $index $layout
             Require ($namespace -and $seedNamespace -and $namespace -cne $seedNamespace) 'Fresh reinstall reused the purged catalog namespace.'
             $ready = Capture-Index "$label-after" $cli $source $index @($query)
             Require ($ready.files -eq 2) 'Fresh reinstall did not index both fixture source files.'
-            if ($Row.removal -eq 'keep') { Assert-KeptData $kept $dataBefore }
         } else {
             # Only this run's same-contract Inno seed is eligible for adoption.
             # The first read after verified health must be ready. No setup,
             # index request or readiness polling occurs on this path.
+            Assert-KeptFinish $outcome $oldStorage
             Compare-Index "$label-same" $baseline (Capture-Index "$label-after" $cli $source $index @($query))
+            $settingsAfter = Read-SavedSettings "$label-after" $cli
+            Assert-KeptSettings $settingsBefore $settingsAfter
+            Stop-FixtureService "$label-stop" $cli
+            $afterJobs = Read-IndexRequests "$label-requests" $layout
+            Require ((ConvertTo-Json -InputObject $afterJobs -Compress) -ceq
+                (ConvertTo-Json -InputObject $beforeJobs -Compress)) 'Setup issued another index request.'
         }
     }
 

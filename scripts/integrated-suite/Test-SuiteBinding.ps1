@@ -492,9 +492,43 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
     Write-Host 'Interrupted-search controls passed (8 cases).'
 }
 
+# The no-project section uses either an empty library or the one preapproved reference.
+& {
+    . (Import-SuiteFunctions @('No-Project','Find-Folder','Require','Test-OperatorSkip'))
+    $repo = 'D:\references\munarium'
+    $empty = 'C:\fixture\unindexed'
+    $Interactive = $WhatIf = $false
+    $cases = @{ symbols = @(@{name='one'}, @{name='two'}) }
+    function Operator { }
+    function Air([string]$Id, [string[]]$Words, [string]$Directory, [scriptblock]$Check, [hashtable]$Refusal) {
+        if ($Id -ceq '2.2-library') { & $Check $library }
+        if ($Id -ceq '2.2-projects') { & $Check @{ groups = @() } }
+    }
+    $ref = @{ index = @{ id = 'idx_' + ('1' * 32); name = 'munarium'; source_import = 'complete'; backing = @{ root = $repo } } }
+    $library = @{ catalog_revision = 1; folders = @() }
+    $Section = @(2)
+    $Skip = @()
+    No-Project
+    $library.folders = @($ref)
+    Refuses { No-Project } 'Expected an empty folder list'
+    $Section = @(2,3)
+    No-Project
+    $library.folders = @()
+    Refuses { No-Project } 'Expected only the preapproved Munarium folder'
+    $Skip = @('3')
+    No-Project
+    $Skip = @()
+    $library.folders = @($ref, $ref)
+    Refuses { No-Project } 'Expected only the preapproved Munarium folder'
+    $library.folders = @($ref)
+    $ref.index.backing.root = 'D:\different'
+    Refuses { No-Project } 'does not match the expected root'
+    Write-Host 'No-project library controls passed (7 cases).'
+}
+
 # A search result counts only with its own current citation and a matching source.
 & {
-    . (Import-SuiteFunctions @('Require-Search','Assert-CitedText','Require'))
+    . (Import-SuiteFunctions @('Require-Search','Assert-SearchCoverage','Assert-CitedText','Require'))
     function New-Search {
         $at = @{ index_id='idx'; source_root_id='src'; path='a.py' }
         @{ scope='folder:munarium'; coverage='complete'; total=@{ kind='exact'; count=1 }
@@ -522,6 +556,19 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
         Refuses { Require-Search $broken $false } $case.code
     }
     Refuses { Require-Search (New-Search) $true } 'absent term returned results'
+    $partial = New-Search
+    $partial.coverage = 'partial'
+    $partial.coverage_gaps = @(@{files=25;index_id='idx';reason='unsupported_format'})
+    Assert-SearchCoverage $partial 25
+    foreach ($field in 'files','index_id','reason') {
+        $changed = $partial.Clone()
+        $changed.coverage_gaps = @($partial.coverage_gaps[0].Clone())
+        $changed.coverage_gaps[0][$field] = 'wrong'
+        Refuses { Assert-SearchCoverage $changed 25 } 'expected unsupported formats'
+    }
+    $extra = $partial.Clone()
+    $extra.coverage_gaps = $partial.coverage_gaps + @(@{files=1;index_id='other';reason='unsupported_format'})
+    Refuses { Assert-SearchCoverage $extra 25 } 'expected unsupported formats'
     # The cited lines are compared with the file itself.
     $repo = Join-Path ([IO.Path]::GetTempPath()) "airk-suite-control-$([guid]::NewGuid().ToString('N'))"
     [IO.Directory]::CreateDirectory($repo) | Out-Null
@@ -536,12 +583,12 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
         $found[0].citation.location = @{ Page=@{ number=1 } }
         Refuses { Assert-CitedText $found 'a.py' 'needle' } 'covers a line'
     } finally { Remove-Item -LiteralPath $repo -Recurse }
-    Write-Host 'Search evidence controls passed (18 cases).'
+    Write-Host 'Search evidence controls passed (23 cases).'
 }
 
 # A cited line is read where the search found it, and the read must return the same citation.
 & {
-    . (Import-SuiteFunctions @('Read-SmokeLine','Assert-SameCitation','Require-Search','Require','Air','Need-Pass'))
+    . (Import-SuiteFunctions @('Read-SmokeLine','Assert-SameCitation','Require-Search','Assert-SearchCoverage','Require','Air','Need-Pass'))
     $whatIf = $false; $empty = 'C:\unindexed'; $cli = 'airk'
     $smokeLine = 'The one line.'
     $smokeText = @('# Title', $smokeLine)

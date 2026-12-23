@@ -178,10 +178,55 @@ def printed_read(reply):
     return printed
 
 
+FRESHNESS_ORDER = ("unknown", "changes_detected", "refreshing", "current")
+SAMPLED = "<at-read freshness>"
+
+
+def freshness_summary(reply):
+    """The word that a reply's folder states add up to, as `IndexFreshness::summary` does."""
+    states = [folder.get("state") for folder in reply.get("folders", [])]
+    if not states or any(state not in FRESHNESS_ORDER for state in states):
+        return None
+    return min(states, key=FRESHNESS_ORDER.index)
+
+
+def owner_read_observations(browser, cli):
+    """Both owner replies without what two moments may give differently.
+
+    The browser reads first. Each read dates its own freshness, so
+    checked_unix_ms may always differ. What a reconciliation can change (a
+    folder's state, reason, last reconciliation, change count, job and failure,
+    and the reply's summary of the states) may differ only when the CLI names a
+    reconciliation that finished after the browser's dated read.
+    """
+    first, second = deepcopy(browser), deepcopy(cli)
+    reconciled = False
+    for earlier, later in zip(first.get("folders", []), second.get("folders", [])):
+        names = ["checked_unix_ms"]
+        # An undated read orders nothing, so it opens no allowance.
+        if (earlier.get("index_id") == later.get("index_id")
+                and earlier.get("checked_unix_ms") and later.get("checked_unix_ms")
+                and later.get("last_reconciled_unix_ms", 0) > earlier["checked_unix_ms"]):
+            reconciled = True
+            names.append("state")
+            for folder in (earlier, later):
+                # A reply omits these while it has nothing to name.
+                for name in ("reason", "last_reconciled_unix_ms", "changes", "job", "failure"):
+                    folder.pop(name, None)
+        for folder in (earlier, later):
+            for name in names:
+                if name in folder:
+                    folder[name] = SAMPLED
+    if reconciled and all(reply.get("index_freshness", "") == freshness_summary(reply) for reply in (browser, cli)):
+        first["index_freshness"] = second["index_freshness"] = SAMPLED
+    return first, second
+
+
 def check_evidence(argv):
     """One read by the CLI and the same request by the signed-in browser.
 
-    Both read as the owner of the service, so nothing is normalized. The CLI
+    Both read as the owner of the service. Only freshness that two moments may give
+    differently is set aside. The CLI
     leaves the read context out of its document. Its revisions are compared
     with the browser's context, and a page token holds a digest of the scope
     and of every publication, so equal tokens prove an equal context.
@@ -194,7 +239,8 @@ def check_evidence(argv):
     if result.get("status") != "evidence_read" or result["reply"]["result"]["op"] != observed["request"]["operation"]["op"]:
         raise ValueError("The browser reply is not the requested evidence read.")
     printed, native = public_data(load(cli)), result["reply"]
-    differences = list(islice(difference_paths(printed, printed_read(native)), 12))
+    seen, shown = owner_read_observations(printed_read(native), printed)
+    differences = list(islice(difference_paths(shown, seen), 12))
     if differences:
         raise ValueError("The CLI and browser replies differ at: " + ", ".join(differences))
     members = sorted((member["index_id"], member["revision"]) for member in printed["members"])
@@ -205,7 +251,7 @@ def check_evidence(argv):
         raise ValueError("The browser's read context has no scope digest.")
     if observed.get("paged") is not ("continuation" in printed):
         raise ValueError("The reply did not have the expected page token.")
-    print(f"Complete {observed['request']['operation']['op']} replies match between the CLI and the browser.")
+    print(f"Complete {observed['request']['operation']['op']} replies match between the CLI and the browser apart from freshness sampling.")
 
 
 def printed_place(location, cells=None):
@@ -223,6 +269,9 @@ def printed_place(location, cells=None):
     if kind == "WorksheetRow":
         return f"sheet {value['sheet']}, " + (cells or f"row {value['row']}")
     return None  # An embedded region or notebook cell. Its text is still compared.
+
+
+REFS_HINT = "Refs  --json and --markdown give each citation a reference for airk read --ref and airk verify."
 
 
 def printed_rows(data):
@@ -243,7 +292,7 @@ def printed_rows(data):
             if inside := row.get("definition"):
                 rows.append(f"in {inside['name']}, lines {inside['start_line']} to {inside['end_line']}")
         if not data["results"]:
-            return ["No results."]
+            rows.append("No results.")
         total = data["total"]
         rows.append({"exact": f"Total {total.get('count')}", "at_least": f"Total at least {total.get('count')}",
                      "unknown": "Total unknown"}[total["kind"]])
@@ -257,6 +306,10 @@ def printed_rows(data):
             place = printed_place(excerpt["location"], excerpt.get("cell"))
             rows.append([place or ""])
             rows += [line.strip() for line in excerpt["text"].splitlines() if line.strip()]
+    has_reference = (any(row.get("ref") for row in data["results"]) if "results" in data
+                     else data.get("kind") == "code" and data.get("ref"))
+    if has_reference:
+        rows.append(REFS_HINT)
     if data.get("continuation"):
         rows.append(["More", data["continuation"]])
     return rows
@@ -275,7 +328,9 @@ def check_evidence_text(argv):
     while shown and shown[0].startswith("Gap   "):
         shown.pop(0)
     shown = [line for position, line in enumerate(shown) if not (
-        line.startswith("Note  ") and all(rest.startswith(("Note  ", "More  ")) for rest in shown[position:]))]
+        line.startswith("Note  ") and all(
+            rest == REFS_HINT or rest.startswith(("Note  ", "More  ")) for rest in shown[position:]
+        ))]
     rows = printed_rows(data)
     for position, wanted in enumerate(rows):
         line = shown[position] if position < len(shown) else ""

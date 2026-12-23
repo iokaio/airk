@@ -68,6 +68,24 @@ class KeepDataEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "current registry version"):
             self.module.future_registry(self.registry(14))
 
+    def test_stopped_registry_lists_all_index_requests_without_changes(self):
+        path = self.registry(15)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE service_jobs(seq INTEGER, id TEXT, kind TEXT, project TEXT)")
+            db.executemany("INSERT INTO service_jobs VALUES (?, ?, ?, ?)", [
+                (3, "new", "rebuild", "payments"), (1, "first", "index", "payments"),
+                (2, "other", "gc", "payments"),
+            ])
+        before = path.read_bytes()
+        self.assertEqual(self.module.index_requests(path), {"jobs": [
+            (1, "first", "index", "payments"), (3, "new", "rebuild", "payments"),
+        ]})
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(list(path.parent.iterdir()), [path])
+        path.with_name(path.name + "-wal").touch()
+        with self.assertRaisesRegex(ValueError, "sidecars"):
+            self.module.index_requests(path)
+
 
 if __name__ == "__main__":
     unittest.main()

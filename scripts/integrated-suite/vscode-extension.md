@@ -10,7 +10,7 @@
 | `views` | yes | The folder list, the Workbench in the Secondary Side Bar and the Admin tab show what the CLI answers. |
 | `investigation` | yes | Overview, Find, the preview, the citations, the copied command and Map change. The files, positions, order, revisions and coverage are those of the CLI. **Open original** then shows the cited file and selects its lines in the editor, beside the list. |
 | `map-change` | yes | Map change from a selected symbol with its keys, then from the Command Palette with a file that is not saved. Both times the page shows the map of the CLI, and a target without one fails. |
-| `service` | yes | The service stops under an open Workbench: the results stay below a banner. **Start service** starts another process, and a restart follows. Each time the earlier results go, and the page reads the question again. |
+| `service` | yes | After the service stops, the person opens a result preview. The interrupted read shows the banner and **Start service**, and the displayed results stay. **Start service** starts another process, and a restart follows. Each time the earlier results go, and the page reads the question again. |
 | `review` | without it, or another version | Setup reads what the installer would do, is declined, and is opened again later. The record of the installation, its programs and the running services stay as they were. |
 | `removal` | yes | VS Code removes the extension. The same service process still answers the CLI with the same results. |
 | `upgrade` | yes | The extension of an earlier release is replaced by the candidate, and the window shows the candidate after a reload. |

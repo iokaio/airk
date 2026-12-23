@@ -53,7 +53,6 @@ $smokeSetName = "integrated-suite-$runId"
 $smokeLine = 'Synthetic test evidence for pin_matrix_root.'
 $smokeText = @('# pin_matrix_root integration fixture', $smokeLine)
 $smokeCell = '240 requests a minute'
-$watchScratch = Join-Path $scratch 'watch-scratch'
 $installRoot = [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Airk))))
 $defaultBin = Join-Path $installRoot 'program/bin'
 $expectedCli = Join-Path $defaultBin 'airk.exe'
@@ -572,13 +571,22 @@ function No-Project {
         Require ($d.topic -ceq 'topics' -and $d.content -match '(?m)^  airk search$') 'Help --all does not list the commands.'
         foreach ($guide in 'cli','overview') { Require ($guide -cin @($d.topics.id)) "Help --all does not list the $guide guide." }
     } | Out-Null
-    foreach ($topic in 'cli', 'overview') {
-        Air "2.1-$topic" @('help',$topic) $empty {
-            param($d) Require ($d.topic -ceq $topic -and $d.content) "Help has no $topic guide."
-        } | Out-Null
-    }
+    Air '2.1-cli' @('help','cli') $empty {
+        param($d) Require ($d.topic -ceq 'cli' -and $d.title -ceq 'CLI scope and invocation' -and $d.content) 'Help has no CLI guide.'
+    } | Out-Null
+    Air '2.1-overview' @('help','overview') $empty {
+        param($d) Require ($d.topic -ceq 'cli' -and $d.title -ceq 'airk overview' -and
+            $d.content.StartsWith('Summarize a project:', [StringComparison]::Ordinal)) 'Help did not describe the overview command.'
+    } | Out-Null
+    $referenceExpected = (3 -in $Section -and !(Test-OperatorSkip '3')) -or (4 -in $Section -and !(Test-OperatorSkip '4'))
     Air '2.2-library' @('folder','list') $empty {
-        param($d) Require ($d.folders -is [array] -and $d.folders.Count -eq 0) 'Expected an empty folder list.'
+        param($d)
+        if ($referenceExpected) {
+            Require ($d.folders -is [array] -and $d.folders.Count -eq 1) 'Expected only the preapproved Munarium folder.'
+            Require (!!(Find-Folder $d 'munarium' $repo)) 'The preapproved folder is not Munarium.'
+        } else {
+            Require ($d.folders -is [array] -and $d.folders.Count -eq 0) 'Expected an empty folder list.'
+        }
     } | Out-Null
     Air '2.2-projects' @('group','list') $empty {
         param($d) Require ($d.groups -is [array] -and $d.groups.Count -eq 0) 'Expected no groups.'
@@ -710,7 +718,25 @@ function Index-Munarium {
     if (!$WhatIf) { Require $existing 'reference_index_missing: section 3 requires the retained munarium index for the specified source.' }
     $indexId = $folder.id
     Record-Conditional '3.1-create' 'Section 3 reads the retained reference index. Case 5.3 creates and retires the disposable setup fixture.'
-    Air '3.2' @('folder','add',$repo,'--name','munarium','--preview') $empty -Refusal @{ code = 'index_setup_already_registered'; exit = 1; retryable = $false } | Out-Null
+    $duplicate = @('folder','add',$repo,'--name','munarium')
+    $review = Air '3.2-preview' ($duplicate + '--preview') $empty {
+        param($d)
+        $request = $d.draft.request
+        $root = ([string]$request.registration.root) -replace '^\\\\\?\\', ''
+        Require ($d.request_id -and $d.request_digest -and $d.draft.storage_action -ceq 'reuse_owned_storage' -and
+            $request.name -ceq 'munarium' -and $root.TrimEnd('\','/') -ieq $repo.TrimEnd('\','/') -and
+            $request.expected_catalog_revision -eq $catalog.data.catalog_revision) 'Repeated setup did not review the existing Munarium registration.'
+    }
+    Need-Pass $review
+    $requestId = if ($WhatIf) { '<request ID of the preview>' } else { $review.data.request_id }
+    Need-Pass (Air '3.2-apply' ($duplicate + @('--apply',$requestId)) $empty -Refusal @{
+        code = 'index_setup_already_registered'; exit = 1; retryable = $false
+    })
+    Need-Pass (Air '3.2-unchanged' @('folder','list') $empty {
+        param($d)
+        Require ((Find-Folder $d 'munarium' $repo).id -ceq $indexId -and
+            $d.catalog_revision -eq $catalog.data.catalog_revision) 'The refused duplicate changed the catalog.'
+    })
     Wait-Index '3.3' $repo $clock $indexId -Existing:$existing
     Air '3.3-size' @('doctor') $empty {
         param($d)
@@ -737,19 +763,21 @@ function Index-Munarium {
     $imagePath = $cases.files.binary.path
     Air '3.4-info-binary' @('search',[IO.Path]::GetFileName($imagePath),'--kind','file') $repo {
         param($d)
-        Require ($d.coverage -ceq 'complete' -and $d.members[0].revision -and
+        Assert-SearchCoverage $d $cases.unsupportedFormatFiles
+        Require ($d.members.Count -eq 1 -and $d.members[0].revision -and
             @($d.results | Where-Object path -ceq $imagePath).Count -eq 0) "Expected $imagePath to be absent from the current index."
     } | Out-Null
-    Observe '3.5-scratch' 'Write a copy of the selected source inside the isolated, unindexed watch-scratch directory' {
-        Make-Directory $watchScratch $temp
-        $original = Join-Path $repo $cases.files.source.path
-        $copy = Join-Path $watchScratch 'matrix_pin.py'
-        Save-Text $copy ([IO.File]::ReadAllText($original) + [Environment]::NewLine + '# Integrated suite scratch copy') $temp
-        @{ source = $original; scratch = $copy }
-    } | Out-Null
-    Air '3.5-watch' @('index','status','--in','munarium') $empty {
-        param($d) Require ((Read-FolderRow $d $indexId).watch.enabled -eq $true) 'Watching is off.'
-    } | Out-Null
+    Invoke-SuiteGroup '3.5' {
+        $smoke = Join-Path $scratch 'watched-folder'
+        $smokeName = "airk-watch-$runId"
+        $smokeSetName = "integrated-watch-$runId"
+        Use-SmokeFolder '3.5' {
+            param($watchedId)
+            Need-Pass (Air '3.5-watch' @('index','status','--in',$watchedId) $empty {
+                param($d) Require ((Read-FolderRow $d $watchedId).watch.enabled -eq $true) 'Watching is off.'
+            })
+        }
+    }
 }
 
 # One public read as text and as JSON. The text form must show every JSON result.
@@ -770,10 +798,26 @@ function Comparable-Read([string]$Id, [string[]]$Arguments, [scriptblock]$Check,
     $machine
 }
 
+function Assert-SearchCoverage($Body, [int]$UnsupportedFormatFiles) {
+    $gaps = @($Body.coverage_gaps | Where-Object { $null -ne $_ })
+    if ($UnsupportedFormatFiles -eq 0) {
+        Require ($Body.coverage -ceq 'complete' -and !$gaps.Count) 'The search did not cover its whole selection.'
+        return
+    }
+    $reference = @($Body.members | Where-Object name -CEQ 'munarium')
+    Require ($reference.Count -eq 1 -and $reference[0].index_id -and
+        $Body.coverage -ceq 'partial' -and $gaps.Count -eq 1 -and
+        $gaps[0].index_id -ceq $reference[0].index_id -and $gaps[0].reason -ceq 'unsupported_format' -and
+        ($gaps[0].files -is [int] -or $gaps[0].files -is [long]) -and
+        $gaps[0].files -eq $UnsupportedFormatFiles) "The search coverage differs from $UnsupportedFormatFiles expected unsupported formats in Munarium."
+}
+
 function Require-Search($Body, [bool]$Empty) {
     Require ($Body.results -is [array] -and $Body.total.kind) 'Missing result array or total.'
     $members = @($Body.members)
-    Require ($members.Count -gt 0 -and $Body.coverage -ceq 'complete') 'The search did not cover its whole selection.'
+    Require ($members.Count -gt 0) 'The search has no published selection.'
+    $unsupported = if ('munarium' -cin @($members.name)) { $cases.unsupportedFormatFiles } else { 0 }
+    Assert-SearchCoverage $Body $unsupported
     if ($Empty) { Require ($Body.results.Count -eq 0) 'A query containing an absent term returned results.' }
     $exact = @(foreach ($result in $Body.results) {
         $member = @($members | Where-Object index_id -ceq $result.at.index_id)
@@ -812,8 +856,11 @@ function Search-Cases([string]$Id) {
     foreach ($query in $cases.search) {
         Comparable-Read "$Id-$($query.id)" @('search', $query.query, '--limit', '8') {
             param($d)
-            $found = @(Require-Search $d ($query.id -eq 'nonsense'))
-            if ($query.path -and $query.id -in 'identifier','config','markdown') {
+            $found = @(Require-Search $d ($query.id -in 'behaviour','nonsense'))
+            if ($query.id -eq 'behaviour') {
+                Require ($d.total.kind -ceq 'exact' -and $d.total.count -eq 0 -and !$d.continuation) 'Expected the full question to have exactly zero matches.'
+            }
+            if ($query.path -and $query.id -in 'identifier','behaviour-cited','config','markdown') {
                 Assert-CitedText $found $query.path $query.query
             }
         } $SearchDeadlineSeconds | Out-Null
@@ -1179,18 +1226,26 @@ function Read-SmokeLine([string]$Prefix, [string]$FolderId) {
 }
 
 # The CLI and the signed-in browser both read as the owner of the service, so one
-# request must give both the same reply. edge-admin.mjs sends the same three requests.
+# request must give both the same reply. chromium-admin.mjs sends the same three requests.
 function Read-Parity {
     if (!$AdminDebugPort -and !$WhatIf) {
         Need-Pass (Observe '4.8-input' 'Bind the Admin read to its private CDP port' {
-            throw 'admin_debug_port_required: 4.8 requires a signed-in private browser CDP port.'
+            throw 'admin_debug_port_required: 4.8 requires a signed-in private Playwright Chromium CDP port.'
+        })
+    }
+    if (!$WhatIf) {
+        Need-Pass (Observe '4.8-browser' 'Verify the explicit Playwright Chromium path' {
+            Require ($env:AIRK_BROWSER -and [IO.Path]::IsPathFullyQualified($env:AIRK_BROWSER) -and
+                (Test-Path -LiteralPath $env:AIRK_BROWSER -PathType Leaf) -and
+                (Split-Path -Leaf $env:AIRK_BROWSER) -ieq 'chrome.exe') 'Set AIRK_BROWSER to the absolute Playwright Chromium executable.'
+            @{ executable = $env:AIRK_BROWSER; cdp_port = $AdminDebugPort }
         })
     }
     $base = Air '4.8-bookmark' @('open','admin','--url')
     Need-Pass $base
     $origin = if ($WhatIf) { 'http://127.0.0.1:<AIRK port>' } else { ([uri]$base.data.url).GetLeftPart('Authority') }
-    $port = if ($AdminDebugPort) { [string]$AdminDebugPort } else { '<Edge debugging port>' }
-    $browser = Run-Native '4.8-i3' 'node' @((Join-Path $PSScriptRoot 'edge-admin.mjs'),'evidence',$origin,$port) $empty
+    $port = if ($AdminDebugPort) { [string]$AdminDebugPort } else { '<private Chromium debugging port>' }
+    $browser = Run-Native '4.8-i3' 'node' @((Join-Path $PSScriptRoot 'chromium-admin.mjs'),'evidence',$origin,$port) $empty
     Need-Pass $browser
     $source = $cases.files.source
     $markdown = $cases.files.markdown

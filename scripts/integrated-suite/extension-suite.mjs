@@ -146,18 +146,42 @@ export const CASES = {
       await window.command('AIRK: Open Workbench');
       const workbench = await window.page('workbench'), { user, browser } = workbench, work = workbenchSteps(user, browser), answer = await cli('search', journey.question, '--in', journey.scope);
       /** The rows of one access are marked, so that their end is seen. */
-      const mark = () => browser.evaluate(`(window.airkRow = document.querySelector('.ev-row')) !== null`), kept = `window.airkRow.isConnected`;
+      const mark = () => browser.evaluate(`(window.airkRows = [...document.querySelectorAll('.ev-row')]).length > 0`);
+      const kept = `window.airkRows.every(row => row.isConnected)`, gone = `window.airkRows.every(row => !row.isConnected)`;
       await work.choose(journey.scope.replace(/^(folder|group):/, ''));
       await work.find(journey.question);
       await steps.list(workbench, answer);
       assert.ok(await mark());
       const first = await instance(cli);
       await cli('service', 'stop');
-      await workbench.says('AIRK does not answer.');
+      assert.equal(await instance(cli), null, 'The service is stopped before the preview read');
+      // A preview reads more evidence without replacing the result rows.
+      await user.press(`[...document.querySelectorAll('button.ev-row-open')].find(node => node.checkVisibility())`);
+      try {
+        await workbench.says('AIRK does not answer.');
+      } catch (error) {
+        // Preserve observations while the service is still stopped. Any later banner leaves the case failed.
+        const observe = async () => ({
+          notices: await browser.evaluate(`[...document.querySelectorAll('[role="status"], [role="alert"], .ev-service-banner')]
+            .filter(node => node.checkVisibility()).map(node => node.innerText.trim())`),
+          page: await workbench.text(),
+          stopped: await instance(cli) === null,
+        });
+        try {
+          await window.capture('stopped-at-deadline');
+          const atDeadline = await observe();
+          const clock = performance.now();
+          const appeared = await workbench.says('AIRK does not answer.').then(() => true, () => false);
+          const later = await observe();
+          await window.capture('stopped-after-observation');
+          error.stack += `\nStopped editor observation: ${text({ atDeadline, later, appeared, extraMs: Math.round(performance.now() - clock) })}`;
+        } catch (observation) { error.stack += `\nStopped editor observation failed: ${observation.message}`; }
+        throw error;
+      }
       assert.ok(await browser.evaluate(kept), 'The results stay under the banner while the service is stopped');
       await window.capture('stopped');
       await user.press(named('Start service'));
-      await user.see(`!${kept}`, AGAIN);
+      await user.see(gone, AGAIN);
       await steps.again(workbench, AGAIN);
       await steps.list(workbench, answer);
       const second = await instance(cli);
@@ -165,7 +189,7 @@ export const CASES = {
       await window.capture('started');
       assert.ok(await mark());
       await cli('service', 'restart');
-      await user.see(`!${kept}`, AGAIN);
+      await user.see(gone, AGAIN);
       await steps.again(workbench, AGAIN);
       await steps.list(workbench, answer);
       assert.notEqual(await instance(cli), second);
@@ -183,9 +207,11 @@ export const CASES = {
       await window.command('AIRK: Set Up or Repair AIRK');
       const admin = await window.page('admin'), { user } = admin, ask = ['Review setup', 'Review upgrade', 'Review repair'].map(name => named(name)).join(' ?? ');
       // Setup reviews by itself when AIRK cannot be used. Otherwise the user asks for it.
-      await user.see(`${offered} ?? ${ask}`, INSTALLER);
-      if (!await admin.browser.evaluate(`Boolean(${offered})`)) await user.press(ask);
-      await user.see(offered, INSTALLER);
+      const reading = `[...document.querySelectorAll('button')].some(button =>
+        button.checkVisibility() && button.disabled && button.innerText.trim() === 'Reading')`;
+      const state = await user.see(`${offered} ? 'offered' : (${reading}) ? 'reading' : (${ask}) ? 'ask' : false`, INSTALLER);
+      if (state === 'ask') await user.press(ask, INSTALLER);
+      if (state !== 'offered') await user.see(offered, INSTALLER);
       // A notification would cover the buttons.
       if (await window.evaluate(`Boolean(document.querySelector('.notification-toast'))`)) await window.command('Notifications: Clear All Notifications');
       await user.press(named('View setup details'));
@@ -226,7 +252,38 @@ export const CASES = {
     await status(`(${journey.symbol.length} selected)`);
     await window.keys('k', 'KeyK', 2);
     await window.keys('m', 'KeyM', 1);
-    await steps.mapped(await window.page('workbench'), { unsaved: false });
+    const mapped = async unsaved => {
+      const page = await window.page('workbench');
+      try { await steps.mapped(page, { unsaved }); }
+      catch (error) {
+        if (!error.message.includes('The press did not click') || !error.message.includes('citations')) throw error;
+        try {
+          await window.capture(unsaved ? 'map-unsaved-press-miss' : 'map-press-miss');
+          const hit = await page.browser.evaluate(`(() => {
+            const node = window.personPress?.node;
+            if (!node?.isConnected || node.disabled || !node.checkVisibility()) return null;
+            const { x, y, width, height } = node.getBoundingClientRect();
+            node.focus();
+            return { x, y, width, height, active: document.activeElement === node, label: node.innerText };
+          })()`);
+          const frame = await page.size();
+          const windowHit = hit && frame ? await window.evaluate(`(() => {
+            const node = document.elementFromPoint(${frame.x + hit.x + hit.width / 2}, ${frame.y + hit.y + hit.height / 2});
+            return node && { tag: node.tagName, id: node.id, className: String(node.className), role: node.getAttribute('role') };
+          })()`) : null;
+          let keyboardOpenedDialog = false;
+          if (hit?.active) {
+            await page.user.key('Enter');
+            keyboardOpenedDialog = await page.user.see(`!!document.querySelector('.ev dialog[open] pre')`)
+              .then(() => true, () => false);
+          }
+          if (keyboardOpenedDialog) await window.capture(unsaved ? 'map-unsaved-keyboard-preview' : 'map-keyboard-preview');
+          error.stack += `\nCitation press observation: ${text({ hit, frame, windowHit, keyboardOpenedDialog })}`;
+        } catch (observation) { error.stack += `\nCitation press observation failed: ${observation.message}`; }
+        throw error;
+      }
+    };
+    await mapped(false);
     // A space before the line, which stays unsaved. The saved line keeps its number.
     await window.command('View: Focus Active Editor Group');
     await window.user.key('Home');
@@ -238,7 +295,7 @@ export const CASES = {
     await window.user.key('Enter');
     await status(`Ln ${journey.line}, Col ${column + 1}`);
     await window.command('AIRK: Map Change');
-    await steps.mapped(await window.page('workbench'), { unsaved: true });
+    await mapped(true);
     await window.capture('unsaved');
   },
   /** An extension of an earlier release is replaced by the candidate; the window shows the candidate after a reload. */

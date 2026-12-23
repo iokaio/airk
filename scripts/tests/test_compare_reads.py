@@ -83,7 +83,7 @@ def native_search(*, folders=1, rows=2, token="p_01"):
         "status": {"scope": "folder:Exporter" if folders == 1 else "group:Payments", "members": members,
                    "selection": {"kind": "whole"}, "coverage": "complete"},
         "result": {"op": "search", "output": {
-            "results": results, "total": {"kind": "exact", "count": 5},
+            "results": results, "total": {"kind": "exact", "count": 5 if rows else 0},
             "verification": [{"at": dict(row["at"]), "check": "matched"} for row in results]}},
         "context": {"scope": "7" * 64, "publications": [
             {"index_id": member["index_id"], "revision": member["revision"]} for member in members]},
@@ -144,6 +144,105 @@ class EvidenceTests(unittest.TestCase):
             change(document["data"])
             with self.subTest(path), self.assertRaisesRegex(ValueError, "differ at: " + path):
                 self.compare(native_search(), document)
+
+    def owner_reads(self, browser, cli, *, summaries=None):
+        """The browser's reply and the later CLI reply, each with one folder of the given freshness."""
+        reply = native_search()
+        reply["status"]["folders"] = [{"index_id": INDEX, "describes": "folder", **browser}]
+        document = cli_document(reply)
+        document["data"]["folders"] = [{"index_id": INDEX, "describes": "folder", **cli}]
+        first, second = summaries or (browser["state"], cli["state"])
+        reply["status"]["index_freshness"], document["data"]["index_freshness"] = first, second
+        self.compare(reply, document)
+
+    UNWATCHED = {"state": "unknown", "reason": "unwatched", "checked_unix_ms": 100, "last_reconciled_unix_ms": 50}
+
+    def test_two_owner_reads_may_date_the_same_freshness_differently(self):
+        self.owner_reads(self.UNWATCHED, {**self.UNWATCHED, "checked_unix_ms": 200})
+
+    def test_freshness_must_match_without_a_reconciliation_between_the_reads(self):
+        later = {**self.UNWATCHED, "checked_unix_ms": 200}
+        current = {"state": "current", "checked_unix_ms": 50, "last_reconciled_unix_ms": 50}
+        changes = {
+            # The browser claims an old reconciliation still covers the folder, or the CLI does.
+            "the browser says current": (current, later),
+            "the CLI says current": (self.UNWATCHED, current),
+            "a changed reason": (self.UNWATCHED, {**later, "reason": "evidence_unavailable"}),
+            "a missing reason": (self.UNWATCHED, {name: value for name, value in later.items() if name != "reason"}),
+            "a missing reconciliation": (self.UNWATCHED, {name: value for name, value in later.items()
+                                                          if name != "last_reconciled_unix_ms"}),
+        }
+        for name, (browser, cli) in changes.items():
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "differ at: /"):
+                self.owner_reads(browser, cli)
+        with self.assertRaisesRegex(ValueError, "/index_freshness"):
+            self.owner_reads(self.UNWATCHED, later, summaries=("current", "unknown"))
+
+    def test_a_reconciliation_between_the_reads_may_change_that_folders_freshness(self):
+        browser = {"state": "unknown", "reason": "evidence_unavailable", "checked_unix_ms": 100}
+        cli = {"state": "current", "checked_unix_ms": 150, "last_reconciled_unix_ms": 150}
+        self.owner_reads(browser, cli)
+        # Each reply's summary must still add up to its own folders.
+        with self.assertRaisesRegex(ValueError, "/index_freshness"):
+            self.owner_reads(browser, cli, summaries=("unknown", "refreshing"))
+        # The browser reads first, so a reconciliation that only it names explains nothing.
+        with self.assertRaisesRegex(ValueError, "/folders/0/state"):
+            self.owner_reads({**cli, "checked_unix_ms": 100}, {**browser, "checked_unix_ms": 90})
+
+    def test_job_changes_and_failure_may_differ_only_across_a_reconciliation(self):
+        browser = {"state": "refreshing", "checked_unix_ms": 100, "changes": 2,
+                   "job": {"id": "job_browser", "state": "running"}, "failure": "source_unavailable"}
+        cli = {"state": "current", "checked_unix_ms": 150, "last_reconciled_unix_ms": 150}
+        self.owner_reads(browser, cli)
+        same_moment = {"state": "refreshing", "checked_unix_ms": 100}
+        for name in ("changes", "job", "failure"):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, f"/folders/0/{name}"):
+                self.owner_reads({**same_moment, name: browser[name]}, {**same_moment, "checked_unix_ms": 200})
+
+    def test_an_undated_read_opens_no_allowance(self):
+        browser = {"state": "unknown", "checked_unix_ms": 100}
+        cli = {"state": "current", "checked_unix_ms": 150, "last_reconciled_unix_ms": 150}
+        undated = lambda folder: {name: value for name, value in folder.items() if name != "checked_unix_ms"}
+        reads = {
+            "the browser dates zero": ({**browser, "checked_unix_ms": 0}, cli),
+            "the browser has no date": (undated(browser), cli),
+            "the CLI dates zero": (browser, {**cli, "checked_unix_ms": 0}),
+            "the CLI has no date": (browser, undated(cli)),
+        }
+        for name, (first, second) in reads.items():
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "/folders/0/state"):
+                self.owner_reads(first, second)
+
+    def test_a_reconciliation_does_not_excuse_another_folder_identity(self):
+        reply = native_search()
+        reply["status"]["folders"] = [{"index_id": INDEX, "state": "unknown", "checked_unix_ms": 100}]
+        document = cli_document(reply)
+        document["data"]["folders"] = [{"index_id": OTHER, "state": "current", "checked_unix_ms": 150,
+                                        "last_reconciled_unix_ms": 150}]
+        with self.assertRaisesRegex(ValueError, "/folders/0/index_id"):
+            self.compare(reply, document)
+
+    def test_the_exact_refs_hint_is_allowed_after_code_but_not_as_a_result(self):
+        reply = native_code()
+        reply["result"]["output"]["ref"] = "ref_code"
+        machine = self.saved("machine.json", cli_document(reply))
+        hint = "Refs  --json and --markdown give each citation a reference for airk read --ref and airk verify."
+        report = self.text(reply)
+        self.saved("text.txt", report + "\n" + hint + "\n")
+        COMPARE.check_evidence_text([str(self.root / "text.txt"), machine])
+        for changed in (report + hint + "\n" + hint, report + "Refs  an unrelated line", hint + "\n" + report):
+            with self.assertRaises(ValueError):
+                COMPARE.check_evidence_text([self.saved("text.txt", changed), machine])
+
+    def test_search_text_places_the_refs_hint_before_pagination(self):
+        reply = native_search(folders=2)
+        reply["result"]["output"]["results"][0]["ref"] = "ref_search"
+        machine = self.saved("machine.json", cli_document(reply))
+        hint = "Refs  --json and --markdown give each citation a reference for airk read --ref and airk verify.\n"
+        text = self.text(reply)
+        COMPARE.check_evidence_text([self.saved("text.txt", text.replace("More  ", hint + "More  ")), machine])
+        with self.assertRaisesRegex(ValueError, "Refs"):
+            COMPARE.check_evidence_text([self.saved("text.txt", text + hint), machine])
 
     def test_the_browser_context_must_name_the_printed_publications(self):
         reply = native_search()
@@ -223,7 +322,9 @@ class EvidenceTests(unittest.TestCase):
                         COMPARE.check_evidence_text([self.saved("text.txt", longer), machine])
         empty = self.saved("empty.json", cli_document(native_search(rows=0, token=None)))
         header = "folder:Exporter   1 folder   Coverage complete\n"
-        COMPARE.check_evidence_text([self.saved("text.txt", header + "\nNo results.\n"), empty])
+        COMPARE.check_evidence_text([self.saved("text.txt", header + "\nNo results.\n\nTotal 0\n"), empty])
+        with self.assertRaisesRegex(ValueError, "Total 0"):
+            COMPARE.check_evidence_text([self.saved("text.txt", header + "\nNo results.\n\nTotal 2\n"), empty])
         with self.assertRaisesRegex(ValueError, "No results"):
             COMPARE.check_evidence_text([self.saved("text.txt", header), empty])
 
