@@ -2700,3 +2700,9 @@ The packets and full rulings are in the private run folder, P202.
 - **Version 1.9.204, landed as 6443846a1** (tree 96c5585d): version literals, regenerated Help, UI pilot fixture, Help manifest and sealed Admin assets, and the prose that names the current build. It carries every repair since 1.9.203: rows 52, 53, 60 to 66, 69 to 71, 74, 76, 77, 81, 82, 84 to 87 and 94, and the reuse of kept data (Decision 193).
   - Writer gpt-6.2-sol (P202/FINAL/inst/version-204-receipt.md). The coordinator read the whole difference and accepted it. Strict Clippy, the debug pair, 3,498 library tests, the version-sensitive live cases and all generator checks passed. The code below it passed the shared gate of refs/trim/stack-204.
   - The owner approved on 22 December that Claude Sonnet, Grok and Copilot run the open skill checks from the normal signed-in profiles, with per-run settings only.
+
+### Docker containers are a known issue of 1.10 (22 December, generation 25)
+
+- **Owner ruling, 22 December:** proceed with the candidate as it is and document the Docker filesystem limit as a known issue. Only Ubuntu matters for now. The release note names it. No code changed, and the 1.9.204 packages stay as built from a510f4d23.
+- **Evidence:** the 1.9.203 Linux installer in an `ubuntu:24.04` container as UID 10001. With every path on overlayfs the service exits with `registry_wal_local_volume_required`. With the home folder on an ext4 volume the service runs, but `airk folder add --preview` returned `index_setup_paths_overlap` for each of four folders, on ext4 and on overlayfs. Receipts: P202/FINAL/stage4/docker-known-issue.
+- **After 1.10, if containers should be supported:** admit overlayfs in the registry volume check, the folder setup check and `native_name_boundary` after a review of its file name behaviour. For the small-host qualification alone, run the tests with ext4 as the root directory.
