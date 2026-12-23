@@ -2741,3 +2741,11 @@ The packets and full rulings are in the private run folder, P202.
 - **Corrected:** `THIRD_PARTY_NOTICES.md` in every package still described embedded models, PDF-Extract, Sigstore and WinAPI, which left the lockfile. The attribution of the parser training inputs moved unchanged to tools/parser-train, because no package contains them.
 - **Planned for 1.9.205, because no receipt exists on 1.9.204:** a start of the Windows portable ZIP with its five cases and Add folder in Admin; the whole Windows package driver, with the replacement of 1.9.15 and 1.9.201; one journey without a network on Linux.
 - **Over its target:** the unsigned Mac disk image is 52.3 MB against 50 MB. The Windows installer is 29.9 MB and the Linux archive 44.3 MB.
+
+### Values of project files with a byte-order mark are read at the right place (23 December, generation 26)
+
+- **Row 106, landed as 122e1cdde** (tree fbe69484). The timed run found version `on>7.` and framework `net` in the overview of ServiceWire. The XML reader skips a byte-order mark but does not count it, so values, spans and lines were three bytes early. Four places read XML that way and now share one reader.
+  - The sweep also repaired the first line of Markdown, R Markdown, INI, Go modules, VB.NET, fixed-form Fortran and COBOL, literate Haskell, CSV, Verilog recognition and compile_commands.json.
+  - The extractor is now `native-facts/11`. An index of 1.9.204 corrects itself with the next complete scan; a folder without watching needs one refresh.
+  - Writer gpt-6.2-sol, reviewer Grok 4.7: accepted (P202/FINAL/r106, P202/FINAL/review/row106-review.md).
+  - Windows gate: run on 6233fd77b, which holds rows 106, 109 and 108 together. Format, strict Clippy, test build and all script checks passed. Library tests: 4,711 of 4,713 passed; live tests: 1,125 of 1,126. Of the three failures, `a_drive_that_hangs_during_a_connection_holds_up_nobody_else` and `cli_index_status_matches_admin_for_a_whole_folder` passed when run alone, and the third was an outdated test, corrected below.
