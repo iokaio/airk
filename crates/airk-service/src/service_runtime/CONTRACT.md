@@ -128,6 +128,18 @@ The extracted resident uses its own control, data, cache and logs and enters
 the native catalog Genesis and lifecycle path. The package control directory's
 normal single-instance lease serializes competing starts of that copy.
 
+Folder browsing, storage inventory and both phases of a storage purge resolve
+the same resident locations. An extracted service uses the verified package's
+locations and requires its own control folder. Other residents use the managed
+install record only when its state folder matches the resident's control folder.
+A storage purge requires the current plan digest. Only closed logs in the
+resident's log ring and cache contents can be purged. Cache purge refuses overlap
+with a protected location except when the program folder contains the verified
+portable resident's own unredirected cache. This exception does not permit the
+cache to contain another location. Managed locations remain fully disjoint for
+cache purge. Portable index setup and moves remain scoped to that copy's private
+data folder.
+
 ## Windows I4 process tests
 
 An explicit `--fixture-i4-root` argument on a Windows debug

@@ -982,11 +982,7 @@ fn canonical_control(
                 let portable = state.portable_locations.clone();
                 let answer = tokio::task::spawn_blocking(move || {
                     native_admin::check_effect(effect_check.as_ref())?;
-                    let locations = match portable {
-                        Some(locations) => locations,
-                        None => storage::served_locations(&control)?,
-                    };
-                    storage::inventory(&locations)
+                    storage::inventory(storage::served_locations(&control, portable)?.paths())
                 })
                 .await;
                 match answer {
@@ -1001,10 +997,14 @@ fn canonical_control(
             }
             ControlMethod::StoragePurgePlan { kind } => {
                 let (control, log) = (state.control_root.clone(), state.log.clone());
+                let portable = state.portable_locations.clone();
                 let answer = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
                     native_admin::check_effect(effect_check.as_ref())?;
-                    let plan =
-                        storage::purge_plan(kind, &storage::served_locations(&control)?, &log)?;
+                    let plan = storage::purge_plan(
+                        kind,
+                        &storage::served_locations(&control, portable)?,
+                        &log,
+                    )?;
                     let digest = plan.digest()?;
                     Ok((plan, digest))
                 })
@@ -1023,12 +1023,13 @@ fn canonical_control(
             }
             ControlMethod::StoragePurge { kind, plan_digest } => {
                 let (control, log) = (state.control_root.clone(), state.log.clone());
+                let portable = state.portable_locations.clone();
                 let answer = tokio::task::spawn_blocking(move || {
                     native_admin::check_effect(effect_check.as_ref())?;
                     storage::purge(
                         kind,
                         plan_digest,
-                        &storage::served_locations(&control)?,
+                        &storage::served_locations(&control, portable)?,
                         &log,
                     )
                 })
@@ -1060,9 +1061,16 @@ fn canonical_control(
                 after,
             } => {
                 let control = state.control_root.clone();
+                let portable = state.portable_locations.clone();
                 let answer = tokio::task::spawn_blocking(move || {
                     native_admin::check_effect(effect_check.as_ref())?;
-                    folders::browse(&control, path.as_deref(), show_hidden, after.as_deref())
+                    folders::browse(
+                        &control,
+                        portable,
+                        path.as_deref(),
+                        show_hidden,
+                        after.as_deref(),
+                    )
                 })
                 .await;
                 match answer {

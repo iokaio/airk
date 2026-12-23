@@ -194,33 +194,65 @@ fn normal(path: &Path) -> Result<PathBuf> {
     airk_host::user_paths::canonical_location(&std::path::absolute(path)?)
 }
 
-/// The locations of the installation this service serves: the install
-/// record's, when its `state` is `control` (`storage_not_installed` for a
-/// service run from another control folder, or with no installation).
-pub(super) fn served_locations(control: &Path) -> Result<Locations> {
-    let locations = crate::setup_role::installed_locations()?
-        .context("storage_not_installed: no AIRK Service installation")?;
-    ensure!(
-        normal(control)? == normal(Path::new(&locations.state))?,
-        "storage_not_installed: this service does not run from the installation's state folder"
-    );
-    Ok(locations)
+/// The locations a resident serves, retaining the provenance needed for purge.
+pub(super) struct ServedLocations {
+    paths: Locations,
+    portable: bool,
 }
 
-/// The cache shares no folder with another location (neither contains the
-/// other), so purging it can never reach program, data, state or logs.
-fn require_separate_cache(locations: &Locations) -> Result<()> {
-    let cache = normal(Path::new(&locations.cache))?;
+impl ServedLocations {
+    pub(super) fn paths(&self) -> &Locations {
+        &self.paths
+    }
+}
+
+/// Resolve the storage bound to this resident's control folder. An admitted
+/// portable resident never consults the account's managed install record.
+pub(super) fn served_locations(
+    control: &Path,
+    portable: Option<Locations>,
+) -> Result<ServedLocations> {
+    let (paths, portable) = match portable {
+        Some(paths) => (paths, true),
+        None => (
+            crate::setup_role::installed_locations()?
+                .context("storage_not_installed: no AIRK Service installation")?,
+            false,
+        ),
+    };
+    ensure!(
+        normal(control)? == normal(Path::new(&paths.state))?,
+        "storage_not_installed: this service does not run from the recorded state folder"
+    );
+    Ok(ServedLocations { paths, portable })
+}
+
+/// Only the verified portable cache may sit inside the program folder.
+/// The cache cannot contain any other location or overlap data, state, or logs.
+fn require_separate_cache(served: &ServedLocations) -> Result<()> {
+    let paths = served.paths();
+    let recorded_cache = Path::new(&paths.cache);
+    let cache = normal(recorded_cache)?;
+    // Package admission supplies canonical paths. Require their cache to be
+    // the unredirected sibling of the admitted portable control folder.
+    let portable_cache = served.portable
+        && cache == recorded_cache
+        && cache == Path::new(&paths.state).with_file_name("cache");
     for kind in StorageLocationKind::ALL {
         if kind == StorageLocationKind::Cache {
             continue;
         }
-        let other = normal(Path::new(location(kind, locations)))?;
+        let other = normal(Path::new(location(kind, paths)))?;
+        let allowed_parent = portable_cache && kind == StorageLocationKind::Program;
         ensure!(
-            !other.starts_with(&cache) && !cache.starts_with(&other),
+            !other.starts_with(&cache) && (allowed_parent || !cache.starts_with(&other)),
             "{OVERLAPS}: the cache location shares a folder with the {kind:?} location"
         );
     }
+    ensure!(
+        !served.portable || portable_cache,
+        "{LINKED}: the cache path does not resolve to the verified portable cache"
+    );
     Ok(())
 }
 
@@ -315,16 +347,17 @@ fn require_logs_location(logs: &dyn ClosedLogs, locations: &Locations) -> Result
 /// M23: the exact files a purge of `kind` would delete now. Deletes nothing.
 pub(super) fn purge_plan(
     kind: StorageLocationKind,
-    locations: &Locations,
+    served: &ServedLocations,
     logs: &dyn ClosedLogs,
 ) -> Result<StoragePurgePlan> {
+    let locations = served.paths();
     let path = location(kind, locations);
     let (files, truncated) = match kind.purge_rule() {
         PurgeRule::NotPurgeable => {
             bail!("{NOT_PURGEABLE}: the {kind:?} location is never purged")
         }
         PurgeRule::CacheContents => {
-            require_separate_cache(locations)?;
+            require_separate_cache(served)?;
             cache_files(Path::new(path))?
         }
         PurgeRule::ClosedLogs => {
@@ -351,10 +384,10 @@ pub(super) fn purge_plan(
 pub(super) fn purge(
     kind: StorageLocationKind,
     plan_digest: Sha256Digest,
-    locations: &Locations,
+    served: &ServedLocations,
     logs: &dyn ClosedLogs,
 ) -> Result<StoragePurgeReceipt> {
-    let plan = purge_plan(kind, locations, logs)?;
+    let plan = purge_plan(kind, served, logs)?;
     ensure!(
         plan.digest()? == plan_digest,
         "{PLAN_CHANGED}: the files to delete changed since the plan; review a new plan"

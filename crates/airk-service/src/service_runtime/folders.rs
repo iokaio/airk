@@ -38,10 +38,10 @@ pub(super) struct Found {
     pub hidden: bool,
 }
 
-/// The installation's locations and the indexes' roots, as compared keys.
+/// The resident's locations and the indexes' roots, as compared keys.
 #[derive(Default)]
 pub(super) struct Marks {
-    /// The installation's data location as recorded, offered in the starting list.
+    /// The resident's data location, offered in the starting list.
     data: Option<PathBuf>,
     locations: Vec<(StorageLocationKind, String)>,
     indexes: Vec<(String, String, FolderUse)>,
@@ -213,14 +213,21 @@ fn fit(mut listing: FolderListing) -> Result<FolderListing> {
 /// The listing for `path`, or the starting list without one.
 pub(super) fn browse(
     control: &Path,
+    portable: Option<Locations>,
     path: Option<&str>,
     show_hidden: bool,
     after: Option<&str>,
 ) -> Result<FolderListing> {
     validate_request(path, after).map_err(|error| anyhow::anyhow!("{INVALID}: {error}"))?;
-    let locations = super::storage::served_locations(control).ok();
+    let locations = super::storage::served_locations(control, portable).ok();
     let (indexes, complete) = index_roots(control);
-    let marks = Marks::new(locations.as_ref(), indexes, complete);
+    let marks = Marks::new(
+        locations
+            .as_ref()
+            .map(super::storage::ServedLocations::paths),
+        indexes,
+        complete,
+    );
     match path {
         None => starting_list(&marks, &drives(), home()),
         Some(path) => folder(Path::new(path), &marks, show_hidden, after),
