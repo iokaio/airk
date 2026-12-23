@@ -641,18 +641,11 @@ impl Kernel {
         source_lines: bool,
     ) -> Result<Artifact> {
         let compact = read.artifact(path)?.context("indexed file not found")?;
-        let mut artifact = read.load_retained(&compact)?;
+        let (mut artifact, bytes) = read.load_retained_and_source(&compact)?;
         let retained = compact
             .retained
             .as_ref()
             .context("current retained extraction missing")?;
-        // Only utf8 files keep their source (Q5); others serve extracted text.
-        let bytes = if read.retained_source_available(&compact) {
-            Some(read.read_retained_source(&compact)?)
-        } else {
-            read.verify_retained_source(&compact)?;
-            None
-        };
         if source_lines
             && retained.legacy_origin.is_none()
             && artifact.extraction_method == "utf8"

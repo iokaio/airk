@@ -1274,16 +1274,61 @@ fn utf8_source_is_the_payload_text_and_documents_have_none() -> Result<()> {
     read.verify_retained_source(&compact)?;
     let retrieval = read.load_retrieval_artifact(&compact)?;
     assert_eq!(retrieval.payload.text, "struct Widget;\nalpha gamma\n");
+    let (artifact, source) = read.load_retained_and_source(&compact)?;
+    assert_eq!(serde_json::to_vec(&artifact)?, serde_json::to_vec(&full)?);
+    assert_eq!(
+        source.as_deref(),
+        Some(b"struct Widget;\nalpha gamma\n".as_slice())
+    );
     let document = read.artifact("docs/guide.docx")?.unwrap();
     assert!(!read.retained_source_available(&document));
     assert!(read.read_retained_source(&document).is_err());
     read.verify_retained_source(&document)?;
-    assert_eq!(read.load_retained(&document)?.chunks.len(), 2);
+    let (office, source) = read.load_retained_and_source(&document)?;
+    assert!(source.is_none());
+    assert_eq!(office.chunks.len(), 2);
+    assert_eq!(
+        serde_json::to_vec(&office)?,
+        serde_json::to_vec(&read.load_retained(&document)?)?,
+    );
     let mut changed = document.clone();
     changed.content_hash = Sha256Digest::from_bytes([3; 32]).to_string();
     assert!(read.verify_retained_source(&changed).is_err());
     assert!(read.load_retained(&changed).is_err());
+    assert_eq!(
+        read.load_retained_and_source(&changed)
+            .unwrap_err()
+            .to_string(),
+        read.load_retained(&changed).unwrap_err().to_string(),
+    );
     assert!(read.artifact("missing.rs")?.is_none());
+    Ok(())
+}
+
+#[test]
+fn combined_retained_read_rejects_unbound_utf8_source() -> Result<()> {
+    let mut bad_hash = utf8("src/bad_hash.rs", "good text\n", vec![]);
+    bad_hash.source = b"bad bytes\n".to_vec();
+    let mut bad_length = utf8("src/bad_length.rs", "good text\n", vec![]);
+    bad_length.source = b"longer original bytes\n".to_vec();
+    let fixture = Fixture::with(vec![bad_hash, bad_length], BTreeMap::new())?;
+    let read = fixture.read()?;
+    for path in ["src/bad_hash.rs", "src/bad_length.rs"] {
+        let compact = read.artifact(path)?.unwrap();
+        read.load_retained(&compact)?;
+        let expected =
+            format!("stored source of {path:?} does not match its content hash; rebuild the index");
+        assert_eq!(
+            read.read_retained_source(&compact).unwrap_err().to_string(),
+            expected
+        );
+        assert_eq!(
+            read.load_retained_and_source(&compact)
+                .unwrap_err()
+                .to_string(),
+            expected,
+        );
+    }
     Ok(())
 }
 

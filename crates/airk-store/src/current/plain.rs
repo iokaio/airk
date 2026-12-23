@@ -267,6 +267,17 @@ pub(super) fn decode_retained_payload(
     Ok((artifact, payload))
 }
 
+fn checked_retained_source(compact: &Artifact, text: String) -> Result<Vec<u8>> {
+    let bytes = text.into_bytes();
+    ensure!(
+        bytes.len() == compact.bytes
+            && format!("{:x}", Sha256::digest(&bytes)) == compact.content_hash,
+        "stored source of {:?} does not match its content hash; rebuild the index",
+        compact.path
+    );
+    Ok(bytes)
+}
+
 impl CurrentRead {
     /// The stored payload bytes of a compact record, bound to this snapshot's row.
     fn stored_payload(&self, compact: &Artifact, maximum: u64) -> Result<Vec<u8>> {
@@ -333,6 +344,24 @@ impl CurrentRead {
         Ok(self.decode_retained(compact, maximum)?.0)
     }
 
+    /// Load the artifact and any original text from the same pinned payload.
+    pub fn load_retained_and_source(
+        &self,
+        compact: &Artifact,
+    ) -> Result<(Artifact, Option<Vec<u8>>)> {
+        let (artifact, payload) = self.decode_retained(compact, MAX_RETAINED_BYTES)?;
+        let source = if self.retained_source_available(compact) {
+            // Preserve the scope and liveness check at the source-read boundary.
+            self.require_path(&compact.path)?;
+            self.live()?;
+            Some(checked_retained_source(compact, payload.text)?)
+        } else {
+            self.verify_retained_source(compact)?;
+            None
+        };
+        Ok((artifact, source))
+    }
+
     /// One decode supplies both the evidence projection and the extraction
     /// coordinates needed by semantic-unit planning.
     pub fn load_retrieval_artifact(
@@ -395,14 +424,7 @@ impl CurrentRead {
             compact.extraction_method
         );
         let (_, payload) = self.decode_retained(compact, maximum)?;
-        let bytes = payload.text.into_bytes();
-        ensure!(
-            bytes.len() == compact.bytes
-                && format!("{:x}", Sha256::digest(&bytes)) == compact.content_hash,
-            "stored source of {:?} does not match its content hash; rebuild the index",
-            compact.path
-        );
-        Ok(bytes)
+        checked_retained_source(compact, payload.text)
     }
 
     /// The stored record names the same source as the file row (Q5). This
