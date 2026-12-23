@@ -1852,6 +1852,24 @@ fn owner_tree_withholds_an_unexamined_repository_under_a_permanent_trim() -> Res
     Ok(())
 }
 
+#[test]
+fn visual_studio_solution_with_bom_and_empty_line_is_searchable() -> Result<()> {
+    let source = concat!(
+        "\u{feff}\r\nMicrosoft Visual Studio Solution File, Format Version 12.00\r\n",
+        "Project(\"{TYPE}\") = \"Beacon\", \"src\\Beacon.csproj\", \"{ID}\"\r\n",
+        "EndProject\r\n",
+    );
+    let folder = folder(&owned(&[("example.sln", source)]), None)?;
+    let grant = folder.grant("", &[]);
+    let found = folder.search(&grant, input("Beacon"), 16)?;
+    assert!(found.paths().contains(&"example.sln"));
+    assert_eq!(
+        folder.owner.read_file("example.sln", 1, 4, 4096)?.hits[0].text,
+        source
+    );
+    Ok(())
+}
+
 /// Row 16: the roster samples names over the whole root, so files that an
 /// agent may not read move what it holds of the ones it may. The agent's reply
 /// is the same bytes either way. An owner's count is the owner's to see.

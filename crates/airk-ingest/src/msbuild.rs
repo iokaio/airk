@@ -180,8 +180,13 @@ fn solution(path: &str, text: &str) -> Result<crate::syntax::Analysis> {
     let mut offset = 0;
     let mut partial = false;
     ensure!(
-        text.trim_start_matches('\u{feff}')
-            .starts_with("Microsoft Visual Studio Solution File, Format Version "),
+        text[crate::source_text::bom_len(text)..]
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .is_some_and(
+                |line| line.starts_with("Microsoft Visual Studio Solution File, Format Version ")
+            ),
         "unsupported solution header"
     );
     for line in text.split_inclusive('\n') {
@@ -301,6 +306,33 @@ mod tests {
             after_code.symbol_id.clone_from(&before_code.symbol_id);
             assert_eq!(serde_json::to_value(before)?, serde_json::to_value(after)?);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn visual_studio_solution_header_after_empty_line() -> Result<()> {
+        let member = "Project(\"{TYPE}\") = \"Beacon\", \"src\\Beacon.csproj\", \"{ID}\"\r\n";
+        for (prefix, line) in [("", 2), ("\r\n", 3), ("\u{feff}\r\n", 3)] {
+            let text = format!(
+                "{prefix}Microsoft Visual Studio Solution File, Format Version 12.00\r\n{member}EndProject\r\n"
+            );
+            let result = analyze("example.sln", &text)?;
+            let fact = &result.facts[0];
+            assert_eq!(
+                (fact.kind.as_str(), fact.name.as_str()),
+                ("solution_member", "src\\Beacon.csproj")
+            );
+            assert_eq!((fact.start_line, fact.end_line), (line, line));
+            let span = fact.code.as_ref().unwrap().span.as_ref().unwrap();
+            assert_eq!(&text[span.start_byte..span.end_byte], member);
+        }
+        assert!(
+            analyze(
+                "example.sln",
+                "wrong\r\nMicrosoft Visual Studio Solution File, Format Version 12.00\r\n"
+            )
+            .is_err()
+        );
         Ok(())
     }
 
