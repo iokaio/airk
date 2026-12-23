@@ -2678,3 +2678,11 @@ The packets and full rulings are in the private run folder, P202.
   - Page tokens of the unpublished 1.9.203 are not refused after the upgrade and could repeat or lose a row.
   - Writer Opus 5.6, reviewer gpt-6.2-sol (P202/FINAL/r94, P202/FINAL/review/row94-review.md).
   - Windows gate: the shared gate of the stack for 1.9.204, see row 81 above. All tests passed.
+
+### An idle service ends after 180 seconds (22 December, generation 24)
+
+- **Row 87, landed as b4a9cbd29** (tree fc69e34b). With keep running off, the service never ended: its own maintenance turn of the registry, about once a second, counted as work and started the time again. The owners of background work now say idle, working or not known, and only work starts the time again.
+  - Two more faults of the same rule are repaired: a settings read started the time again, and the owner's startup settings always named their own request as work.
+  - In two private services with the real limit the service ended after 180.06 s and 180.07 s, exit code 0. An installed repeat of 16C-IDLE is due with 1.9.204.
+  - Writer Opus 5.6, reviewer Antigravity (P202/FINAL/r87, P202/FINAL/review/row87-review.md).
+  - Windows gate: the shared gate of the stack for 1.9.204, see row 81 above. All tests passed.
