@@ -2774,3 +2774,10 @@ The packets and full rulings are in the private run folder, P202.
 
 - **Row 109, test correction, landed as d51365350** (tree b5d48d8d). The Windows gate failed in `replacement_rebuild_publishes_with_a_reported_over_budget_document`: an XML file over its budget is now kept as text, so nothing was reported for it. The test now takes a DOCX over the same limit, keeps every old assertion, and also proves that the XML file is found after the rebuild.
   - Writer gpt-6.2-sol, reviewer Grok 4.7: accepted (P202/FINAL/review/row109-test-review.md). On Windows all 575 library tests of `airk-kernel`, Clippy of its targets and the format check passed on this head.
+
+### Private build 1.9.205 is prepared (23 December, generation 26)
+
+- **Version landed as b5751331a** (tree e7d95a1c). 1.9.205 replaces 1.9.204 as the candidate, because the timed run found rows 106 and 109. Only version text, lockfiles and regenerated Help and Admin files changed. The public note stays 1.10.0.
+  - Strict Clippy, the debug pair and the drift checks passed. Of 3,509 library tests in the affected crates 3,508 passed; the one failure was the outdated test corrected above, which passed on the new base. The three live version tests passed too.
+  - Writer gpt-6.2-sol; the coordinator reviewed the mechanical change (P202/FINAL/inst/version-205-receipt.md).
+  - Signed packages, the installed set, and the Linux and Mac packages of 1.9.205 are still owed.
