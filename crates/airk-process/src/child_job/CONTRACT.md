@@ -17,8 +17,9 @@ their owning jobs. The disposable installed fixture of the `airk-cli` tests is
 its only caller.
 
 The verified resident service uses the separate `detached::spawn_detached_service`
-path. That path requests breakaway only when the starter is in a job. Windows
-can leave a child in a restrictive ancestor. If the request fails with access
+path. It requests breakaway when the starter is in a job or its membership
+cannot be read. Windows can leave a child in a restrictive ancestor. If the
+request fails with access
 denied, it retries once with the same image and arguments and the ordinary
 job inheritance. The child receives neither a console nor inherited handles.
 The client checks job membership through the exact child handle. It warns for

@@ -319,8 +319,10 @@ fn launch(
         arguments.push("--portable".into());
     }
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    let child = if portable || STARTER_JOB_FIXTURE.get() {
+    let child = if STARTER_JOB_FIXTURE.get() {
         airk_process::detached::spawn_detached_service(airk, &arguments)
+    } else if portable {
+        airk_process::detached::spawn_detached(airk, &arguments)
     } else {
         let root = crate::install::runtime_fixture_root(control)
             .map_err(|error| failed(format!("{error:#}")))?;

@@ -159,7 +159,7 @@ pub fn spawn_detached_service(
     let spawn = |flags| spawn_detached_with(executable, args, None, flags, None::<fn()>);
     // SAFETY: this pseudo-handle always refers to the calling process.
     let starter = unsafe { GetCurrentProcess() };
-    if !is_in_job(starter)? {
+    if !is_in_job(starter).unwrap_or(true) {
         return spawn(0);
     }
     let (mut child, denied) = match spawn(CREATE_BREAKAWAY_FROM_JOB) {
