@@ -2,6 +2,8 @@
 
 In VS Code, the **AIRK** tab on the right leaves more room for Chat and other tabs. The Workbench title and actions now sit inside the panel. On the left, choose **AIRK Nav** in the Activity Bar to open Folders.
 
+In VS Code, choose **View config** in Agent setup, then **Open file** beside the settings path to edit the existing file.
+
 ## Install or upgrade
 
 Restart VS Code once after updating the extension to see the new tab name. You can keep using the 1.10.0 service. An optional upgrade to 1.10.1 keeps your folders, indexes and settings. Search, the index format, service behavior and Setup are unchanged.

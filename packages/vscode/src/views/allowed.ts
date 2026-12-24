@@ -4,6 +4,7 @@
 //! service checks it. AdminUiHost checks the envelope of an Admin call.
 import { OPERATIONS } from '../adminUiContract';
 import { CALLS } from '../adminCalls';
+import { SKILL_CLIENTS } from '../generated/skillName';
 import { SETUP_ACTIONS } from '../setup/view';
 import { APPEARANCES, type Action, type Ask, type ViewMessage, type ViewName, type ViewState } from './protocol';
 
@@ -33,7 +34,7 @@ export const ALLOWED: Readonly<Record<ViewName, Allowed>> = {
         operations: named('catalogPage', 'catalogPreview', 'catalogApply', 'jobsEnqueue', 'jobsGet', 'jobsCancel', 'indexProgress'),
     },
     admin: {
-        messages: [...ALWAYS, 'ask', 'cancel'], asks: ['copy', 'save', 'agent-setup'],
+        messages: [...ALWAYS, 'ask', 'cancel'], asks: ['copy', 'save', 'agent-setup', 'open-agent-file'],
         actions: [...SERVICE, 'appearance', 'workbench', 'update-extension', 'setup-open', 'setup-review', 'setup-approve', 'setup-guide', 'setup-log', 'setup-later'],
         operations: OPERATIONS,
     },
@@ -84,6 +85,7 @@ function askAllowed(view: ViewName, value: unknown): boolean {
     switch (kind) {
         case 'evidence': case 'tree': case 'expression': return record(exact(value, 'kind', 'request')?.request) !== null;
         case 'copy': return typeof exact(value, 'kind', 'text')?.text === 'string';
+        case 'open-agent-file': return one(exact(value, 'kind', 'client')?.client, SKILL_CLIENTS);
         case 'agent-setup': {
             const row = exact(value, 'kind', 'operation', 'body');
             return text(row?.operation, 64) && record(row?.body) !== null;

@@ -13,6 +13,7 @@ export const editorPages: PageHost = {
   kind: 'editor',
   openWorkbench: opening => act({ kind: 'workbench', opening }),
   copy,
+  openAgentFile: (client, signal) => ask<'opened' | 'missing'>({ kind: 'open-agent-file', client }, signal),
   saveText: async (name, text) => await ask<boolean>({ kind: 'save', name, text }) === true,
   skills: {
     list: agent(CALLS.skillsList), preview: agent(CALLS.skillsPreview),
