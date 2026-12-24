@@ -307,6 +307,18 @@ test('a finished setup is the installation that this window finds, with its prog
     }
 });
 
+test('the AIRK 1.9 warning links to the separate installer and the instructions', async t => {
+    const { vscode, window } = over(t);
+    const airkctl = window.airkctl as unknown as { current: object; listeners: Set<(state: object) => void> };
+    vscode.answer = () => 'Download AIRK 1.10';
+    airkctl.current = { kind: 'incompatible', reason: 'unsupported_commands', airkctlVersion: '1.9.14', extensionVersion: '1.10.0', installed: 'older' };
+    for (const listener of airkctl.listeners) { listener(airkctl.current); }
+    await settled();
+    assert.equal(window.state().setup.offer, 'standalone');
+    assert.deepEqual(vscode.messages, [{ kind: 'warning', text: 'AIRK 1.9 is installed. This extension cannot use or upgrade it. Download and run the AIRK 1.10 installer for this computer, then return to VS Code and choose Check again.', choices: ['Download AIRK 1.10', 'View instructions', 'Not now'] }]);
+    assert.deepEqual(vscode.external, ['https://airk.ioka.io/#downloads']);
+});
+
 test('the pages are told that the package is not read yet, before they are told what it offers', async t => {
     const { vscode, window } = over(t), view = new FakeView();
     vscode.providers.get('airk.folders')!.provider.resolveWebviewView(view); view.webview.send({ type: 'ready' });

@@ -46,7 +46,7 @@ Older documents use earlier names, and an automated rename left some passages am
 | collection, project | Usually an index; see the [terms](../architecture/airk-architecture.md#9-terms-used-in-this-guide) | Architecture guide |
 | Answer, Gather Context, Focus, Arbiter | Retired model features. Trim uses deterministic search. | [Workbench scoring contract](../campaigns/workbench-v2/scoring-contract.md) |
 | `answer`, and catalogs of 16, 27, 28 or 29 MCP tools | Earlier tool catalogs. The current agent catalog has six tools | [Current catalog](../../crates/airk-core/src/agent_tools.rs) |
-| Explorer | Earlier editor name. In 1.10 use the AIRK Activity Bar view, Workbench and Admin | [Extension guide](../product/setup/vscode-extension.md) |
+| Explorer | Earlier editor name. In 1.10 use AIRK Nav in the Activity Bar, Workbench and Admin | [Extension guide](../product/setup/vscode-extension.md) |
 | Repository-root `CLAUDE.md` | [AGENTS.md](../../AGENTS.md) supplies the standing agent rules for Codex and Claude Code | [Decision 87](../campaigns/workbench-v2/decisions.md) |
 
 ## Rules of thumb

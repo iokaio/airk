@@ -142,8 +142,17 @@ export function waitingForService(state: AirkctlState): boolean {
     return state.kind === 'stopped' || state.kind === 'refused' && state.error.retryable;
 }
 
+/** The verified 1.9 command rejects "version --json" before we can ask for service status. */
+export function needsStandaloneInstaller(state: AirkctlState): boolean {
+    return state.kind === 'incompatible' && state.reason === 'unsupported_commands'
+        && /^1\.9\.\d+$/.test(state.airkctlVersion) && state.extensionVersion.startsWith('1.10.');
+}
+
 /** One sentence for the status bar and the folder list. The setup page has the details. */
 export function describe(state: AirkctlState): string {
+    if (needsStandaloneInstaller(state)) {
+        return 'AIRK 1.9 is installed. This extension cannot use or upgrade it. Download and run the AIRK 1.10 installer for this computer, then return to VS Code and choose Check again.';
+    }
     switch (state.kind) {
         case 'gated': return state.reason === 'workspace_untrusted' ? 'AIRK runs only in a trusted workspace.' : 'AIRK may not run programs in this window. Turn on Native Execution to use it.';
         case 'checking': return 'Checking AIRK…';

@@ -60,7 +60,7 @@ export function AppearanceMenu({ button }: { button: boolean }): JSX.Element {
   };
   const choose = (value: Appearance) => { setWindowState({ ...windowState(), appearance: value }); act({ kind: 'appearance', value }); close(); };
   return <div class={button ? 'appearance' : 'appearance corner'} ref={box} onKeyDown={keys}>
-    {button && <button ref={opener} type="button" aria-haspopup="menu" aria-expanded={open ? 'true' : 'false'} aria-label={`Appearance: ${nameOf(choice)}`} onClick={() => setOpen(now => !now)}><Icon name="sun" /><span>{nameOf(choice)}</span><Icon name="chevron" size={14} /></button>}
+    {button && <button ref={opener} type="button" aria-haspopup="menu" aria-expanded={open ? 'true' : 'false'} title="Appearance" aria-label={`Appearance: ${nameOf(choice)}`} onClick={() => setOpen(now => !now)}><Icon name="sun" /><span>{nameOf(choice)}</span><Icon name="chevron" size={14} /></button>}
     {open && <div class="menu" popover="manual" ref={panel}><p id="appearance-title">Appearance</p>
       <div role="menu" aria-labelledby="appearance-title" aria-describedby="appearance-note">{CHOICES.map(([value, name]) => <button key={value} type="button" role="menuitemradio" tabIndex={-1} aria-checked={value === choice ? 'true' : 'false'}
         onClick={() => choose(value)}><Icon name="check" /><span>{name}</span></button>)}</div>

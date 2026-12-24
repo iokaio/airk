@@ -22,7 +22,7 @@ import { nativeExecutionAllowed, nativeExecutionFromInspection, setNativeExecuti
 import { readBundle } from './setup/bundle';
 import { needsSetup, offerFor, SetupController } from './setup/controller';
 import { BundledInstaller } from './setup/installer';
-import type { SetupView } from './setup/view';
+import { DOWNLOADS, type SetupView } from './setup/view';
 import { openOriginal, type Opened } from './original';
 import { activeFile, sourceSelection } from './source';
 import { record } from './views/allowed';
@@ -46,6 +46,7 @@ const nativeExecutionSetting = (): boolean => nativeExecutionFromInspection(vsco
 /** What the status bar and one notification say about a state, and the step that they offer.
  * Nothing promises a setup that this package cannot do here, or that it did not find yet. */
 export function advice(state: AirkctlState, starting: boolean, { bundle, unavailable }: Pick<SetupView, 'bundle' | 'unavailable'>): { icon: string; text: string; command: string; step?: string; notify?: 'info' | 'warning' } {
+    if (offerFor(state) === 'standalone') { return { icon: 'warning', text: 'AIRK: old version', command: 'airk.setup', step: 'View instructions', notify: 'warning' }; }
     if (needsSetup(state) && unavailable === undefined && bundle !== 'present') { return { icon: 'sync~spin', text: 'AIRK', command: 'airk.showOutput' }; }
     if (unavailable !== undefined && needsSetup(state)) {
         return { icon: 'warning', text: state.kind === 'not_installed' ? 'AIRK: not installed' : state.kind === 'unverified' ? 'AIRK: damaged' : 'AIRK: old version', command: 'airk.openHelp', step: 'Help', notify: 'warning' };
@@ -322,6 +323,15 @@ export class AirkWindow implements vscode.Disposable, PageHost {
         if (!notify || !step || this.starting || setup.step.kind !== 'idle' || key === this.notified) { return; }
         this.notified = key;
         if (state.kind !== 'refused' && this.context.globalState.get(LATER) === this.offerKey(state)) { return; }
+        if (setup.offer === 'standalone') {
+            const download = 'Download AIRK 1.10';
+            void vscode.window.showWarningMessage(describe(state), download, step, 'Not now').then(choice => {
+                if (choice === download) { void vscode.env.openExternal(vscode.Uri.parse(DOWNLOADS)); }
+                if (choice === step) { void vscode.commands.executeCommand(command); }
+                if (choice === 'Not now') { void this.context.globalState.update(LATER, this.offerKey(state)); }
+            });
+            return;
+        }
         this.say(notify, unavailable !== undefined && needsSetup(state) ? `${describe(state)} ${unavailable}` : describe(state), { label: step, command }, state.kind === 'refused' ? undefined
             : () => this.context.globalState.update(LATER, this.offerKey(state)));
     }
@@ -387,6 +397,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
         manageVscodeMcp: () => window.mcp.manage(),
         showOutput: () => window.output.show(false),
         'folders.appearance': () => window.surfaces.postTo('folders', { type: 'appearance-menu' }),
+        // An open window still uses the 1.10.0 title menu until VS Code reloads its manifest.
         'workbench.appearance': () => window.surfaces.postTo('workbench', { type: 'appearance-menu' }),
     };
     for (const [name, action] of Object.entries(commands)) {

@@ -31,6 +31,9 @@ test('the README puts Marketplace first and names the version, offline route and
     const offlineRoute = README.indexOf('## Install the VS Code extension from a VSIX');
     assert.ok(firstRoute >= 0 && firstRoute < offlineRoute);
     assert.ok(README.includes('## Upgrade from AIRK 1.9'));
+    assert.ok(README.includes('cannot use or upgrade it'));
+    assert.ok(README.includes('[Download the AIRK 1.10 standalone installer](https://airk.ioka.io/#downloads)'));
+    assert.ok(README.includes('choose **Check again**'));
     for (const client of CLIENTS) { assert.ok(README.includes(client), client); }
 });
 
