@@ -6,7 +6,7 @@
 
 AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your code and documents on your own machine. You, your coding agents and the AIRK Workbench use it to find definitions, uses, passages and document facts. Each result keeps its source location and indexed revision. Indexing and search run locally, so AIRK needs no cloud service or API key.
 
-See [what changed in AIRK 1.10.0](docs/releases/release-1.10.0.md), including how to upgrade from 1.9.
+See [what changed in AIRK 1.10.1](docs/releases/release-1.10.1.md), including how to upgrade from 1.9.
 
 ## What AIRK includes
 
@@ -21,7 +21,7 @@ Workbench searches the selected indexes and opens cited source passages at their
 
 **Search expressions (Preview).** In Find, choose **Expression** to combine words and filters in one line. Use **Query builder** to assemble an expression. The syntax may change. Run `airk help search-expressions` for examples.
 
-[Known issues for 1.10.0](docs/releases/release-1.10.0.md#known-issues)
+[Known issues for 1.10.1](docs/releases/release-1.10.1.md#known-issues)
 
 ## Install
 
@@ -66,7 +66,7 @@ The service indexes and searches text locally. Workbench keeps the native result
 - [CLI guide](docs/cli.md) and [Running AIRK headless](docs/headless-cli.md) to work without VS Code.
 - [Agent setup](docs/product/setup/agent-integration.md) for coding-agent connections.
 - [CONTRIBUTING.md](CONTRIBUTING.md) and the [architecture](docs/architecture/airk-architecture.md) to build or change AIRK.
-- [Release history](docs/releases/README.md) and the [1.10.0 release notes](docs/releases/release-1.10.0.md).
+- [Release history](docs/releases/README.md) and the [1.10.1 release notes](docs/releases/release-1.10.1.md).
 
 [Project history](docs/HISTORY.md) follows earlier releases and campaigns. The [previous project README](https://github.com/iokaio/airk/blob/9df454e25ec55fbf97ec6b7d3a6819b59ad1e943/README.md) preserves their detailed development notices.
 
