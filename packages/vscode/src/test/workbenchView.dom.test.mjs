@@ -139,8 +139,7 @@ test('the page follows the theme of the editor until the user chooses one, and h
   await theme('dark');
   await f.theme('light');
   await theme('light');
-  // The button is in the title bar of the view, so a command opens the menu.
-  f.page.post({ type: 'appearance-menu' });
+  await f.user.press(control('Appearance: Follow editor'));
   await f.user.see(`document.activeElement?.innerText === 'Follow editor' && document.activeElement.getAttribute('aria-checked') === 'true'`);
   await f.user.key('End');
   await f.user.key('Enter');
@@ -151,6 +150,26 @@ test('the page follows the theme of the editor until the user chooses one, and h
   await theme('dark');
   assert.deepEqual(f.actions.filter(action => action.kind === 'appearance'), [{ kind: 'appearance', value: 'dark' }]);
   assert.deepEqual(await browser.evaluate(`[localStorage.length, sessionStorage.length, document.cookie]`), [0, 0, '']);
+});
+
+test('the Workbench header keeps every action available even before connecting', options, async t => {
+  const { f, browser } = await workbench(t, { view: AWAY, size: { width: 240, height: 320 } });
+  await f.says('AIRK Workbench');
+  await f.user.press(control('More actions'));
+  const labels = ['Open Admin', 'Open Help', 'Report a problem', 'Join the community', 'Show Log'];
+  assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('[role=menuitem]')].map(node => node.innerText)`), labels);
+  await f.user.key('End');
+  await f.user.key('Enter');
+  assert.equal(await f.focused(), 'More actions');
+  for (const label of labels.slice(0, 4)) {
+    await f.user.key('Enter');
+    await f.user.press(control(label));
+  }
+  await f.until(() => f.actions.length === labels.length);
+  assert.deepEqual(f.actions, [
+    { kind: 'setup-log' }, { kind: 'admin', path: '/admin/manage/folders' }, { kind: 'admin', path: '/admin/help' },
+    { kind: 'admin', path: '/admin/help/report-a-problem' }, { kind: 'admin', path: '/admin/help/join-the-community' },
+  ]);
 });
 
 test('a command that opens the view at the same time is not lost', options, async t => {

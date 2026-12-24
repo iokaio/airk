@@ -10,7 +10,7 @@ The VS Code package and the standalone installer share one AIRK installation. Us
 
 ## If you already installed the VS Code extension
 
-Open AIRK, then Admin, in a local VS Code window. Check the extension version, the service version, the program folder and the service status. Then choose the case that matches.
+In a local VS Code window, select AIRK Nav in the Activity Bar, then Open Admin. Check the extension version, the service version, the program folder and the service status. Then choose the case that matches.
 
 - The service is running and compatible. Select Open Workbench. The airk command and the browser pages are ready. If you run the matching standalone installer, it offers Reuse and keeps your locations, settings, indexes and shortcut.
 - The service and the airk command are missing. Approve the setup shown in Admin. You can also run the standalone installer once and then select Check again.

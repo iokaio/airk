@@ -29,7 +29,7 @@ export const ALLOWED: Readonly<Record<ViewName, Allowed>> = {
     },
     /** Its reads, a refresh and a saved group. */
     workbench: {
-        messages: [...ALWAYS, 'ask', 'cancel'], asks: ['evidence', 'tree', 'expression', 'open-original', 'copy'], actions: [...SERVICE, 'appearance', 'preferences'],
+        messages: [...ALWAYS, 'ask', 'cancel'], asks: ['evidence', 'tree', 'expression', 'open-original', 'copy'], actions: [...SERVICE, 'appearance', 'preferences', 'setup-log'],
         operations: named('catalogPage', 'catalogPreview', 'catalogApply', 'jobsEnqueue', 'jobsGet', 'jobsCancel', 'indexProgress'),
     },
     admin: {

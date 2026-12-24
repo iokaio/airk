@@ -8,8 +8,8 @@ Install the extension from the Marketplace, or install the [VSIX for your platfo
 
 | View | Place | Use |
 | --- | --- | --- |
-| Folders | Activity Bar | Lists the folders and groups, their state and the state of the service. Select one to search it in the Workbench. |
-| Workbench | Secondary Side Bar | **Overview**, **Find** and **Map change**, with the preview, the citations and the copied brief. You can move the view, and AIRK opens it where you put it. |
+| Folders | **AIRK Nav** in the Activity Bar | Lists the folders and groups, their state and the state of the service. Select one to search it in the Workbench. |
+| Workbench | **AIRK** tab in the Secondary Side Bar | **Overview**, **Find** and **Map change**, with the preview, the citations and the copied brief. You can move the view, and AIRK opens it where you put it. |
 | Admin | Editor tab | Folders, groups, Add folder, Agent setup, Usage, index health, storage, the service and Help. These are the pages of Admin in the browser. |
 
 **Map Change** starts at a selected symbol: use the context menu, `Ctrl+K Alt+M` (`Cmd+K Alt+M` on macOS) or the Command Palette. AIRK reads saved files, and the Workbench says so when the file has unsaved changes. Opening a folder in VS Code creates no index. When two approved folders hold the file by the same source folder, AIRK chooses none of them, and you select where to search.
