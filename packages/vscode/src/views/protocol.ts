@@ -2,6 +2,7 @@
 //! The messages between the extension host and its three views, and what both
 //! sides read in a reply. No host code, so the views compile against it. Evidence requests and
 //! replies, openings and preferences pass through unread: packages/ui owns them.
+import type { SkillClient } from '../generated/i3';
 import type { AdminUiRequest } from '../adminUiContract';
 import type { SetupAction, SetupView, ShortcutChoice } from '../setup/view';
 
@@ -63,6 +64,7 @@ export type Ask =
     | { readonly kind: 'open-original' } & OriginalAsk
     | { readonly kind: 'copy'; readonly text: string }
     | { readonly kind: 'save'; readonly name: string; readonly text: string }
+    | { readonly kind: 'open-agent-file'; readonly client: SkillClient }
     | { readonly kind: 'agent-setup'; readonly operation: string; readonly body: unknown };
 export type Action =
     | { readonly kind: 'appearance'; readonly value: Appearance }

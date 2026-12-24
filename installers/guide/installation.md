@@ -10,13 +10,14 @@ The VS Code package and the standalone installer share one AIRK installation. Us
 
 ## If you already installed the VS Code extension
 
-Open AIRK, then Admin, in a local VS Code window. Check the extension version, the service version, the program folder and the service status. Then choose the case that matches.
+In a local VS Code window, select AIRK Nav in the Activity Bar, then Open Admin. Check the extension version, the service version, the program folder and the service status. Then choose the case that matches.
 
 - The service is running and compatible. Select Open Workbench. The airk command and the browser pages are ready. If you run the matching standalone installer, it offers Reuse and keeps your locations, settings, indexes and shortcut.
 - The service and the airk command are missing. Approve the setup shown in Admin. You can also run the standalone installer once and then select Check again.
 - The service is stopped. Select Start. A stopped service never needs a new installation.
 - The installation is damaged. Review Repair at the recorded location.
-- The versions differ. Read the compatibility result. Keep a compatible service, or follow the upgrade steps below. If the installed service is newer than the extension, keep it and update the extension.
+- If AIRK 1.9 is installed, this extension cannot use or upgrade it. Download the AIRK 1.10 standalone installer for your computer from https://airk.ioka.io/#downloads and run it. Return to VS Code and choose Check again. Setup leaves the old indexes and settings in place and starts with empty storage. Add your folders again to rebuild the indexes and review agent access.
+- The versions differ for another reason. Read the compatibility result. Keep a compatible service, or follow the upgrade steps below. If the installed service is newer than the extension, keep it and update the extension.
 - You want to try the portable ZIP. Stop the installed service first and close AIRK windows. Your installed copy keeps its own indexes and settings.
 
 ## Repair an installation

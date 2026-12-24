@@ -54,17 +54,24 @@ test('the extension registers exactly the commands, views and tab of its manifes
     assert.equal(manifest.contributes.viewsContainers.secondarySidebar[0].id, 'airk-workbench');
 });
 
+test('the secondary sidebar keeps a short AIRK tab and leaves the tab row free of Workbench actions', () => {
+    const { viewsContainers, views, menus } = manifest.contributes;
+    assert.deepEqual(viewsContainers.activitybar, [{ id: 'airk', title: 'AIRK Nav', icon: 'images/airk.svg' }]);
+    assert.equal(views.airk[0].name, 'Folders');
+    assert.deepEqual(viewsContainers.secondarySidebar, [{ id: 'airk-workbench', title: 'AIRK', icon: 'images/airk.svg' }]);
+    assert.equal(views['airk-workbench'][0].name, 'AIRK Workbench');
+    assert.ok(menus['view/title'].every((item: { when: string }) => item.when === 'view == airk.folders'));
+});
+
 test('the Help commands appear together and open their pages in one Admin tab', async t => {
     const expected = [
         { command: 'airk.openHelp', title: 'Open Help', path: '/admin/help' },
         { command: 'airk.reportAProblem', title: 'Report a problem', path: '/admin/help/report-a-problem' },
         { command: 'airk.joinTheCommunity', title: 'Join the community', path: '/admin/help/join-the-community' },
     ];
-    for (const view of ['airk.folders', 'airk.workbench']) {
-        const menu = manifest.contributes.menus['view/title']
-            .filter((entry: { when: string; group: string }) => entry.when === `view == ${view}` && entry.group.startsWith('2_help@'));
-        assert.deepEqual(menu.slice(0, 3), expected.map(({ command }, index) => ({ command, when: `view == ${view}`, group: `2_help@${index + 1}` })));
-    }
+    const menu = manifest.contributes.menus['view/title']
+        .filter((entry: { group: string }) => entry.group.startsWith('2_help@'));
+    assert.deepEqual(menu.slice(0, 3), expected.map(({ command }, index) => ({ command, when: 'view == airk.folders', group: `2_help@${index + 1}` })));
     for (const { command, title } of expected) {
         assert.deepEqual(manifest.contributes.commands.find((entry: { command: string }) => entry.command === command),
             { command, title, category: 'AIRK' });
@@ -139,8 +146,11 @@ test('an untrusted workspace and native execution that is off run nothing and na
     await until(() => off.vscode.status.command === 'airk.setup');
 });
 async function until(condition: () => boolean): Promise<void> {
-    for (let turn = 0; turn < 2000 && !condition(); turn++) { await new Promise<void>(resolve => setImmediate(resolve)); }
-    assert.equal(condition(), true);
+    const deadline = performance.now() + 5_000;
+    while (!condition()) {
+        if (performance.now() >= deadline) { assert.fail('Window condition was not met within five seconds'); }
+        await new Promise<void>(resolve => setImmediate(resolve));
+    }
 }
 
 test('a choice of appearance reaches every open view of this window and no evidence view of the browser', async t => {
@@ -215,6 +225,33 @@ function over(t: TestContext, root = ROOT) {
     const answers = () => view.webview.posts.filter(post => post.type === 'answer').map(({ id, value }) => [id, value]);
     return { vscode, window, answers, ask: (id: number, ask: object) => view.webview.send({ type: 'ask', id, ask }) };
 }
+test('Agent setup opens only the existing service-selected settings file while access is current', async t => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'airk-agent-file-')), file = path.join(folder, 'config.toml');
+    t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+    const { vscode, window } = over(t);
+    const service = window.airkctl as unknown as { current: object; command(args: readonly string[]): Promise<object> };
+    service.current = { kind: 'ready' };
+    const calls: string[][] = [];
+    service.command = async args => {
+        calls.push([...args]);
+        return { class: 'success', exitCode: 0, data: { client: 'codex', file, text: 'example' } };
+    };
+    const open = () => window.ask({ kind: 'open-agent-file', client: 'codex' }, new AbortController().signal);
+    assert.equal(await open(), 'missing');
+    assert.equal(fs.existsSync(file), false);
+    assert.deepEqual(vscode.opened, []);
+    fs.writeFileSync(file, 'existing');
+    assert.equal(await open(), 'opened');
+    assert.deepEqual(vscode.opened, [{ path: file, options: { preview: false } }]);
+    const read = vscode.workspace.openTextDocument;
+    vscode.workspace.openTextDocument = async uri => { vscode.workspace.isTrusted = false; return read(uri); };
+    assert.equal(await open(), null);
+    assert.equal(await open(), null);
+    assert.equal(vscode.opened.length, 1);
+    assert.deepEqual(calls, Array(3).fill(['mcp', 'config', 'codex', '--setup']));
+    assert.equal(fs.readFileSync(file, 'utf8'), 'existing');
+});
+
 for (const [name, withdrawal, expected] of [
     ['a refusal of the service', refused('scoped_read_unavailable'), { kind: 'refused', code: 'scoped_read_unavailable', message: 'scoped_read_unavailable.', retryable: false }],
     ['another scope', refused('read_context_changed', { details: { kind: 'changed', what: 'scope' } }), { kind: 'refused', code: 'read_context_changed', message: 'read_context_changed.', retryable: false, details: { kind: 'changed', what: 'scope' } }],
@@ -298,6 +335,18 @@ test('a finished setup is the installation that this window finds, with its prog
         assert.equal(step().kind, expected, JSON.stringify(step()));
         assert.deepEqual(window.state().setup.installed, { version: '1.9.201', program }, 'the page names the folder of the installation');
     }
+});
+
+test('the AIRK 1.9 warning links to the separate installer and the instructions', async t => {
+    const { vscode, window } = over(t);
+    const airkctl = window.airkctl as unknown as { current: object; listeners: Set<(state: object) => void> };
+    vscode.answer = () => 'Download AIRK 1.10';
+    airkctl.current = { kind: 'incompatible', reason: 'unsupported_commands', airkctlVersion: '1.9.14', extensionVersion: '1.10.0', installed: 'older' };
+    for (const listener of airkctl.listeners) { listener(airkctl.current); }
+    await settled();
+    assert.equal(window.state().setup.offer, 'standalone');
+    assert.deepEqual(vscode.messages, [{ kind: 'warning', text: 'AIRK 1.9 is installed. This extension cannot use or upgrade it. Download and run the AIRK 1.10 installer for this computer, then return to VS Code and choose Check again.', choices: ['Download AIRK 1.10', 'View instructions', 'Not now'] }]);
+    assert.deepEqual(vscode.external, ['https://airk.ioka.io/#downloads']);
 });
 
 test('the pages are told that the package is not read yet, before they are told what it offers', async t => {

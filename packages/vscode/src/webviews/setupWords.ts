@@ -30,6 +30,7 @@ export function wordsFor(view: SetupView): Words {
   if (without && view.unavailable !== undefined) return without;
   if (without && view.bundle !== 'present') return { title: without.title, lead: 'Looking for AIRK setup in this extension.', pill: 'Checking', tone: 'quiet' };
   switch (view.offer) {
+    case 'standalone': return { title: 'Install AIRK 1.10 separately', lead: view.sentence, pill: 'Incompatible', tone: 'wait' };
     case 'connected': return REUSE;
     case 'install': return INSTALL;
     case 'repair': return REPAIR;

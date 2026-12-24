@@ -1,8 +1,8 @@
 {
   "name": "airk",
   "displayName": "AIRK: Local Search for Coding Agents",
-  "description": "AIRK 1.10.0 searches local code and documents with citations and change maps. Connect Claude Code, Codex, GitHub Copilot, Grok or Antigravity. Install from the Marketplace or a VSIX.",
-  "version": "1.10.0",
+  "description": "AIRK 1.10.1 searches local code and documents with citations and change maps. Connect Claude Code, Codex, GitHub Copilot, Grok or Antigravity. Install from the Marketplace or a VSIX.",
+  "version": "1.10.1",
   "icon": "images/icon.png",
   "galleryBanner": {
     "color": "#112e3c",
@@ -91,14 +91,14 @@
       "activitybar": [
         {
           "id": "airk",
-          "title": "AIRK",
+          "title": "AIRK Nav",
           "icon": "images/airk.svg"
         }
       ],
       "secondarySidebar": [
         {
           "id": "airk-workbench",
-          "title": "AIRK Workbench",
+          "title": "AIRK",
           "icon": "images/airk.svg"
         }
       ]
@@ -248,36 +248,6 @@
           "command": "airk.showOutput",
           "when": "view == airk.folders",
           "group": "2_help@5"
-        },
-        {
-          "command": "airk.workbench.appearance",
-          "when": "view == airk.workbench",
-          "group": "navigation@1"
-        },
-        {
-          "command": "airk.openAdmin",
-          "when": "view == airk.workbench",
-          "group": "1_open@1"
-        },
-        {
-          "command": "airk.openHelp",
-          "when": "view == airk.workbench",
-          "group": "2_help@1"
-        },
-        {
-          "command": "airk.reportAProblem",
-          "when": "view == airk.workbench",
-          "group": "2_help@2"
-        },
-        {
-          "command": "airk.joinTheCommunity",
-          "when": "view == airk.workbench",
-          "group": "2_help@3"
-        },
-        {
-          "command": "airk.showOutput",
-          "when": "view == airk.workbench",
-          "group": "2_help@4"
         }
       ],
       "commandPalette": [

@@ -1,7 +1,13 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 @import './editor.css';
 
-/* The title of the view names the Workbench, so its heading is for screen readers and the first row holds Where. */
+/* Keep actions inside the webview so the editor can use the tab row for other views. */
+.workbench-header { display: flex; align-items: center; gap: 2px; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--edge); }
+.workbench-header strong { margin-right: auto; overflow-wrap: anywhere; }
+.workbench-header .appearance > button { justify-content: center; width: 28px; min-height: 28px; padding: 0; }
+.workbench-header .appearance:not(.more) > button > :not(:first-child) { display: none; }
+.workbench-header .more > button > span { display: inline; letter-spacing: 1px; }
+/* The shared heading stays available to screen readers. */
 .workbench-page > .ev .ev-head { flex-wrap: nowrap; gap: 4px; }
 .workbench-page > .ev[data-layout] .ev-head > h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .workbench-page > .ev[data-layout] .ev-head > .ev-where-button { order: 0; flex: 1 1 auto; min-width: 0; max-width: none; }

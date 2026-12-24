@@ -25,6 +25,20 @@ async function open(t, view, more = {}) {
     offered: () => browser.evaluate(`[...document.querySelectorAll('main button')].filter(node => node.checkVisibility()).map(node => node.innerText.trim() + (node.disabled || node.getAttribute('aria-disabled') === 'true' ? ' (off)' : ''))`) };
 }
 
+test('AIRK 1.9 needs the standalone installer and a new check, without an upgrade review', options, async t => {
+  const { f, browser, title, times, did } = await open(t, setup('incompatible', 'standalone', undefined, {
+    installed: { version: '1.9.14' }, bundled: { version: '1.10.1', signed: true }, sentence: 'AIRK 1.9 is installed.',
+  }));
+  await title('Install AIRK 1.10 separately');
+  await f.says('Setup leaves your 1.9 indexes and settings in place.');
+  await f.says('Add your folders again');
+  assert.deepEqual(await browser.evaluate("[...document.querySelectorAll('main a')].map(a => [a.textContent, a.href])"),
+    [['Download AIRK 1.10', 'https://airk.ioka.io/#downloads']]);
+  await f.user.press(control('Check again'));
+  await times('check', 1);
+  assert.deepEqual(did('setup-review'), []);
+});
+
 // The state, its title, its label, every button, and what the main button asks of the window.
 const DETAILS = 'View setup details', finished = { kind: 'done', result: { state: 'complete', action: 'install', packageVersion: '1.9.201', locations: LOCATIONS, installed: pair('1.9.201'), summary: 'AIRK 1.9.201 is installed with new, empty storage.\nAdd your folders again in AIRK Management after Setup.' } }, NONE = 'This development build has no AIRK setup.', UNREAD = { bundle: 'unknown', bundled: undefined };
 for (const [name, view, title, pill, buttons, press, action] of [

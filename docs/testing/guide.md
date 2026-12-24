@@ -35,18 +35,18 @@ We'll call the folder containing `trip.txt` **Trip** in AIRK. Make sure none of 
 
 ## Choose one download
 
-Get **1.10.0** from [AIRK downloads](https://airk.ioka.io/#downloads) or
+For **1.10.1**, use the candidate files or, after publication, get them from [AIRK downloads](https://airk.ioka.io/#downloads) or
 [GitHub Releases](https://github.com/iokaio/airk/releases). Use the row for your computer. The VS Code
 package includes the service installer. You need just one file.
 
 | System | VS Code package | Service alone |
 | --- | --- | --- |
-| Windows x64 | `airk-1.10.0-win32-x64.vsix` | `airk-1.10.0-x86_64-pc-windows-msvc-installer.exe` |
-| Mac with Apple silicon | `airk-1.10.0-darwin-arm64.vsix` | `airk-1.10.0-aarch64-apple-darwin-installer.dmg` |
-| Mac with Intel | `airk-1.10.0-darwin-x64.vsix` | `airk-1.10.0-x86_64-apple-darwin-installer.dmg` |
-| Ubuntu x64 | `airk-1.10.0-linux-x64.vsix` | `airk-1.10.0-x86_64-unknown-linux-gnu-installer.tar.gz` |
+| Windows x64 | `airk-1.10.1-win32-x64.vsix` | `airk-1.10.1-x86_64-pc-windows-msvc-installer.exe` |
+| Mac with Apple silicon | `airk-1.10.1-darwin-arm64.vsix` | `airk-1.10.1-aarch64-apple-darwin-installer.dmg` |
+| Mac with Intel | `airk-1.10.1-darwin-x64.vsix` | `airk-1.10.1-x86_64-apple-darwin-installer.dmg` |
+| Ubuntu x64 | `airk-1.10.1-linux-x64.vsix` | `airk-1.10.1-x86_64-unknown-linux-gnu-installer.tar.gz` |
 
-If you already use AIRK, read the [upgrade notes](../releases/release-1.10.0.md#install-or-upgrade) first.
+If you already use AIRK, read the [upgrade notes](../releases/release-1.10.1.md#install-or-upgrade) first.
 Both routes use the same installation for your account.
 
 ### Install in VS Code
@@ -55,13 +55,13 @@ Both routes use the same installation for your account.
    you're unsure about the project, use the three sample files in a new folder instead.
 2. In **Extensions**, choose **… → Install from VSIX…** and select your file. Alternatively, install
    [AIRK: Local Search for Coding Agents](https://marketplace.visualstudio.com/items?itemName=iokaio.airk)
-   from the Marketplace. Check that the extension version is 1.10.0.
-3. Open **AIRK** in the Activity Bar and choose **Set up AIRK**. If you dismissed setup, press F1 and run
+   from the Marketplace. Check that the extension version is 1.10.1.
+3. Open **AIRK Nav** in the Activity Bar and choose **Set up AIRK**. If you dismissed setup, press F1 and run
    **AIRK: Set Up or Repair AIRK**.
 4. Check the version and installation folder. Select **Choose shortcut**, keep `rk` or select
    **No shortcut**, then select **Install**. A compatible installation is reused. If stopped, choose
    **Start service**.
-5. Look for **Service running** in the AIRK view. Opening a project alone leaves it unindexed. Continue with
+5. Look for **Service running** in **AIRK Nav**. Opening a project alone leaves it unindexed. Continue with
    the [VS Code cases](#vs-code-cases).
 
 ### Install the service alone
@@ -78,15 +78,15 @@ installer as yourself.
   each folder question to keep the location shown in brackets, then press Enter at `Continue? [Y/n]`.
 
   ```sh
-  tar -xzf airk-1.10.0-x86_64-unknown-linux-gnu-installer.tar.gz
-  cd airk-1.10.0-x86_64-unknown-linux-gnu-installer
+  tar -xzf airk-1.10.1-x86_64-unknown-linux-gnu-installer.tar.gz
+  cd airk-1.10.1-x86_64-unknown-linux-gnu-installer
   ./install.sh
   ```
 
 On Mac or Ubuntu, if setup prints an `export PATH=` line, run that line in the terminal you'll use. It
 applies to that session only.
 
-1. Run `airk service status`. Expect `Installation: complete` and `Service: running` with version 1.10.0. If
+1. Run `airk service status`. Expect `Installation: complete` and `Service: running` with version 1.10.1. If
    stopped, run `airk service start`.
 2. Run `airk open admin` if Admin hasn't opened. A fresh installation offers **Add your first folder**. Go
    to the [service cases](#service-cases).
@@ -109,7 +109,7 @@ editor tab. After case 1, select **Trip** under **Indexed folders** to open Work
 
 ### 1. Check which files AIRK will search
 
-1. In the AIRK view, choose **Add folder**. Beside **Source folder**, select **Browse**, open your test
+1. In **AIRK Nav**, choose **Add folder**. Beside **Source folder**, select **Browse**, open your test
    folder and choose **Use this folder**.
 2. Set **Name** to `Trip`. Check the exclusions and index storage. Leave **Watch for saved changes** on.
    **Available to AI agents** starts off.
@@ -121,7 +121,7 @@ it?
 
 ### 2. Get your bearings in a project
 
-1. Select **Trip** under **Indexed folders** in the AIRK view.
+1. Select **Trip** under **Indexed folders** in **AIRK Nav**.
 2. In Workbench, open **Overview**. Look for a familiar part of your project. With just the sample files,
    look for Rust under **Languages** and little else.
 3. Choose **Copy briefing**, review the preview and select **Copy Markdown**. Paste into an empty editor.
@@ -160,8 +160,8 @@ Expect `trail_pass_fee` and its caller, `pair_pass_fee`. Could you tell why a pr
 ### 6. See when an edit becomes searchable
 
 1. Add a second line, `Bring a lantern.`, to `trip.txt` and save it.
-2. In **Find**, search Trip for `lantern`. If the line is missing, rest the pointer on Trip in the AIRK
-   view until its state reads **Ready**, then search again.
+2. In **Find**, search Trip for `lantern`. If the line is missing, rest the pointer on Trip in **AIRK Nav**
+   until its state reads **Ready**, then search again.
 3. If the new line still hasn't appeared, open Admin → **Folders**. Expand Trip with the arrow if needed,
    check **Watch files** and try **Refresh now**.
 
@@ -173,7 +173,7 @@ caught up?
 1. In Admin, open **Groups → New group**. Enter `Visits` for **Name**.
 2. Choose **Trip** under **Indexed folder**. Enter `notes` in **Path in this folder**, then choose
    **Add location → Create group**.
-3. In the AIRK view, select **Visits** under **Saved groups**. In **Find**, search for `orchard`. Select
+3. In **AIRK Nav**, select **Visits** under **Saved groups**. In **Find**, search for `orchard`. Select
    **Trip** again and repeat.
 
 Only the gate should appear from the samples in Visits. Both should appear in Trip. Did **Where** make the
@@ -193,7 +193,7 @@ question you had during a search?
 
 1. Finish any active work. In Admin → **Diagnostics**, choose **Stop service** and confirm **Stop AIRK**.
    Wait for AIRK to disconnect.
-2. Choose **Start service** in the AIRK view. When you see **Service running**, run `airk service status` in
+2. Choose **Start service** in **AIRK Nav**. When you see **Service running**, run `airk service status` in
    a terminal outside VS Code. If the terminal can't find `airk`,
    [use its full path](#if-your-terminal-cant-find-airk). Note the instance.
 3. Save your work, quit VS Code and run `airk service status` again in that terminal. Reopen VS Code and
@@ -339,7 +339,7 @@ settings.
   folders.
 - On Linux, install on Ubuntu itself. AIRK doesn't run in Docker.
 
-See the [1.10.0 release notes](../releases/release-1.10.0.md#known-issues) for workarounds and other limits.
+See the [1.10.1 release notes](../releases/release-1.10.1.md#known-issues) for workarounds and other limits.
 
 ## Send feedback
 

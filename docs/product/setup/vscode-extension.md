@@ -2,15 +2,17 @@
 
 This guide describes the extension of AIRK 1.10. The [extension README](../../../packages/vscode/README.md) is the short version for the Marketplace.
 
-Install the extension from the Marketplace, or install the [VSIX for your platform](../../../packages/vscode/README.md#install-the-vs-code-extension-from-a-vsix). The VSIX contains the matching [AIRK installer](service-installation.md). The extension reuses an AIRK that is already installed.
+Install the extension from the Marketplace, or install the [VSIX for your platform](../../../packages/vscode/README.md#install-the-vs-code-extension-from-a-vsix). The VSIX contains the matching [AIRK installer](service-installation.md). The extension reuses a compatible installation.
 
 ## Views
 
 | View | Place | Use |
 | --- | --- | --- |
-| Folders | Activity Bar | Lists the folders and groups, their state and the state of the service. Select one to search it in the Workbench. |
-| Workbench | Secondary Side Bar | **Overview**, **Find** and **Map change**, with the preview, the citations and the copied brief. You can move the view, and AIRK opens it where you put it. |
+| Folders | **AIRK Nav** in the Activity Bar | Lists the folders and groups, their state and the state of the service. Select one to search it in the Workbench. |
+| Workbench | **AIRK** tab in the Secondary Side Bar | **Overview**, **Find** and **Map change**, with the preview, the citations and the copied brief. You can move the view, and AIRK opens it where you put it. |
 | Admin | Editor tab | Folders, groups, Add folder, Agent setup, Usage, index health, storage, the service and Help. These are the pages of Admin in the browser. |
+
+If another tab, such as Chat, disappears when you select AIRK, right-click the tab row and select that tab in the list. VS Code hides an unticked tab while another tab is open.
 
 **Map Change** starts at a selected symbol: use the context menu, `Ctrl+K Alt+M` (`Cmd+K Alt+M` on macOS) or the Command Palette. AIRK reads saved files, and the Workbench says so when the file has unsaved changes. Opening a folder in VS Code creates no index. When two approved folders hold the file by the same source folder, AIRK chooses none of them, and you select where to search.
 
@@ -27,7 +29,8 @@ When the service stops, the results on the page stay and the view says that AIRK
 | No AIRK | **Install**, or **Not now**. **AIRK: Set Up or Repair AIRK** opens the review again. |
 | A compatible AIRK | It is reused. A stopped service offers **Start**. |
 | A damaged installation | **Review repair** |
-| An older AIRK | **Review upgrade**. An update of the extension alone never changes the service. |
+| AIRK 1.9 | If AIRK 1.9 is installed, this extension cannot use or upgrade it. [Download the AIRK 1.10 standalone installer](https://airk.ioka.io/#downloads) for your computer and run it. Return to VS Code and choose **Check again**. Setup leaves the old indexes and settings in place and starts with empty storage. Add your folders again to rebuild the indexes and review agent access. |
+| An earlier AIRK 1.10 | **Review upgrade**. An update of the extension alone never changes the service. |
 | A newer AIRK, also a damaged one | **Update extension**. The extension never installs an older version over a newer one. |
 | An interrupted setup | The review continues or starts again, as AIRK reports it. |
 | A setup whose result is not known | **Check again**, which finds out what is installed. |

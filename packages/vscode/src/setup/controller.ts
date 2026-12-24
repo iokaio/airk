@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
 import type { SetupReceiptObservation } from '../generated/i2';
-import { describe, type AirkctlState } from '../airkctl/states';
+import { describe, needsStandaloneInstaller, type AirkctlState } from '../airkctl/states';
 import { compareVersions } from '../airkctl/version';
 import type { BundleState, SetupBundle } from './bundle';
 import { InstallerOutcomeUnknown, type InstallerRequest, type InstallerRun } from './installer';
@@ -35,6 +35,7 @@ export interface SetupHost {
 }
 
 export function offerFor(state: AirkctlState): SetupOffer {
+    if (needsStandaloneInstaller(state)) { return 'standalone'; }
     switch (state.kind) {
         case 'ready': return 'connected';
         case 'not_installed': return 'install';
@@ -155,7 +156,7 @@ export class SetupController {
     /** Ask the installer what it would do. Nothing changes. */
     async review(): Promise<void> {
         const offer = offerFor(this.host.state());
-        if (offer === 'update_extension' || offer === 'wait' || offer === 'start' || this.step.kind === 'failed' && this.step.next) { this.host.changed(this.view()); return; }
+        if (offer === 'standalone' || offer === 'update_extension' || offer === 'wait' || offer === 'start' || this.step.kind === 'failed' && this.step.next) { this.host.changed(this.view()); return; }
         await this.run('review', { kind: 'reviewing' }, async stopped => {
             const ready = await this.ready(stopped);
             if (!ready) { return; }

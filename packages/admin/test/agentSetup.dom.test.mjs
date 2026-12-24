@@ -44,6 +44,7 @@ test('review, conflict and uncertain save leave the person in control', OPTIONS,
   await page.choose('Default search location', PLACE.id);
   await page.press('View config');
   await page.see(FILE);
+  assert.equal(await page.browser.evaluate('!!(' + named('Open file') + ')'), false);
   await page.press('Copy settings', 'Connect an MCP client');
   await page.user.see('window.copied.length === 1');
   assert.deepEqual(await page.copied(), [CONFIG]);

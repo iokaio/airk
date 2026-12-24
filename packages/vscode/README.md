@@ -1,15 +1,15 @@
 # AIRK: Local Search for Coding Agents
 
-AIRK 1.10.0 indexes folders you approve and finds cited passages in code and documents. Indexing and search run on your computer, without a cloud service or API key.
+AIRK 1.10.1 indexes folders you approve and finds cited passages in code and documents. Indexing and search run on your computer, without a cloud service or API key.
 
 ## Set up AIRK
 
 1. In a local VS Code window, open **Extensions**, search for “AIRK: Local Search for Coding Agents” by Ioka (`iokaio.airk`) and choose **Install** from the Marketplace. Use VS Code 1.140 or later and a workspace you trust.
-2. Open **AIRK** in the Activity Bar and choose **Set up AIRK**. This package includes the service, command line and installer for your platform. Setup needs no download and no second package.
+2. Open **AIRK Nav** in the Activity Bar and choose **Set up AIRK**. This package includes the service, command line and installer for your platform. A new installation needs no download and no second package. If you have AIRK 1.9, see **Upgrade from AIRK 1.9** below.
 3. Choose **Review setup** if it is offered. Check the version and installation folder, then open **View setup details** to see the storage folders. Nothing is installed before you approve it.
 4. Select **Choose shortcut** and keep `rk` or select **No shortcut**, then choose **Install**. When the service is ready, choose **Add folder** and approve your first folder.
 
-Already have AIRK? The extension reuses a compatible installation. A stopped service offers **Start service** and a damaged installation offers **Review repair**. An older installation can offer **Review upgrade**. Updating the extension alone leaves the installed service in place. A newer service offers **Update extension**. Setup never installs an older version over a newer one.
+Already have AIRK? The extension reuses a compatible installation. A stopped service offers **Start service** and a damaged installation offers **Review repair**. An earlier 1.10 installation can offer **Review upgrade**. Updating the extension alone leaves the installed service in place. A newer service offers **Update extension**. Setup never installs an older version over a newer one.
 
 Choose **Not now** to leave Setup. **AIRK: Set Up or Repair AIRK** opens the review later. Set up the service in a local window. A remote window cannot run this setup for the local computer.
 
@@ -17,11 +17,11 @@ To use AIRK without VS Code, choose a standalone installer or portable ZIP from 
 
 ## Install the VS Code extension from a VSIX
 
-For an offline installation, get the 1.10.0 VSIX for your platform. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the file. Continue with **Set up AIRK**.
+For an offline installation, get the 1.10.1 VSIX for your platform. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the file. Continue with **Set up AIRK**.
 
 ## Upgrade from AIRK 1.9
 
-When upgrading from a published 1.9 release, approve the service replacement in Setup. It keeps the program location and creates fresh storage. Your old indexes, settings and source files stay where they are. Add and approve the folders again to rebuild the indexes, then review agent access and reconnect your clients. Check the [1.10.0 upgrade notes](https://github.com/iokaio/airk/blob/main/docs/releases/release-1.10.0.md#install-or-upgrade) if Setup reports a retired portable registration.
+If AIRK 1.9 is installed, this extension cannot use or upgrade it. [Download the AIRK 1.10 standalone installer](https://airk.ioka.io/#downloads) for your computer and run it. Return to VS Code and choose **Check again**. Setup leaves the old indexes and settings in place and starts with empty storage. Add your folders again to rebuild the indexes and review agent access. Reconnect your clients. Check the [1.10.0 upgrade notes](https://github.com/iokaio/airk/blob/main/docs/releases/release-1.10.0.md#install-or-upgrade) if Setup reports a retired portable registration.
 
 ## Screenshots
 
@@ -33,7 +33,7 @@ When upgrading from a published 1.9 release, approve the service replacement in 
 
 ## Search with the Workbench
 
-Select an indexed folder in the AIRK view to open Workbench. Use **Where to search** to choose folders, parts of a folder or a saved group.
+Select an indexed folder in **AIRK Nav** to open Workbench on the **AIRK** tab in the Secondary Side Bar. Use **Where to search** to choose folders, parts of a folder or a saved group.
 
 - **Overview** shows what the selected folders contain and where to start reading.
 - **Find** searches for words, names or IDs. Filter by category, language or file type and open a match at its cited passage.

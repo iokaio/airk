@@ -30,11 +30,11 @@ export function AppearanceMenu({ button }: { button: boolean }): JSX.Element {
   const [choice, setChoice] = useState(windowState().appearance), [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null), opener = useRef<HTMLButtonElement>(null), before = useRef<Element | null>(null);
   useEffect(() => onWindowState(state => setChoice(state.appearance)), []);
-  useLayoutEffect(() => button ? undefined : onCommand(command => {
+  useLayoutEffect(() => onCommand(command => {
     if (command.type !== 'appearance-menu') return;
     before.current = document.activeElement;
     setOpen(now => !now);
-  }), [button]);
+  }), []);
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!open || !panel.current) return;
@@ -60,7 +60,7 @@ export function AppearanceMenu({ button }: { button: boolean }): JSX.Element {
   };
   const choose = (value: Appearance) => { setWindowState({ ...windowState(), appearance: value }); act({ kind: 'appearance', value }); close(); };
   return <div class={button ? 'appearance' : 'appearance corner'} ref={box} onKeyDown={keys}>
-    {button && <button ref={opener} type="button" aria-haspopup="menu" aria-expanded={open ? 'true' : 'false'} aria-label={`Appearance: ${nameOf(choice)}`} onClick={() => setOpen(now => !now)}><Icon name="sun" /><span>{nameOf(choice)}</span><Icon name="chevron" size={14} /></button>}
+    {button && <button ref={opener} type="button" aria-haspopup="menu" aria-expanded={open ? 'true' : 'false'} title="Appearance" aria-label={`Appearance: ${nameOf(choice)}`} onClick={() => setOpen(now => !now)}><Icon name="sun" /><span>{nameOf(choice)}</span><Icon name="chevron" size={14} /></button>}
     {open && <div class="menu" popover="manual" ref={panel}><p id="appearance-title">Appearance</p>
       <div role="menu" aria-labelledby="appearance-title" aria-describedby="appearance-note">{CHOICES.map(([value, name]) => <button key={value} type="button" role="menuitemradio" tabIndex={-1} aria-checked={value === choice ? 'true' : 'false'}
         onClick={() => choose(value)}><Icon name="check" /><span>{name}</span></button>)}</div>
