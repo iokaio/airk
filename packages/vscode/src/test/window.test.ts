@@ -146,8 +146,11 @@ test('an untrusted workspace and native execution that is off run nothing and na
     await until(() => off.vscode.status.command === 'airk.setup');
 });
 async function until(condition: () => boolean): Promise<void> {
-    for (let turn = 0; turn < 2000 && !condition(); turn++) { await new Promise<void>(resolve => setImmediate(resolve)); }
-    assert.equal(condition(), true);
+    const deadline = performance.now() + 5_000;
+    while (!condition()) {
+        if (performance.now() >= deadline) { assert.fail('Window condition was not met within five seconds'); }
+        await new Promise<void>(resolve => setImmediate(resolve));
+    }
 }
 
 test('a choice of appearance reaches every open view of this window and no evidence view of the browser', async t => {
