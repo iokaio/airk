@@ -13,6 +13,7 @@ Search is lexical and needs no AI model. The service registry uses SQLite WAL. C
 | You are | Start with | Then |
 | --- | --- | --- |
 | A user installing or running AIRK | [Service installation](product/setup/service-installation.md) and [manual VSIX installation](../packages/vscode/README.md#install-the-vs-code-extension-from-a-vsix) | [Agent setup](product/setup/agent-integration.md), the [command-line guide](cli.md), [operations](operations.md) |
+| A volunteer testing AIRK 1.10 | [Testing guide](testing/guide.md) | [Send feedback](testing/guide.md#send-feedback) |
 | A reviewer new to the project | The [1.9.12 release notes](releases/release-1.9.12.md) and [known issues](campaigns/workbench-v2/known-issues.md) | [Project history](HISTORY.md), [architecture](architecture/airk-architecture.md), [Workbench decisions](campaigns/workbench-v2/decisions.md) and [roadmap](roadmap/README.md) |
 | An architect | The [architecture guide](architecture/airk-architecture.md) | The [component contract map](architecture/airk-architecture.md#component-contract-map), [process model](architecture/process-model.md), [decision records](architecture/decisions/001-local-retrieval-kernel.md) |
 | A developer | [CONTRIBUTING.md](../CONTRIBUTING.md) | [Builds and CI](development/ci-and-builds.md), the [Windows build guide](development/windows-local-build.md), the [repository tooling](../scripts/README.md) |
@@ -25,6 +26,7 @@ Search is lexical and needs no AI model. The service registry uses SQLite WAL. C
 | Folder | Holds | Status |
 | --- | --- | --- |
 | [ai/](ai/README.md) | A short set of documents written for AI agents: what AIRK is, how it works, its trust model, and which records are current | Current |
+| [testing/](testing/guide.md) | Volunteer testing in VS Code or with the service alone | AIRK 1.10 |
 | [product/](product/) | Product and user documentation. `setup/` covers installation, agent connection, the extension and Admin. `interfaces/` covers MCP tools, the local HTTP API and read behavior. `indexing/` covers formats, profiles, storage and indexing policy. `usage/` covers usage reporting | Current, with dated sections marked in each page |
 | [architecture/](architecture/airk-architecture.md) | The architecture guide and its diagrams, the process model, `service/` component documents, `extraction/` profile contracts and `decisions/` (architecture decision records) | Current, with dated sections marked in each page |
 | [development/](development/) | Builds, CI, signing, versioning, the release workflow, parser training and `testing/` | Current |
