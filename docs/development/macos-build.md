@@ -152,7 +152,7 @@ build SDK is separately recorded; using a newer SDK is not oldest-OS acceptance.
 | Apple Silicon | `aarch64-apple-darwin` | `darwin-arm64` |
 | Intel | `x86_64-apple-darwin` | `darwin-x64` |
 
-The service and CLI stay inside `AIRK.app/Contents/MacOS/`. Both models are embedded in the service. The builder inspects native imports, verifies the model inventory, runs the model smoke and seals the app resources and legal notices in the install manifest. [Model provisioning](../product/indexing/embedded-models.md)
+The service and CLI stay inside `AIRK.app/Contents/MacOS/`. Both models are embedded in the service. The builder inspects native imports, verifies the model inventory, runs the model smoke and seals the app resources and legal notices in the install manifest. [Model provisioning](../archives/product/indexing/embedded-models.md)
 
 With the verified model cache selected, one coordinated Cargo owner runs:
 

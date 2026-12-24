@@ -164,7 +164,7 @@ baseline below remains dated evidence; it is not the current candidate status.
 - **Migration prerequisite.** The authentic producer failed at predecessor
   registration before indexing or candidate activation. Reviewed 1.8.12 catalog
   migration cannot substitute for imported-legacy lineage. The
-  [fixture matrix](../../../development/testing/fixture-compatibility.md) records the compatibility
+  [fixture matrix](../../../archives/development/testing/fixture-compatibility.md) records the compatibility
   prerequisites. The authentic schema-8 metadata bridge now passed its scoped
   regression using original 1.5.12 DDL; original publication, imported authority,
   native ownership and installed producer acceptance remain unqualified. The

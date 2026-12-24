@@ -190,7 +190,7 @@ saved source definitions. The early editor upgrade choice uses that same
 native operation. Choosing it still requires native authentication and eligibility
 checks before mutation. This document describes the bounded source implementation;
 it does not qualify an installation. The
-[fixture compatibility matrix](../../development/testing/fixture-compatibility.md) retains the
+[fixture compatibility matrix](../../archives/development/testing/fixture-compatibility.md) retains the
 separate imported-legacy and reviewed-catalog migration cases.
 
 The earlier 8 November policy required a positively identified incompatible

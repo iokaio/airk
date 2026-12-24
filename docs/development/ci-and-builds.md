@@ -112,6 +112,14 @@ an observation-stage refusal indicating that the query was never submitted.
 Maintain canonical temporary-root and readiness behavior in the shared
 harness helpers. [Workbench decisions](../campaigns/workbench-v2/decisions.md)
 
+`scripts/benchmark-scale.py` measures a bounded synthetic workload through the
+`airk` CLI. The qualification workflow runs it with `--binary` for the `airksvc`
+image, `--airkctl` for the `airk` image of the same pair, `--files`,
+`--command-timeout-seconds` and `--output` for a new directory. `--cpython`
+adds a pinned public CPython release. The defaults are 16,384 files of 8,192
+bytes and 1,800 seconds for each command. The run writes `report.json` to the
+output directory, with `passed: false` when a command or a check fails.
+
 ## Native build reuse and Darwin failure diagnostics
 
 The release reuses exact tested archive bytes across jobs. Diagnose a failed

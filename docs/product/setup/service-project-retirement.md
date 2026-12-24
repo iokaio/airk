@@ -131,7 +131,7 @@ Cancellation/failure retains the intent and re-registration barrier. Preview ret
 
 For CLI review, save `{"operation":"prepare_derived_cleanup"}` to a small JSON file and run `airk service requests --runtime-dir <control> prepare-configuration --service-project <binding> --file <draft.json>`. This persists an unsubmitted request. Submit the exact saved nonce with `airk service requests --runtime-dir <control> retry <nonce>`. Read job/configuration-result metadata through `airk service rpc --runtime-dir <control> --request-file <request.json>`. After reviewing the returned preview, separately prepare and submit `{"operation":"delete_derived","preview":"<guard>"}`. This never requires reconnecting to an inactive project's evidence endpoint. Unknown acknowledgment outcomes retain the saved request for exact recovery.
 
-This operation owns only the selected 1.4 collection. [Explicit legacy 1.3 retirement](../../architecture/service/service-legacy-transition.md#explicit-old-derived-state-deletion) uses a separate offline CLI preview and captured removal intent. Neither operation adopts unknown directories or uses retired direct-store commands as a fallback.
+This operation owns only the selected 1.4 collection. [Explicit legacy 1.3 retirement](../../archives/architecture/service/service-legacy-transition.md#explicit-old-derived-state-deletion) uses a separate offline CLI preview and captured removal intent. Neither operation adopts unknown directories or uses retired direct-store commands as a fallback.
 
 ## Reviewing retained AIRK data
 

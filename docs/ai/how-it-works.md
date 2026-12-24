@@ -38,7 +38,7 @@ The [component contract map](../architecture/airk-architecture.md#component-cont
 2. **[current]** Ingest discovers files under ignore and source policy, hashes them, and extracts text, chunks, code facts and document facts with their original locations (line, page, section, cell). Source: [architecture guide, section 4](../architecture/airk-architecture.md#4-read-only-sources-and-derived-publication), [formats](../product/indexing/formats.md).
 3. **[current]** The kernel publishes an indexed revision. Readers see one current publication per index; a publication identifies what was indexed, not the live state of the workspace. Source: architecture guide, "Principles and vocabulary".
 4. **[current]** The service watches saved sources and keeps the index current. Source: [source watching](../architecture/service/service-source-watching.md).
-5. **[current]** No change history is kept (retired 29 November 2026). Source: [retired contract](../architecture/service/service-change-retention.md).
+5. **[current]** No change history is kept (retired 29 November 2026). Source: [retired contract](../archives/architecture/service/service-change-retention.md).
 
 The plain index store holds indexed publications. The separate local SQLite registry uses write-ahead logging (WAL) for catalog and service metadata. A backup of the registry is one portable database file. [Store index contract](../../crates/airk-store/src/index/CONTRACT.md) · [Registry upgrade](../releases/release-1.9.0.md#upgrade-and-compatibility)
 

@@ -145,9 +145,9 @@ The historical manual-test working version was **1.8.8**, implementing the plann
 checkpoints; their implemented interfaces remain in this branch. That build's
 validation is in the [working-build record](../../releases/release-1.8.8.md) and ledger.
 
-**1.8.8 working implementation:** [Saved-source verification](source-verification.md) defaults to Report for evidence reads, with bounded native checks and explicit Off/Require choices. CLI, MCP, Workbench and Inspector/Checker retain dated outcomes and uncertainty. Phase acceptance and performance qualification remain in the [ledger](../../research/implementation-v190.md).
+**1.8.8 working implementation:** [Saved-source verification](../../archives/product/interfaces/source-verification.md) defaults to Report for evidence reads, with bounded native checks and explicit Off/Require choices. CLI, MCP, Workbench and Inspector/Checker retain dated outcomes and uncertainty. Phase acceptance and performance qualification remain in the [ledger](../../research/implementation-v190.md).
 
-**1.9.0 P2b:** optional [evidence guidance](evidence-guidance.md) is derived by one
+**1.9.0 P2b:** optional [evidence guidance](../../archives/product/interfaces/evidence-guidance.md) is derived by one
 Core projection used in native reads and Kernel Workbench fallback. CLI aliases,
 tools-call/shell, MCP, parse steps, structured Workbench details and full/selected
 exports preserve applicable reasons. There are no new query inputs. Suggestions
@@ -163,7 +163,7 @@ remains the inherited contract; current outcomes are in the
 native handlers, all CLI read aliases, tools-call/shell and Workbench plans/forms.
 Absent arguments keep legacy defaults; explicit choices do not depend on retained
 detail. Matching compatibility flags work; contradictions reject. See
-[reply detail](reply-detail.md) for exact mappings. Plan defaults and per-step
+[reply detail](../../archives/product/interfaces/reply-detail.md) for exact mappings. Plan defaults and per-step
 overrides survive typed frontend observation, structured views and full/selected
 exports. New input catalogs/tool-help schemas grow intentionally; ordinary default
 evidence payloads gain no placeholder field or source/model/index work.

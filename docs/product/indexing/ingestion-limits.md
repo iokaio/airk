@@ -14,7 +14,7 @@ Collections without a saved policy use machine-aware sizing. AIRK detects physic
 | Raw reads per index pass | 16 GiB |
 | UTF-8 or extracted text per file | 32 MiB |
 
-For 16 GiB RAM the source/extracted/read budgets are 2/4/8 GiB; for 8 GiB RAM the source/extracted/read budgets are 1/2/4 GiB; for 4 GiB they are 512 MiB/1/2 GiB. The per-file admission limit never exceeds the source budget. These are admission limits, **not qualified workload sizes**. [Scale qualification](../../architecture/scale-qualification.md) records measurements.
+For 16 GiB RAM the source/extracted/read budgets are 2/4/8 GiB; for 8 GiB RAM the source/extracted/read budgets are 1/2/4 GiB; for 4 GiB they are 512 MiB/1/2 GiB. The per-file admission limit never exceeds the source budget. These are admission limits, **not qualified workload sizes**. [Scale qualification](../../archives/architecture/scale-qualification.md) records measurements.
 
 ## Index detail
 

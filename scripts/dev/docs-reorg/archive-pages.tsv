@@ -1,0 +1,50 @@
+# Pages archived under docs/archives/: the versions each describes and the AIRK 1.10 page that replaces it.
+# A path ending in / covers every Markdown page under that folder. Columns are separated by tabs.
+path	versions	current_page	label
+docs/archives/product/interfaces/cli-developer-guide.md	1.8 and 1.9	docs/cli.md	the command-line guide
+docs/archives/product/interfaces/unified-mcp.md	1.5 to 1.9	docs/product/interfaces/mcp.md	the MCP tool guide
+docs/archives/product/interfaces/source-verification.md	1.8 and 1.9	docs/cli-reference.md#airk-verify	`airk verify` in the CLI reference
+docs/archives/product/interfaces/discovery.md	1.1 to 1.9	docs/product/interfaces/mcp.md	the MCP tool guide
+docs/archives/product/interfaces/changes.md	1.2 to 1.8, a feature removed in November 2026	docs/architecture/service/service-freshness.md	index freshness
+docs/archives/product/interfaces/evidence-guidance.md	1.8, a feature removed in November 2026	docs/product/interfaces/mcp.md	the MCP tool guide
+docs/archives/product/interfaces/recommendations.md	1.8, a feature that later builds removed	docs/product/interfaces/combined-reads.md	combined reads
+docs/archives/product/interfaces/reply-detail.md	1.8 and 1.9	docs/product/interfaces/mcp.md	the MCP tool guide
+docs/archives/product/setup/antigravity-mcp.md	1.1 to 1.9	docs/product/setup/agent-integration.md	agent setup
+docs/archives/product/indexing/code-indexing-options.md	1.1, a review dated 13 October 2026	docs/product/indexing/formats.md	the formats AIRK indexes
+docs/archives/product/indexing/embedded-models.md	1.9, whose models 1.10 removed	docs/product/interfaces/search-execution.md	search execution
+docs/archives/product/indexing/embedding-cache-packs.md	1.6 to 1.9, whose models 1.10 removed	docs/product/interfaces/search-execution.md	search execution
+docs/archives/product/indexing/index-self-healing.md	1.5	docs/product/indexing/index-management.md	managing indexes
+docs/archives/product/indexing/local-models.md	1.2 to 1.9, whose models 1.10 removed	docs/product/interfaces/search-execution.md	search execution
+docs/archives/product/indexing/profile-family-reporting.md	1.8 and 1.9	docs/product/indexing/formats.md	the formats AIRK indexes
+docs/archives/product/indexing/retention.md	1.2	docs/product/indexing/index-management.md	managing indexes
+docs/archives/product/indexing/semantic-index-optimization.md	1.6 to 1.9, whose models 1.10 removed	docs/product/interfaces/search-execution.md	search execution
+docs/archives/product/indexing/vector-selection.md	1.2 to 1.9, whose vectors 1.10 removed	docs/product/interfaces/search-execution.md	search execution
+docs/archives/architecture/current-index-runtime.md	1.2 and 1.3	docs/architecture/airk-architecture.md	the architecture guide
+docs/archives/architecture/ingest-hardening.md	1.1	crates/airk-ingest/src/source_scope/CONTRACT.md	the source scope contract
+docs/archives/architecture/native-scheduler.md	1.2 and 1.3	docs/architecture/service/service-source-watching.md	source watching
+docs/archives/architecture/request-execution.md	1.3 and 1.4	docs/architecture/service/service-resources.md	service resources
+docs/archives/architecture/scale-qualification.md	1.1, measured in October 2026	docs/development/ci-and-builds.md#test-execution-and-measurements	test execution and measurements
+docs/archives/architecture/service/service-embedding.md	1.4 to 1.9, whose models 1.10 removed	docs/product/interfaces/search-execution.md	search execution
+docs/archives/architecture/service/service-vector-regeneration.md	1.4 to 1.9, whose vectors 1.10 removed	docs/product/interfaces/search-execution.md	search execution
+docs/archives/architecture/service/service-change-retention.md	1.4 to 1.8, a feature removed in November 2026	docs/architecture/service/service-freshness.md	index freshness
+docs/archives/architecture/service/service-client-adapters.md	1.4 to 1.9	docs/architecture/airk-architecture.md	the architecture guide
+docs/archives/architecture/service/service-configuration.md	1.4	docs/architecture/airk-architecture.md	the architecture guide
+docs/archives/architecture/service/service-console.md	1.4 to 1.9	docs/product/setup/admin-pages.md	the Admin pages
+docs/archives/architecture/service/service-events.md	1.4	docs/architecture/airk-architecture.md	the architecture guide
+docs/archives/architecture/service/service-inspection.md	1.4	docs/architecture/airk-architecture.md	the architecture guide
+docs/archives/architecture/service/service-jobs.md	1.4	docs/architecture/airk-architecture.md	the architecture guide
+docs/archives/architecture/service/service-legacy-transition.md	1.4	docs/product/setup/service-installation.md	installation
+docs/archives/architecture/service/service-logging.md	1.4 to 1.8	docs/operations.md	operations
+docs/archives/architecture/service/service-maintenance.md	1.4	docs/architecture/airk-architecture.md	the architecture guide
+docs/archives/architecture/service/service-native-management.md	1.4	docs/product/setup/vscode-extension.md	the VS Code extension
+docs/archives/architecture/service/service-processes.md	1.4	docs/architecture/process-model.md	the process model
+docs/archives/architecture/service/service-progress.md	1.4 to 1.9	docs/architecture/process-model.md	the process model
+docs/archives/architecture/service/service-protocol.md	1.4 to 1.6	docs/architecture/airk-architecture.md	the architecture guide
+docs/archives/architecture/service/service-provider-lifetime.md	1.4	docs/architecture/process-model.md	the process model
+docs/archives/architecture/service/service-publication.md	1.4 and 1.5	docs/architecture/airk-architecture.md	the architecture guide
+docs/archives/architecture/service/service-retrieval.md	1.4 to 1.8	docs/architecture/airk-architecture.md	the architecture guide
+docs/archives/architecture/service/service-runtime-transitions.md	1.4 and 1.5	docs/product/setup/service-installation.md	installation
+docs/archives/architecture/service/service-storage-ownership.md	1.4 to 1.8	docs/architecture/airk-architecture.md	the architecture guide
+docs/archives/development/testing/fixture-compatibility.md	1.5 to 1.8, a test fixture record of 8 November 2026	docs/testing/guide.md	the testing guide
+docs/archives/roadmap/1.9.1/	1.9, the fixes planned for 1.9.1	docs/roadmap/README.md	the roadmap
+docs/archives/design/proposal/	1.9, the images of the interface redesign proposal	docs/design/screens/README.md	the screen gallery

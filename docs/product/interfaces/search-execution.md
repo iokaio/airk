@@ -37,7 +37,7 @@ exports preserve the native metadata; explicitly selected exports disclose their
 subset. Plans report semantic incompleteness independently of clipping, including
 evidence-only output that intentionally omits raw step results.
 
-[Source verification](source-verification.md) defaults to Report and supports
+[Source verification](../../archives/product/interfaces/source-verification.md) defaults to Report and supports
 explicit Off and Require. A verified citation establishes the bounded source
 check recorded in its receipt; it does not establish complete semantic retrieval.
 Require can refuse stale evidence even when lexical fallback itself is allowed.

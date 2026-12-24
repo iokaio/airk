@@ -1,6 +1,6 @@
 # Architecture v2 execution ledger
 
-> Historical 1.1 implementation record. AIRK 1.2 production uses the [single-current-index contract](../architecture/current-index-runtime.md). Retained historical reads, checkpoint/retention administration and receipt-backed generations below are not current capabilities. Old primitive storage tests remain separate from production routing.
+> Historical 1.1 implementation record. AIRK 1.2 production uses the [single-current-index contract](../archives/architecture/current-index-runtime.md). Retained historical reads, checkpoint/retention administration and receipt-backed generations below are not current capabilities. Old primitive storage tests remain separate from production routing.
 
 Plan: [architecture-v2.md](architecture-v2.md). Baseline revision: `4cbe157468e47990280f296836d4e0982b9fa16b`; branch: `feat/architecturev2`. Started 14 October 2026. This ledger records implementation separately from qualification; pending rows make no support claim.
 

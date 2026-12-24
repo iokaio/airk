@@ -2,7 +2,7 @@
 
 AIRK stores indexed facts, relationships and source locations in derived index state. Trim ranks code and document evidence locally with deterministic search.
 
-The 1.4.0 development path also matches terminal written method names in native call discovery, preserves complete targets and labels calls as candidates. See [posting compatibility and temporary read retries](../../architecture/service/service-retrieval.md), and [MCP response modes and minimal navigation](../interfaces/mcp-response-modes.md).
+The 1.4.0 development path also matches terminal written method names in native call discovery, preserves complete targets and labels calls as candidates. See [posting compatibility and temporary read retries](../../archives/architecture/service/service-retrieval.md), and [MCP response modes and minimal navigation](../interfaces/mcp-response-modes.md).
 
 ## Native evidence
 

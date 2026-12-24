@@ -8,7 +8,7 @@ refuses. This retained metadata is separate from ordinary object reclamation and
 is not a secure-erasure guarantee. The standalone layout below does not authorize
 enabling reviewed service policy through a direct file edit.
 
-A collection binds a canonical owner root and explicit source aliases to one independent current index. See the [1.2 runtime contract](../../architecture/current-index-runtime.md) for exact bounds, recovery and token semantics.
+A collection binds a canonical owner root and explicit source aliases to one independent current index. See the [1.2 runtime contract](../../archives/architecture/current-index-runtime.md) for exact bounds, recovery and token semantics.
 
 ## Identity and isolation
 

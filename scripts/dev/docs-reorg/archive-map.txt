@@ -1,0 +1,55 @@
+# Archive moves for AIRK 1.10, decided on 24 December 2026.
+# Pages that describe earlier versions move to docs/archives/<their path under docs/>.
+# The decisions and reasons are in docs/campaigns/docs-reorg/dispositions.tsv.
+# Run with: python -B scripts/dev/docs-reorg/docs_reorg.py plan --map scripts/dev/docs-reorg/archive-map.txt
+# Never rerun move-map.txt (the December 2026 reorganization) to apply these.
+
+docs/product/interfaces/cli-developer-guide.md => docs/archives/product/interfaces/cli-developer-guide.md
+docs/product/interfaces/unified-mcp.md => docs/archives/product/interfaces/unified-mcp.md
+docs/product/interfaces/source-verification.md => docs/archives/product/interfaces/source-verification.md
+docs/product/interfaces/discovery.md => docs/archives/product/interfaces/discovery.md
+docs/product/interfaces/changes.md => docs/archives/product/interfaces/changes.md
+docs/product/interfaces/evidence-guidance.md => docs/archives/product/interfaces/evidence-guidance.md
+docs/product/interfaces/recommendations.md => docs/archives/product/interfaces/recommendations.md
+docs/product/interfaces/reply-detail.md => docs/archives/product/interfaces/reply-detail.md
+docs/product/setup/antigravity-mcp.md => docs/archives/product/setup/antigravity-mcp.md
+docs/product/indexing/code-indexing-options.md => docs/archives/product/indexing/code-indexing-options.md
+docs/product/indexing/embedded-models.md => docs/archives/product/indexing/embedded-models.md
+docs/product/indexing/embedding-cache-packs.md => docs/archives/product/indexing/embedding-cache-packs.md
+docs/product/indexing/index-self-healing.md => docs/archives/product/indexing/index-self-healing.md
+docs/product/indexing/local-models.md => docs/archives/product/indexing/local-models.md
+docs/product/indexing/profile-family-reporting.md => docs/archives/product/indexing/profile-family-reporting.md
+docs/product/indexing/retention.md => docs/archives/product/indexing/retention.md
+docs/product/indexing/semantic-index-optimization.md => docs/archives/product/indexing/semantic-index-optimization.md
+docs/product/indexing/vector-selection.md => docs/archives/product/indexing/vector-selection.md
+docs/architecture/current-index-runtime.md => docs/archives/architecture/current-index-runtime.md
+docs/architecture/ingest-hardening.md => docs/archives/architecture/ingest-hardening.md
+docs/architecture/native-scheduler.md => docs/archives/architecture/native-scheduler.md
+docs/architecture/request-execution.md => docs/archives/architecture/request-execution.md
+docs/architecture/scale-qualification.md => docs/archives/architecture/scale-qualification.md
+docs/architecture/service/service-embedding.md => docs/archives/architecture/service/service-embedding.md
+docs/architecture/service/service-vector-regeneration.md => docs/archives/architecture/service/service-vector-regeneration.md
+docs/architecture/service/service-change-retention.md => docs/archives/architecture/service/service-change-retention.md
+docs/architecture/service/service-client-adapters.md => docs/archives/architecture/service/service-client-adapters.md
+docs/architecture/service/service-configuration.md => docs/archives/architecture/service/service-configuration.md
+docs/architecture/service/service-console.md => docs/archives/architecture/service/service-console.md
+docs/architecture/service/service-events.md => docs/archives/architecture/service/service-events.md
+docs/architecture/service/service-inspection.md => docs/archives/architecture/service/service-inspection.md
+docs/architecture/service/service-jobs.md => docs/archives/architecture/service/service-jobs.md
+docs/architecture/service/service-legacy-transition.md => docs/archives/architecture/service/service-legacy-transition.md
+docs/architecture/service/service-logging.md => docs/archives/architecture/service/service-logging.md
+docs/architecture/service/service-maintenance.md => docs/archives/architecture/service/service-maintenance.md
+docs/architecture/service/service-native-management.md => docs/archives/architecture/service/service-native-management.md
+docs/architecture/service/service-processes.md => docs/archives/architecture/service/service-processes.md
+docs/architecture/service/service-progress.md => docs/archives/architecture/service/service-progress.md
+docs/architecture/service/service-protocol.md => docs/archives/architecture/service/service-protocol.md
+docs/architecture/service/service-provider-lifetime.md => docs/archives/architecture/service/service-provider-lifetime.md
+docs/architecture/service/service-publication.md => docs/archives/architecture/service/service-publication.md
+docs/architecture/service/service-retrieval.md => docs/archives/architecture/service/service-retrieval.md
+docs/architecture/service/service-runtime-transitions.md => docs/archives/architecture/service/service-runtime-transitions.md
+docs/architecture/service/service-storage-ownership.md => docs/archives/architecture/service/service-storage-ownership.md
+docs/development/testing/fixture-compatibility.md => docs/archives/development/testing/fixture-compatibility.md
+
+# Finished campaigns and proposals.
+docs/roadmap/1.9.1/ => docs/archives/roadmap/1.9.1/
+docs/design/proposal/ => docs/archives/design/proposal/

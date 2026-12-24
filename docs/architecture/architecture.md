@@ -113,15 +113,15 @@ flowchart TD
   drain by its deadline is quarantined: it keeps its project lease, that
   project's circuit opens and its status reports the stuck owner. Other
   projects keep running, and an explicit service restart recovers. See [process ownership](process-model.md),
-  [service processes](service/service-processes.md) and
-  [request execution](request-execution.md).
+  [service processes](../archives/architecture/service/service-processes.md) and
+  [request execution](../archives/architecture/request-execution.md).
 - **Admission.** Connections share bounded native query admission. A
   disconnecting caller suppresses delivery but does not release capacity for
   accepted native work. A typed refusal before native acceptance may be
   retried once within its original budget. Uncertain executions and
   management mutations are never replayed.
 - **Inference.** MiniLM inference runs inside the service through one shared,
-  bounded model owner. Retrieval owns the model catalog and shares one CPU encoder across embedding requests. See [service embedding](service/service-embedding.md).
+  bounded model owner. Retrieval owns the model catalog and shares one CPU encoder across embedding requests. See [service embedding](../archives/architecture/service/service-embedding.md).
 
 ## Read parity
 
@@ -132,7 +132,7 @@ the canonical MCP handlers through an in-process callback inside the outer
 admitted lifetime. They do not recursively call MCP or add a scheduler.
 [Read-interface parity](../product/interfaces/read-interface-parity.md) maps every read and its
 inputs. [Combined reads](../product/interfaces/combined-reads.md) and the
-[unified MCP endpoint](../product/interfaces/unified-mcp.md) define multi-collection and composed
+[unified MCP endpoint](../archives/product/interfaces/unified-mcp.md) define multi-collection and composed
 reads.
 
 ## State ownership
@@ -140,23 +140,23 @@ reads.
 - **Registry and catalog.** Store owns the service registry and index catalog
   under the control root: transactional source and data isolation, durable
   jobs and receipts, and catalog Genesis. See
-  [service storage ownership](service/service-storage-ownership.md).
+  [service storage ownership](../archives/architecture/service/service-storage-ownership.md).
 - **Collections.** Each collection's current store is isolated. Publication
   runs through a durable Prepared/Applying journal and a multiprocess request
   gate. Reads hold request-scoped object leases. Store owns the authenticated
   current map, FTS5 and DiskANN state, quota admission and owned cleanup.
   Kernel owns collection-scoped publication and retrieval. See
-  [current index runtime](current-index-runtime.md) and
-  [service publication](service/service-publication.md).
+  [current index runtime](../archives/architecture/current-index-runtime.md) and
+  [service publication](../archives/architecture/service/service-publication.md).
 - **Scheduling.** Kernel owns admission and traversal, and the native CLI owns
   supervision of the in-process owners. See [service source watching](service/service-source-watching.md)
-  and [service maintenance](service/service-maintenance.md).
+  and [service maintenance](../archives/architecture/service/service-maintenance.md).
 - **Usage.** Usage reporting uses Core contracts, a bounded store ledger and
   kernel estimation. It keeps no query or source content and sends no external
   telemetry. See [usage reporting](../product/usage/usage-reporting.md).
 - **Diagnostics.** CLI owns the bounded process diagnostic ring. A logging
   failure cannot block health or shutdown. See
-  [service logging](service/service-logging.md).
+  [service logging](../archives/architecture/service/service-logging.md).
 - **Extension.** The extension hosts presentation, reviewed workspace
   selection and guarded request preparation. It never owns a running index
   job, and native service and index ownership is independent of extension

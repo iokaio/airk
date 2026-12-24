@@ -300,7 +300,7 @@ Management **Retry semantic indexing** action reaches the same path through
 `start_embedding`
 ([serviceConsoleController.ts:736-739](https://github.com/iokaio/airk/blob/a6caa821/packages/vscode/src/serviceConsoleController.ts#L736-L739)).
 There is no reset on a successful start and no time-based decay.
-[docs/architecture/service/service-embedding.md](../../architecture/service/service-embedding.md) line 59 documents this as
+[docs/archives/architecture/service/service-embedding.md](../../archives/architecture/service/service-embedding.md) line 59 documents this as
 "three helper start attempts per service lifetime".
 
 The report fits this model. The recovery row's `started_unix_ms` is set only on
@@ -415,7 +415,7 @@ remaining cases legible.
    turns (render "Semantic search unavailable; text results only" with a
    Start-helper link), Workbench Markdown/JSON copies and exports, and
    `response_mode=full`. Add the field to the versioned MCP catalog and to
-   [docs/product/interfaces/mcp.md](../../product/interfaces/mcp.md) / [docs/architecture/service/service-retrieval.md](../../architecture/service/service-retrieval.md).
+   [docs/product/interfaces/mcp.md](../../product/interfaces/mcp.md) / [docs/archives/architecture/service/service-retrieval.md](../../archives/architecture/service/service-retrieval.md).
 
 2. **Type the helper failure on every transport.** Extend `read_retry_hint` (or
    a sibling classifier) so helper unavailability yields
@@ -436,8 +436,8 @@ remaining cases legible.
    exhausted by three failures becomes eligible again after a bounded cool-off
    (for example 10 minutes, then 30, capped) instead of waiting for a human,
    unless `suppressed` (explicit Stop) is set. Keep the existing per-explicit-Start
-   reset. Update [docs/architecture/service/service-embedding.md](../../architecture/service/service-embedding.md) line 59
-   and the recovery wording in [docs/product/indexing/index-self-healing.md](../../product/indexing/index-self-healing.md)
+   reset. Update [docs/archives/architecture/service/service-embedding.md](../../archives/architecture/service/service-embedding.md) line 59
+   and the recovery wording in [docs/archives/product/indexing/index-self-healing.md](../../archives/product/indexing/index-self-healing.md)
    if it restates the lifetime cap.
 
 4. **Record why the helper died.** Use `record_code` at the three failure sites
@@ -573,7 +573,7 @@ client cannot tell that lexical evidence is behind the source tree.
    `airk_status` and to the `include_status` block of search results, and
    show it in Management and the Workbench readiness panel. Parity: CLI
    `status`, MCP `status`, Workbench readiness, Markdown/JSON copies.
-4. **Document the scheduling rule** in [docs/architecture/service/service-retrieval.md](../../architecture/service/service-retrieval.md)
+4. **Document the scheduling rule** in [docs/archives/architecture/service/service-retrieval.md](../../archives/architecture/service/service-retrieval.md)
    or [docs/product/indexing/index-management.md](../../product/indexing/index-management.md) and correct
    docs/product/setup/vscode-extension.md line 260.
 
@@ -873,7 +873,7 @@ The doc comment on the subcommand
 ([main.rs:347](../../../crates/airk-cli/src/main.rs#L347)) is the clap help
 source. The same sentence is repeated in
 [docs/cli-reference.md](../../cli-reference.md) lines 154 and 990 and in
-[docs/product/interfaces/cli-developer-guide.md](../../product/interfaces/cli-developer-guide.md) line 408. No script
+[docs/archives/product/interfaces/cli-developer-guide.md](../../archives/product/interfaces/cli-developer-guide.md) line 408. No script
 generates `cli-reference.md`, so all three documents need the same edit.
 
 ### Recommendations
@@ -905,16 +905,16 @@ generates `cli-reference.md`, so all three documents need the same edit.
   change: identical signed artifacts whose launcher survives being copied),
   then #58, then #64, then #63, #59, #65, #61, #62. #66 blocks every macOS
   user of the release package and should not wait for the rest.
-- **Documentation to update with the fixes.** [docs/architecture/service/service-embedding.md](../../architecture/service/service-embedding.md)
+- **Documentation to update with the fixes.** [docs/archives/architecture/service/service-embedding.md](../../archives/architecture/service/service-embedding.md)
   (restart budget, new log kinds), [docs/product/interfaces/mcp.md](../../product/interfaces/mcp.md) and
-  [docs/architecture/service/service-retrieval.md](../../architecture/service/service-retrieval.md) (typed
+  [docs/archives/architecture/service/service-retrieval.md](../../archives/architecture/service/service-retrieval.md) (typed
   `helper_unavailable` hint, lexical degrade disclosure, stdio frame bound,
   source-lag freshness field), [docs/product/setup/vscode-extension.md](../../product/setup/vscode-extension.md)
   (Service summary line, Restricted Mode behavior, line 260 scheduling
   claim), [docs/history/campaigns/workbench-1.7/design.md](../campaigns/workbench-1.7/design.md) (banner
   semantics), [docs/cli.md](../../cli.md), [docs/headless-cli.md](../../headless-cli.md),
   [docs/cli-reference.md](../../cli-reference.md) and
-  [docs/product/interfaces/cli-developer-guide.md](../../product/interfaces/cli-developer-guide.md) (registration flow,
+  [docs/archives/product/interfaces/cli-developer-guide.md](../../archives/product/interfaces/cli-developer-guide.md) (registration flow,
   `files` help), [docs/development/release-workflow.md](../../development/release-workflow.md),
   [docs/development/native-signing.md](../../development/native-signing.md) and
   [docs/product/setup/release-verification.md](../../product/setup/release-verification.md) (channel policy,

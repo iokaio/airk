@@ -246,7 +246,7 @@ remain unfinished. Version **1.8.8** is unpublished.
 
 **Dated, superseded P14 evidence:** source `d4e48a53...` included the cold-default model correction. Its 15 final Windows stages, 2,624-case workspace suite and two scoped Neo cases passed on that earlier source. These records retain their original identity and do not qualify the newer producer. The P12 record below likewise retains its original source and limits. P14 had not yet been accepted at that dated checkpoint.
 
-The [refresh guide](../product/interfaces/source-verification.md#explicit-reference-refresh)
+The [refresh guide](../archives/product/interfaces/source-verification.md#explicit-reference-refresh)
 keeps native mutation review separate from read-only verification and MCP evidence.
 The [implementation ledger](../research/implementation-v190.md) records accepted
 P9–P12 local checkpoints on source `4121692a…` / 960 native inputs. The

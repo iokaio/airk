@@ -95,19 +95,19 @@ rk index status --in project-a --json
 rk search "configuration" --in project-a
 ```
 
-`index refresh` returns the accepted job. `index status` reports the publication, readiness and typed errors through the same owner operation Admin uses. The CLI saves the request key before submitting a job so you can check the outcome if the reply is lost. See the [CLI guide](docs/cli.md), [CLI reference](docs/cli-reference.md) and [request recovery](docs/architecture/service/service-client-adapters.md).
+`index refresh` returns the accepted job. `index status` reports the publication, readiness and typed errors through the same owner operation Admin uses. The CLI saves the request key before submitting a job so you can check the outcome if the reply is lost. See the [CLI guide](docs/cli.md), [CLI reference](docs/cli-reference.md) and [request recovery](docs/archives/architecture/service/service-client-adapters.md).
 
 ## Indexed evidence and response size
 
 The [MCP tool catalog](docs/product/interfaces/mcp.md) explains the six scoped tools, including how to resume a bounded read. From the CLI, use `airk verify <reference>` to check the freshness of a citation.
 
-Storage uses independent collection ownership, admitted publication/replacement space, bounded readers and conservative recovery. Scoped repair preserves original sources and reports partial failures. See [publication](docs/architecture/service/service-publication.md), [storage ownership](docs/architecture/service/service-storage-ownership.md) and [maintenance plans](docs/architecture/service/service-maintenance.md).
+Storage uses independent collection ownership, admitted publication/replacement space, bounded readers and conservative recovery. Scoped repair preserves original sources and reports partial failures. See [publication](docs/archives/architecture/service/service-publication.md), [storage ownership](docs/archives/architecture/service/service-storage-ownership.md) and [maintenance plans](docs/archives/architecture/service/service-maintenance.md).
 
 ## Development and records
 
 [Build tooling](scripts/README.md) documents native producers and verification. Generated artifacts stay outside the tracked source checkout.
 
-See the [MCP developer guide](docs/product/interfaces/mcp-developer-guide.md), [agent tool catalog](docs/product/interfaces/mcp.md) and [CLI developer guide](docs/product/interfaces/cli-developer-guide.md).
+See the [MCP developer guide](docs/product/interfaces/mcp-developer-guide.md), [agent tool catalog](docs/product/interfaces/mcp.md) and [CLI developer guide](docs/archives/product/interfaces/cli-developer-guide.md).
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md), [architecture and dependency boundaries](docs/architecture/airk-architecture.md) and the [documentation index](docs/README.md). For scoped Clippy, persistent targets and timed local iteration, follow the [local Rust workflow](CONTRIBUTING.md#local-rust-iteration). The runtime builder stages a matched native service and client. Each release VSIX carries the matching platform installer. Formatting, Clippy, workspace tests, repository checks and exact artifact verification remain release gates. Installed-platform evidence is recorded separately from development fixtures. AIRK 1.8.7 shipped a CI update that separates builds from validation, reuses verified payloads from the same run and adds bounded Darwin failure diagnostics. The release build passed the Intel cold-client checks. The original intermittent failure remains undiagnosed. [CI history](docs/development/ci-and-builds.md#native-build-reuse-and-darwin-failure-diagnostics)
 

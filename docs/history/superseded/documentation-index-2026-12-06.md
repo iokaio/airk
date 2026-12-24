@@ -148,7 +148,7 @@ evidence does not qualify the new installer policy.
 
 Historical r26/r29 packaging, checkpoint-overflow corrections and pre-baseline
 migration experiments remain in the [1.8.14 record](../../releases/release-1.8.14.md)
-and [fixture matrix](../../development/testing/fixture-compatibility.md). The authentic two-index
+and [fixture matrix](../../archives/development/testing/fixture-compatibility.md). The authentic two-index
 1.8.11 to 1.8.16 native reset has passed; installed-editor and broader release
 qualification remain separate.
 
@@ -235,12 +235,12 @@ record for current results and earlier failures.
 | Current guide | Scope |
 | --- | --- |
 | [Local HTTP API](../../product/interfaces/local-http-api.md) | Developer contract: endpoint discovery, remaining guards, upgrade from HTTPS builds, canonical JSON and MCP routes, concurrency and recovery |
-| [Source verification and explicit reference refresh](../../product/interfaces/source-verification.md) | Dated read-only verification; separately reviewed P12 refresh/requery and its limits |
-| [Retained indexing profiles](../../product/indexing/code-indexing-options.md) | Explicit Lean/Rich migration, legacy meanings and independent replies |
-| [Per-file family reporting](../../product/indexing/profile-family-reporting.md) | Actual applied profile and bounded availability observations |
+| [Source verification and explicit reference refresh](../../archives/product/interfaces/source-verification.md) | Dated read-only verification; separately reviewed P12 refresh/requery and its limits |
+| [Retained indexing profiles](../../archives/product/indexing/code-indexing-options.md) | Explicit Lean/Rich migration, legacy meanings and independent replies |
+| [Per-file family reporting](../../archives/product/indexing/profile-family-reporting.md) | Actual applied profile and bounded availability observations |
 | [Permanent source exclusions](../../product/indexing/source-policy.md) | Native enforcement, removal publications and separate reclamation |
 | [Combined Project reads](../../product/interfaces/combined-reads.md) | Unique-index composition, scope and complete member results |
-| [Recommendations](../../product/interfaces/recommendations.md) | Bounded metadata advice and separately reviewed defaults |
+| [Recommendations](../../archives/product/interfaces/recommendations.md) | Bounded metadata advice and separately reviewed defaults |
 | [Guarded index retirement](../../product/setup/service-project-retirement.md) | Missing files/storage, current-reference cleanup and independent indexes |
 | [Unavailable legacy index during the clean break](../../product/setup/service-installation.md#unavailable-legacy-index-during-upgrade) | Reported unavailable sources; the explicit retirement commands were removed on 9 November 2026 |
 
@@ -258,19 +258,19 @@ P1 repairs compact plan bindings/aggregation and nested object schemas; the
 [interface contract](../../product/interfaces/read-interface-parity.md#regression-evidence) records original
 locations, explicit rich symbol-ID lookups, guards and transport/export coverage.
 
-[Lean/Rich replies](../../product/interfaces/reply-detail.md) explains independent per-read
+[Lean/Rich replies](../../archives/product/interfaces/reply-detail.md) explains independent per-read
 projection, legacy defaults/flags, Workbench choices, CLI/MCP examples and limits.
 
 [P3 design contracts](../../research/contracts-v190/README.md), [ADR 002](../../architecture/decisions/002-projects-indexes-and-query-scope.md), [ADR 003](../../architecture/decisions/003-dated-saved-source-verification.md) and the [profile-family inventory](../../research/profile-family-inventory-v190.md) define scope, ownership, upgrade and verification boundaries. Native activation is implemented for this local working build; final release and broader platform qualification remain separate from the selected local P14 results.
 
-[Evidence guidance](../../product/interfaces/evidence-guidance.md) describes bounded existing-observation
+[Evidence guidance](../../archives/product/interfaces/evidence-guidance.md) describes bounded existing-observation
 reasons, empty-result limits and inert next reads across CLI/MCP/Workbench.
 
 **Inherited 1.8.7 behavior:** CLI and Workbench reads use the MCP handlers and retain their full results, including configured `query_concurrency` in status/diagnostics. Cold status preserves explicit setup-timeout receipts across later polls. This release consolidates all unpublished 1.8.0-1.8.6 storage, startup, retrieval, concurrency and Workbench improvements. See the [consolidated release notes](../../releases/release-1.8.7.md) for current behavior and dated validation.
 
 Unreleased developer workflow: [native build reuse and Darwin failure diagnostics](../../development/ci-and-builds.md#native-build-reuse-and-darwin-failure-diagnostics) describes separate build/validation jobs, the complete-attempt release rule and focused repetitions. The historical Intel failure was corrected by the `0dbd2f0...` source and followed by green ARM/Intel main runs; those dated results do not qualify the current working tree. Current CI qualification remains pending. The 1.8.23 source manifests and lockfiles are synchronized; Windows debug compilation and packaging passed; CI and release qualification remain pending.
 
-Developer references: [MCP tools](../../product/interfaces/mcp-developer-guide.md) covers all 29 public tools with inputs, examples, evidence limits and implementation/test links. [CLI commands](../../product/interfaces/cli-developer-guide.md) covers each command, its purpose, native ownership and guarded workflows. CLI `tools list/help/call/shell` and public MCP share the 29-tool unified catalog; the 19 native evidence/help/plan/scope operations are an internal subset. Separate administrative and offline Explorer commands retain their own authority and workflow.
+Developer references: [MCP tools](../../product/interfaces/mcp-developer-guide.md) covers all 29 public tools with inputs, examples, evidence limits and implementation/test links. [CLI commands](../../archives/product/interfaces/cli-developer-guide.md) covers each command, its purpose, native ownership and guarded workflows. CLI `tools list/help/call/shell` and public MCP share the 29-tool unified catalog; the 19 native evidence/help/plan/scope operations are an internal subset. Separate administrative and offline Explorer commands retain their own authority and workflow.
 
 The [CLI/MCP/Workbench parity audit](../../product/interfaces/read-interface-parity.md) maps every native read, complete response/input contracts, conditional/continuity options and full versus selected exports. [Installed MCP checks](../mcp-improvements-test-results.md#installed-187-acceptance--november-1-2026) record the 78-check Windows campaign, its permitted retry and the remaining navigation limits. Earlier 20-scenario investigations remain explicitly historical.
 
@@ -296,7 +296,7 @@ The [startup and tool optimization plan](../optimizations.md) records the 1.7.6 
 
 The historical 1.6.4 catalog exposed 27 tools. Its later unified catalog contained 29. The current 1.9 candidate exposes `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document` over MCP. In the unpublished 1.8.14 implementation, CLI `tools list/help/call/shell` and the local HTTP API share this catalog. `status` is a lightweight readiness check; `diagnostics` provides detailed runtime, job and watcher observations. Cold MCP verification survives individual status timeouts, so later polls reuse the same authenticated setup. CLI request-epoch preparation uses a bounded wait for explicit busy/uncertain registry responses and retains failure codes. macOS inference shutdown releases the owned ONNX environment after sessions drain, before native library cleanup. Agent connections follow their configured source folders across index replacement. Explorer bounds status polling, keeps local log actions responsive and reconciles uncertain requests internally without replaying them. Installation migrates registered historical default index roots to `index-v1`, preserving publications and settings; custom roots stay in place. See the [1.6.4 release notes](../../releases/release-1.6.4.md).
 
-The [1.6.0 implementation record](../../releases/release-1.6.0.md) replaces FP32 inference with two bundled offline INT8 models, selects a model for the CPU, and rebuilds semantic coverage while preserving text and facts. See the [optimization rationale and measurements](../../product/indexing/semantic-index-optimization.md) and [build inputs and inference contract](https://github.com/iokaio/airk/blob/239da52e9def5407b79b49013605315c5365441a/docs/product/indexing/onnx-models.md).
+The [1.6.0 implementation record](../../releases/release-1.6.0.md) replaces FP32 inference with two bundled offline INT8 models, selects a model for the CPU, and rebuilds semantic coverage while preserving text and facts. See the [optimization rationale and measurements](../../archives/product/indexing/semantic-index-optimization.md) and [build inputs and inference contract](https://github.com/iokaio/airk/blob/239da52e9def5407b79b49013605315c5365441a/docs/product/indexing/onnx-models.md).
 
 The [Guidance implementation plan](../campaigns/explorer/guidance-plan.md) is retained for future evaluation and implementation. Guidance tools, artifact management and the proposed workspace are not part of 1.6.4. The [Workbench implementation plan and mockups](../campaigns/workbench-1.7/design.md) also describe future work, not 1.6.4 features.
 
@@ -308,11 +308,11 @@ The [1.5.10 candidate](../../releases/release-1.5.10.md) adds local raw failure 
 
 [Storage formats](../../product/indexing/storage-formats.md) separates index/service compatibility identifiers from executable versions, describes fresh default paths and existing-location compatibility, and records the current cleanup and diagnostic evidence.
 
-Published 1.6.4 uses [one unified MCP connection](../../product/interfaces/unified-mcp.md), with 27 distinct tools, fixed project scope and guarded startup consolidation of recognized old server definitions. [Index management](../../product/indexing/index-management.md) documents progress, saved settings, recovery and diagnostics.
+Published 1.6.4 uses [one unified MCP connection](../../archives/product/interfaces/unified-mcp.md), with 27 distinct tools, fixed project scope and guarded startup consolidation of recognized old server definitions. [Index management](../../product/indexing/index-management.md) documents progress, saved settings, recovery and diagnostics.
 
 The [1.5.9 compatibility record](../../releases/release-1.5.9.md) covers discovery/fallback and independent simultaneous agent connections. The [1.5.8 update lifecycle record](../../releases/release-1.5.8.md) describes the single-action reload notice, explicit runtime installation stages and quiet success. [1.5.7](../../releases/release-1.5.7.md) retains its original candidate validation.
 
-Published release: **1.7.6**. Management uses horizontal tabs, captured diagnostic report open/copy/save and full retained service log export. Completed runtime setup reopens quietly. Recovery checks the unfinished runtime marker, resumes outstanding source work after successful recovery and preserves failure budgets across new source hints; see the [1.5.7 development record](../../releases/release-1.5.7.md), [index management](../../product/indexing/index-management.md) and [automatic indexing recovery](../../product/indexing/index-self-healing.md). The [original recovery proposal](../index-self-healing-proposal.md), [1.5.6 record](../../releases/release-1.5.6.md), [1.5.5 record](../../releases/release-1.5.5.md), [published 1.5.4 record](../../releases/release-1.5.4.md) and earlier records retain their original design, evidence and publication scope.
+Published release: **1.7.6**. Management uses horizontal tabs, captured diagnostic report open/copy/save and full retained service log export. Completed runtime setup reopens quietly. Recovery checks the unfinished runtime marker, resumes outstanding source work after successful recovery and preserves failure budgets across new source hints; see the [1.5.7 development record](../../releases/release-1.5.7.md), [index management](../../product/indexing/index-management.md) and [automatic indexing recovery](../../archives/product/indexing/index-self-healing.md). The [original recovery proposal](../index-self-healing-proposal.md), [1.5.6 record](../../releases/release-1.5.6.md), [1.5.5 record](../../releases/release-1.5.5.md), [published 1.5.4 record](../../releases/release-1.5.4.md) and earlier records retain their original design, evidence and publication scope.
 
 The 1.5.0 local Explorer candidate includes fourteen Assistance tools, paired project setup, a unified offline Help search, four role guides, purpose/format-based indexing guidance and About/community links. See [the extension guide](../../product/setup/vscode-extension.md), [implementation receipts](../campaigns/explorer/code-review-action-plan.md), [role guidance](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerHelp/role-developer.md), [indexing choices](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerHelp/indexing-choices.md) and [document types](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerHelp/document-types.md). These articles and the native engine guidance are also available directly in Explorer Help and through Assistance help tools.
 
@@ -338,7 +338,7 @@ The [MCP contract](../../product/interfaces/mcp.md) also covers `help` (native u
 
 The [MCP contract](../../product/interfaces/mcp.md) documents `diagnostics.runtime`, including running frontend/worker/service versions, process and payload identities, build receipt metadata and explicit missing observations.
 
-**Historical compatible-line cleanup:** Successful CLI installation removes obsolete terminal executables and eligible approved nonselected runtime payloads regardless of version, after activation and complete known-client configuration migration. Locked files report incomplete cleanup; a later trusted activation or **Install or Repair CLI** resumes the exact transaction. The selected runtime, sources, indexes and settings are preserved. See the [console installation contract](../../architecture/service/service-console.md).
+**Historical compatible-line cleanup:** Successful CLI installation removes obsolete terminal executables and eligible approved nonselected runtime payloads regardless of version, after activation and complete known-client configuration migration. Locked files report incomplete cleanup; a later trusted activation or **Install or Repair CLI** resumes the exact transaction. The selected runtime, sources, indexes and settings are preserved. See the [console installation contract](../../archives/architecture/service/service-console.md).
 
 Trusted activation can install or reconnect the approved runtime and terminal
 command, then reconcile existing native registrations. It does not register opened
@@ -352,7 +352,7 @@ integration; external terminal applications may need restarting.
 
 **AIRK — Artifact Indexing and Retrieval Kernel, the Local MCP Power Tool for Coding Agents**
 
-The **1.4.4 release** corrects WAL admission and logical database sizing. Earlier 1.4.0/1.4.1/1.4.2 qualification remains historical. Start with the [historical 1.4.4 release record](../../releases/release-1.4.4.md), [service plan](../airkservice-architecture.md), [completion checklist](../service-implementation-checklist.md), [project setup](../../product/setup/service-project-setup.md) and [client adapters](../../architecture/service/service-client-adapters.md). That historical record did not qualify native Mac or the complete installed-platform/signing/policy matrix; current P6 evidence is recorded in the implementation ledger.
+The **1.4.4 release** corrects WAL admission and logical database sizing. Earlier 1.4.0/1.4.1/1.4.2 qualification remains historical. Start with the [historical 1.4.4 release record](../../releases/release-1.4.4.md), [service plan](../airkservice-architecture.md), [completion checklist](../service-implementation-checklist.md), [project setup](../../product/setup/service-project-setup.md) and [client adapters](../../archives/architecture/service/service-client-adapters.md). That historical record did not qualify native Mac or the complete installed-platform/signing/policy matrix; current P6 evidence is recorded in the implementation ledger.
 
 The 1.3.x/1.2.x release records and former direct-helper/window-scheduler guides are historical references. They do not describe the 1.4 default lifecycle or authorize opening legacy stores through the service. Native/extension source and lockfile versions are synchronized at **1.8.23**; the Windows debug candidate is built and package-verified. Earlier tested builds retain their original identity. Packaging, manual acceptance, later promotion and publication require their own evidence.
 
@@ -379,7 +379,7 @@ The [Store test removal audit](../../campaigns/workbench-v2/store-test-removals.
 - [Historical unpublished 1.6.1–1.6.3 candidate evidence](../../releases/release-1.6.3.md)
 - [Architecture and code boundaries](../../architecture/architecture.md)
 - [Current visual architecture: six diagrams and native owners](../../architecture/airk-architecture.md)
-- [AIRK Explorer design inputs and approved 1.5.0 design](../campaigns/explorer/README.md): historical design records for the shipped workbench. Current native evidence and optional Explorer assistance share the [unified MCP endpoint](../../product/interfaces/unified-mcp.md).
+- [AIRK Explorer design inputs and approved 1.5.0 design](../campaigns/explorer/README.md): historical design records for the shipped workbench. Current native evidence and optional Explorer assistance share the [unified MCP endpoint](../../archives/product/interfaces/unified-mcp.md).
 - [AIRK 1.4.0 local service architecture and implementation plan](../airkservice-architecture.md)
 - [1.5.9 MCP compatibility record](../../releases/release-1.5.9.md)
 - [1.5.8 update and management record](../../releases/release-1.5.8.md)
@@ -396,36 +396,36 @@ The [Store test removal audit](../../campaigns/workbench-v2/store-test-removals.
 - [Versioning from local install through CI and publication](../../development/versioning.md)
 - [Historical 1.4.0 candidate and qualification limits](../../releases/release-1.4.0.md)
 - [Offline service installation, resumable activation, managed payloads and startup ownership](../../product/setup/service-installation.md) Shutdown ownership checks also cover damaged payload files, and initialization receipts prevent silent registry replacement after control loss.
-- [Reviewed runtime upgrades, rollback, saved activation and version pins](../../architecture/service/service-runtime-transitions.md)
+- [Reviewed runtime upgrades, rollback, saved activation and version pins](../../archives/architecture/service/service-runtime-transitions.md)
 - [Mac signed service bundle, optional login ownership and qualification limits](../service-macos-login.md)
 - [Reviewed project setup, reserved storage and stable-launcher MCP bindings](../../product/setup/service-project-setup.md)
-- [Explicit legacy agent-entry review, startup removal and old derived-file retirement](../../architecture/service/service-legacy-transition.md)
+- [Explicit legacy agent-entry review, startup removal and old derived-file retirement](../../archives/architecture/service/service-legacy-transition.md)
 - [Project removal, automatic cleanup and historical retirement contracts](../../product/setup/service-project-retirement.md)
-- [Direct service client adapters and durable CLI request recovery](../../architecture/service/service-client-adapters.md)
-- [Direct usage/settings reads, scan-limit reset and guarded project management](../../architecture/service/service-native-management.md)
+- [Direct service client adapters and durable CLI request recovery](../../archives/architecture/service/service-client-adapters.md)
+- [Direct usage/settings reads, scan-limit reset and guarded project management](../../archives/architecture/service/service-native-management.md)
 - [Default-cutover development qualification and remaining gates](../service-cutover-qualification.md)
 - [Service implementation completion checklist](../service-implementation-checklist.md)
 - [Complete service-plan requirements review and qualification boundaries](../service-requirements-review.md)
-- [Service publication, admitted sidecar lifetimes and bounded readers](../../architecture/service/service-publication.md)
-- [Service worker ownership, source/semantic phases and durable continuations](../../architecture/service/service-jobs.md)
-- [Guarded service project configuration, bounded results and uncertain-outcome recovery](../../architecture/service/service-configuration.md)
-- [Service job progress, phase timing and stall handling](../../architecture/service/service-progress.md)
-- [Retained service events, bounded paging and explicit retry](../../architecture/service/service-events.md)
-- [Cached project inspection and maintenance guards](../../architecture/service/service-inspection.md)
-- [Durable service maintenance plans](../../architecture/service/service-maintenance.md): guarded previews, frozen scope, approved execution and partial-failure receipts.
-- [Vector regeneration from retained evidence](../../architecture/service/service-vector-regeneration.md): forced recomputation, bounded turns and atomic citation/node replacement.
-- [Bounded process logs and down-service diagnostics](../../architecture/service/service-logging.md). Native placement is bound to install/state ownership and source isolation.
-- [Native service brokerage and direct query protocol](../../architecture/service/service-protocol.md)
+- [Service publication, admitted sidecar lifetimes and bounded readers](../../archives/architecture/service/service-publication.md)
+- [Service worker ownership, source/semantic phases and durable continuations](../../archives/architecture/service/service-jobs.md)
+- [Guarded service project configuration, bounded results and uncertain-outcome recovery](../../archives/architecture/service/service-configuration.md)
+- [Service job progress, phase timing and stall handling](../../archives/architecture/service/service-progress.md)
+- [Retained service events, bounded paging and explicit retry](../../archives/architecture/service/service-events.md)
+- [Cached project inspection and maintenance guards](../../archives/architecture/service/service-inspection.md)
+- [Durable service maintenance plans](../../archives/architecture/service/service-maintenance.md): guarded previews, frozen scope, approved execution and partial-failure receipts.
+- [Vector regeneration from retained evidence](../../archives/architecture/service/service-vector-regeneration.md): forced recomputation, bounded turns and atomic citation/node replacement.
+- [Bounded process logs and down-service diagnostics](../../archives/architecture/service/service-logging.md). Native placement is bound to install/state ownership and source isolation.
+- [Native service brokerage and direct query protocol](../../archives/architecture/service/service-protocol.md)
 - [Service resource admission, presets and observations](../../architecture/service/service-resources.md), including one shared per-worker materialization budget through client cancellation.
-- [Service provider lifetime, surviving Unix guardians and durable crash recovery](../../architecture/service/service-provider-lifetime.md)
-- [Native process ownership and provider cleanup](../../architecture/service/service-processes.md)
+- [Service provider lifetime, surviving Unix guardians and durable crash recovery](../../archives/architecture/service/service-provider-lifetime.md)
+- [Native process ownership and provider cleanup](../../archives/architecture/service/service-processes.md)
 - [MCP response modes, minimal navigation and fact result keys](../../product/interfaces/mcp-response-modes.md)
-- [Indexed call candidates, read retries and physical repacks](../../architecture/service/service-retrieval.md)
-- [Retained indexed changes and `index-current` validation](../../architecture/service/service-change-retention.md) (retired 29 November 2026)
-- [Service storage ownership](../../architecture/service/service-storage-ownership.md) — separate 1.4 quota, staging, lifecycle and recovery ownership, with one durable registry authority per data root.
+- [Indexed call candidates, read retries and physical repacks](../../archives/architecture/service/service-retrieval.md)
+- [Retained indexed changes and `index-current` validation](../../archives/architecture/service/service-change-retention.md) (retired 29 November 2026)
+- [Service storage ownership](../../archives/architecture/service/service-storage-ownership.md) — separate 1.4 quota, staging, lifecycle and recovery ownership, with one durable registry authority per data root.
 - [Fenced cached service source freshness](../../architecture/service/service-freshness.md) Includes unavailable-source reasons and retained reads.
 - [Service-owned saved-source watching and reconciliation](../../architecture/service/service-source-watching.md)
-- [Shared embedding runtime, global offline model/calibration inputs and resource bounds](../../architecture/service/service-embedding.md)
+- [Shared embedding runtime, global offline model/calibration inputs and resource bounds](../../archives/architecture/service/service-embedding.md)
 - [October 22 service publication mechanism spike](../service-publication-spike.md)
 - [Historical architecture v2 implementation plan](../architecture-v2.md)
 - [Proposed change tracing and bounded development indexes](../change-tracing-plan.md)
@@ -434,35 +434,35 @@ The [Store test removal audit](../../campaigns/workbench-v2/store-test-removals.
 - [Implemented format support](../../product/indexing/formats.md)
 - [Ingestion limits, machine sizing and index detail](../../product/indexing/ingestion-limits.md)
 - [Per-collection extraction policy](../../product/indexing/extraction-policy.md)
-- [Measured scale and performance qualification](../../architecture/scale-qualification.md)
+- [Measured scale and performance qualification](../../archives/architecture/scale-qualification.md)
 - [Indexing performance plan: analysis, decisions, plain-store design and steps (24 November 2026, not implemented)](../../indexing/performance-plan.md)
 - [October 21 indexing feedback review, implementation and measurement](../indexing-speed-review-2026-10-21.md)
 - [October 21 follow-up: durable rebuilds, exact completion reports and guarded lexical cache](../indexing-follow-up-2026-10-21.md)
 - [Historical 1.2 indexing optimization and qualification record](../indexingenhancements.md)
 - [Current-index sharding, Tantivy-to-FTS5 rationale and storage alternatives](../index-sharding-review.md)
 - [Document requirements, dates and design indexing](../../product/indexing/document-indexing.md)
-- [Code-indexing recommendations and optional semantic-provider review](../../product/indexing/code-indexing-options.md)
+- [Code-indexing recommendations and optional semantic-provider review](../../archives/product/indexing/code-indexing-options.md)
 - [Implemented SQLite code facts, relationships and SCIP imports](../../product/indexing/code-facts-and-relationships.md)
 - [Collections and selected DiskANN architecture](../../product/indexing/collections.md)
 - [Shared storage quotas and reservation limits](../../product/indexing/storage-quotas.md)
-- [Current-object cleanup and retired history controls](../../product/indexing/retention.md)
+- [Current-object cleanup and retired history controls](../../archives/product/indexing/retention.md)
 - [Historical v2 design: content and checkpoints, not available in 1.2](../v2-history-controls.md)
 - Transactional storage relocation and recovery (removed in 1.10)
 - [Additional source folders and revision-bound aliases](../../product/indexing/source-roots.md)
-- [Explicit local model assets and vector/hybrid retrieval](../../product/indexing/local-models.md)
+- [Explicit local model assets and vector/hybrid retrieval](../../archives/product/indexing/local-models.md)
 - [Bundled MiniLM profiles and embedding routes](https://github.com/iokaio/airk/blob/239da52e9def5407b79b49013605315c5365441a/docs/product/indexing/onnx-models.md#bundled-profiles)
-- [Semantic index optimization: rationale, offline models and measured tradeoffs](../../product/indexing/semantic-index-optimization.md)
-- [Durable native scheduling and crash recovery](../../architecture/native-scheduler.md)
+- [Semantic index optimization: rationale, offline models and measured tradeoffs](../../archives/product/indexing/semantic-index-optimization.md)
+- [Durable native scheduling and crash recovery](../../archives/architecture/native-scheduler.md)
 - [MCP tool contracts](../../product/interfaces/mcp.md)
 - [1.3.1 independent project workers](../../releases/release-1.3.1.md)
 - [1.3.2 empty-index progressive publication fix and validation](../../releases/release-1.3.2.md)
 - [1.3.0 changes and qualification limits](../../releases/release-1.3.0.md)
 - [Historical 1.2.5 local candidate and dated validation](../../releases/release-1.2.5.md)
 - [MCP tool retirement in 1.3.0](../unreleased-mcp-tool-retirement.md)
-- [Request execution, bounded admission and verification costs](../../architecture/request-execution.md)
+- [Request execution, bounded admission and verification costs](../../archives/architecture/request-execution.md)
 - [Code review findings and 1.1.4 implementation record](../airkimprovements.md)
-- [Source, parser and provider hardening](../../architecture/ingest-hardening.md)
-- [Resumable inventory/fact discovery and compact outlines](../../product/interfaces/discovery.md)
+- [Source, parser and provider hardening](../../archives/architecture/ingest-hardening.md)
+- [Resumable inventory/fact discovery and compact outlines](../../archives/product/interfaces/discovery.md)
 - [Coding-agent setup compatibility research](../../product/setup/agent-integration.md)
 - [AIRK and Copilot search: implementation comparison and lessons](../../research/copilot-search-analysis.md)
 - [Two-tier indexing and reply detail: live MCP evaluation and implementation options](../../research/two-tier-indexing.md)
@@ -470,7 +470,7 @@ The [Store test removal audit](../../campaigns/workbench-v2/store-test-removals.
 - [AIRK 1.9.0 research assessments, decisions and delivery plan — proposal, 2 November 2026](../../research/plan-v190.md)
 - [AIRK 1.9.0 implementation ledger — phase status, baseline identities and observed validation](../../research/implementation-v190.md)
 - [Projects, shared indexes and cross-project queries — feature design and upgrade path, 2 November 2026](../../research/cross-project-indexing.md)
-- [Google Antigravity manual MCP setup](../../product/setup/antigravity-mcp.md)
+- [Google Antigravity manual MCP setup](../../archives/product/setup/antigravity-mcp.md)
 - [Coding-agent tool alignment and online documentation review](../agent-tool-alignment.md)
 - [Agent Lean index modes and MCP efficiency plan](../mcp-prioritization.md)
 - [2026-11-01 agent-side MCP investigation: query log, admission, ranking and tool-description recommendations](../mcp-recommendations.md)
@@ -515,17 +515,17 @@ proposed and unqualified behavior must remain distinguishable.
 
 These notes describe earlier service integration checkpoints; their linked records retain the original scope and do not replace current split guidance.
 
-Development helper recovery now preserves project workers and rebinds retained direct model sessions with bounded retries and explicit stop/start controls; see [shared embedding](../../architecture/service/service-embedding.md). Default adapter cutover and installed-platform qualification remain open.
+Development helper recovery now preserves project workers and rebinds retained direct model sessions with bounded retries and explicit stop/start controls; see [shared embedding](../../archives/architecture/service/service-embedding.md). Default adapter cutover and installed-platform qualification remain open.
 
-Native project controls now expose cached worker identity, queued restart and startup-circuit state. Explicit restart drains the expected worker before replacement, preserves other projects and supports retained evidence when sources are unavailable. See [native service control](../../architecture/service/service-protocol.md). Default client cutover and installed-platform qualification remain open.
+Native project controls now expose cached worker identity, queued restart and startup-circuit state. Explicit restart drains the expected worker before replacement, preserves other projects and supports retained evidence when sources are unavailable. See [native service control](../../archives/architecture/service/service-protocol.md). Default client cutover and installed-platform qualification remain open.
 
-Development console code now presents cached project/work observations, guarded repair previews, exact request recovery and redacted diagnostic previews. Native global lifecycle uses durable instance-fenced stop/restart intent and an explicit-stop preference. Default adapter cutover, complete configuration and installed/editor qualification remain in progress. See [the console foundation and development receipts](../../architecture/service/service-console.md).
+Development console code now presents cached project/work observations, guarded repair previews, exact request recovery and redacted diagnostic previews. Native global lifecycle uses durable instance-fenced stop/restart intent and an explicit-stop preference. Default adapter cutover, complete configuration and installed/editor qualification remain in progress. See [the console foundation and development receipts](../../archives/architecture/service/service-console.md).
 
-Initialized registry recovery now refuses missing/empty databases and missing required tables, preserving accepted request and fencing identity. See [durable registry ownership](../../architecture/service/service-jobs.md).
+Initialized registry recovery now refuses missing/empty databases and missing required tables, preserving accepted request and fencing identity. See [durable registry ownership](../../archives/architecture/service/service-jobs.md).
 
 Installed namespace binding now independently pins the completed registry identity outside the control directory; losing both registry files refuses startup without creating another authority. See the [installation development contract](../../product/setup/service-installation.md).
 
-Saved bootstrap snapshots now read completed registry metadata without executing a damaged selected payload or migrating/pruning the registry. The console retains bounded cached project pages and logs while disconnected, labels sampled work explicitly, and can submit a saved-instance Stop through the independently verified bundled main executable. Native Stop rechecks the actual service identity; Restart/Start still require a verified complete payload. See [down-service behavior](../../architecture/service/service-console.md#down-service-and-damaged-payload-observation).
+Saved bootstrap snapshots now read completed registry metadata without executing a damaged selected payload or migrating/pruning the registry. The console retains bounded cached project pages and logs while disconnected, labels sampled work explicitly, and can submit a saved-instance Stop through the independently verified bundled main executable. Native Stop rechecks the actual service identity; Restart/Start still require a verified complete payload. See [down-service behavior](../../archives/architecture/service/service-console.md#down-service-and-damaged-payload-observation).
 
 Development payload repair now requires an exact native preview and stopped owners, preserves the complete damaged slot, resumes interrupted copies and returns an idempotent completion receipt. The trusted console uses the matching approved offline bundle; Start remains explicit and uninstall retains the damaged originals. See [payload repair](../../product/setup/service-installation.md#explicit-payload-repair).
 

@@ -2,6 +2,8 @@
 
 This folder holds the December 2026 reorganization of `docs/` as data and a script, so it can be applied again to a newer tree. Other work keeps adding and editing documents until the merge. A second run moves what arrived since the first and repoints its links.
 
+It also holds the [archive moves for AIRK 1.10](#archive-moves-for-airk-110), which run from their own map. `move-map.txt` is the December map and stays as a record: do not run it again.
+
 ## Purpose
 
 The script moves the documents named in the move map with `git mv`. It then repoints every reference to them across the repository: Markdown and HTML links, and path strings in prose, code comments, scripts, tests and manifests. The new layout is described in the [documentation hub](../../../docs/README.md).
@@ -39,6 +41,8 @@ Commit the result of `apply` as its own commit. Keep hand-written documents in s
 
 ### Applying it to a newer branch
 
+This recipe served the December 2026 merge and is kept as a record of it.
+
 `docs/reorg` was cut from `e5291f222`. Its commits fall into three groups:
 
 - **Tool commits** change only this folder: `16c021cd6`, `7df3d3637`, `d0bbd20c2`, `bfb764a63` and the commit that added this recipe. List them with `git rev-list --reverse e5291f222..docs/reorg -- scripts/dev/docs-reorg`.
@@ -65,17 +69,72 @@ python scripts/dev/docs-reorg/docs_reorg.py check
 - `plan` must end with `0 blocked, 0 problems`. A new document under a folder rule moves with its folder. A new file directly under `docs/` stays where it is unless the map names it, so read the plan and add a rule for it.
 - `b6fab1395` was written against the README opening at `e5291f222`. Its README hunk conflicts with the rewritten opening, so step 7 keeps the newer README and the pointer comes from `readme-pointer.patch` instead.
 - The patch matches the README title and its opening paragraph, not the version line, which changes with each release. If `git apply` fails, the title or the opening paragraph has changed. Regenerate the patch against the new opening, keeping the two paragraphs word for word, and commit it here first.
-- The `CLAUDE.md` and `AGENTS.md` pointer commit links `docs/ai/README.md`, so it must follow the commit that adds that file. Check that the two files are still byte-identical afterwards.
+- The `CLAUDE.md` and `AGENTS.md` pointer commit links `docs/ai/README.md`, so it must follow the commit that adds that file. The repository has had no root `CLAUDE.md` since AIRK 1.9, so only `AGENTS.md` carries the pointer now.
 - Then run `pwsh -NoProfile -File scripts/check-repo.ps1` and `git diff --check <base>..HEAD`.
 
 A run on a tree where the moves are already made moves nothing. It still repoints any reference to an old path that arrived later.
 
 `docs/README.md` is a special case. The map moves the old index to `docs/history/superseded/` with the `no-retarget` flag, so links to `docs/README.md` keep pointing at that path. The new hub is added there by a hand-written commit. Until that commit is applied, links to `docs/README.md` do not resolve and `check` reports them.
 
+## Archive moves for AIRK 1.10
+
+On 24 December 2026 the pages that describe earlier versions moved to `docs/archives/<their path under docs/>`. The decisions and reasons are in `docs/campaigns/docs-reorg/dispositions.tsv`.
+
+| File | Holds |
+| --- | --- |
+| `archive-map.txt` | The archive moves, in the move map format. |
+| `archive-map.exclusions.txt` | Exclusions for this map, added to `exclusions.txt`. It freezes the plan and the dispositions table, which name the old paths on purpose. |
+| `archive-pages.tsv` | For each archived page or folder: the versions it describes and the AIRK 1.10 page that replaces it. |
+| `archive_notices.py` | Writes the opening notice of each archived page and the table in `docs/archives/README.md` from `archive-pages.tsv`. |
+| `link_snapshot.py` | Lists every link and fragment that touches a page of a map, and compares the lists made before and after the move. |
+| `disposition_coverage.py` | Checks that the dispositions table decides every document exactly once. |
+| `doc_inventory.py` | Prints one row of facts for each document: size, last change, inbound links and title. It decides nothing. |
+
+`docs_reorg.py --map <file>` runs a named map in place of `move-map.txt`. `exclusions.txt` still applies. A file named `<map>.exclusions.txt` beside the map adds exclusions, and `<map>.literal-edits.txt` gives its literal edits, where `<map>` is the map's name without `.txt`. The literal edits of `move-map.txt` are not used.
+
+To archive another page, run from the repository root in a clean working tree:
+
+1. Add its rule to `archive-map.txt` and its row to `archive-pages.tsv`. Confirm with `git grep` that no code, test, fixture, contract or packaging file names the path. If one does, leave the page in place and give it a notice.
+2. Record the links before the move, in a file outside the repository:
+
+   ```console
+   python -B scripts/dev/docs-reorg/link_snapshot.py snapshot --map scripts/dev/docs-reorg/archive-map.txt --side old --out <before.tsv>
+   ```
+
+3. Read the plan, then apply it. `plan` must end with `0 blocked, 0 problems`, and each `string` line must be a path that should change.
+
+   ```console
+   python -B scripts/dev/docs-reorg/docs_reorg.py plan --verbose --map scripts/dev/docs-reorg/archive-map.txt
+   python -B scripts/dev/docs-reorg/docs_reorg.py apply --map scripts/dev/docs-reorg/archive-map.txt
+   ```
+
+4. Compare the links. The comparison must report `0 missing or changed`.
+
+   ```console
+   python -B scripts/dev/docs-reorg/link_snapshot.py snapshot --map scripts/dev/docs-reorg/archive-map.txt --side new --out <after.tsv>
+   python -B scripts/dev/docs-reorg/link_snapshot.py compare --map scripts/dev/docs-reorg/archive-map.txt <before.tsv> <after.tsv>
+   ```
+
+5. Write the notices and the index with `python -B scripts/dev/docs-reorg/archive_notices.py apply`.
+6. Update the page's row in `docs/campaigns/docs-reorg/dispositions.tsv`.
+7. Run the checks. Each must report `0 problems`.
+
+   ```console
+   python -B scripts/dev/docs-reorg/docs_reorg.py check --map scripts/dev/docs-reorg/archive-map.txt
+   python -B scripts/dev/docs-reorg/archive_notices.py check
+   python -B scripts/dev/docs-reorg/disposition_coverage.py
+   python -B scripts/dev/d6_archive_docs.py --check
+   python -B -m unittest scripts/tests/test_docs_reorg.py
+   ```
+
+Move a statement that still holds in 1.10 to the current page that owns its subject before archiving the page it was on.
+
 ## What the script leaves alone
 
 - A `docs/` path below another folder, such as `server/docs/design.md` in a test corpus.
 - An absolute local path, and a GitHub URL pinned to a tag or commit. Only `main` branch URLs are repointed.
+- A path inside a commit, as in `git show <commit>:docs/...`.
+- A named map and the input files beside it.
 - A bare file name in prose with no folder. Base names did not change, except `docs/grok-analyisis/`, which became `grok-analysis-2026-12-01/`.
 - Files listed in `exclusions.txt`.
 

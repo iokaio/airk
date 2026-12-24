@@ -38,17 +38,17 @@ record supported paths and actual validation limits.
 
 P6c's [search execution contract](search-execution.md) discloses policy-qualified lexical results when the embedding helper is unavailable, preserving strict explicit semantic requests and independent source-verification receipts. Local Windows/Mac ARM gates and all 84 unchanged-bound latency comparisons passed; the ledger records exact coverage and remaining release limits.
 
-**1.8.8 P4 development:** [Saved-source verification](source-verification.md) defaults to Report for evidence reads, with bounded native checks and explicit Off/Require choices. CLI, MCP, Workbench and Inspector/Checker retain dated outcomes and uncertainty. Phase acceptance and performance qualification remain in the [ledger](../../research/implementation-v190.md).
+**1.8.8 P4 development:** [Saved-source verification](../../archives/product/interfaces/source-verification.md) defaults to Report for evidence reads, with bounded native checks and explicit Off/Require choices. CLI, MCP, Workbench and Inspector/Checker retain dated outcomes and uncertainty. Phase acceptance and performance qualification remain in the [ledger](../../research/implementation-v190.md).
 
-The 1.8.8 working build supplies optional [evidence guidance](evidence-guidance.md)
+The 1.8.8 working build supplies optional [evidence guidance](../../archives/product/interfaces/evidence-guidance.md)
 from returned metadata. Advice is bounded and inert; CLI/MCP/Workbench and
 complete/selected exports retain applicable reasons without additional reads.
 
-**AIRK 1.8.7** carries forward optional extraction filters, explicit name matching, qualified counts, bounded reference paging and source-bound navigation hints across MCP, CLI and Workbench. Omitted new options retain earlier native contracts. The [unified admission/routing contract](unified-mcp.md#identifier-routing-and-bounded-admission) distinguishes finite frontend waiting, native channel pools and worker admission and lightweight status ownership; neither configured concurrency nor a successful status means every evidence call is immediately admitted. Read the [1.8.7 record](../../releases/release-1.8.7.md) for implementation and qualification scope.
+**AIRK 1.8.7** carries forward optional extraction filters, explicit name matching, qualified counts, bounded reference paging and source-bound navigation hints across MCP, CLI and Workbench. Omitted new options retain earlier native contracts. The [unified admission/routing contract](../../archives/product/interfaces/unified-mcp.md#identifier-routing-and-bounded-admission) distinguishes finite frontend waiting, native channel pools and worker admission and lightweight status ownership; neither configured concurrency nor a successful status means every evidence call is immediately admitted. Read the [1.8.7 record](../../releases/release-1.8.7.md) for implementation and qualification scope.
 
 In the 1.9 catalog, `read_document` gave the indexed text of one document with original locators, revision and a continuation. The current `read_source` also accepts a citation `ref` and code locations.
 
-For the purpose, inputs, examples and implementation/tests of every tool, read the [MCP developer guide](mcp-developer-guide.md). Its companion [CLI developer guide](cli-developer-guide.md) maps owner commands and the scoped `airk mcp call` entry point.
+For the purpose, inputs, examples and implementation/tests of every tool, read the [MCP developer guide](mcp-developer-guide.md). Its companion [CLI developer guide](../../archives/product/interfaces/cli-developer-guide.md) maps owner commands and the scoped `airk mcp call` entry point.
 
 AIRK 1.8.7 includes the response preparation work that reduces repeated response preparation without changing tool schemas, returned evidence or byte-budget semantics: status shares scalar metadata within one authorized read, inventory counts exact encoded path sizes, help avoids temporary content copies during complete-reply sizing, and immutable built-in catalogs are reused. Dynamic project authority remains per request. See the [implementation and validation ledger](../../history/optimizations.md).
 
@@ -76,11 +76,11 @@ Each launch fixes an explicit allowlist of configured source scopes (or legacy p
 
 Multiple agents can launch independent stdio connections against the same root/data-directory/collection and query one shared disk index concurrently. No agent owns the collection. Reads continue during indexing and later requests reopen the published generation; compare exact publication tokens when combining results from multiple calls. A numerical generation alone does not establish identity. See [shared-collection behavior](../indexing/collections.md#multiple-agents-sharing-one-collection).
 
-In 1.9 the resident connection advertised `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document`. See the [tool catalog](unified-mcp.md) for scope and the wider native interface.
+In 1.9 the resident connection advertised `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document`. See the [tool catalog](../../archives/product/interfaces/unified-mcp.md) for scope and the wider native interface.
 
 `index_status {}` is intended for routine agent preflight. Its response modes all stay lightweight, with no imported fact payload loads, process hashing, detailed service work probes or editor process. Shared cold runtime setup allows up to ten seconds. The frontend's established status observer has a two-second budget, and the scoped status call allows three seconds for observation. Setup uses the retained attempt's original start time; another caller cannot restart its allowance. `status_timeout` reports `index_error.stage` as `setup` or `observation`, with unknown readiness and null publication/counts. Public `index_status` and hidden `airk_status` share this contract. A scoped status whose observation deadline expires after it was dispatched on a connection, while that connection's service instance reports an uptime under five minutes, returns a successful status instead of a refusal. A setup timeout, which reaches no connection, keeps its refusal. The status has `index_error.code: service_starting`, `stage: observation`, `retryable: true` and `warm_up: {uptime_ms, startup_window_ms}`, with unknown readiness and null publication and counts. Check status again shortly. A single-index scoped status read also returns immediately when the supervisor reports a worker waiting for memory. The response has unknown readiness, null publication and counts, and `index_error.code: memory_budget` with `stage: setup`. The selected index becomes observable after worker admission. See the [project connection contract](../../../crates/airk-frontend/src/project_client/CONTRACT.md#scoped-status-while-a-worker-waits-for-memory-decision-99). Genuine preparation/verification failures retain their original error chain internally and for direct native callers. The MCP bridge returns its existing generic `isError` response; it does not misreport those failures as deadline expiry or expose the underlying error chain.
 
-Each frontend owns at most one status observation independently of evidence-query serialization; identical waiters share its complete outcome. A timed-out caller does not acknowledge a later completion. A conflicting request can still receive the typed unsubmitted busy refusal below; respect its retry hint. Neither timeout nor busy is readiness evidence. Use `diagnostics {}` explicitly for the larger troubleshooting view. Internal binding resolution follows the configured canonical root and never rewrites evidence tokens from an earlier index. See [source scopes](unified-mcp.md#scope-and-availability).
+Each frontend owns at most one status observation independently of evidence-query serialization; identical waiters share its complete outcome. A timed-out caller does not acknowledge a later completion. A conflicting request can still receive the typed unsubmitted busy refusal below; respect its retry hint. Neither timeout nor busy is readiness evidence. Use `diagnostics {}` explicitly for the larger troubleshooting view. Internal binding resolution follows the configured canonical root and never rewrites evidence tokens from an earlier index. See [source scopes](../../archives/product/interfaces/unified-mcp.md#scope-and-availability).
 
 In 1.8.7, a setup deadline that closes admission retains its typed expiry after accepted work drains. A later status poll therefore receives the existing `status_timeout` with stage `setup`, unknown readiness and null evidence. Session EOF cancellation and genuine verification or accepted-operation failures retain their failure behavior. Repeated reads still require the existing bounded timeout or typed read-retry contract; error text alone authorizes no replay.
 
@@ -166,7 +166,7 @@ table cells with formula/cache qualifiers. Their page-local `files` and
 coverage. Do not assume minimal rows contain native symbol IDs, qualified names,
 scopes or full heading metadata: request `compact:false` for retained rich
 details. Durable-key lookup retains its established rich result. See
-[resumable discovery](discovery.md) for continuation, revision expiry and
+[resumable discovery](../../archives/product/interfaces/discovery.md) for continuation, revision expiry and
 historical outline behavior.
 
 Agent Lean fact replies include bounded discovery and the [index freshness](../../architecture/service/service-freshness.md) of the folder. Freshness describes the folder, also when the read was narrowed, and not the cited files; `source_verification` describes those. A caller that may read only part of the folder gets `describes: selection` and only `current` with its date or `unknown`. Existing Rich Structure/Search Only evidence reply shapes remain compatible. Status exposes applied indexing mode, execution admission and freshness independently of readiness. These reads do not scan live files or start work.
@@ -199,7 +199,7 @@ airk search "password recovery" --index <index> --mode lexical --limit 5
 Optional `reply_detail: "lean" | "rich"` selects available fact projection
 independently of retained indexing detail and Terse/Full metadata. Existing
 defaults are preserved when omitted. CLI aliases use `--reply-detail`; Workbench
-forms and slash flags use the same native choice. See the [reply guide](reply-detail.md)
+forms and slash flags use the same native choice. See the [reply guide](../../archives/product/interfaces/reply-detail.md)
 for exact family mappings, conflicts, continuation rules and unsupported expansion.
 
 In 1.8.8, `parse` advertises nested `plan`, `recipe`, `budgets` and `output` as
@@ -247,11 +247,11 @@ The unified tool inventory is shared across clients. Code details count toward f
 
 ## Remembered evidence and conditional reads
 
-AIRK keeps no change history: the `changes` operation, `airk_changes` and `airk changes` were retired on 29 November 2026 ([plan step 7.5](../../history/campaigns/arbiter/back-to-rust.md#retiring-retained-change-history-75)). A location an agent tool states is checked against the file itself. Conditional reads (`if_evidence`) remain; see [changes](changes.md) for the retired record.
+AIRK keeps no change history: the `changes` operation, `airk_changes` and `airk changes` were retired on 29 November 2026 ([plan step 7.5](../../history/campaigns/arbiter/back-to-rust.md#retiring-retained-change-history-75)). A location an agent tool states is checked against the file itself. Conditional reads (`if_evidence`) remain; see [changes](../../archives/product/interfaces/changes.md) for the retired record.
 
 `file_info`, `read_indexed_range`, `outline_file` and `read_around` additionally accept `if_evidence`, `follow_moves`, `known_hash` and `artifact_id`. Normal payload fields remain top-level; an additive `read` object provides publication, status, requested/resolved path, validator, basis and reason. A matching representation validator yields `read.status: "not_modified"` and omits the ordinary payload. A supplied `known_hash` that differs from a present indexed source fails explicitly; source hashes alone do not suppress evidence. Move following defaults to false and requires both the current artifact handle and matching source hash; an old path alone cannot redirect.
 
-These four tools accept an exact `revision` token only for the current head. Superseded tokens fail explicitly without returning current or live-source bytes. Current cursors also expire after publication. See the [1.2 contract](../../architecture/current-index-runtime.md).
+These four tools accept an exact `revision` token only for the current head. Superseded tokens fail explicitly without returning current or live-source bytes. Current cursors also expire after publication. See the [1.2 contract](../../archives/architecture/current-index-runtime.md).
 
 Historical 1.2 transition: old 1.1 state was isolated from fresh 1.2 collections. No production compatibility reader or automatic per-collection settings migration is provided.
 

@@ -216,11 +216,11 @@ Dated entries record the user's choices. The remaining proposals are open.
     connection's scope is configured (`agents connect --scope`). The CLI
     stays full featured. `find_references` is renamed
     `find_identifier_occurrences`.
-    [What MCP offers](../../../product/interfaces/unified-mcp.md#what-mcp-offers)
+    [What MCP offers](../../../archives/product/interfaces/unified-mcp.md#what-mcp-offers)
 12. **Public tool names (decided 26 November 2026).** Adopt the nine
     proposed names now, without first testing them in the free-choice arm.
     The rename is clean at 1.9: an old public name is not callable.
-    [Public tool names](../../../product/interfaces/unified-mcp.md#public-tool-names)
+    [Public tool names](../../../archives/product/interfaces/unified-mcp.md#public-tool-names)
 13. **Autonomous index repair (decided 25 November 2026).** Add post-index
     and idle checks plus retrieval-triggered tickets. A proven, bounded
     repair can improve the triggering reply within twice the
@@ -592,7 +592,7 @@ A nonreproducing signal expires. A failed or ineligible repair records the
 reason and goes dormant after bounded retries until relevant inputs change.
 Source edits, full rebuilds, destructive fallback and ranking or model changes
 fall outside the loop's authority.
-[Maintenance guards](../../../architecture/service/service-maintenance.md#preview-and-approval) · [Index verification](../../../../crates/airk-store/src/index/CONTRACT.md) · [Local usage](../../../product/usage/usage-reporting.md)
+[Maintenance guards](../../../archives/architecture/service/service-maintenance.md#preview-and-approval) · [Index verification](../../../../crates/airk-store/src/index/CONTRACT.md) · [Local usage](../../../product/usage/usage-reporting.md)
 
 **Acceptance.** Seed an omitted posting with a known cited answer and show
 that the very first external request returns that answer within the cap.

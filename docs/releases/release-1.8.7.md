@@ -233,7 +233,7 @@ Daily use also improves: new replies reveal the question, sidebar switches retai
 
 #### Developer references
 
-The new [MCP developer guide](../product/interfaces/mcp-developer-guide.md) explains all 28 public tools: why they exist, request examples, response limits and implementation/test ownership. The separate [CLI developer guide](../product/interfaces/cli-developer-guide.md) covers every public command and guarded management workflow. Both are linked from the root README and documentation index, link to each other, and explain the 18-tool native terminal catalog versus the 28-tool unified MCP catalog, including offline CLI drafts versus live reviewed UI proposals.
+The new [MCP developer guide](../product/interfaces/mcp-developer-guide.md) explains all 28 public tools: why they exist, request examples, response limits and implementation/test ownership. The separate [CLI developer guide](../archives/product/interfaces/cli-developer-guide.md) covers every public command and guarded management workflow. Both are linked from the root README and documentation index, link to each other, and explain the 18-tool native terminal catalog versus the 28-tool unified MCP catalog, including offline CLI drafts versus live reviewed UI proposals.
 
 Linux CI exposed a fixture race acquiring the writer lock after native worker readiness: short maintenance turns can still own that lock. The concurrent MCP reader regression now waits within 30 seconds only for typed OS lock contention, then holds the actual lock throughout both reads. Other errors remain failures. This shared test correction applies to Windows and both Apple CPU builds as well; it changes no product admission, integrity checks or query assertions. Platform validation is recorded separately from this correction.
 
@@ -333,7 +333,7 @@ Development record, 2026-11-01, on `feat/mcpoptimizations`. This candidate follo
 
 Server instructions and tool descriptions now distinguish compact definition discovery, scoped textual references, exact source expansion and conceptual search. `outline` reads one indexed file's structure in source order. A `suggest_view` route named `code/outline` proposes an editor page and returns no source evidence. Four concurrent bridge handlers remain a cap, not a guarantee that downstream setup/admission accepts a four-call batch.
 
-The [MCP developer guide](../product/interfaces/mcp-developer-guide.md) and [CLI developer guide](../product/interfaces/cli-developer-guide.md) retain reciprocal navigation, catalog distinctions, examples, implementation ownership and explicit evidence limits. `symbols` and `code_facts` share native fact retrieval; cost depends on scope and representation rather than the tool name alone.
+The [MCP developer guide](../product/interfaces/mcp-developer-guide.md) and [CLI developer guide](../archives/product/interfaces/cli-developer-guide.md) retain reciprocal navigation, catalog distinctions, examples, implementation ownership and explicit evidence limits. `symbols` and `code_facts` share native fact retrieval; cost depends on scope and representation rather than the tool name alone.
 
 #### Absorb brief contention without replaying uncertain work
 

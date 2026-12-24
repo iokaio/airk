@@ -60,7 +60,7 @@ Inspected live files and contracts:
 - [Unified MCP](../../crates/airk-mcp/src/unified.rs) already supports 1–32
   configured projects, lists only those projects and requires a single selected
   project when there is no default. This is multi-project routing, not a combined
-  query. The [public contract](../product/interfaces/unified-mcp.md) preserves configured connection
+  query. The [public contract](../archives/product/interfaces/unified-mcp.md) preserves configured connection
   scope independently of Explorer's current project selector.
 - [Current search](../../crates/airk-kernel/src/current/search.rs) retrieves within
   one authenticated current read. Cross-index results need explicit composition;

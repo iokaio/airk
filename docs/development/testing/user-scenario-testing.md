@@ -2,7 +2,7 @@
 
 Use this procedure before a release to find out whether a person can do real work with AIRK. Two AI reviewers first read the code and the test plans. One of them then uses the installed product through its real windows, and the other checks what happened. Problems become numbered issues, a separate pair fixes them, and the fixes are tested the same way.
 
-The steps a tester performs are in the [scenario catalog](user-scenarios.md). Each release keeps its own run record, with its dates, builds, decisions and results. The first is the [1.9.1 run](../../roadmap/1.9.1/user-test-run.md).
+The steps a tester performs are in the [scenario catalog](user-scenarios.md). Each release keeps its own run record, with its dates, builds, decisions and results. The first is the [1.9.1 run](../../archives/roadmap/1.9.1/user-test-run.md).
 
 This testing does not replace the [installed suite](integrated-suite.md). That suite checks exact data and native behavior with scripts. This one checks whether each screen makes sense, answers a person's action and leads to a finished task.
 
@@ -151,7 +151,7 @@ If the product changes after that, repeat stage 5 for the changed surfaces.
 
 ## Repeat this for another release
 
-1. Copy the [1.9.1 run record](../../roadmap/1.9.1/user-test-run.md) to the new release's folder and clear its results.
+1. Copy the [1.9.1 run record](../../archives/roadmap/1.9.1/user-test-run.md) to the new release's folder and clear its results.
 2. Update the models, builds, agent versions and owner decisions.
 3. Run stage 1 on the change since the last release.
 4. Run stage 2. Compare the survey with the previous one, so that new and removed controls stand out.

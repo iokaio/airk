@@ -32,7 +32,7 @@ The file separates three kinds of statement:
 | [peer-plan](https://github.com/iokaio/peer-skills-and-workflows-iokaio/blob/5f6588b/skills/peer-plan/SKILL.md) | One agent drafts a plan from the repository's guidance. A read-only peer challenges it. | Peer review of a plan | **Adapt** as a review session. |
 | [peer-implementation](https://github.com/iokaio/peer-skills-and-workflows-iokaio/blob/5f6588b/skills/peer-implementation/SKILL.md) | Two writers alternate. Each turn makes the received failing check pass, writes the next failing check and hands over. Both then assess completion alone. | Two agents that edit one folder, never at once. A handoff that the receiver verifies. One partner over many turns. Dispute rounds. | **Adapt, last.** The peers talk only at handoffs. |
 | successor | Replaces a session whose context is degrading, and carries over its state. | Session logs, hooks, an Orca launch and tab titles | **Leave out.** The coordinator holds the state, so each turn can start fresh. |
-| plan-coordinator, plan-responsible-party, plan-reviewer, review-adjudicator | Run a plan phase through an implementer, four reviewers and two adjudicators, with a stop for the operator after each review. | Orca Runs and tasks, seven workers per wave, quality profiles | **Leave with Orca.** Too many agents for AIRK's rules, and the [1.9.1 plan](1.9.1/impl-plan.md#pairs-skills-reviews-and-cargo-targets) did not use it. |
+| plan-coordinator, plan-responsible-party, plan-reviewer, review-adjudicator | Run a plan phase through an implementer, four reviewers and two adjudicators, with a stop for the operator after each review. | Orca Runs and tasks, seven workers per wave, quality profiles | **Leave with Orca.** Too many agents for AIRK's rules, and the [1.9.1 plan](../archives/roadmap/1.9.1/impl-plan.md#pairs-skills-reviews-and-cargo-targets) did not use it. |
 | bind-agent-workflow | Records where a repository keeps its guidance and checks. | Nothing from Orca. A Node tool that edits Git's local exclude file. | **Leave out.** Workbench supplies project, folder and scope. |
 | clarify-artifact, write-for-humans, write-for-agents, maintain-glossary, record-decision, write-issue, write-pr | Writing methods for one agent | Nothing | **Outside this proposal.** They work as they are. |
 
@@ -61,7 +61,7 @@ Orca's remote servers, nested helpers and decision gates are not needed.
 
 ### What 1.9.1 shows
 
-**Observed** in the [1.9.1 plan](1.9.1/impl-plan.md) and the entries of 13 and 14 December 2026 in the [ledger](../campaigns/workbench-v2/ledger.md):
+**Observed** in the [1.9.1 plan](../archives/roadmap/1.9.1/impl-plan.md) and the entries of 13 and 14 December 2026 in the [ledger](../campaigns/workbench-v2/ledger.md):
 
 - Three pairs built 1.9.1 through Orca, with a fresh host and companion for each package, in one worktree.
 - Companions found real defects before handoff: six blockers in two rounds on SCR-01, and five defects in the SCR-03 drawings.

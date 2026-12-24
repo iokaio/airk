@@ -1,10 +1,12 @@
 # Historical MCP response modes
 
+> **Earlier versions.** Below the first paragraph, this page describes the Terse and Full response modes of AIRK 1.4 to 1.8. It stays at this path because a published analysis links it. For AIRK 1.10, read the [MCP tool guide](mcp.md).
+
 For current MCP inputs, use `airk mcp describe <tool>` or the live `tools/list`. The six agent tools have their own typed arguments and bounded replies. Where a tool exposes `detail`, it adds supporting evidence described by that schema. [Current tools](mcp.md)
 
 ## Earlier response projections
 
-**1.8.8 update:** [Lean/Rich reply detail](reply-detail.md) is an independent
+**1.8.8 update:** [Lean/Rich reply detail](../../archives/product/interfaces/reply-detail.md) is an independent
 per-read projection of available evidence. `response_mode` and `include_status`
 retain the encoding/repetition behavior below; they do not select reply detail
 or retained indexing detail. Explicit `reply_detail` overrides the legacy default
@@ -23,7 +25,7 @@ Readiness/freshness is included on first observation, when substantive state cha
 
 Status memory belongs to a client, with collection/incarnation-bound digests. The direct native adapter carries a fixed content-free receipt across renewed connections; only a completely received result advances the client's receipt. Independent clients, rebuilt incarnations, changed failures and canceled exchanges cannot inherit an unacknowledged observation. Workers retain shared admission limits across their separate client sessions. Native usage accounting measures worker-rendered evidence. Frontend project, optional editor and configured-capacity observations are added afterward and are not measured as native evidence bytes; decorated plans reapply their payload/output bounds.
 
-Development tests cover schema/help guidance, default/override behavior, timestamp-only changes, new failures, client isolation, closing one client without closing another's admission, exact read validators, native receipt bounds, reconnection and rebuild reset, shared provenance and original source bytes. A repeated-provenance fixture checks a byte reduction without claiming a universal token-saving percentage. Minimal outline/symbol/import projection and the common fact result key are implemented as described below. [Retained change metadata](../../architecture/service/service-change-retention.md) is now implemented, with final qualification tracked in the [completion checklist](../../history/service-implementation-checklist.md).
+Development tests cover schema/help guidance, default/override behavior, timestamp-only changes, new failures, client isolation, closing one client without closing another's admission, exact read validators, native receipt bounds, reconnection and rebuild reset, shared provenance and original source bytes. A repeated-provenance fixture checks a byte reduction without claiming a universal token-saving percentage. Minimal outline/symbol/import projection and the common fact result key are implemented as described below. [Retained change metadata](../../archives/architecture/service/service-change-retention.md) is now implemented, with final qualification tracked in the [completion checklist](../../history/service-implementation-checklist.md).
 
 October 23, 2026 development evidence: Windows and non-root Linux passed twenty MCP unit/transport tests (including the final cache-loss review regression), nine real stdio tests and fourteen native service process regressions. CLI adapters passed seventy-nine Windows and seventy-eight Linux tests. Extension tests passed 144 with six skips; Python contracts passed 129 with four skips. Windows all-feature/all-target workspace Clippy, Linux CLI all-target Clippy, formatting, repository checks (910 public files) and whitespace checks passed. The primary receipt/native Linux image is `151480fe43cccca4ac6b8d76b0f0cd588219100a070394961075d4ad6a803eb7`; the final isolated cache review image is `27ea8632e54a97caf2add0ad231ba52ce6520105ad48b850203c11d5d3166731`. These are development fixtures; installed-editor and macOS runtime acceptance remain open. No VSIX was built.
 

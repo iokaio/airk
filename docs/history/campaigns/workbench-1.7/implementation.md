@@ -15,9 +15,9 @@ existing observations without another status request, and complete/selected
 exports retain the original result data. Qualification and remaining limits are
 in the [ledger](../../../research/implementation-v190.md).
 
-**1.8.8 P4 development:** [Saved-source verification](../../../product/interfaces/source-verification.md) defaults to Report for evidence reads, with bounded native checks and explicit Off/Require choices. CLI, MCP, Workbench and Inspector/Checker retain dated outcomes and uncertainty. Phase acceptance and performance qualification remain in the [ledger](../../../research/implementation-v190.md).
+**1.8.8 P4 development:** [Saved-source verification](../../../archives/product/interfaces/source-verification.md) defaults to Report for evidence reads, with bounded native checks and explicit Off/Require choices. CLI, MCP, Workbench and Inspector/Checker retain dated outcomes and uncertainty. Phase acceptance and performance qualification remain in the [ledger](../../../research/implementation-v190.md).
 
-The 1.8.8 working build supplies optional [evidence guidance](../../../product/interfaces/evidence-guidance.md)
+The 1.8.8 working build supplies optional [evidence guidance](../../../archives/product/interfaces/evidence-guidance.md)
 from returned metadata. Advice is bounded and inert; CLI/MCP/Workbench and
 complete/selected exports retain applicable reasons without additional reads.
 
@@ -27,7 +27,7 @@ Tool forms expose **Reply detail** (Default/Lean/Rich) from the native operation
 catalog. Slash commands accept `--reply-detail lean|rich`. Default retains rich
 facts and focused search; explicit selection is independent of retained indexing
 detail. Session drafts, structured details and complete/selected exports retain
-choices without triggering a query on selection. See [reply semantics](../../../product/interfaces/reply-detail.md)
+choices without triggering a query on selection. See [reply semantics](../../../archives/product/interfaces/reply-detail.md)
 and the [candidate record](../../../releases/release-1.8.8.md) for actual validation.
 
 ## 1.8.7 full MCP response parity
@@ -164,7 +164,7 @@ The [CLI, MCP and Workbench parity audit](../../../product/interfaces/read-inter
 
 ## P11a: explicit per-file family metadata
 
-The [family report](../../../product/indexing/profile-family-reporting.md) uses `include_profile_families` on existing FileInfo reads. Default/false retain the old representation and validator. Workbench’s schema-driven File info form offers an explicit choice; complete native report metadata survives structured details, JSON/Markdown copies/exports and session restore. Reporting adds no source reads or profile migration; existing verification remains independent. Focused native, Mac ARM, Workbench and actual CLI/console/MCP parity checks passed. Final qualification gates passed. P11a has passed its local phase checks and is accepted for unpublished local development. P10 is already accepted for local development.
+The [family report](../../../archives/product/indexing/profile-family-reporting.md) uses `include_profile_families` on existing FileInfo reads. Default/false retain the old representation and validator. Workbench’s schema-driven File info form offers an explicit choice; complete native report metadata survives structured details, JSON/Markdown copies/exports and session restore. Reporting adds no source reads or profile migration; existing verification remains independent. Focused native, Mac ARM, Workbench and actual CLI/console/MCP parity checks passed. Final qualification gates passed. P11a has passed its local phase checks and is accepted for unpublished local development. P10 is already accepted for local development.
 
 ## P11b: reviewed retained-profile migration
 

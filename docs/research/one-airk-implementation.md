@@ -19,7 +19,7 @@ First reproduced the actual registration decision cheaply: one selected test
 failed in **0.002 s**, schema-1 catalog authority selecting fresh raw registration.
 Retained red output: `fixture-compatibility-red.txt` under
 `artifacts/local/one-airk-1.8.14/`. The
-[compatibility matrix](../development/testing/fixture-compatibility.md) records exact artifact
+[compatibility matrix](../archives/development/testing/fixture-compatibility.md) records exact artifact
 pins, source-correspondence limits, the full chain and review evidence.
 
 The shared owner now separates topology/transport, catalog authority, native

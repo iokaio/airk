@@ -31,7 +31,7 @@ does not edit configuration itself and never touches user-level configuration or
 The earlier single-helper, connection-enrollment and launcher-cleanup forms
 were removed with the credential (local trust plan, phase B).
 
-Historical October 25 manual-test checkpoint: cleanup, help and live-status changes used 1.4.0. The later 1.4.1 installer candidate is also historical; follow [versioning](versioning.md) and [1.8.14 candidate notes](../releases/release-1.8.14.md). Those earlier Windows checks do not replace installed-editor acceptance or native macOS/Linux qualification. The historical catalog advertised 29 tools. The current agent interface offers scoped reads. See [the MCP catalog](../product/interfaces/unified-mcp.md).
+Historical October 25 manual-test checkpoint: cleanup, help and live-status changes used 1.4.0. The later 1.4.1 installer candidate is also historical; follow [versioning](versioning.md) and [1.8.14 candidate notes](../releases/release-1.8.14.md). Those earlier Windows checks do not replace installed-editor acceptance or native macOS/Linux qualification. The historical catalog advertised 29 tools. The current agent interface offers scoped reads. See [the MCP catalog](../archives/product/interfaces/unified-mcp.md).
 
 Historical October 25 onboarding follow-up: automatic trusted-workspace setup was covered by extension regressions and package closure checks. The current working build uses [explicit index setup and search selection](../product/setup/service-project-setup.md); opening a trusted folder does not register or index it. Earlier installed-editor receipts and the manual-dialog harness below retain their original VSIX scope.
 
@@ -150,4 +150,4 @@ By user decision it was retired: `scripts/prepare-native-editor-legacy.py`,
 `legacyUpgradeCoverage` summary field and their synthetic tests were removed.
 Upgrades from old installations are tested manually in installed editors. The
 earlier design and evidence remain in the
-[fixture compatibility record](testing/fixture-compatibility.md) and Git history.
+[fixture compatibility record](../archives/development/testing/fixture-compatibility.md) and Git history.

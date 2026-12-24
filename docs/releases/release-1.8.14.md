@@ -113,7 +113,7 @@ not installed recovery, actual installer/signing or frozen qualification.
 
 **8 November fixture compatibility repair:** a retained failing T0 regression
 reproduced schema-1 catalog authority selecting raw registration. The
-[compatibility matrix](../development/testing/fixture-compatibility.md) separates topology,
+[compatibility matrix](../archives/development/testing/fixture-compatibility.md) separates topology,
 lifecycle, authority, input preparation, original scope and migration provenance.
 The imported-legacy producer now requires a verified compatible managed raw
 predecessor before installation and preserves exact launcher forwarding and scope.

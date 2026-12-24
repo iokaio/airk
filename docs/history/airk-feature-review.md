@@ -223,7 +223,7 @@ Every read that fails returns a typed receipt:
 - **Uncertain catalog writes** are reported with the note "Missing observation is
   not evidence that no effects occurred".
 
-Results can also carry [evidence guidance](../product/interfaces/evidence-guidance.md)
+Results can also carry [evidence guidance](../archives/product/interfaces/evidence-guidance.md)
 ([`guidance.rs`](https://github.com/iokaio/airk/blob/b11638dcae27b9d8c405b7bee3e5ba75e0d885b2/crates/airk-core/src/guidance.rs)). This is inert advice built
 only from metadata already in the response, at most eight observations. Each
 observation has a reason, a subject, a basis, a message and a suggested next read.
@@ -385,12 +385,12 @@ Collections choose one of four levels of retained detail:
 - **Rich Structure** (`balanced`)
 - **Detailed**
 
-[Retention profiles](../product/indexing/retention.md) choose which fact families are kept per file
+[Retention profiles](../archives/product/indexing/retention.md) choose which fact families are kept per file
 type. The semantic-unit projection is separate from the retained detail, so a
 lean index can still embed well-bounded declaration and heading units.
 
 **Opt-in per-file family reporting**
-([profile families](../product/indexing/profile-family-reporting.md)) reports 18 fact families. For
+([profile families](../archives/product/indexing/profile-family-reporting.md)) reports 18 fact families. For
 each one it gives three values: whether the adapter supports it, whether it was
 retained, and whether it was included in this reply. It does not rescan the
 source.
@@ -572,7 +572,7 @@ Windows debug r26 build. Native INT8 platform qualification is pending.
   upgrade pending) ([search execution](../product/interfaces/search-execution.md)). A Default search can
   fall back to lexical during an inference outage and says so. An explicit vector
   or hybrid search, or `RequireComplete`, refuses instead.
-- **[Vector selection](../product/indexing/vector-selection.md)** rules keep lockfiles and minified
+- **[Vector selection](../archives/product/indexing/vector-selection.md)** rules keep lockfiles and minified
   assets out of the vector index while keeping their lexical and fact evidence.
 
 ### 8.5 Combined reads across indexes
@@ -634,7 +634,7 @@ Explorer's dropdown.
 ### 9.2 Response shaping that never changes what is indexed
 
 These options are described in [response modes](../product/interfaces/mcp-response-modes.md) and
-[reply detail](../product/interfaces/reply-detail.md).
+[reply detail](../archives/product/interfaces/reply-detail.md).
 
 - **Terse** (the default) sends status and readiness once per connection, and
   again only when they change or `include_status=true`. It replaces repeated
@@ -1074,14 +1074,14 @@ cross-platform qualification are recorded separately.
   [retirement](../product/setup/service-project-retirement.md) (**Delete index**) keep sources
   intact and show logical and physical cleanup separately. A missing source root
   is retired only after two confirmed observations at least 10 s apart.
-- **[Recommendations](../product/interfaces/recommendations.md)** (`query_scope` view). This is
+- **[Recommendations](../archives/product/interfaces/recommendations.md)** (`query_scope` view). This is
   metadata-only advice: "Help me choose indexes". It runs no evidence query, no
   source scan and no model load. Coverage, overlap and cost that have not been
   observed are reported as **unknown**.
-- **[Explicit reference refresh](../product/interfaces/source-verification.md#explicit-reference-refresh)**
+- **[Explicit reference refresh](../archives/product/interfaces/source-verification.md#explicit-reference-refresh)**
   re-indexes up to 64 selected source locators through a reviewed native
   Configure job.
-- **[Self-healing](../product/indexing/index-self-healing.md).** The service owns recovery. Accepted
+- **[Self-healing](../archives/product/indexing/index-self-healing.md).** The service owns recovery. Accepted
   settings finish without the editor, temporary source or storage failures wait
   for conditions to recover, and retry budgets survive restarts. Stalls are
   detected from real progress.

@@ -1,11 +1,13 @@
 # AIRK command-line guide
 
-`airk` is the command-line client for AIRK Service. Use it to add folders, build indexes, read evidence and configure MCP clients. The [CLI reference](cli-reference.md) is generated from the same parser as `airk <command> --help`.
+`airk` is the command-line client for AIRK Service. Use it to add folders, build indexes, read evidence and configure MCP clients. The [CLI reference](cli-reference.md) is generated from the same parser as `airk <command> --help`. To change a command, edit the parser in `crates/airkctl/src/cli.rs`, then run `AIRK_WRITE_CLI_REFERENCE=1 cargo test -p airkctl --lib cli_reference` to regenerate the reference and review its diff.
 
 1. Install AIRK for your platform. [Installation](product/setup/service-installation.md)
 2. Verify the installation with `airk doctor`. Add one source folder with `airk folder add <path> --name <name>` and approve the review.
 3. Check readiness with `airk index status --in <name>`. Use `airk search <query> --in <name>` to find a known term in that folder.
 4. Use `airk read <path> --lines 10:24 --in <name>` to read a source range. A prior result's citation reference can be reopened with `airk read --ref <reference>` or checked with `airk verify <reference>`.
+
+Where a command offers `--json`, it writes one `airk.cli/1` JSON document. Add `--strict` to `airk map`, `airk overview`, `airk read`, `airk search` or `airk verify` to fail with `strict_unmet` unless coverage, freshness and verification meet the read's needs. When one of the first four prints a continuation token, repeat the same command with `--continue <token>` for the next page. If you lose the reply to a reviewed change, `airk doctor --request <request-id>` shows whether it was applied.
 
 For search expressions, a 1.10 preview, pass the expression as one argument.
 For example, use `airk search --expr "'settlement date' NOT ext:.md" --in group:Payments`.
@@ -68,7 +70,7 @@ The following sections describe the command line of earlier builds. For scripts 
 
 ## Complete read results in 1.8.7
 
-The 1.8.8 working build adds [Lean/Rich reply selection](product/interfaces/reply-detail.md): use
+The 1.8.8 working build adds [Lean/Rich reply selection](archives/product/interfaces/reply-detail.md): use
 `--reply-detail lean|rich` on read aliases or `reply_detail` in tools-call/shell
 JSON. This is independent of retained indexing detail. Omitting it preserves
 the inherited defaults described below; conflicts with legacy projection flags
@@ -113,7 +115,7 @@ with the same representation controls.
 
 The console prints a banner, prompts and `Result:` before canonical JSON content;
 it is not a JSON-only stream. One-shot tools calls retain the MCP envelope and
-error flag. See the [profile-family guide](product/indexing/profile-family-reporting.md) for the
+error flag. See the [profile-family guide](archives/product/indexing/profile-family-reporting.md) for the
 18-family observations and [qualification evidence and limits](research/implementation-v190.md#p11a--local-phase-checkpoint-6-november-2026).
 P11a qualification and primary review passed. P11a is accepted for unpublished local development; the working version remains 1.8.8.
 
@@ -123,7 +125,7 @@ For a known type/function, use compact `rk symbol` first, scoped `rk refs` for t
 
 `symbol` and `code-facts` keep exact matching by default; `--name-match suffix|contains` explicitly expands simple/qualified names case-sensitively. `--include-count` requests a qualified count, whose total can remain unknown under bounded scanning. `code-facts --path <file> --start-line N --end-line M` returns the facts whose own lines overlap that inclusive range (the definition containing a line, the calls inside a body); `--minimal` returns small rows with each fact's enclosing scope (`owner`) and states the file's path, content hash and provenance once. Search and refs accept indexed `--language` and `--evidence-kind code|document|configuration|unknown`, applied before candidate ranking rather than to a tiny returned top-k.
 
-References add `--order index|path|code_first`, `--include-files`, `--include-count`, `--cursor`, `--limit` and `--max-bytes`. New selectors opt into a paged response; omitted selectors preserve the preceding response contract. Continue with the same identifier, scope, filters and ordering. File summaries count matching lines returned on this page, not every occurrence or every matching file. A too-small byte budget can produce an empty page with required bytes and a resumable cursor; terminal scan/absolute-record limits instead remain explicit coverage gaps. See the [developer guide](product/interfaces/cli-developer-guide.md#identifier-investigations-and-bounded-discovery) for the full contract and examples.
+References add `--order index|path|code_first`, `--include-files`, `--include-count`, `--cursor`, `--limit` and `--max-bytes`. New selectors opt into a paged response; omitted selectors preserve the preceding response contract. Continue with the same identifier, scope, filters and ordering. File summaries count matching lines returned on this page, not every occurrence or every matching file. A too-small byte budget can produce an empty page with required bytes and a resumable cursor; terminal scan/absolute-record limits instead remain explicit coverage gaps. See the [developer guide](archives/product/interfaces/cli-developer-guide.md#identifier-investigations-and-bounded-discovery) for the full contract and examples.
 
 ## Conventions
 

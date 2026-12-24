@@ -1,6 +1,6 @@
 # Combined Project reads
 
-P8 extends `query_scope` with [Recommendations](recommendations.md), an authorized
+P8 extends `query_scope` with [Recommendations](../../archives/product/interfaces/recommendations.md), an authorized
 metadata-only view sharing native, CLI/MCP and Workbench schemas and complete
 results. It distinguishes available, selected and omitted members and generates
 catalog-checked instructions without querying evidence or widening grants.

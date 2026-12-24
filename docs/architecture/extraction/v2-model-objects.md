@@ -4,7 +4,7 @@ AIRK uses local models. Current installers bundle the two pinned trained MiniLM
 exports; the service owns their shared inference sessions. Explicit custom model
 directories remain inputs to the collection-owned storage path described here.
 Published generations preserve verified immutable model objects and their exact
-pipeline identity. See [bundled model policy](../../product/indexing/embedded-models.md) for current build
+pipeline identity. See [bundled model policy](../../archives/product/indexing/embedded-models.md) for current build
 inputs and the explicit rebuild required by historical embedding pipelines.
 
 ## Storage and identity

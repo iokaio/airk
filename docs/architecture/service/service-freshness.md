@@ -3,7 +3,7 @@
 Index freshness says whether one indexed folder accounts for its saved files. It is reported as `freshness` in `airk.index.status/3` and with evidence reads. It is separate from two other answers:
 
 - **Search coverage** says what a search could examine in the index.
-- **[Source verification](../../product/interfaces/source-verification.md)** says whether a cited span still matches its file. Every citation can verify while the folder has a new file the index does not hold.
+- **[Source verification](../../archives/product/interfaces/source-verification.md)** says whether a cited span still matches its file. Every citation can verify while the folder has a new file the index does not hold.
 
 `airk_core::index_freshness` owns the states, the reasons, the report and the one derivation. Every other component only supplies evidence.
 

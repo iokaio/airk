@@ -85,7 +85,7 @@ The version numbers below are source versions. A version with a release record w
 ### Architecture v2 (proposed 14 October 2026)
 
 - **Problem.** Answer "what changed?" and "is this remembered evidence still usable?", and extend extraction to more languages and formats.
-- **Outcome.** The plan was proposed on 14 October. Its extraction and profile contracts are maintained under [architecture/extraction/](architecture/extraction/v2-extraction-contract.md). Change history was later retired on 29 November 2026 ([retired change contract](architecture/service/service-change-retention.md)). The records do not state one closing date for the whole plan.
+- **Outcome.** The plan was proposed on 14 October. Its extraction and profile contracts are maintained under [architecture/extraction/](architecture/extraction/v2-extraction-contract.md). Change history was later retired on 29 November 2026 ([retired change contract](archives/architecture/service/service-change-retention.md)). The records do not state one closing date for the whole plan.
 - **Records.** [Plan](history/architecture-v2.md), [ledger](history/architecture-v2-ledger.md), [local qualification](history/v2-final-qualification.md).
 
 ### One current index and Agent Lean (1.2, 20 to 21 October 2026)
@@ -102,7 +102,7 @@ The version numbers below are source versions. A version with a release record w
 ### The local service (1.4, 22 to 26 October 2026)
 
 - **Problem.** Each editor window and agent ran its own helper, with no shared ownership of indexing, models or storage.
-- **Outcome.** A per-user native service took ownership of workers, shared inference, publication and maintenance. 1.4.0 to 1.4.3 were local candidates; 1.4.4 is tagged 26 October. Most documents under [architecture/service/](architecture/service/service-protocol.md) originate here.
+- **Outcome.** A per-user native service took ownership of workers, shared inference, publication and maintenance. 1.4.0 to 1.4.3 were local candidates; 1.4.4 is tagged 26 October. Most documents under [architecture/service/](archives/architecture/service/service-protocol.md) originate here.
 - **Records.** [Service plan](history/airkservice-architecture.md), [completion checklist](history/service-implementation-checklist.md), [requirements review](history/service-requirements-review.md), [1.4.4](releases/release-1.4.4.md).
 
 ### Explorer (1.5, 26 to 28 October 2026)
@@ -114,7 +114,7 @@ The version numbers below are source versions. A version with a release record w
 ### Smaller offline models (1.6, 28 to 29 October 2026)
 
 - **Outcome.** 1.6.0 replaced FP32 inference with two bundled INT8 MiniLM models. 1.6.4 is the public release that consolidated the unpublished 1.6.1 to 1.6.3.
-- **Records.** [1.6.0](releases/release-1.6.0.md), [1.6.4](releases/release-1.6.4.md), [optimization rationale](product/indexing/semantic-index-optimization.md).
+- **Records.** [1.6.0](releases/release-1.6.0.md), [1.6.4](releases/release-1.6.4.md), [optimization rationale](archives/product/indexing/semantic-index-optimization.md).
 
 ### The first Workbench and two repository reviews (1.7, 30 to 31 October 2026)
 
@@ -173,7 +173,7 @@ The version numbers below are source versions. A version with a release record w
 - **Problem.** Give a person one place to gather indexed evidence, ask a chosen agent CLI for help and leave a decision another person can verify, in the browser, the editor and the terminal.
 - **Delivery.** The service becomes `airksvc` and the client becomes `airk` (19). Browser pages use a per-user local token (20, 25), and the MCP catalog has six tools (8, 64). The early December candidates used an INT8 gte scorer (86). `AGENTS.md` becomes the sole standing agent rules file (87). The turn trail records observed changes in the write folder (88). Combined reads use one membership-aware request plan with per-member published readers and delivery checks (89). Candidates 1.8.214 to 1.8.219 were built from 5 to 6 December. Workbench shipped in 1.9.0 on 13 December. [Workbench decisions](campaigns/workbench-v2/decisions.md)
 - **Records.** [Implementation plan](campaigns/workbench-v2/implementation-plan.md), [decisions](campaigns/workbench-v2/decisions.md), [ledger](campaigns/workbench-v2/ledger.md), [known issues](campaigns/workbench-v2/known-issues.md), [installer notes](releases/workbench-v2-installer.md).
-- **10 December 2026.** Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with Candle. MiniLM supplies the index vectors and gte scores Workbench results. On upgrade, an index that contains previous-engine vectors requires an explicit reindex in Management before search can resume. [Embedded CPU models](product/indexing/embedded-models.md)
+- **10 December 2026.** Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with Candle. MiniLM supplies the index vectors and gte scores Workbench results. On upgrade, an index that contains previous-engine vectors requires an explicit reindex in Management before search can resume. [Embedded CPU models](archives/product/indexing/embedded-models.md)
 
 ## 3. Release records
 
