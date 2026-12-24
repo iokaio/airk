@@ -54,22 +54,6 @@ RECORD_BYTES = 1 << 20
 HELP_TARGET = "x86_64-pc-windows-msvc"
 VSIX_BYTES = 1 << 30
 PLACEHOLDER = "screenshot-placeholder.svg"
-# Published name -> (heading, description, alt text). Names are the release-asset names too.
-SCREENSHOTS = {
-    "airk-admin-web.png": ("Admin in the browser",
-                           "Approved folders, groups, what AI agents may read, and diagnostics. Open it with airk open admin.",
-                           "AIRK Admin in the browser with one fictional indexed folder"),
-    "airk-workbench-web.png": ("Workbench in the browser",
-                               "Search your folders, read each result in place and copy its citation. Open it with airk open.",
-                               "AIRK Workbench in the browser with cited search results from a fictional fixture"),
-    "airk-workbench-vscode.png": ("Workbench in VS Code",
-                                  "The same Workbench beside your code.",
-                                  "AIRK Workbench in VS Code with cited search results from a fictional fixture"),
-    "airk-admin-vscode.png": ("Admin in VS Code",
-                              "The same Admin in an editor tab.",
-                              "AIRK Admin in VS Code with one fictional indexed folder"),
-}
-
 
 def release_metadata(release, *, record=None):
     """Accept only complete versioned releases with direct AIRK asset URLs.
@@ -255,7 +239,9 @@ def stage_screenshots(output, release=None, fetch=media.public_screenshot):
     (output / "screenshots").mkdir()
     assets = {asset["name"]: asset for asset in release["assets"]} if release else {}
     figures, pending = [], []
-    for name, (heading, description, alt) in SCREENSHOTS.items():
+    archives = {Path(path).name: path for path in publication.LISTING_SCREENS}
+    version = TAG.fullmatch(release["tag_name"])[1] if release else None
+    for name, (heading, description, alt) in publication.screenshot_rows(version).items():
         source = ROOT / "site" / "screenshots" / name
         data = None
         if release:
@@ -263,7 +249,14 @@ def stage_screenshots(output, release=None, fetch=media.public_screenshot):
         elif source.exists() or source.is_symlink():
             if source.is_symlink() or not source.is_file() or not 0 < source.stat().st_size <= media.SCREENSHOT_BYTES:
                 raise ValueError("Invalid or oversized product screenshot: " + name)
-            data = source.read_bytes()
+            pending_bytes = source.read_bytes()
+            media.png_size(pending_bytes)
+            archive = ROOT / "docs/design/screens" / archives[name]
+            if archive.exists() or archive.is_symlink():
+                if (archive.is_symlink() or not archive.is_file() or archive.stat().st_size != len(pending_bytes)
+                        or archive.read_bytes() != pending_bytes):
+                    raise ValueError("Listing and checkout screenshot bytes differ: " + name)
+                data = pending_bytes
         if data is not None:
             width, height = media.png_size(data)
             (output / "screenshots" / name).write_bytes(data)

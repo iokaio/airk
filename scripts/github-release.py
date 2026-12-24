@@ -265,6 +265,14 @@ def screenshot_sources(version, source=None):
     if errors:
         raise ValueError("Release requires captured PNGs in site/screenshots/ "
                          "(see scripts/release-screenshots/README.md):\n" + "\n".join(errors))
+    if tuple(map(int, version.split("."))) >= publication.CURRENT_SCREENSHOT_VERSION:
+        by_name = {path.name: path for path in paths}
+        if {path.name for path in source.glob("*.png")} != set(by_name):
+            raise ValueError("Unexpected product screenshot in the release source")
+        for listing in publication.listing_screens(version):
+            archived = screenshot_file(ROOT / "docs" / "design" / "screens" / listing)
+            if digest(archived) != digest(by_name[archived.name]):
+                raise ValueError("Listing and release screenshot bytes differ: " + archived.name)
     return paths
 
 
@@ -273,11 +281,17 @@ def interface_previews(version, commit, tag=None):
         return ""
     screens = publication.listing_screen_urls(version)
     if screens:
-        captions = ("AIRK Workbench in VS Code", "AIRK Workbench in the browser", "AIRK Workbench console",
-                    "AIRK Management in VS Code", "AIRK Management in the browser")
+        version_parts = tuple(map(int, version.split(".")))
+        if version_parts >= publication.CURRENT_SCREENSHOT_VERSION:
+            captions = tuple(alt for _heading, _description, alt in publication.SCREENSHOTS.values())
+            description = "AIRK screenshots with fictional payout data.\n"
+        else:
+            captions = ("AIRK Workbench in VS Code", "AIRK Workbench in the browser", "AIRK Workbench console",
+                        "AIRK Management in VS Code", "AIRK Management in the browser")
+            description = "Owner-approved 1.9 screens with fictional data, archived in docs/design/screens.\n"
         return ("\n## Screenshots\n\n"
-                + "".join(f"![{caption}]({url})\n\n" for caption, url in zip(captions, screens))
-                + "Owner-approved 1.9 screens with fictional data, archived in docs/design/screens.\n")
+                + "".join(f"![{caption}]({url})\n\n" for caption, url in zip(captions, screens, strict=True))
+                + description)
     base = f"https://raw.githubusercontent.com/{REPOSITORY}/{commit}/docs"
     return ("\n## Workbench and Explorer\n\n"
             "Collect cited evidence directly in Workbench, or inspect sources and manage indexing in Explorer. "
@@ -752,14 +766,21 @@ def verify_marketplace_screenshots(archive, version, assets):
     urls = extension.package.verify_listing_images(listing)
     if sorted(urls) != sorted(publication.listing_screen_urls(version)):
         raise ValueError("Marketplace README must link each approved main-branch screen exactly once")
-    for path in publication.LISTING_SCREENS:
+    image_assets = [asset for asset in assets if asset["name"].endswith(".png")]
+    images = {asset["name"]: asset for asset in image_assets}
+    if set(images) != names or len(image_assets) != len(names):
+        raise ValueError("Published GitHub release screenshot set differs")
+    current = tuple(map(int, version.split("."))) >= publication.CURRENT_SCREENSHOT_VERSION
+    for path in publication.listing_screens(version):
         source = ROOT / "docs" / "design" / "screens" / path
         if source.is_symlink() or not source.is_file():
             raise ValueError("Approved listing screen is missing from the release source: " + path)
-    images = [asset for asset in assets if asset["name"] in names]
-    if len(images) != len(names) or {asset["name"] for asset in images} != names:
-        raise ValueError("Published GitHub release screenshot set differs")
-    for asset in images:
+        if current:
+            screenshot_file(source)
+            asset = images[source.name]
+            if source.stat().st_size != asset["size"] or "sha256:" + digest(source) != asset["digest"]:
+                raise ValueError("Listing and release screenshot bytes differ: " + source.name)
+    for asset in images.values():
         media.public_screenshot(tag, asset)
 
 

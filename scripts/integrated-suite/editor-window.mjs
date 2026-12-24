@@ -122,7 +122,7 @@ const inTime = async (work, what, patience = PATIENCE_MS) => {
  * Opens the window. `development` runs that extension folder in VS Code's test mode, where
  * `installHome` can name the home folder of a fixture installation instead of the user's.
  */
-export async function openWindow(own, { workspace, goto, development, installHome } = {}) {
+export async function openWindow(own, { workspace, goto, development, installHome, size } = {}) {
   // A window that ended leaves its address behind.
   await rm(join(own.directory, 'profile', 'DevToolsActivePort'), { force: true });
   const log = openSync(join(own.directory, `window-${Date.now()}.log`), 'wx');
@@ -149,7 +149,12 @@ export async function openWindow(own, { workspace, goto, development, installHom
   try {
     const { port, browserEndpoint } = await readBrowserEndpoint(join(own.directory, 'profile'), fail => void exited.then(result => fail(new Error('VS Code ended before it opened: ' + text(result)))), { limit: 60_000 });
     cdp = await protocol(`ws://127.0.0.1:${port}${browserEndpoint}`);
-    const [{ sessionId: main }] = await inTime(async () => { const found = await cdp.sessions(({ type, url }) => type === 'page' && /workbench/.test(url)); return found.length === 1 ? found : null; }, 'its window', 60_000);
+    const [{ sessionId: main, target }] = await inTime(async () => { const found = await cdp.sessions(({ type, url }) => type === 'page' && /workbench/.test(url)); return found.length === 1 ? found : null; }, 'its window', 60_000);
+    if (size) {
+      const { windowId } = await cdp.call('Browser.getWindowForTarget', { targetId: target.targetId });
+      await cdp.call('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+      await cdp.call('Browser.setWindowBounds', { windowId, bounds: size });
+    }
     const frame = { evaluate: expression => cdp.evaluate(expression, main), call: (method, params) => cdp.call(method, params, main) }, user = person(frame);
     await user.see(`document.querySelector('.monaco-workbench .statusbar-item')`, { patience: 60_000 });
 

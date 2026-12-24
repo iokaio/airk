@@ -31,7 +31,7 @@ test('the captures show the ready folder and its results, at the published size'
   for (const name of await readdir(staging)) {
     const png = await readFile(join(staging, name));
     assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
-    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1440, 900]);
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1440, 810]);
     assert.ok(png.length <= 2_097_152, `${name} is larger than a release allows`);
   }
 });

@@ -66,7 +66,7 @@ class VersionContracts(unittest.TestCase):
         published, _ = fixtures.release()
         market = entries(fixtures.VERSION)
         for name in ("airk-1.10.0-x86_64-unknown-linux-gnu-portable.zip", "airk-1.10.0-linux-x64.vsix",
-                     "airk-1.10.0-aarch64-apple-darwin-installer.dmg", "airk-admin-vscode.png"):
+                     "airk-1.10.0-aarch64-apple-darwin-installer.dmg", "airk-admin-web.png"):
             broken = {**published, "assets": [asset for asset in published["assets"] if asset["name"] != name]}
             with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "incomplete"):
                 self.plan(market=market, releases=[broken])

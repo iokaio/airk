@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { person } from '../../packages/admin/test/person.mjs';
 import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
 import { adminSteps } from '../ui-review/admin-steps.mjs';
-import { workbenchSteps } from '../ui-review/workbench-steps.mjs';
+import { button, workbenchSteps } from '../ui-review/workbench-steps.mjs';
 import visibleText from './visibleText.cjs';
 
 const { assertPublicText, captureText } = visibleText;
@@ -31,32 +31,81 @@ async function withEntry(airk, cwd, use) {
   } finally { lines.close(); client.kill(); await closed; }
 }
 
+/** Move the pointer off cards and controls before the picture is taken. */
+export async function parkPointer(browser) {
+  const spot = await browser.evaluate(`(() => {
+    const candidates = [{ x: 2, y: innerHeight - 2 }, { x: innerWidth - 2, y: innerHeight - 2 }, { x: 2, y: 2 }];
+    return candidates.find(({ x, y }) => {
+      const element = document.elementFromPoint(x, y);
+      return element && !element.closest('a, button, input, select, [role="button"], .card, .ev-row');
+    });
+  })()`);
+  assert.ok(spot, 'No empty edge of the screen for the pointer');
+  await browser.call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...spot });
+}
+
+export async function capturePng(browser, input, name) {
+  await browser.evaluate('document.fonts.ready.then(() => true)');
+  await parkPointer(browser);
+  const clean = async () => assertPublicText(await browser.evaluate(`(${captureText})()`), input.forbidden, name, input.fixtureRoots ?? [input.fixtureRoot]);
+  await clean();
+  const { data } = await browser.call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+  await clean();
+  await writeFile(join(input.staging, name), Buffer.from(data, 'base64'), { flag: 'wx' });
+}
+/** A single-folder library can choose itself while the catalog is loading. */
+export async function captureWorkbenchQuery(browser, user, input) {
+  const work = workbenchSteps(user, browser);
+  const scope = input.scope ?? input.folder, folderLabel = JSON.stringify(scope);
+  const selected = `document.querySelector('.ev-where-name strong')?.innerText === ${folderLabel}`;
+  const option = `(${button(scope)} ?? ${button(scope + ' · Indexed folder')})`;
+  await user.see(`(${selected}) || ${option}`);
+  if (!await browser.evaluate(selected)) {
+    await user.press(option);
+    await user.see(selected);
+  }
+  await work.find(input.query);
+  await work.see(input.file);
+  if (input.previewResult) {
+    await work.open(input.file);
+    await work.shownPassage();
+    if (input.fullPage) {
+      const view = await browser.evaluate(`({
+        rows: document.querySelectorAll('.ev-row-open').length,
+        lines: document.querySelectorAll('.ev-code tr').length,
+        freshness: document.querySelector('.ev')?.innerText.match(/Index current|Freshness unknown|Changes detected/)?.[0]
+      })`);
+      assert.ok(view.rows >= 8 && view.lines >= 15 && view.lines <= 25 && view.freshness?.includes('Index current'),
+        'Expected a full first result page, 15–25 preview lines and a current index: ' + JSON.stringify(view));
+    }
+  }
+}
+
 /** `open` brings the signed-in browser to Admin. */
 export async function captureWeb(browser, input, open) {
-  const user = person(browser), admin = adminSteps(user), work = workbenchSteps(user, browser), saved = [];
-  async function shoot(name) {
-    await browser.evaluate('document.fonts.ready.then(() => true)');
-    const clean = async () => assertPublicText(await browser.evaluate(`(${captureText})()`), input.forbidden, name, [input.fixtureRoot]);
-    await clean();
-    const { data } = await browser.call('Page.captureScreenshot', { format: 'png' });
-    await clean();
-    await writeFile(join(input.staging, name), Buffer.from(data, 'base64'), { flag: 'wx' });
-    saved.push(name);
-  }
+  const user = person(browser), admin = adminSteps(user), saved = [];
   try {
-    await browser.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-    await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+    await browser.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 810, deviceScaleFactor: 1, mobile: false });
+    await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
     await open();
     await user.see(`location.pathname !== '/admin/enter'`);
     await admin.page('Admin');
-    await user.see(`[...document.querySelectorAll('.card h3')].some(node => node.innerText.startsWith(${JSON.stringify(input.folder)}) && node.innerText.includes('Ready'))`);
-    await shoot('airk-admin-web.png');
+    await admin.appearance('Dark');
+    for (const folder of input.folders ?? [{ name: input.folder }]) {
+      await user.see(`[...document.querySelectorAll('.card h3')].some(node => node.innerText.startsWith(${JSON.stringify(folder.name)}) && node.innerText.includes('Ready'))`);
+    }
+    for (const folder of input.folders ?? []) {
+      const actions = 'document.querySelector(' + JSON.stringify('[aria-label="Actions for ' + folder.name + '"]') + ')';
+      const expanded = await browser.evaluate(`${actions}?.getAttribute('aria-expanded') === 'true'`);
+      if (expanded !== folder.share) await user.press(actions);
+    }
+    if (input.folders?.some(folder => folder.share)) await admin.see('All local MCP clients');
+    await capturePng(browser, input, 'airk-admin-web.png');
+    saved.push('airk-admin-web.png');
     await admin.page('Workbench');
-    await user.see(`document.querySelector('.ev')`);
-    if (await browser.evaluate(`document.querySelector('.ev-where-name strong')?.innerText`) !== input.folder) await work.choose(input.folder);
-    await work.find(input.query);
-    await work.see(input.file);
-    await shoot('airk-workbench-web.png');
+    await captureWorkbenchQuery(browser, user, input);
+    await capturePng(browser, input, 'airk-workbench-web.png');
+    saved.push('airk-workbench-web.png');
     return saved;
   } catch (error) {
     // The run folder is private. It keeps what the page showed.

@@ -113,17 +113,19 @@ class ReleaseFiles(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "release.json differs"):
             site.select_releases([item], lambda _: record + b" ")
 
-    def test_release_asset_set_is_exact_including_the_four_screenshots(self):
+    def test_release_asset_set_is_exact_including_the_three_screenshots(self):
         complete = PACKAGES | {"release.json", "release-notes.md", "SHA256SUMS", *SCREENSHOTS}
-        for names, reason in ((complete - {"airk-admin-vscode.png"}, "incomplete"),
+        for names, reason in ((complete - {"airk-admin-web.png"}, "incomplete"),
+                              (complete | {"airk-admin-vscode.png"}, "unexpected"),
                               (complete - {PORTABLES["x86_64-apple-darwin"]}, "incomplete"),
                               (complete - {VSIXES["x86_64-unknown-linux-gnu"]}, "incomplete"),
                               (complete - {INSTALLERS["aarch64-apple-darwin"]}, "incomplete"),
                               (complete | {"airk-1.10.0.vsix"}, "unexpected")):
-            item, record = release(record_names=names - {"airk-1.10.0.vsix"})
-            if "airk-1.10.0.vsix" in names:
-                item["assets"].append({**item["assets"][0], "id": 999, "name": "airk-1.10.0.vsix",
-                                       "browser_download_url": f"{GITHUB}/releases/download/v1.10.0/airk-1.10.0.vsix"})
+            extra = names - complete
+            item, record = release(record_names=names - extra)
+            for name in extra:
+                item["assets"].append({**item["assets"][0], "id": 999, "name": name,
+                                       "browser_download_url": f"{GITHUB}/releases/download/v1.10.0/{name}"})
             with self.subTest(reason=reason, missing=sorted(complete - names)), self.assertRaisesRegex(ValueError, reason):
                 site.select_releases([item], lambda _: record)
 
@@ -182,7 +184,7 @@ class BuiltPage(unittest.TestCase):
             for number, name in enumerate(SCREENSHOTS):
                 self.assertEqual((output / "screenshots" / name).read_bytes(), captured[name])
                 self.assertIn(f'<img src="./screenshots/{name}" width="{1440 + number}" height="{900 + number}" alt="', html)
-            for heading in ("Admin in the browser", "Workbench in the browser", "Workbench in VS Code", "Admin in VS Code"):
+            for heading in ("Admin in the browser", "Workbench in the browser", "Workbench in VS Code"):
                 self.assertIn(f"<strong>{heading}</strong>", html)
             self.assertNotIn("<!-- RELEASE_DOWNLOADS -->", html)
             self.assertNotIn("<!-- PRODUCT_SCREENSHOTS -->", html)
@@ -241,8 +243,25 @@ class BuiltPage(unittest.TestCase):
             self.assertEqual({path.name for path in (output / "screenshots").iterdir()}, {"screenshot-placeholder.svg"})
         self.assertIn("AIRK 1.10 is on its way", html)
         self.assertNotIn("/releases/download/", html)
-        self.assertEqual(html.count('src="./screenshots/screenshot-placeholder.svg"'), 4)
-        self.assertIn('alt="Placeholder for the Admin in VS Code screenshot"', html)
+        self.assertEqual(html.count('src="./screenshots/screenshot-placeholder.svg"'), 3)
+        self.assertIn('alt="Placeholder for the Workbench in VS Code screenshot"', html)
+
+    def test_source_preview_waits_for_the_versioned_listing_images(self):
+        captured = self.captured()
+        with PageRoot(captured) as root:
+            old = root / "old"
+            site.build([], old)
+            self.assertEqual({path.name for path in (old / "screenshots").iterdir()}, {"screenshot-placeholder.svg"})
+            archive = root / "docs/design/screens/release-1.10"
+            archive.mkdir(parents=True)
+            for name, data in captured.items():
+                (archive / name).write_bytes(data)
+            current = root / "current"
+            site.build([], current)
+            self.assertEqual({path.name: path.read_bytes() for path in (current / "screenshots").iterdir()}, captured)
+            (archive / "airk-admin-web.png").write_bytes(png(23, 18))
+            with self.assertRaisesRegex(ValueError, "Listing and checkout screenshot bytes differ"):
+                site.build([], root / "different")
 
     def test_source_preview_rejects_invalid_checkout_screenshots(self):
         for screenshots, reason in (({"airk-admin-web.png": b"GIF89a fictional"}, "not a PNG"),
@@ -321,7 +340,7 @@ class BuiltPage(unittest.TestCase):
             site.build([item], output)
             html = (output / "index.html").read_text(encoding="utf-8")
         self.assertEqual(html.count('aria-disabled="true">Installer not verified'), 4)
-        self.assertEqual(html.count("screenshot-placeholder.svg"), 8)
+        self.assertEqual(html.count("screenshot-placeholder.svg"), 6)
 
 
 if __name__ == "__main__":

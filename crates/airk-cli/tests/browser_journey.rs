@@ -110,6 +110,14 @@ fn support_guides_open_in_the_private_browser() -> Result<()> {
     browser_and_editor("help-support-live.mjs", "/admin/help")
 }
 
+#[test]
+#[ignore = "needs the private I4 console, compiled VS Code webview and Playwright Chromium"]
+fn release_screenshots_use_the_private_browser_and_editor() -> Result<()> {
+    browser_and_editor(
+        "../release-screenshots/capture-private.mjs",
+        "/admin/manage/folders",
+    )
+}
 fn browser_and_editor(driver: &str, page: &str) -> Result<()> {
     let client = journey_client()?;
     let parent = std::env::temp_dir().canonicalize()?;

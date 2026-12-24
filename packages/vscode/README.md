@@ -23,6 +23,14 @@ For an offline installation, get the 1.10.0 VSIX for your platform. In VS Code, 
 
 When upgrading from a published 1.9 release, approve the service replacement in Setup. It keeps the program location and creates fresh storage. Your old indexes, settings and source files stay where they are. Add and approve the folders again to rebuild the indexes, then review agent access and reconnect your clients. Check the [1.10.0 upgrade notes](https://github.com/iokaio/airk/blob/main/docs/releases/release-1.10.0.md#install-or-upgrade) if Setup reports a retired portable registration.
 
+## Screenshots
+
+![AIRK Workbench in VS Code showing cited search results and a Python passage](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/release-1.10/airk-workbench-vscode.png)
+
+![AIRK Workbench in the browser showing ranked results and a cited Python passage](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/release-1.10/airk-workbench-web.png)
+
+![AIRK Admin in the browser showing the ready index for a fictional payout export](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/release-1.10/airk-admin-web.png)
+
 ## Search with the Workbench
 
 Select an indexed folder in the AIRK view to open Workbench. Use **Where to search** to choose folders, parts of a folder or a saved group.

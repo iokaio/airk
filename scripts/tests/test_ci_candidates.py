@@ -435,9 +435,9 @@ class ReleaseCandidateTests(unittest.TestCase):
         }[path]
 
     def test_signed_archive_accepts_exact_catalog_and_refuses_substitution(self):
-        names = RELEASE_ASSETS | {"SHA256SUMS", "release.json", "release-notes.md", "airk-admin-vscode.png",
+        names = RELEASE_ASSETS | {"SHA256SUMS", "release.json", "release-notes.md",
                                   "airk-admin-web.png", "airk-workbench-vscode.png", "airk-workbench-web.png"}
-        self.assertEqual(len(names), 39)
+        self.assertEqual(len(names), 38)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             archive = root / "release.zip"
@@ -611,8 +611,8 @@ class SplitCatalogTests(unittest.TestCase):
             published += [dict(id=901, name="release-notes.md", size=1, digest="sha256:" + "1" * 64),
                           dict(id=902, name="SHA256SUMS", size=1, digest="sha256:" + "2" * 64),
                           *(dict(id=910 + index, name=name, size=1, digest="sha256:" + "3" * 64) for index, name in enumerate(
-                              ("airk-admin-vscode.png", "airk-admin-web.png", "airk-workbench-vscode.png",
-                               "airk-workbench-web.png")))]
+                              name for name in ("airk-admin-web.png", "airk-workbench-vscode.png",
+                                                "airk-workbench-web.png") if name not in absent))]
             def api(path, paginate=False):
                 if path == "releases/tags/v1.10.0":
                     return dict(draft=False, tag_name="v1.10.0", assets=published)
@@ -631,7 +631,8 @@ class SplitCatalogTests(unittest.TestCase):
                 ("missing installer", RELEASE_ASSETS - {f"airk-1.10.0-{ARM}-installer.dmg"}, None, (), "asset inventory"),
                 ("missing VSIX", RELEASE_ASSETS - {"airk-1.10.0-linux-x64.vsix"}, None, (), "asset inventory"),
                 ("other version", RELEASE_ASSETS, {"package_version": "1.10.1"}, (), "another package version"),
-                ("unpublished portable", RELEASE_ASSETS, None, (portable,), "Published asset set differs")):
+                ("unpublished portable", RELEASE_ASSETS, None, (portable,), "Published asset set differs"),
+                ("missing screenshot", RELEASE_ASSETS, None, ("airk-admin-web.png",), "Published asset set differs")):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, message):
                 check(assets, changes, absent)
 

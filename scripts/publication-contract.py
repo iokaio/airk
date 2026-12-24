@@ -25,7 +25,19 @@ POSITIVE=re.compile(r'[1-9][0-9]*')
 # Product screenshots published beside release.json from 1.9.0. They are listing
 # media for the downloads page and the Marketplace README, not packages, so
 # release.json's asset inventory and digests stay unchanged; SHA256SUMS covers them.
-SCREENSHOTS=('airk-admin-web.png','airk-workbench-web.png','airk-workbench-vscode.png','airk-admin-vscode.png')
+SCREENSHOTS={
+    'airk-workbench-vscode.png': (
+        'Workbench in VS Code', 'Search and read cited evidence beside your code.',
+        'AIRK Workbench in VS Code showing cited search results and a Python passage'),
+    'airk-workbench-web.png': (
+        'Workbench in the browser', 'Find passages in your folders and read them in place.',
+        'AIRK Workbench in the browser showing ranked results and a cited Python passage'),
+    'airk-admin-web.png': (
+        'Admin in the browser', 'Manage the folders you approved and see whether their indexes are ready.',
+        'AIRK Admin in the browser showing the ready index for a fictional payout export'),
+}
+LEGACY_ADMIN_SCREEN='airk-admin-vscode.png'
+CURRENT_SCREENSHOT_VERSION=(1,10,0)
 SCREENSHOT_VERSION=(1,9,0)
 RECORD_FILES=('release.json','release-notes.md','SHA256SUMS')
 # From 1.9.0 the Marketplace README and the GitHub release notes show the
@@ -33,7 +45,7 @@ RECORD_FILES=('release.json','release-notes.md','SHA256SUMS')
 # (owner decision, 12 December 2026). Workbench in VS Code, Workbench in the
 # browser, the Workbench console, Management in VS Code and Admin.
 LISTING_BASE='https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/'
-LISTING_SCREENS=(
+LEGACY_LISTING_SCREENS=(
     'host/w08-outgoing-evidence-human-readable-covering-tests-and-exact-attachment-disclosure/dark-wide.png',
     'workbench/005-search-scored-matches-and-inspected-passage/dark-wide.png',
     'host/c07-search-indexed-passages-and-pagination/dark-120-columns.png',
@@ -42,9 +54,28 @@ LISTING_SCREENS=(
 )
 
 
-def listing_screen_urls(version):
+LISTING_SCREENS=tuple('release-1.10/'+name for name in SCREENSHOTS)
+
+
+def screenshot_rows(version):
+    """Product and description used on a source preview or for the requested release."""
+    if version is None or tuple(map(int,version.split('.')))>=CURRENT_SCREENSHOT_VERSION:
+        return SCREENSHOTS
+    return {**SCREENSHOTS, LEGACY_ADMIN_SCREEN: (
+        'Admin in VS Code', 'The same Admin in an editor tab.',
+        'AIRK Admin in VS Code with one fictional indexed folder')}
+
+
+def listing_screens(version):
     standalone.required(version,'stable')  # Validate the version grammar.
-    return [LISTING_BASE+path for path in LISTING_SCREENS] if tuple(map(int,version.split('.')))>=SCREENSHOT_VERSION else []
+    parts=tuple(map(int,version.split('.')))
+    if parts>=CURRENT_SCREENSHOT_VERSION:
+        return LISTING_SCREENS
+    return LEGACY_LISTING_SCREENS if parts>=SCREENSHOT_VERSION else ()
+
+
+def listing_screen_urls(version):
+    return [LISTING_BASE+path for path in listing_screens(version)]
 
 
 def current(version,channel):
@@ -54,7 +85,7 @@ def current(version,channel):
 
 def screenshot_assets(version):
     standalone.required(version,'stable')  # Validate the version grammar.
-    return set(SCREENSHOTS) if tuple(map(int,version.split('.')))>=SCREENSHOT_VERSION else set()
+    return set(screenshot_rows(version)) if tuple(map(int,version.split('.')))>=SCREENSHOT_VERSION else set()
 
 
 def record_files(version):

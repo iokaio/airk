@@ -918,10 +918,14 @@ class GithubReleaseContracts(MainReleaseFixture):
         for version in ("1.8.24", "1.8.35", "1.8.220"):
             self.assertEqual(release.publication.record_files(version), records)
             self.assertEqual(release.publication.screenshot_assets(version), set())
-        for version in ("1.9.0", "1.9.1", "2.0.0"):
+        for version in ("1.9.0", "1.9.1", "1.9.201"):
             self.assertEqual(release.publication.screenshot_assets(version), set(SCREENSHOT_NAMES))
             self.assertEqual(release.publication.record_files(version), records | set(SCREENSHOT_NAMES))
-        self.assertTrue(set(SCREENSHOT_NAMES).isdisjoint(release.publication.release_assets("1.10.0", "stable")))
+        current = {"airk-admin-web.png", "airk-workbench-web.png", "airk-workbench-vscode.png"}
+        for version in ("1.10.0", "2.0.0"):
+            self.assertEqual(release.publication.screenshot_assets(version), current)
+            self.assertEqual(release.publication.record_files(version), records | current)
+        self.assertTrue(current.isdisjoint(release.publication.release_assets("1.10.0", "stable")))
         with self.assertRaises(ValueError):
             release.publication.record_files("v1.9.0")
 
@@ -982,6 +986,45 @@ class GithubReleaseContracts(MainReleaseFixture):
             write_listing("\n".join(f"![{name}]({url}{name})" for name in SCREENSHOT_NAMES))
             with self.assertRaisesRegex(ValueError, "approved main-branch screen"):
                 release.verify_marketplace_screenshots(archive, version, assets)
+
+    def test_110_listing_notes_and_public_assets_name_the_same_three_screens(self):
+        names = ("airk-workbench-vscode.png", "airk-workbench-web.png", "airk-admin-web.png")
+        base = "https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/release-1.10/"
+        listing = (release.ROOT / "packages/vscode/README.md").read_text(encoding="utf-8")
+        self.assertEqual(release.extension.package.verify_listing_images(listing), [base + name for name in names])
+        notes = release.interface_previews("1.10.0", COMMIT)
+        self.assertEqual(release.extension.package.verify_listing_images(notes), [base + name for name in names])
+        self.assertNotIn("Workbench console", notes)
+        self.assertNotIn("Management in VS Code", notes)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            directory = root / "docs/design/screens/release-1.10"
+            write_screenshots(directory, names)
+            shots = write_screenshots(root / "site/screenshots", names)
+            with patch.object(release, "ROOT", root):
+                self.assertEqual({path.name for path in release.screenshot_sources("1.10.0", shots)}, set(names))
+                added = shots / "airk-admin-vscode.png"
+                added.write_bytes(screenshot_png("retired"))
+                with self.assertRaisesRegex(ValueError, "Unexpected product screenshot"):
+                    release.screenshot_sources("1.10.0", shots)
+                added.unlink()
+                (shots / names[1]).write_bytes(screenshot_png("different"))
+                with self.assertRaisesRegex(ValueError, "screenshot bytes differ"):
+                    release.screenshot_sources("1.10.0", shots)
+            assets = [{"name": name, "size": (directory / name).stat().st_size,
+                       "digest": "sha256:" + release.digest(directory / name)} for name in names]
+            archive = root / "candidate.vsix"
+            with zipfile.ZipFile(archive, "w") as package:
+                package.writestr("extension/readme.md", listing)
+            with patch.object(release, "ROOT", root), patch.object(release.media, "public_screenshot") as public:
+                release.verify_marketplace_screenshots(archive, "1.10.0", assets)
+                self.assertEqual(public.call_count, 3)
+                with self.assertRaisesRegex(ValueError, "screenshot set differs"):
+                    release.verify_marketplace_screenshots(archive, "1.10.0", assets + assets[:1])
+                (directory / names[0]).write_bytes(screenshot_png("other screenshot"))
+                with self.assertRaisesRegex(ValueError, "screenshot bytes differ"):
+                    release.verify_marketplace_screenshots(archive, "1.10.0", assets)
 
     def test_190_release_notes_show_the_approved_screens_on_main(self):
         notes = release.interface_previews("1.9.0", COMMIT, "v1.9.0")

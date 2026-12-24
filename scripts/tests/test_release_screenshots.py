@@ -12,6 +12,7 @@ capture = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(capture)
 
 OWN, OTHER = "idx_" + "1" * 32, "idx_" + "2" * 32
+FIXTURE = {"name": "payout-demo-1", "directory": "payout", "files": {"sample.py": "pass\n"}, "share": False}
 
 
 class Installed:
@@ -28,7 +29,7 @@ class Installed:
             self.names[OWN] = words[words.index("--name") + 1]
             return {"receipt": {"index_id": OWN}}
         if words[:2] == ("index", "status"):
-            return {"folders": [{"index_status": {"index_state": self.states.pop(0)}}]}
+            return {"folders": [{"index_status": {"index_state": self.states.pop(0), "freshness": {"state": "current"}}}]}
         if words[:2] == ("folder", "list"):
             return {"folders": [{"index": {"id": key, "name": name, "backing": {"root": "E:\\books\\" + name}}}
                                 for key, name in self.names.items()]}
@@ -41,11 +42,12 @@ class FolderOfOneRun(unittest.TestCase):
     def test_the_folder_is_reviewed_indexed_and_leaves_nothing(self):
         airk = Installed()
         with tempfile.TemporaryDirectory() as temporary:
-            folder = capture.Folder(airk, Path(temporary), "payout-demo-1")
-            folder.add(rest=lambda _: None)
+            folder = capture.Folder(airk, Path(temporary), FIXTURE)
+            folder.add()
+            folder.current(rest=lambda _: None)
             self.assertEqual(sorted(path.name for path in folder.root.iterdir()),
-                             ["payout-spec.md", "payout_export.py", "test_payout_export.py"])
-            add = ("folder", "add", str(folder.root), "--name", "payout-demo-1", "--watch", "off")
+                             ["sample.py"])
+            add = ("folder", "add", str(folder.root), "--name", "payout-demo-1", "--watch", "on")
             self.assertEqual(airk.calls, [(*add, "--preview"), (*add, "--apply", "req_aaaaaaaa"),
                                           ("index", "status", "--in", OWN), ("index", "status", "--in", OWN)])
             airk.calls.clear()
@@ -57,21 +59,24 @@ class FolderOfOneRun(unittest.TestCase):
 
     def test_a_folder_that_was_never_added_is_not_removed(self):
         airk = Installed()
-        capture.Folder(airk, Path("unused"), "payout-demo-1").remove()
+        capture.Folder(airk, Path("unused"), FIXTURE).remove()
         self.assertEqual(airk.calls, [("folder", "list")])
 
     def test_an_index_that_never_arrives_ends_the_wait(self):
         times = iter((0, 10, capture.INDEXING_SECONDS))
-        with tempfile.TemporaryDirectory() as temporary, self.assertRaisesRegex(RuntimeError, "not indexed within"):
-            capture.Folder(Installed(["unavailable"] * 2), Path(temporary)).add(clock=lambda: next(times), rest=lambda _: None)
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = capture.Folder(Installed(["unavailable"] * 2), Path(temporary), FIXTURE)
+            folder.add()
+            with self.assertRaisesRegex(RuntimeError, "no current index within"):
+                folder.current(clock=lambda: next(times), rest=lambda _: None)
 
     def test_other_folders_groups_and_the_profile_may_not_be_shown(self):
         airk = Installed()
         airk.names[OWN] = "payout-demo-1"
-        own = capture.Folder(airk, Path("unused"), "payout-demo-1")
+        own = capture.Folder(airk, Path("unused"), FIXTURE)
         own.id = OWN
         with patch.dict(capture.os.environ, {"USERNAME": "robin", "USERPROFILE": "C:\\Users\\robin"}):
-            self.assertEqual(capture.forbidden_text(airk, own),
+            self.assertEqual(capture.forbidden_text(airk, [own]),
                              ["C:\\Users\\robin", "E:\\books\\ledger", "ledger", "quarter end", "robin"])
 
 
