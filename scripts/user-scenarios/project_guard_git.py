@@ -3,7 +3,7 @@
 
 import hashlib
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import stat
 import subprocess
@@ -38,6 +38,13 @@ def linked(info):
 
 def regular(info):
     return stat.S_ISREG(info.st_mode) and not linked(info) and info.st_nlink == 1
+
+
+def reserved_name(part):
+    """Tell whether Windows treats one path component as a device or alters it."""
+    if hasattr(os.path, "isreserved"):  # Python 3.13
+        return os.path.isreserved(part)
+    return part.endswith((".", " ")) or PureWindowsPath(part).is_reserved()
 
 
 def directory(path):

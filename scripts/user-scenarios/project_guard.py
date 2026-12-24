@@ -16,7 +16,7 @@ import sys
 sys.dont_write_bytecode = True
 from project_guard_git import (  # noqa: E402
     GitProject, GuardError, digest, directory, linked, optional_info,
-    read_regular, regular, same_handle, stamp,
+    read_regular, regular, reserved_name, same_handle, stamp,
 )
 from settings_guard import Refused, check_output  # noqa: E402
 
@@ -45,7 +45,7 @@ def file_name(name):
     windows = PureWindowsPath(name)
     if (not name or "\\" in name or ":" in name or windows.drive or "\0" in name or
             any(part in ("", ".", "..") or part.casefold() == ".git" for part in parts) or
-            (os.name == "nt" and any(os.path.isreserved(part) for part in parts))):
+            (os.name == "nt" and any(reserved_name(part) for part in parts))):
         raise GuardError("Use exact project-relative file names with forward slashes.")
     return name
 

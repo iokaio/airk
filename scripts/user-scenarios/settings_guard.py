@@ -13,7 +13,7 @@ import stat
 import subprocess
 import sys
 
-from project_guard_git import GuardError, directory, optional_info, regular, same_handle, stamp
+from project_guard_git import GuardError, directory, optional_info, regular, reserved_name, same_handle, stamp
 
 REPO = Path(__file__).resolve().parents[2]
 EVIDENCE = REPO / "artifacts" / "agent-settings"
@@ -40,7 +40,7 @@ def checked_root(root):
 def settings_path(root, name):
     parts = name.split("/")
     require(all(part and part not in (".", "..") and re.fullmatch(r'[^\\:*?"<>|\x00-\x1f]+', part)
-                and not (os.name == "nt" and os.path.isreserved(part)) for part in parts),
+                and not (os.name == "nt" and reserved_name(part)) for part in parts),
             "Use exact root-relative settings paths.")
     path = root / name
     require(not path.is_relative_to(EVIDENCE), "Settings paths cannot point into the evidence folder.")
