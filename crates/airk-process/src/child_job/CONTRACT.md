@@ -12,8 +12,20 @@ quoting with detached launch. Explicit environment names use Windows ordinal
 case-insensitive order, and a case-insensitive duplicate name is refused before a
 process exists. The caller owns executable, owner, directory and data policy. The
 child receives exactly its redirected standard handles. It receives neither the
-job handle nor ambient handles. No path asks for breakaway. The disposable
-installed fixture of the `airk-cli` tests is its only caller.
+job handle nor ambient handles. Guarded fixtures and service workers stay in
+their owning jobs. The disposable installed fixture of the `airk-cli` tests is
+its only caller.
+
+The verified resident service uses the separate `detached::spawn_detached_service`
+path. That path requests breakaway only when the starter is in a job. Windows
+can leave a child in a restrictive ancestor. If the request fails with access
+denied, it retries once with the same image and arguments and the ordinary
+job inheritance. The child receives neither a console nor inherited handles.
+The client checks job membership through the exact child handle. It warns for
+a retained kill-on-close job and for partial breakaway when an ancestor's
+limits cannot be read. The normal fixture spawns stay contained. The full
+breakaway regression binds its private debug service to a separate waitable
+fixture controller, so that service ends even if the test runner aborts.
 
 `member_pids` reads the native membership. The PID list may still name an exited
 process, so a drained job requires proof from the membership and waitable process

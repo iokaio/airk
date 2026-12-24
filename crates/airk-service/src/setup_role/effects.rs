@@ -662,19 +662,26 @@ pub(crate) fn start(airkctl: &Path) -> Result<String> {
     let output = automatic_start_command(std::process::Command::new(airkctl))
         .output()
         .with_context(|| format!("service_start_failed: {}", airkctl.display()))?;
-    read_start_reply(&output)
+    read_start_reply(&output, &mut std::io::stderr().lock())
 }
 
-fn read_start_reply(output: &std::process::Output) -> Result<String> {
+fn read_start_reply(
+    output: &std::process::Output,
+    diagnostics: &mut dyn std::io::Write,
+) -> Result<String> {
     use airk_installer::manual_start::{service_data, service_start_error};
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    if output.status.success() {
-        return service_data(&stdout, "service start")
-            .map(|health| health.to_string())
-            .context("service_not_healthy: airk service start did not return its health document");
-    }
     let stderr = String::from_utf8_lossy(&output.stderr);
+    if output.status.success() {
+        let health = service_data(&stdout, "service start").context(
+            "service_not_healthy: airk service start did not return its health document",
+        )?;
+        if airk_process::detached::read_service_job_advisory(&stderr).is_some() {
+            airk_process::detached::write_service_job_advisory(diagnostics);
+        }
+        return Ok(health.to_string());
+    }
     let message = service_start_error(&stdout, &stderr);
     bail!("service_not_healthy: {message}")
 }
@@ -736,12 +743,12 @@ mod start_tests {
                 "schema": "airk.cli/1", "ok": true, "command": "service start", "data": health
             }))
             .unwrap(),
-            stderr: Vec::new(),
+            stderr: b"unrelated diagnostics\nairk: warning: A Windows job may stop AIRK when the program that started it closes, even with Keep running on.\r\n".to_vec(),
         };
-        assert_eq!(
-            serde_json::from_str::<Value>(&read_start_reply(&output).unwrap()).unwrap(),
-            health
-        );
+        let mut advisory = Vec::new();
+        let reported = read_start_reply(&output, &mut advisory).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&reported).unwrap(), health);
+        assert_eq!(advisory, b"airk: warning: A Windows job may stop AIRK when the program that started it closes, even with Keep running on.\n");
     }
 }
 

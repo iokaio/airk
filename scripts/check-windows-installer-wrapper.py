@@ -433,6 +433,7 @@ class Stub {
     File.Delete(record);
    }
   }
+  if (SAY_STARTER_ADVISORY) Console.Error.WriteLine("airk: warning: A Windows job may stop AIRK when the program that started it closes, even with Keep running on.");
   if (MARK_PLACED) File.WriteAllText(Path.Combine(folder,"native-placed"),"placed");
   File.WriteAllText(Path.Combine(folder,"error.txt"),"inert finalization refusal",new UTF8Encoding(false));
   if (FINAL_EXIT==0 || File.Exists(Path.Combine(folder,"resume-allowed"))
@@ -1314,7 +1315,7 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
     for item in ("service", "bin", "notices"):
         (payload / item).mkdir(parents=True, exist_ok=True)
     code = work / "stub.cs"
-    code.write_text(STUB.replace("FIXTURE_ROOT", json.dumps(str(work / "private"))).replace("MARK_PLACED", "true" if name=="resume-native-completion" else "false").replace("MUTEX_NAME", "AIRK.InertWrapper."+uuid.uuid4().hex).replace("FINAL_EXIT", str(native_exit)).replace("SEAL_EXIT", "8" if name=="seal-failure" else "0").replace("SCENARIO_ROOT", json.dumps(str(work))), encoding="utf-8")
+    code.write_text(STUB.replace("FIXTURE_ROOT", json.dumps(str(work / "private"))).replace("MARK_PLACED", "true" if name=="resume-native-completion" else "false").replace("MUTEX_NAME", "AIRK.InertWrapper."+uuid.uuid4().hex).replace("FINAL_EXIT", str(native_exit)).replace("SAY_STARTER_ADVISORY", "true" if name in ("unicode-success", "native-failure") else "false").replace("SEAL_EXIT", "8" if name=="seal-failure" else "0").replace("SCENARIO_ROOT", json.dumps(str(work))), encoding="utf-8")
     result = run([CSC, "/nologo", "/r:System.Web.Extensions.dll", "/target:exe", "/out:" + str(payload / "service/airksvc.exe"), code])
     if result.returncode: raise RuntimeError(result.stdout.decode(errors="replace"))
     (payload / "bin/airk.exe").write_bytes((payload / "service/airksvc.exe").read_bytes())
@@ -1417,6 +1418,11 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
     expected = 11 if native_exit or path_failure or name=="seal-failure" else 0
     if result.returncode != expected:
         raise AssertionError(f"{name}: exit {result.returncode}, expected {expected}; {work / 'setup.log'}")
+    if name in ("unicode-success", "native-failure"):
+        diagnostic = "A Windows job may stop AIRK when the program that started it closes, even with Keep running on."
+        log = (work / "setup.log").read_text(encoding="utf-8")
+        if (diagnostic in log) != (name == "unicode-success"):
+            raise AssertionError(f"{name}: unexpected setup progress advisory")
     requests = list((work / "private").rglob("operation-request.json"))
     if not requests: raise AssertionError("recovery requests missing")
     initial_request_bytes={p:p.read_bytes() for p in requests}

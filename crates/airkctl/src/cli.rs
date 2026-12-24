@@ -20,7 +20,7 @@ use airk_core::service::{ControlMethod, ControlResponse, ProjectBinding};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use manage::{JsonOutput, doctor::DoctorCommand, open::OpenCommand, service::ServiceCommand};
 use serde_json::Value;
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -344,7 +344,18 @@ struct Selection {
 /// matched. Every copy of the command's selection shares it, so a second route
 /// or a fallback talks to the same instance or refuses. It never picks another.
 #[derive(Clone, Default)]
-struct CommandService(Rc<OnceCell<(Rc<Recorded>, ServiceControl)>>);
+struct CommandService {
+    bound: Rc<OnceCell<(Rc<Recorded>, ServiceControl)>>,
+    starter_job_may_stop_service: Rc<Cell<bool>>,
+}
+
+impl CommandService {
+    fn observe_start(&self, started: &crate::start::Started) {
+        if started.starter_job_may_stop_service {
+            self.starter_job_may_stop_service.set(true);
+        }
+    }
+}
 
 /// The service a one-shot command asks.
 enum Located {
@@ -407,7 +418,7 @@ impl Located {
     }
 
     fn bound(selection: &Selection) -> Option<Self> {
-        let (recorded, _) = selection.service.0.get()?;
+        let (recorded, _) = selection.service.bound.get()?;
         Some(Self::Managed {
             recorded: recorded.clone(),
             service: selection.service.clone(),
@@ -425,10 +436,16 @@ impl Located {
             running(&control)?;
             return Ok(ServiceControl::explicit(control));
         }
+        let Self::Managed { service, .. } = &self else {
+            unreachable!("an explicit control never starts a service");
+        };
+        let service = service.clone();
         self.once(|recorded| {
             admit_recorded(recorded, |found, mode| {
                 let control = Path::new(&found.record.locations.state);
-                crate::start::start_with(&found.airk, control, VERSION, mode)
+                let started = crate::start::start_with(&found.airk, control, VERSION, mode)?;
+                service.observe_start(&started);
+                Ok(started)
             })
         })
     }
@@ -441,11 +458,11 @@ impl Located {
         match self {
             Self::Explicit(control) => Ok(ServiceControl::explicit(control)),
             Self::Managed { recorded, service } => {
-                if let Some((_, control)) = service.0.get() {
+                if let Some((_, control)) = service.bound.get() {
                     return Ok(control.clone());
                 }
                 let control = bind(&recorded)?;
-                Ok(service.0.get_or_init(|| (recorded, control)).1.clone())
+                Ok(service.bound.get_or_init(|| (recorded, control)).1.clone())
             }
         }
     }
@@ -812,7 +829,8 @@ fn service_state_for(
 }
 
 fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
-    match command {
+    let job_warning = selection.service.starter_job_may_stop_service.clone();
+    let code = match command {
         Command::Search(command) => {
             let format = command.output.format();
             reads::run_read(cx, &selection, "search", command.check(), format)
@@ -864,7 +882,9 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
                     command: HooksCommand::RemoveAll,
                 },
         } => finish_agent_result(cx, crate::agents::manage::remove_all_hooks()),
-    }
+    };
+    crate::start::write_job_advisory(job_warning.get(), cx.io.stderr);
+    code
 }
 
 /// Whether the command line asks for an `airk.cli/1` document, read before
@@ -1262,7 +1282,12 @@ fn run_portable(cx: &mut Context, cli: Cli, options: &GlobalOptions) -> u8 {
         Command::Open(command) => {
             let outcome = command.opening(cx).and_then(|opening| {
                 manage::open::portable(&package.control(), &command, opening.as_ref(), || {
-                    crate::start::start_portable(&package, VERSION).map(drop)
+                    let started = crate::start::start_portable(&package, VERSION)?;
+                    crate::start::write_job_advisory(
+                        started.starter_job_may_stop_service,
+                        cx.io.stderr,
+                    );
+                    Ok(())
                 })
             });
             manage::finish(cx, "open", command.output, outcome)

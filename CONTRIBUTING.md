@@ -31,6 +31,8 @@ For the native Mac workflow and architecture-specific release steps, see [the ma
 
 ### Checked Windows execution
 
+The [starter job probe](scripts/dev/starter-job/README.md) reads the job limits of the current Windows shell. It can diagnose whether the host lets AIRK leave its job at startup.
+
 For the same-user campaign execution rule, dot-source
 `scripts/dev/assert-human-execution.ps1` in the verified human shell. Call
 `Assert-AirkHumanExecution -ExpectedSid <human-SID>` to verify the effective

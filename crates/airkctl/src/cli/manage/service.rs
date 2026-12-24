@@ -191,9 +191,11 @@ fn start_at(
     verified: &Verified,
     control: &Path,
     mode: StartMode,
+    selection: &Selection,
 ) -> Result<(ControlResponse, String), ErrorLine> {
     let folders = crate::start::StartFolders::observe(&verified.record.locations, control);
     let started = crate::start::start_with(&verified.airk, control, VERSION, mode)?;
+    selection.service.observe_start(&started);
     let mut recreated = Vec::new();
     folders.report(started.started, &mut recreated);
     Ok((
@@ -215,7 +217,7 @@ fn start(selection: &Selection, mode: StartMode) -> Outcome {
         .control
         .clone()
         .unwrap_or_else(|| PathBuf::from(&verified.record.locations.state));
-    let (health, recreated) = start_at(&verified, &control, mode)?;
+    let (health, recreated) = start_at(&verified, &control, mode, selection)?;
     running(&health, recreated)
 }
 
@@ -238,7 +240,8 @@ fn stop(selection: &Selection, action: LifecycleAction) -> Outcome {
     let Some(verified) = verified.filter(|_| restart) else {
         return stopped_answer(&stopped.accepted);
     };
-    let (health, recreated) = start_at(&verified, &control, StartMode::Explicit).map_err(check)?;
+    let (health, recreated) =
+        start_at(&verified, &control, StartMode::Explicit, selection).map_err(check)?;
     restarted(&health, stopped.instance)?;
     running(&health, recreated)
 }

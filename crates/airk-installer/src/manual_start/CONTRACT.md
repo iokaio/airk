@@ -19,7 +19,9 @@ start/status to its verified I4 CLI; it implements no second startup policy.
 - No arguments: observe `airk service status --json` then request
   `airk service start --json` if needed. The launcher reads the native
   document from the public reply's `data` and reports a failed start using its
-  error message or the process diagnostics. `airk open`, `airk workbench open` and `airk rotate`
+  error message or the process diagnostics. On success it forwards the
+  service job advisory from stderr when Windows can still end the service
+  with its starter. `airk open`, `airk workbench open` and `airk rotate`
   pass through to the verified client with its original arguments and exit
   status. Other arguments report the service state and name the CLI. A
   resolver failure starts no process.

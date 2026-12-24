@@ -32,6 +32,11 @@ export interface AirkctlOptions {
 }
 
 const STATUS_POLL_MS = 5000;
+const SERVICE_JOB_ADVISORY = 'A Windows job may stop AIRK when the program that started it closes, even with Keep running on.';
+
+function publicReply(result: ProcessResult): CommandResult {
+    return commandResult(result.exitCode, result.stdout.toString('utf8'), result.timedOut ? 'timeout' : result.overflow ? 'overflow' : undefined);
+}
 
 type VerifiedInstall = Verification & { state: 'verified' };
 
@@ -259,8 +264,7 @@ export class Airkctl {
     }
 
     private async run(argv: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<CommandResult> {
-        const result = await this.process([...argv, '--json'], timeoutMs, signal);
-        return commandResult(result.exitCode, result.stdout.toString('utf8'), result.timedOut ? 'timeout' : result.overflow ? 'overflow' : undefined);
+        return publicReply(await this.process([...argv, '--json'], timeoutMs, signal));
     }
     /** Run the verified image, which is verified again (cached by file identity) before and after. */
     private async process(argv: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<ProcessResult> {
@@ -300,9 +304,14 @@ export class Airkctl {
         throw new AirkctlUnavailable('installation_changed');
     }
     /** `airk service start`: the explicit Start that clears a saved Stop. */
-    async start(): Promise<CommandResult> {
-        const result = await this.command(['service', 'start']);
+    async start(): Promise<CommandResult & { readonly startupAdvisory?: string }> {
+        this.requireRunnable();
+        const output = await this.process(['service', 'start', '--json'], 60_000);
+        const result = publicReply(output);
         await this.check();
+        if (result.class === 'success' && output.stderr.toString('utf8').split(/\r?\n/).includes(`airk: warning: ${SERVICE_JOB_ADVISORY}`)) {
+            return { ...result, startupAdvisory: SERVICE_JOB_ADVISORY };
+        }
         return result;
     }
 

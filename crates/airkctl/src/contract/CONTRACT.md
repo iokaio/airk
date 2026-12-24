@@ -17,8 +17,10 @@ line adds only `--refresh`, `--select`, `--timeout`, `--json` and
 `--markdown` in `cli/reads.rs`.
 
 **Envelope.** With `--json`, a read writes exactly one compact
-`airk.cli/1` line to stdout and nothing to stderr; `--json` with
-`--markdown` exits 2. `batch` always writes JSON: every refusal of a
+`airk.cli/1` line to stdout. If the command starts the service in a Windows
+job that may stop it with its starter, the launch writes one advisory to
+stderr. Otherwise a successful read leaves stderr empty. Combining `--json`
+with `--markdown` exits 2. `batch` always writes JSON: every refusal of a
 recognized `batch` command line, by the parser or a later check, is one
 document with `command` `"batch"` and no `id`, with or without `--json`.
 Explicit `--help` still prints Help. Members, in this order:

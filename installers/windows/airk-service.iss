@@ -163,6 +163,7 @@ var
   PrivateFolder: String;
   ProjectionOperation: String;
   ProjectionOriginalSHA: String;
+  ServiceStartAdvisory: String;
   FinalizationFailed: Boolean;
   FinalizationError: String;
   FinalizationSucceeded: Boolean;
@@ -544,6 +545,27 @@ begin
   if not Exec(Airk, Parameters, ExtractFileDir(Operation), SW_HIDE,
     ewWaitUntilTerminated, Result) then
     RaiseException('AIRK setup could not start: ' + SysErrorMessage(Result));
+end;
+
+function CompleteSetup(const Airk, Operation: String): Integer;
+var
+  Output: TExecOutput;
+  I: Integer;
+  Advisory: String;
+begin
+  if not ExecAndCaptureOutput(Airk, '__airk_role setup --operation "' + Operation + '"',
+    ExtractFileDir(Operation), SW_HIDE, ewWaitUntilTerminated, Result, Output) then
+    RaiseException('AIRK setup could not start: ' + SysErrorMessage(Result));
+  if Result <> 0 then Exit;
+  Advisory := 'A Windows job may stop AIRK when the program that started it closes, even with Keep running on.';
+  for I := 0 to GetArrayLength(Output.StdErr) - 1 do begin
+    if Output.StdErr[I] = 'airk: warning: ' + Advisory then begin
+      ServiceStartAdvisory := Advisory;
+      Log(Advisory);
+      if not WizardSilent then WizardForm.StatusLabel.Caption := Advisory;
+      Exit;
+    end;
+  end;
 end;
 
 function RecoveryDialogText(const Text: String): String;
@@ -1639,6 +1661,8 @@ begin
       if StaysStopped then
         WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10 +
           'AIRK stays stopped, as you chose. To start it, run airk service start.' + #13#10;
+      if ServiceStartAdvisory <> '' then
+        WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10 + ServiceStartAdvisory;
       WizardForm.IncTopDecHeight(WizardForm.RunList, WizardForm.AdjustLabelHeight(WizardForm.FinishedLabel));
     end;
   end;
@@ -2128,7 +2152,7 @@ begin
       if (RecoveryOperation = '') or RecoveryCompletion then begin
         if StartAfterSetup and not WizardSilent then
           WizardForm.StatusLabel.Caption := 'Finishing setup and checking whether AIRK Service is ready...';
-        if RunSetup(PreflightImage(SetupOperation), SetupOperation, '') <> 0 then
+        if CompleteSetup(PreflightImage(SetupOperation), SetupOperation) <> 0 then
           RaiseException('AIRK Service files are installed, but setup did not complete:' + #13#10 +
             SetupCompletionFailure(SetupOperation));
       end;

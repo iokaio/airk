@@ -927,6 +927,7 @@ fn started(answer: Value) -> crate::start::Started {
     crate::start::Started {
         health: serde_json::from_value(answer).unwrap(),
         started: true,
+        starter_job_may_stop_service: false,
     }
 }
 

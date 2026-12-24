@@ -142,9 +142,11 @@ pub fn started(code: i32, stdout: &str, stderr: &str) -> Outcome {
     if code == 0 {
         let health = service_data(stdout, "service start").unwrap_or(Value::Null);
         let health = health.get("observation").unwrap_or(&health);
+        let advisory = airk_process::detached::read_service_job_advisory(stderr)
+            .unwrap_or("It keeps running after this terminal closes.");
         return Outcome {
             message: format!(
-                "The AIRK service has started{}. It keeps running after this terminal closes; {STOP}",
+                "The AIRK service has started{}. {advisory} {STOP}",
                 version(health)
             ),
             code: 0,
@@ -283,6 +285,18 @@ mod tests {
         assert!(started_ok.message.contains("has started (version 1.9.0)"));
         assert!(
             started_ok
+                .message
+                .contains("keeps running after this terminal closes")
+        );
+        let attached = started(
+            0,
+            "",
+            "airk: warning: A Windows job may stop AIRK when the program that started it closes, even with Keep running on.\n",
+        );
+        assert_eq!(attached.code, 0);
+        assert!(attached.message.contains("A Windows job may stop AIRK"));
+        assert!(
+            !attached
                 .message
                 .contains("keeps running after this terminal closes")
         );

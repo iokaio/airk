@@ -2096,10 +2096,10 @@ async fn start_with_observation_clock(
         Some(stderr) => {
             airk_process::detached::spawn_detached_fixture(&service_executable, &arguments, stderr)
         }
-        None => airk_host::native_process::spawn_detached(&service_executable, &arguments),
+        None => airk_process::detached::spawn_detached_service(&service_executable, &arguments),
     };
     #[cfg(all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))))]
-    let launched = airk_host::native_process::spawn_detached(&service_executable, &arguments);
+    let launched = airk_process::detached::spawn_detached_service(&service_executable, &arguments);
     #[cfg(not(windows))]
     let launched = airk_host::native_process::spawn(&mut command);
     let mut child = match launched {
@@ -2130,6 +2130,10 @@ async fn start_with_observation_clock(
             && (admission.deadline().is_none() || clock.monotonic() < until)
         {
             let _ = bootstrap(root, "ready", Some(observation.process_id), None);
+            #[cfg(windows)]
+            if observation.process_id == child.id() && child.starter_job_may_stop_service() {
+                airk_process::detached::write_service_job_advisory(&mut std::io::stderr().lock());
+            }
             // Reap if this host process remains alive after its detached child exits.
             let _ = std::thread::Builder::new()
                 .name("airk-service-reaper".into())

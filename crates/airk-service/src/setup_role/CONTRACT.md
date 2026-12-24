@@ -1435,6 +1435,14 @@ and leaves existing alias files alone during an in-place upgrade. Current
 ownership, compatibility, payload, root, and recovery checks still apply.
 Resume reads the original request and refuses a new opt-out switch.
 
+## Windows starter jobs
+
+Setup starts the service through the installed client's usual native launch.
+If the service stays in a Windows job that may end it with the starter, the
+client emits a single advisory on stderr. The Windows wrapper relays that
+advisory in Setup progress and on the completion page. The existing health
+observation and setup receipt carry their existing data.
+
 ## Direct portable startup in Trim
 
 Trim's package launcher uses its extracted pair and package-private storage.

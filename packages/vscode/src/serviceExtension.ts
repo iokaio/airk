@@ -266,6 +266,7 @@ export class AirkWindow implements vscode.Disposable, PageHost {
             if (state.kind === 'ready') { return undefined; }
             if (state.kind !== 'stopped') { return { message: describe(state) }; }
             const result = await this.airkctl.start();
+            if (result.startupAdvisory) { void vscode.window.showWarningMessage(result.startupAdvisory); }
             return result.error ? { message: result.error.message } : undefined;
         } catch (error) { return { message: errorOf(error).message }; }
         finally { this.starting = false; this.changed(); }

@@ -385,6 +385,35 @@ test('a verified pointer with a contradictory version or unknown status never co
     assert.equal(unknown.kind, 'refused');
 });
 
+test('an explicit start forwards only the service job advisory from successful stderr', async () => {
+    const { host, installId } = sessionInstall();
+    const status = serviceStatus(installId);
+    const advisory = 'A Windows job may stop AIRK when the program that started it closes, even with Keep running on.';
+    let stderr = '';
+    const airkctl = new Airkctl({ clientVersion: '1.9.0', verifyHost: host, noticePollMs: 0,
+        gate: () => undefined,
+        spawner: async (_file, argv) => {
+            if (argv[0] === 'version') {
+                return commandResult(doc({ capabilities: superset, executable_sha256: '1'.repeat(64),
+                    installation: { ...status.installation, pair: 'exact' } }), 'version');
+            }
+            if (argv[1] === 'status') { return commandResult(status, 'service status'); }
+            assert.deepEqual(argv, ['service', 'start', '--json']);
+            return { ...commandResult({ status: 'health' }, 'service start'), stderr: Buffer.from(stderr) };
+        } });
+    try {
+        await airkctl.check();
+        assert.equal((await airkctl.start()).startupAdvisory, undefined);
+        stderr = 'unrelated diagnostics\r\n' + `airk: warning: ${advisory}\r\n`;
+        const started = await airkctl.start();
+        assert.equal(started.class, 'success');
+        assert.deepEqual(started.data, { status: 'health' });
+        assert.equal(started.startupAdvisory, advisory);
+    } finally {
+        airkctl.dispose();
+    }
+});
+
 test('a stopped window sees an external start through local status polling only', async () => {
     const { host, installId } = sessionInstall();
     const installed = serviceStatus(installId);

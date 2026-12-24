@@ -27,6 +27,13 @@ const POLL: Duration = Duration::from_millis(100);
 pub struct Started {
     pub health: ControlResponse,
     pub started: bool,
+    pub starter_job_may_stop_service: bool,
+}
+
+pub(crate) fn write_job_advisory(needed: bool, output: &mut dyn std::io::Write) {
+    if needed {
+        airk_process::detached::write_service_job_advisory(output);
+    }
 }
 
 pub(crate) struct StartFolders<'a>(Vec<(&'static str, &'a Path)>);
@@ -229,6 +236,19 @@ struct Launched {
 }
 
 impl Launched {
+    fn starter_job_may_stop_service(&self, health: &ControlResponse) -> bool {
+        #[cfg(windows)]
+        {
+            matches!(health, ControlResponse::Health { observation } if observation.process_id == self.child.id())
+                && self.child.starter_job_may_stop_service()
+        }
+        #[cfg(unix)]
+        {
+            let _ = health;
+            false
+        }
+    }
+
     fn exited(&mut self) -> Option<String> {
         match self.child.try_wait() {
             Ok(Some(status)) => Some(status.to_string()),
@@ -240,6 +260,43 @@ impl Launched {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+thread_local! {
+    static STARTER_JOB_FIXTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run the native service launch under the job owned by the private test launcher.
+/// Other runtime fixtures retain their contained launch and redirected output.
+#[cfg(all(
+    windows,
+    debug_assertions,
+    feature = "test-i4-fixture",
+    feature = "test-support"
+))]
+pub fn with_starter_job_fixture<R>(control: &Path, run: impl FnOnce() -> R) -> anyhow::Result<R> {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            STARTER_JOB_FIXTURE.set(self.0);
+        }
+    }
+
+    crate::install::with_runtime_fixture(control, || {
+        let inherited = std::env::var_os(airk_process::user_folders::RUNTIME_FIXTURE_ROOT_ENV)
+            .ok_or_else(|| anyhow::anyhow!("starter job fixture requires a private child root"))?;
+        let inherited = airk_process::user_folders::checked_runtime_fixture_root(
+            Path::new(&inherited),
+            control,
+        )?;
+        anyhow::ensure!(
+            inherited == crate::install::runtime_fixture_root(control)?,
+            "starter job fixture child root does not match the bound runtime",
+        );
+        let _restore = Restore(STARTER_JOB_FIXTURE.replace(true));
+        Ok(run())
+    })?
 }
 
 /// Start `airk` detached as the private role; it inherits no handles and no
@@ -262,8 +319,8 @@ fn launch(
         arguments.push("--portable".into());
     }
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    let child = if portable {
-        airk_process::detached::spawn_detached(airk, &arguments)
+    let child = if portable || STARTER_JOB_FIXTURE.get() {
+        airk_process::detached::spawn_detached_service(airk, &arguments)
     } else {
         let root = crate::install::runtime_fixture_root(control)
             .map_err(|error| failed(format!("{error:#}")))?;
@@ -274,7 +331,7 @@ fn launch(
         airk_process::detached::spawn_detached_in_runtime_fixture(airk, &arguments, &root)
     };
     #[cfg(all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))))]
-    let child = airk_process::detached::spawn_detached(airk, &arguments);
+    let child = airk_process::detached::spawn_detached_service(airk, &arguments);
     #[cfg(unix)]
     let child = {
         let mut command = std::process::Command::new(airk);
@@ -392,6 +449,7 @@ fn start_target(
         return Ok(Started {
             health,
             started: false,
+            starter_job_may_stop_service: false,
         });
     }
     let mut nonce = [0u8; 16];
@@ -427,6 +485,7 @@ fn start_target(
     let _ = std::fs::remove_file(&request);
     outcome?
         .map(|health| Started {
+            starter_job_may_stop_service: launched.starter_job_may_stop_service(&health),
             health,
             started: true,
         })

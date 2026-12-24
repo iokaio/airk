@@ -19,6 +19,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub mod starter_job_fixture;
+
 /// The pre-parse selector for private roles.
 pub const SELECTOR: &str = "__airk_role";
 /// U93: the interim role that reaches the pre-split operations with Phase 7
@@ -813,7 +816,10 @@ pub async fn run(request: RoleRequest) -> Result<()> {
     match request {
         RoleRequest::ServiceDetached { runtime_dir, nonce } => {
             #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-            crate::service_runtime::admit_required_runtime_fixture(&runtime_dir)?;
+            {
+                crate::service_runtime::admit_required_runtime_fixture(&runtime_dir)?;
+                starter_job_fixture::watch_controller()?;
+            }
             run_detached(&runtime_dir, nonce).await
         }
         RoleRequest::ExtractedService { runtime_dir, nonce } => {
