@@ -14,6 +14,8 @@ Use `airk folder list` to find folder names and IDs, and `airk group list` to se
 
 ## One-container deployment
 
+AIRK 1.10 does not run inside a Docker container. Install it on native Ubuntu or in Ubuntu under WSL. [Container limits](releases/known-issues.md)
+
 **AIRK 1.9 container procedure.** The commands in this section are for the 1.9 source checkout. AIRK 1.9 has no
 published container image, and the container is not built or tested in CI. Run
 `python scripts/check-container.py --image <your image>` yourself after building.

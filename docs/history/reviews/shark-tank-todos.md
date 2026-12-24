@@ -235,7 +235,7 @@
 
 ### REQ-P-4 — Scale qualification document and roadmap update
 - **Source:** §7 T4 exit
-- **Requirement:** Create or extend `docs/architecture/scale-qualification.md` with one table per campaign size, each row carrying REQ-G-5 provenance. When the 100k campaign has a recorded run, update `docs/history/superseded/roadmap.md` to move "large repositories" from open to bounded-with-evidence, stating the bound (the largest size with recorded numbers) explicitly.
+- **Requirement:** Create or extend `docs/archives/architecture/scale-qualification.md` with one table per campaign size, each row carrying REQ-G-5 provenance. When the 100k campaign has a recorded run, update `docs/history/superseded/roadmap.md` to move "large repositories" from open to bounded-with-evidence, stating the bound (the largest size with recorded numbers) explicitly.
 - **Acceptance:** The roadmap wording references the qualification document and the bound; no claim exceeds a recorded campaign.
 
 ---
@@ -343,7 +343,7 @@
 
 ### REQ-D-2 — Benchmark page
 - **Source:** §8 item 7 ("add a benchmark page with the method")
-- **Requirement:** `docs/retrieval-quality.md` (REQ-R-4) and `docs/architecture/scale-qualification.md` (REQ-P-4) are linked from the README as "Benchmarks", with a short index page `docs/benchmarks.md` that states, in order: what was measured, against what, on what corpus, on what hardware, and when.
+- **Requirement:** `docs/retrieval-quality.md` (REQ-R-4) and `docs/archives/architecture/scale-qualification.md` (REQ-P-4) are linked from the README as "Benchmarks", with a short index page `docs/benchmarks.md` that states, in order: what was measured, against what, on what corpus, on what hardware, and when.
 - **Acceptance:** The index page exists and links resolve.
 
 ### REQ-D-3 — Marketplace description

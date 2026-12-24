@@ -843,7 +843,7 @@ The maintainer explicitly selected Report as the default on 2 November 2026,
 superseding P3's original Off default. Evidence reads resolve omitted controls to
 8 distinct sources, 16 MiB aggregate raw bytes and a cooperative 2,000-ms deadline;
 Off remains an explicit no-hashing path. Metadata-only reads/plans skip capture.
-The [guide](../product/interfaces/source-verification.md) records controls, receipts and limitations.
+The [guide](../archives/product/interfaces/source-verification.md) records controls, receipts and limitations.
 
 Implemented, not yet accepted: bounded reference inventory; read-only native
 streamed SHA-256 capture with policy, identity and publication fences; complete
@@ -4903,7 +4903,7 @@ stages and **19** scoped ARM64 Neo tests passed; Neo cleanup exited zero and
 removed the target. This is a local phase checkpoint, not publication or final
 installed-editor acceptance.
 
-The [refresh guide](../product/interfaces/source-verification.md#explicit-reference-refresh)
+The [refresh guide](../archives/product/interfaces/source-verification.md#explicit-reference-refresh)
 describes the first wave: one existing index and at most 64 referenced sources,
 subject to wire limits, with complete configured-source metadata authority even
 for selected work. Partial Project/path grants and several refreshed indexes in

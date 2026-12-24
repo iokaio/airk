@@ -585,7 +585,7 @@ For each phase, measure common tasks: calls, elapsed time, evidence/output bytes
 
 - [VS Code extension](../../../product/setup/vscode-extension.md): a new Workbench section.
 - [Architecture](../../../architecture/architecture.md): parser, bounded native read composition, adapter/host boundaries and crate ownership in §3.1; no generation or agent orchestration.
-- [Unified MCP](../../../product/interfaces/unified-mcp.md) and [MCP contract](../../../product/interfaces/mcp.md): discoverable `parse`, catalog count, strict prepare/execute schema, scope, budgets, partial results and agent examples; native alias compatibility.
+- [Unified MCP](../../../archives/product/interfaces/unified-mcp.md) and [MCP contract](../../../product/interfaces/mcp.md): discoverable `parse`, catalog count, strict prepare/execute schema, scope, budgets, partial results and agent examples; native alias compatibility.
 - [Usage reporting](../../../product/usage/usage-reporting.md): the `airk-workbench` client family.
 - `tools/parser-train/README.md`: how to retrain.
 - [Documentation index](../../../README.md): link this plan, and later the shipped guide.

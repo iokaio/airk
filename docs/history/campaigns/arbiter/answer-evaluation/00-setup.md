@@ -223,9 +223,9 @@ fixed in the private evaluation build:
    source hints are still honoured at batch boundaries
    (`crates/airk-kernel/src/service_enrichment.rs`).
 
-The affected documents (`docs/architecture/current-index-runtime.md`,
-`docs/architecture/service/service-jobs.md`, `docs/architecture/service/service-resources.md`,
-`docs/architecture/service/service-vector-regeneration.md` and `docs/architecture/service/service-freshness.md`) were
+The affected documents (`docs/archives/architecture/current-index-runtime.md`,
+`docs/archives/architecture/service/service-jobs.md`, `docs/architecture/service/service-resources.md`,
+`docs/archives/architecture/service/service-vector-regeneration.md` and `docs/architecture/service/service-freshness.md`) were
 updated with them. The patch is
 `vectors-diag/indexer-fixes-r2.patch` (SHA-256 `7e11b481…f55f22843`).
 

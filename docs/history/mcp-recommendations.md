@@ -206,7 +206,7 @@ Address the evidence gaps before using this session as a quantitative before/aft
 
 ### Phase 1 — Correct routing guidance first (5.7, 5.8)
 
-Update [native descriptions](../../crates/airk-mcp/src/lib.rs), [unified instructions/descriptions](../../crates/airk-mcp/src/unified.rs), and the reciprocal [MCP](../product/interfaces/mcp-developer-guide.md) and [CLI](../product/interfaces/cli-developer-guide.md) developer guides together:
+Update [native descriptions](../../crates/airk-mcp/src/lib.rs), [unified instructions/descriptions](../../crates/airk-mcp/src/unified.rs), and the reciprocal [MCP](../product/interfaces/mcp-developer-guide.md) and [CLI](../archives/product/interfaces/cli-developer-guide.md) developer guides together:
 
 - Make `outline` explicitly a paged indexed-evidence read in file order; make `suggest_view` explicitly a UI proposal that returns no source evidence. A route such as `code/outline` is a page name.
 - Recommend compact `symbols` for known definitions, scoped `references` for exact textual uses, then bounded `read_file`/`context`; reserve conceptual `search` for prose/questions and supplementary discovery. Explain that documents, comments and scripts can appear in textual results. Explain the overlapping fact families without asserting that `symbols` is intrinsically cheaper: both use shared native fact retrieval, and their actual cost must be measured.

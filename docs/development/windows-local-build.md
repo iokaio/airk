@@ -2,7 +2,7 @@
 
 For AIRK 1.10.2, build the matching `airksvc` service and `airk` CLI, then package the Windows x64 installer, VSIX and portable ZIP. The target-specific VSIX contains the installer and can set up AIRK offline. [Build and package commands](../../CONTRIBUTING.md#local-product-builds)
 
-The [1.8.14 manual-test record](../releases/release-1.8.14.md) describes the earlier bundled-extension build and its installed-editor evidence.
+**Historical Windows build evidence (1.8).** The [1.8.14 manual-test record](../releases/release-1.8.14.md) describes the earlier bundled-extension build and its installed-editor evidence.
 
 The [1.8.7 predecessor record](../releases/release-1.8.7.md) consolidates the earlier unpublished 1.8.0-1.8.6 work and retains its dated preparation and publication evidence. At that preparation checkpoint, the stable version was [1.7.6](../releases/release-1.7.6.md). These and the prior 1.4.x build records retain their original scope.
 
@@ -31,9 +31,9 @@ does not edit configuration itself and never touches user-level configuration or
 The earlier single-helper, connection-enrollment and launcher-cleanup forms
 were removed with the credential (local trust plan, phase B).
 
-Historical October 25 manual-test checkpoint: cleanup, help and live-status changes used 1.4.0. The later 1.4.1 installer candidate is also historical; follow [versioning](versioning.md) and [1.8.14 candidate notes](../releases/release-1.8.14.md). Those earlier Windows checks do not replace installed-editor acceptance or native macOS/Linux qualification. The historical catalog advertised 29 tools. The current agent interface offers scoped reads. See [the MCP catalog](../product/interfaces/unified-mcp.md).
+**AIRK 1.4.0–1.4.1, 25 October 2026.** cleanup, help and live-status changes used 1.4.0. The later 1.4.1 installer candidate is also historical; follow [versioning](versioning.md) and [1.8.14 candidate notes](../releases/release-1.8.14.md). Those earlier Windows checks do not replace installed-editor acceptance or native macOS/Linux qualification. The historical catalog advertised 29 tools. The current agent interface offers scoped reads. See [the current MCP tools](../product/interfaces/mcp.md) and the [earlier catalog](../archives/product/interfaces/unified-mcp.md).
 
-Historical October 25 onboarding follow-up: automatic trusted-workspace setup was covered by extension regressions and package closure checks. The current working build uses [explicit index setup and search selection](../product/setup/service-project-setup.md); opening a trusted folder does not register or index it. Earlier installed-editor receipts and the manual-dialog harness below retain their original VSIX scope.
+**AIRK 1.4.0–1.4.1 onboarding record, 25 October 2026.** automatic trusted-workspace setup was covered by extension regressions and package closure checks. The current working build uses [explicit index setup and search selection](../product/setup/service-project-setup.md); opening a trusted folder does not register or index it. Earlier installed-editor receipts and the manual-dialog harness below retain their original VSIX scope.
 
 From the repository root, build the matched native service and CLI.
 
@@ -126,7 +126,7 @@ The pinned quick-status native smoke emits content-free attempt timing/outcome o
 - Locked dependency restoration fails: check network/registry access; do not regenerate locks or enable dependency scripts just to suppress a failure.
 - Missing native executable or platform mismatch: use the produced win32-x64 VSIX, not the raw TypeScript package directory. Native binaries are staged only during packaging.
 - Writer lock after an interrupted native job: follow [operations and recovery](../operations.md); do not delete a live writer's lock.
-- Index budget reached: manage unused collections or raise the machine-scoped soft budget, then Resume. Manual indexing intentionally overrides the soft limit.
+- Index budget reached: inspect the selected folder and per-volume headroom before resuming. Manual indexing still follows quota and physical admission. [Storage quotas](../product/indexing/storage-quotas.md)
 
 Hosted equivalents and credentials are described in [CI and builds](ci-and-builds.md).
 
@@ -140,6 +140,8 @@ untouched and the new service starts with no folders. See its
 
 ### Installed-editor legacy scenario (retired)
 
+**AIRK 1.8.16 development record.**
+
 **9 November 2026:** the native in-place catalog upgrade (P5) was removed, and
 every pre-1.8.16 installation now takes the
 [clean break](../product/setup/upgrade-rebuild-fallback.md). The automated `legacy` installed-editor
@@ -150,4 +152,4 @@ By user decision it was retired: `scripts/prepare-native-editor-legacy.py`,
 `legacyUpgradeCoverage` summary field and their synthetic tests were removed.
 Upgrades from old installations are tested manually in installed editors. The
 earlier design and evidence remain in the
-[fixture compatibility record](testing/fixture-compatibility.md) and Git history.
+[fixture compatibility record](../archives/development/testing/fixture-compatibility.md) and Git history.

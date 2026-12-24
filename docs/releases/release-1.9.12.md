@@ -58,12 +58,12 @@ Use the [downloads page](https://airk.ioka.io/) for platform instructions. Check
 - **Storage and memory.** New plain indexes can exceed configured storage quotas. In memory-constrained Linux environments, the service can count reclaimable file cache as memory in use. The known-issues list gives workarounds.
 - **Intel Mac qualification.** Current testing uses Apple silicon for local installation journeys. See the known-issues list for the earlier hosted Intel coverage.
 
-[Workbench known issues](../campaigns/workbench-v2/known-issues.md) · [User test run and deferred findings](../roadmap/1.9.1/user-test-run.md)
+[Workbench known issues](../campaigns/workbench-v2/known-issues.md) · [User test run and deferred findings](../archives/roadmap/1.9.1/user-test-run.md)
 
 ## Validation
 
 The scored Workbench run recorded two accepted scenarios for each combination of Claude Code, Codex and GitHub Copilot in the browser, VS Code and the terminal. That is scoped evidence of those scenarios. Final candidate and publication checks have their own records.
 
-[Implementation plan](../roadmap/1.9.1/impl-plan.md) · [Findings tracker](../roadmap/1.9.1/findings-tracker.md) · [User test run](../roadmap/1.9.1/user-test-run.md)
+[Implementation plan](../archives/roadmap/1.9.1/impl-plan.md) · [Findings tracker](../archives/roadmap/1.9.1/findings-tracker.md) · [User test run](../archives/roadmap/1.9.1/user-test-run.md)
 
 <sup>1</sup> If you have installed 1.9.0 on a Mac with the default login startup, the upgrade can stop with “AIRK is still open” because the 1.9.0 login item keeps restarting the AIRK service. Turn off AIRK in System Settings > General > Login Items & Extensions and try the installer again (this workaround has not been tested end to end), then [open an issue](https://github.com/iokaio/airk/issues) if it still stops.

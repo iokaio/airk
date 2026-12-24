@@ -8,9 +8,17 @@ unblock a source. Configuration inputs inside an excluded source scope also
 require the native source-policy check before capture; selecting a different
 extraction policy does not bypass that check.
 
+If analysis of an eligible text file fails or exceeds its work limit, AIRK may retain lexical text as `partial-text-only` without structural facts. The bounded selection diagnostics explain the fallback. Office and non-text sources need their supported extractor. [Indexing contract](../../../crates/airk-kernel/src/current/indexing/CONTRACT.md)
+
+## Earlier extraction policies
+
+**AIRK 1.8 and 1.9.**
+
 Extraction policy selects an existing native adapter for each eligible source file and, in version 3, the collection’s indexing detail. It is persisted in collection state, separately from source files and editor settings. It does not install parsers, execute build files, follow imports, or enable an external producer.
 
 ## Inspect, validate and save
+
+**AIRK 1.8 and 1.9 policy commands.**
 
 ```powershell
 airk settings project extraction_policy
@@ -35,6 +43,8 @@ Agent Lean is the new-collection default from 1.2.3; it was opt-in in 1.2.0–1.
 
 ## Detail-aware extraction
 
+**AIRK 1.8 and 1.9 extraction-detail control.**
+
 For qualified common grammar profiles, detail is selected before rich syntax evidence is built. Essential still parses and walks the source, but captures only cheap written definition/signature spans for semantic planning. It does not build optional code facts, scope/documentation metadata or continuity fingerprints. Balanced retains generic call evidence alongside declarations, imports, structural facts, recognized framework call/annotation cues and declaration continuity. Detailed keeps the existing supported evidence. The qualified shared path covers Rust, Python, JavaScript, TypeScript/TSX, Go, Java, C/C++, C#, Bash, PowerShell, Lua, Swift, Kotlin, JSON, YAML, TOML and CSS; this optimization does not expand those adapters' language understanding.
 
 Essential Markdown, instruction Markdown and plain text collect heading spans without date, quantity, modality or requirement classification. PPTX applies that selected prose work after native text extraction. Qualified Markdown/code children in composite hosts receive the parent detail, with child coordinates and native locations preserved. Detailed document continuity uses a separate unit-only pass that does not repeat factual classification. DOCX/XLSX, repaired PHP/Ruby/SQL, repository/project/specialist adapters and other unqualified producers still build their supported raw evidence before detail selection. Composite host structure likewise retains its existing producer path. Native Office conversion still runs before prose classification.
@@ -44,6 +54,8 @@ Transient semantic seeds hold bounded written coordinates separately from retain
 The current extraction identity is `native-facts/11`, native adapter versions include `/sizing-1/detail-3` (detail 3: Agent Lean and the Lean retained profile also keep `exception_handler` facts), and chunk strategy remains 3. This is a rebuild boundary for older derived indexes. Open the index in **Indexes and sources** in AIRK Management. If it shows **Rebuild required**, select **Review rebuild** to rebuild from source while preserving saved collection configuration. Supporting extraction-policy versions 1–3 preserves configuration semantics; it does not make old index formats readable. Worker count is separate from policy and identity; see [bounded extraction workers](ingestion-limits.md#bounded-extraction-workers).
 
 ## Rules and selection
+
+**AIRK 1.8 and 1.9 selection policy and overrides.**
 
 ```json
 {
@@ -74,6 +86,8 @@ Index reports expose bounded `selection_diagnostics` warnings, including the ada
 
 ### Captured header context
 
+**AIRK 1.8 and 1.9 configuration contract; see [current format support](formats.md).**
+
 Version 2 can select C/C++ headers from explicitly declared local compilation arguments:
 
 ```json
@@ -93,6 +107,8 @@ Only the declared configuration files are captured, using registered-root discov
 
 ## Configured versus published state
 
+**AIRK 1.8 and 1.9 policy contract.**
+
 All three commands return policy status:
 
 | Field | Meaning |
@@ -108,9 +124,13 @@ Selection is recomputed before extraction reuse. Files whose effective profile r
 
 ## Inspecting a policy
 
+**AIRK 1.8 and 1.9 policy commands.**
+
 Open **AIRK: Manage Indexes and Sources** in VS Code to find the target index. From the CLI, `airk settings project extraction_policy` reports its native policy. Follow the validation and configuration steps above to change it. Run `airk index` when you are ready to publish the new extraction.
 
 ## Explicit versioned retained profiles
+
+**AIRK 1.8 and 1.9 format evidence.**
 
 The **locally accepted P11b working build**, on working version **1.8.8**, introduces Lean and Rich as separate retained
 profiles under extraction-profile contract 3 and policy version 4. Existing

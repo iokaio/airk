@@ -3267,7 +3267,7 @@ reader consequently serves the absent-history view. The indexing performance
 plan already assigns this port to the plain store. CLI, kernel and MCP still
 owe their positive retained-window behavior. Gate 7.2 remains open.
 [Original port](../../../indexing/performance-plan.md#open-work-in-order-for-the-next-session) ·
-[Public behavior](../../../architecture/service/service-change-retention.md)
+[Public behavior](../../../archives/architecture/service/service-change-retention.md)
 
 **Storage decision for review.** Keep the existing SQLite store and public
 revision tokens. Specify how the existing parent tokens, timestamps, event

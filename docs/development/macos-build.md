@@ -1,6 +1,8 @@
 # Building and checking AIRK for macOS
 
-## 1.9 Mac Neo readiness build
+<a id="19-mac-neo-readiness-build"></a>
+
+## Build and check the AIRK 1.10 runtime on Mac Neo
 
 Start from a clean checkout of the intended source revision. For an unpublished
 revision, verify and fetch a Git bundle into a separate checkout on the Neo.
@@ -80,6 +82,8 @@ notarization and installed acceptance use the [release workflow](release-workflo
 
 ## Recheck the 6 December readiness failures
 
+**AIRK 1.9 only, 6 December 2026.** The `--model` commands below require the earlier runtime and client fixture. In AIRK 1.10 use the model-free commands above.
+
 When the coordinator schedules the Neo, transfer the reviewed
 `prep/macos-readiness` revision by Git bundle into a clean checkout. Use the
 identity, disk and environment setup above. Use a fresh
@@ -106,6 +110,7 @@ cases='test(=cli::tests::library_json::library_json_catalog_apply_commands_keep_
 cargo nextest run --profile ci -p airkctl --locked --timings --target "$target" \
   --test-threads 2 -E "$cases" >"$lane/evidence/airkctl-recheck.log" 2>&1
 
+# AIRK 1.9 historical model smoke. Use the model-free 1.10 check above.
 python3 -B scripts/check-service-clients.py --runtime-dir "$runtime" --files 16 --model \
   --preserve-pair-metadata --report "$lane/evidence/clients.json" >"$lane/evidence/clients.log" 2>&1
 
@@ -130,6 +135,8 @@ Both 1.9.0 DMGs shipped signed and notarized. The hosted Intel release canary ex
 
 ## Historical 1.8.14 build
 
+**AIRK 1.8.14 and 1.9 development evidence.** The following layout, model and signing details describe those builds. For 1.10 use the runtime above and the [current release workflow](release-workflow.md).
+
 **1.8.14 source implementation; unpublished and not yet Mac-qualified.** Build
 and exercise the single-executable runtime on the intended architecture. Apple
 Silicon preparation, portable tests or signing alone do not qualify Intel,
@@ -139,6 +146,8 @@ The [dated predecessor guide](../history/reviews/macos-build-before-static-main-
 preserves the former pair/dynamic-library/copied-launcher instructions and results.
 
 ## Prerequisites and native layout
+
+**AIRK 1.8.14 model-bearing build.** The `local-inference` and `--model` recipe below is historical. See [the 1.10 build](#build-and-check-the-airk-110-runtime-on-mac-neo).
 
 Use the repository-pinned Rust 1.100.1, Xcode Command Line Tools, Python 3.11+,
 Node.js 24.15.0 and locked extension dependencies. PowerShell 7 runs repository
@@ -152,7 +161,7 @@ build SDK is separately recorded; using a newer SDK is not oldest-OS acceptance.
 | Apple Silicon | `aarch64-apple-darwin` | `darwin-arm64` |
 | Intel | `x86_64-apple-darwin` | `darwin-x64` |
 
-The service and CLI stay inside `AIRK.app/Contents/MacOS/`. Both models are embedded in the service. The builder inspects native imports, verifies the model inventory, runs the model smoke and seals the app resources and legal notices in the install manifest. [Model provisioning](../product/indexing/embedded-models.md)
+In the AIRK 1.8.14 bundle, the service and CLI stayed inside `AIRK.app/Contents/MacOS/`. The service embedded the models. Its builder inspected native imports, checked and exercised the models, and sealed the app resources and notices in the install manifest. [Model provisioning](../archives/product/indexing/embedded-models.md)
 
 With the verified model cache selected, one coordinated Cargo owner runs:
 
@@ -161,6 +170,7 @@ npm ci --ignore-scripts --no-audit --no-fund --prefix packages/vscode
 cargo fmt --all --check
 python3 scripts/dev-check.py -p airk-cli --features local-inference --target-dir target
 python3 scripts/build-service-runtime.py --profile release --destination artifacts/local/macos-1.8.14/runtime
+# AIRK 1.8.14 historical model smoke. The 1.10 checker has no --model option.
 python3 scripts/check-service-clients.py --runtime-dir artifacts/local/macos-1.8.14/runtime --files 16 --model
 python3 scripts/check-service-install.py --runtime artifacts/local/macos-1.8.14/runtime
 npm test --prefix packages/vscode
@@ -186,6 +196,8 @@ static-library observations qualifies an AIRK link, model, installer or GUI run.
 See the [implementation ledger](../research/one-airk-implementation.md).
 
 ## Package and sign the exact tested runtime
+
+**AIRK 1.8.14 packaging and signing record.** For 1.10 use the [current release workflow](release-workflow.md).
 
 Package the matching native architecture:
 
@@ -219,6 +231,8 @@ manifest rewrite. Apple trust, payload integrity and actual Code acceptance are
 separate checks.
 
 ## CI, upgrades and installed-client acceptance
+
+**AIRK 1.8.14 and 1.9 evidence.** For current lexical canaries and signed packages, see [CI and builds](ci-and-builds.md).
 
 PRs and main run Python contracts on both Mac architectures and a small Apple Silicon process fixture on code changes. The release rehearsal builds each native Mac pair once, verifies installation, model search and abrupt-kill recovery, and supplies the tested archive to its respective signer. [CI selection](ci-and-builds.md#checks-selected-by-the-change)
 
@@ -264,6 +278,8 @@ their own receipts. See [installation](../product/setup/service-installation.md)
 
 ## Native direct-manager acceptance
 
+**AIRK 1.8.14 record.** For 1.10, use the [build and check above](#build-and-check-the-airk-110-runtime-on-mac-neo).
+
 On the selected standard user's Mac GUI session, current schema-2 acceptance is:
 
 ```sh
@@ -280,6 +296,8 @@ consent, signing/notarization, upgrade/rollback and installed-editor results
 separately when those paths are exercised.
 
 ## Prior failures and remaining evidence
+
+**AIRK 1.8.14 record.**
 
 The dated predecessor guide retains CI 41380069062 attempts 1/2, later cold-client
 fixes and authenticated historical Mac successes. Their exact source/artifacts

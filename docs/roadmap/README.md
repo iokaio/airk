@@ -1,21 +1,41 @@
 # Roadmap
 
-This folder records decisions made for 1.9.0, remaining risks and proposals for later work. The owner approves new work before it moves into a campaign plan and ledger.
+This folder holds proposals and follow-up lists. None of them is a commitment, and none is a guide to AIRK 1.10.2. The owner approves each item before work starts. Most were written for the time after 1.9, before 1.10 removed models, vector search and agent launching, so check a proposal against the [current product](../README.md) before you rely on it.
+
+## Shipped
 
 | File | Contents |
 | --- | --- |
-| [1.9.1/](1.9.1/README.md) | Small defects collected for the 1.9.1 patch, one file each |
-| [querylang.md](querylang.md) | Search expressions, the query builder and suggestions approved for the 1.10 Preview. The syntax may change. |
-| [todo.md](todo.md) | Open follow-ups from the 1.9.0 publication: Marketplace check window, Linux and macOS asset re-verification, the Windows uninstall fix and the owner's open decisions. |
-| [architecture.md](architecture.md) | Proposal: a staged reorganization of the code (generated lists, test seams, narrower crate boundaries) that keeps every behaviour and makes change safer |
-| [vscode-agents-window.md](vscode-agents-window.md) | Proposal: run the AIRK extension in the VS Code Agents window through its existing editor panels, follow the active session's workspace, and declare support once tested |
-| [orca.md](orca.md) | Proposal: a read-mostly Orca plugin that shows AIRK index status, search, tasks, reviews, galleries and agent activity beside the worktrees and agents Orca manages |
-| [tasks.md](tasks.md) | Proposal: a permanent, searchable task index that people and AI agents read and update, so planned and partly finished work is never held only in agent memory |
-| [pairing.md](pairing.md) | Proposal: AI agent pair programming as a first-class way of working, with roles, protocols, cost limits and the XP practices that fit agents |
-| [pair-programming-agents.md](pair-programming-agents.md) | Proposal: a pair coordinator inside AIRK that runs the peer skills (review, decision, plan, implementation) for two agents without Orca, first with one keypress per turn. The owner agreed with its recommendations on 14 December 2026; work has not started |
-| [ideas.md](ideas.md) | An assessment of the last two months of development, and 17 ideas for taking AIRK forward, ordered by value |
-| [ci-and-release.md](ci-and-release.md) | December cost comparison and the parts adopted for 1.9, including standard PR feedback and the four-target release rehearsal |
-| [deployment.md](deployment.md) | Proposed WSL and Linux packaging improvements, plus the source-built container supported after decision 107 |
-| [remote-server/](remote-server/remote-server.md) ([extended enterprise proposal](remote-server/remote-server-extended.md)) | Proposal: an AIRK Remote Server that keeps indexes for a team's git repositories and branches, serves them read-only to local AIRK services, and offers a web interface for management, search and AI chat, with the architecture, retrieval engine, API, identity and operations options compared |
-| [cleanup.md](cleanup.md) | Cleanup after 1.9, starting with removing the unreachable Management bridge pages |
-| [ui-known-issues.md](ui-known-issues.md) | Outstanding regression work, dated Windows results, and the Linux file-cache and plain-index quota issues |
+| [querylang.md](querylang.md) | Search expressions, the query builder and suggestions. Shipped in 1.10.0 as a preview under [Decision 193](../campaigns/workbench-v2/decisions.md#decision-193--search-expressions-and-the-query-builder-ship-in-110-as-a-preview); the syntax may change. The file keeps the proposal as written, with its [mockups](querylang/README.md) |
+
+## Adopted, in whole or in part
+
+| File | Contents |
+| --- | --- |
+| [ci-and-release.md](ci-and-release.md) | The workflow used for the 1.9.0 release, and the cost comparison of 12 December 2026 behind it |
+| [pair-programming-agents.md](pair-programming-agents.md) | A pair coordinator inside AIRK that runs the peer skills for two agents without Orca. The owner agreed with its recommendations on 14 December 2026; work has not started |
+
+## Follow-up lists
+
+| File | Contents |
+| --- | --- |
+| [todo.md](todo.md) | Follow-ups from the 1.9.0 publication of 13 December 2026: the Marketplace check window, Linux and macOS asset verification, the Windows uninstall fix and the owner's open decisions. None had started when the list was written |
+| [ui-known-issues.md](ui-known-issues.md) | Test failures that shipped as known risks in 1.9, with dated Windows results, and the proposed fix for the [Linux memory issue](../releases/known-issues.md#linux-can-report-waiting-for-memory-when-memory-is-free). Its storage quota item was closed in 1.10 |
+| [cleanup.md](cleanup.md) | Cleanup proposed after 1.9, starting with the unreachable Management bridge pages |
+
+## Proposed, not started
+
+| File | Contents |
+| --- | --- |
+| [architecture.md](architecture.md) | A staged reorganization of the code (generated lists, test seams, narrower crate boundaries) that keeps every behavior and makes change safer |
+| [vscode-agents-window.md](vscode-agents-window.md) | Running the AIRK extension in the VS Code Agents window through its editor panels |
+| [orca.md](orca.md) | A read-mostly Orca plugin that shows AIRK index status, search, tasks and reviews beside the worktrees and agents Orca manages |
+| [tasks.md](tasks.md) | A permanent, searchable task index that people and AI agents read and update |
+| [pairing.md](pairing.md) | AI agent pair programming as a first-class way of working, with roles, protocols and cost limits |
+| [ideas.md](ideas.md) | An assessment of development from October to December 2026, and 17 ideas for taking AIRK forward |
+| [deployment.md](deployment.md) | WSL and Linux packaging improvements. Its container section predates 1.10, which [does not run in a Docker container](../releases/known-issues.md#airk-does-not-run-inside-a-docker-container) |
+| [remote-server/](remote-server/remote-server.md) | An AIRK Remote Server that keeps indexes for a team's Git repositories and serves them read-only to local AIRK services. [Extended enterprise proposal](remote-server/remote-server-extended.md) |
+
+## Archived
+
+The [1.9.1 repair plan](../archives/roadmap/1.9.1/README.md) collected defects for a 1.9.1 patch. It was suspended when [decision 175](../campaigns/workbench-v2/decisions.md) ended the 1.9 line.

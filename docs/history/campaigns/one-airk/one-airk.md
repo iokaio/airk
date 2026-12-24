@@ -1560,8 +1560,8 @@ not that completion evidence.
 ## 14. References and current implementation anchors
 
 - [Current architecture](../../../architecture/architecture.md), [native installation](../../../product/setup/service-installation.md),
-  [service protocol](../../../architecture/service/service-protocol.md), [embedding owner](../../../architecture/service/service-embedding.md),
-  [durable jobs](../../../architecture/service/service-jobs.md), [resource policy](../../../architecture/service/service-resources.md) and
+  [service protocol](../../../archives/architecture/service/service-protocol.md), [embedding owner](../../../archives/architecture/service/service-embedding.md),
+  [durable jobs](../../../archives/architecture/service/service-jobs.md), [resource policy](../../../architecture/service/service-resources.md) and
   [interface parity](../../../product/interfaces/read-interface-parity.md).
 - Native owners: `crates/airk-cli/src/universal_launcher.rs`, `native_process.rs`,
   `runtime_install*.rs`, `runtime_activation.rs`, `runtime_upgrade_stop.rs`,

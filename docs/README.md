@@ -1,63 +1,81 @@
 # AIRK documentation
 
-> **AI agents:** read [ai/README.md](ai/README.md) first. It tells you what AIRK is, which documents are current and which are historical records.
-
-AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes code and documents and returns cited evidence to people and coding agents. This page is the map of its documentation. Each folder holds one kind of document, so you can tell from a path whether a page describes the current product or records past work.
-
-[AIRK 1.10.2 release notes](releases/release-1.10.2.md) · [Release history](releases/README.md)
-
-Search is lexical and needs no AI model. The service registry uses SQLite WAL. Coding agents connect through their own MCP client. The sun menu in Workbench, Admin and Help sets the palette. In VS Code, AIRK follows the editor theme until you choose Light or Dark. In the browser, it follows the system theme until you choose Light or Dark. Each host remembers its own choice. The release workflow signs and notarizes the macOS installers for Apple silicon and Intel. [What's new in 1.10.0](releases/release-1.10.0.md#search-and-review-evidence)
+AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes code and documents and returns cited evidence to people and coding agents. This page routes you to the right document and states which folders describe AIRK 1.10.2 and which are records of earlier work. A folder name alone does not tell you that, so use the [map](#map).
 
 ## Where to start
 
 | You are | Start with | Then |
 | --- | --- | --- |
-| A user installing or running AIRK | [Service installation](product/setup/service-installation.md) and [manual VSIX installation](../packages/vscode/README.md#install-the-vs-code-extension-from-a-vsix) | [Agent setup](product/setup/agent-integration.md), the [command-line guide](cli.md), [operations](operations.md) |
-| A volunteer testing AIRK 1.10 | [Testing guide](testing/guide.md) | [Send feedback](testing/guide.md#send-feedback) |
-| A reviewer new to the project | The [1.10.2 release notes](releases/release-1.10.2.md) and [known issues](releases/release-1.10.2.md#known-issues) | [Project history](HISTORY.md), [architecture](architecture/airk-architecture.md), [Workbench decisions](campaigns/workbench-v2/decisions.md) and [roadmap](roadmap/README.md) |
-| An architect | The [architecture guide](architecture/airk-architecture.md) | The [component contract map](architecture/airk-architecture.md#component-contract-map), [process model](architecture/process-model.md), [decision records](architecture/decisions/001-local-retrieval-kernel.md) |
-| A developer | [CONTRIBUTING.md](../CONTRIBUTING.md) | [Builds and CI](development/ci-and-builds.md), the [Windows build guide](development/windows-local-build.md), the [repository tooling](../scripts/README.md) |
-| A QA engineer | The [integrated installed suite](development/testing/integrated-suite.md) | [User testing](development/testing/user-scenario-testing.md) and its [scenarios](development/testing/user-scenarios.md), [Fixture compatibility](development/testing/fixture-compatibility.md), [read parity](product/interfaces/read-interface-parity.md), [1.10.2 known issues](releases/release-1.10.2.md#known-issues), [1.9.0 issue list](campaigns/workbench-v2/known-issues.md) |
-| A technical writer | This page and the [history](HISTORY.md) | The [Help plan](campaigns/workbench-v2/help-plan.md) and the [bundled Help contract](../crates/airk-mcp/src/help/CONTRACT.md) |
-| An AI agent | [ai/README.md](ai/README.md) | The documents it routes you to |
+| A user | The [README](../README.md): [install AIRK](../README.md#install) and run a [first search](../README.md#from-a-folder-to-a-cited-result) | `airk help`, the [command-line guide](cli.md), [agent setup](product/setup/agent-integration.md), [operations](operations.md) |
+| A tester | The [testing guide](testing/guide.md) | [Send feedback](testing/guide.md#send-feedback) |
+| A contributor | [CONTRIBUTING.md](../CONTRIBUTING.md) | The [architecture guide](architecture/airk-architecture.md) and its [component contract map](architecture/airk-architecture.md#component-contract-map) |
+| An AI agent | [ai/README.md](ai/README.md) to answer questions about AIRK | [AGENTS.md](../AGENTS.md) before changing the repository |
+
+## For reviewers
+
+- **Claims and limits.** The [README](../README.md) says what AIRK does and what it does not do. [Trust and scope](ai/trust-and-scope.md) says who may read what, and which limits the owner accepted.
+- **What was checked for 1.10.2.** AIRK 1.10.2 is published as [v1.10.2](https://github.com/iokaio/airk/releases/tag/v1.10.2). On Windows, 441 VS Code, 494 Admin and 85 selected Rust tests, scoped Clippy and the repository checks passed. In a private VS Code 1.151.1, the first start wrote the routing setting and a value set by the user survived the next start. [1.10.2 record](campaigns/trim/ledger.md#airk-1102-agents-are-no-longer-told-that-airk-is-unavailable-24-december-generations-32-and-33)
+- **What was not checked.** For 1.10.2, no agent turn ran with the changed extension, the record names no Linux or macOS run, and no installed, upgrade or fresh-install test is recorded. AIRK 1.10.0 shipped on a qualification that the owner shortened on all three platforms. [1.10.0 record](campaigns/trim/ledger.md#the-owner-accepts-19207-and-asks-for-the-release-of-1100-23-december-generations-29-and-30)
+  - *Windows.* The signed build, the upgrade from 1.9.207, uninstall, a fresh installation, the VSIX and the portable ZIP were verified in place of the full local procedure.
+  - *Linux.* The run was stopped with 1,639 native tests passed, six failed and 297 not started. One of the six failures is unexplained.
+  - *Mac.* The full Mac test was waived. The Mac ran the checks that hosted CI runs on macOS. Separately, 1,922 of 1,924 native tests of the six affected crates passed; the other two need more open files than its SSH session allows and pass at the Terminal's limit.
+- **Known issues.** [Known issues](releases/known-issues.md) lists every open issue with its workaround and status.
+- **Boundaries.** In the code, clients call the service, and the lower crates do not depend on the higher ones. CI runs `scripts/dev/boundary_check.py`, which fails on a crate dependency outside the reviewed list. [Components and dependency direction](architecture/airk-architecture.md#3-native-components-and-dependency-direction) For access, the agent routes accept only a loopback caller under the same OS account, with the listener's exact Host and no browser Origin, and return only folders shared with agents. [HTTP read contract](../crates/airk-mcp/src/remote/CONTRACT.md) · [agent tools and sharing](../crates/airk-service/src/service_runtime/CONTRACT.md#agent-tools-t15)
+- **Security.** AIRK serves one OS account on loopback, and agents use no token. [Trust and scope](ai/trust-and-scope.md#the-boundary) states the model, and the [local HTTP API](product/interfaces/local-http-api.md#what-still-guards-the-api) says what guards each route. [SECURITY.md](../SECURITY.md) says how to report a vulnerability and what purge does and does not delete.
+- **Decisions.** [Decisions 176 to 193](campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110) govern 1.10. Each names who made it, and most give the reason. For example, decision 176 has every index rebuilt for 1.10 because 1.9 had no production use and keeping its readers and data conversion would have delayed the smaller product. [Decision 177](campaigns/workbench-v2/decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim) removed the embedding and reranking models and vector search.
 
 ## Map
 
-| Folder | Holds | Status |
-| --- | --- | --- |
-| [ai/](ai/README.md) | A short set of documents written for AI agents: what AIRK is, how it works, its trust model, and which records are current | Current |
-| [testing/](testing/guide.md) | Volunteer testing in VS Code or with the service alone | AIRK 1.10 |
-| [product/](product/) | Product and user documentation. `setup/` covers installation, agent connection, the extension and Admin. `interfaces/` covers MCP tools, the local HTTP API and read behavior. `indexing/` covers formats, profiles, storage and indexing policy. `usage/` covers usage reporting | Current, with dated sections marked in each page |
-| [architecture/](architecture/airk-architecture.md) | The architecture guide and its diagrams, the process model, `service/` component documents, `extraction/` profile contracts and `decisions/` (architecture decision records) | Current, with dated sections marked in each page |
-| [development/](development/) | Builds, CI, signing, versioning, the release workflow, parser training and `testing/` | Current |
-| [releases/](releases/README.md) | Versioned records for releases and candidates | Includes [AIRK 1.10.2](releases/release-1.10.2.md) |
-| [campaigns/](campaigns/) | The [Workbench v2 delivery record](campaigns/workbench-v2/implementation-plan.md) and [current agent assignment](campaigns/agent-current-work.md) | See each campaign |
-| [history/](history/README.md) | Closed campaigns, dated reviews and superseded plans | Historical; not current guidance |
+**Current: these describe AIRK 1.10.2.** A page that keeps a passage about an earlier version marks it.
 
-A *campaign* is a named body of work with its own plan, decisions and ledger. A *ledger* is the running record of what was done and what was observed.
-
-### Files at this level
-
-| File | What it is |
+| Folder or file | Holds |
 | --- | --- |
-| [HISTORY.md](HISTORY.md) | The project's efforts in order, with every release |
-| [cli.md](cli.md), [headless-cli.md](headless-cli.md) | The command-line guide, and running AIRK without VS Code |
-| [cli-reference.md](cli-reference.md) | Every command and its help text, generated from the parser |
-| [operations.md](operations.md) | Operating and recovering an installation |
-| [agents-window.md](agents-window.md) | Trying AIRK in the VS Code Agents window today |
-| [inspiration.md](inspiration.md) | The projects that informed the design, and how AIRK stays an independent implementation |
-| [performance-improvements-1.8.2.md](performance-improvements-1.8.2.md) | A dated performance analysis that published listings link to |
+| [ai/](ai/README.md) | Short pages for AI agents: what AIRK is, how it works, its trust model and where each fact is owned |
+| [testing/](testing/guide.md) | Volunteer testing in VS Code or with the service alone |
+| [product/](product/) | `setup/`: installation, agent setup, the extension and Admin. `interfaces/`: the [MCP tools](product/interfaces/mcp.md), the local HTTP API and read behavior. `indexing/`: formats, storage and indexing policy. `usage/`: usage counts |
+| [architecture/](architecture/airk-architecture.md) | The architecture guide with the component contract map, the process model and `service/` component pages |
+| [development/](development/) | Builds, CI, signing, versioning, the release workflow and `testing/` |
+| [releases/](releases/README.md) | One record per version, and the [known issues](releases/known-issues.md) |
+| [cli.md](cli.md), [cli-reference.md](cli-reference.md), [headless-cli.md](headless-cli.md) | The command-line guide, the reference generated from the parser, and running AIRK without VS Code |
+| [operations.md](operations.md), [agents-window.md](agents-window.md), [inspiration.md](inspiration.md) | Operating and recovering an installation; why AIRK 1.10 uses an ordinary VS Code window and not the Agents window; the projects that informed the design |
+| [campaigns/agent-current-work.md](campaigns/agent-current-work.md) | The current assignment for agents working in this repository |
 
-### Campaign names
+**Records and proposals.** These mostly preserve earlier procedures, decisions and plans. For 1.10 instructions, follow the current page that a record links to. The Trim and decision records hold observations and decisions about 1.10; read them for evidence.
 
-The folders under `campaigns/` and `history/campaigns/` use the names the work was given at the time.
+| Folder or file | Holds | Status |
+| --- | --- | --- |
+| [archives/](archives/README.md) | Guides, interface pages and plans for earlier versions, moved on 24 December 2026 | Earlier versions. Each page names its versions and its 1.10 replacement |
+| [history/](history/README.md) | Closed campaigns, dated reviews and superseded plans | Historical. Kept unchanged |
+| [split/](split/split-plan.md) | The Split campaign of November 2026 | Closed. Kept at this path because wire fixtures and receipts cite its contracts |
+| [research/](research/plan-v190.md) | The research plan for 1.9.0 and its contract fixtures | Closed. Kept at this path because tests read the fixtures |
+| [indexing/](indexing/performance-plan.md) | The index store plan of 24 November 2026 | Closed. Its vector and change-history parts describe features that 1.10 removed |
+| [campaigns/trim/](campaigns/trim/ledger.md) | The delivery record of 1.10.0 to 1.10.2: what was built, run and observed | A record. Read it for evidence, not for instructions |
+| [campaigns/workbench-v2/](campaigns/workbench-v2/implementation-plan.md) | The delivery record of 1.9.0 | Historical, except the [decision record](campaigns/workbench-v2/decisions.md), which continues through decision 193 |
+| [campaigns/docs-reorg/](campaigns/docs-reorg/plan.md) | The plan and decisions for this documentation reorganization | A record of December 2026 |
+| [drastically-simplify.md](drastically-simplify.md), [drastically-simplify/](drastically-simplify/README.md), [trim-plan.md](trim-plan.md) | The design and the implementation plan of 1.10.0 | Delivered. The mockups and targets describe the design, not the release |
+| [design/](design/screens/README.md) | The screen gallery of 1.9, and [research on local Git history](design/usinggit.md) | 1.9 screens. The research is not built |
+| [roadmap/](roadmap/README.md) | Proposals and follow-up lists | Not commitments. The index says what shipped |
+
+**Dated pages that stay in current folders.** These were not moved, mostly because a contract, a tool or a published link uses the path. Read each as a record of the version or date it names.
+
+- [architecture/architecture.md](architecture/architecture.md), [architecture/decisions/](architecture/decisions/001-local-retrieval-kernel.md) and `architecture/extraction/`: the earlier architecture, three decision records and the extraction contract revisions.
+- [product/interfaces/mcp-response-modes.md](product/interfaces/mcp-response-modes.md), [product/setup/upgrade-rebuild-fallback.md](product/setup/upgrade-rebuild-fallback.md) and [product/usage/usage-evaluation.md](product/usage/usage-evaluation.md): an interface contract of 1.4 to 1.8, the clean-break record of 1.8.16 and the retired Usage and Savings evaluation.
+- [development/testing/user-scenarios.md](development/testing/user-scenarios.md): a scenario catalog written for 1.9.2.
+- [performance-improvements-1.8.2.md](performance-improvements-1.8.2.md) and [drastic-method.md](drastic-method.md): a performance analysis of 1.8.2 and a retrospective on the 1.10 working method.
+- `images/`, `workbench/images/` and `explorer/images/`: images that the extension, the downloads page and release notes use.
+
+The [reorganization tooling](../scripts/dev/docs-reorg/README.md) holds the move maps and the reason for each kept path.
+
+## Campaign names
+
+A *campaign* is a named body of work with its own plan, decisions and ledger. A *ledger* is the running record of what was done and observed. The [project history](HISTORY.md) gives the dates, outcomes and records of each.
 
 | Name | What it was | Status |
 | --- | --- | --- |
-| [Trim](drastically-simplify.md) | AIRK 1.10.0 design and implementation record for deterministic search, a smaller Workbench and optional agent skills. [Screens and specifications](drastically-simplify/README.md) · [Implementation plan](trim-plan.md) | [Implementation record](campaigns/trim/ledger.md) |
-| [Workbench v2](campaigns/workbench-v2/implementation-plan.md) | One Workbench in the browser, the editor and the terminal, where a person gathers evidence, asks a chosen agent CLI for help and saves a decision. The service embeds MiniLM for indexing and gte for offline scoring on every platform. [Workbench decisions](campaigns/workbench-v2/decisions.md) | Delivered in 1.9.0 on 13 December 2026 |
+| [Trim](drastically-simplify.md) | Deterministic search, a smaller Workbench and optional agent skills | Delivered in 1.10.0 on 24 December 2026 |
+| [Workbench v2](campaigns/workbench-v2/implementation-plan.md) | One Workbench in the browser, the editor and the terminal, with embedded models for indexing and scoring | Delivered in 1.9.0 on 13 December 2026. 1.10 removed the models and agent launching |
 | [Bearing](history/campaigns/bearing/FAILURE.md) | Putting one relevant repository fact into an agent's context through agent hooks | Closed as a failure, 1 December 2026 |
-| [Arbiter](history/campaigns/arbiter/README.md) | Optional local models that rerank and gather evidence, with the agent-cost studies that tested them | Closed 29 November 2026; the legacy model stack was removed on 4 December 2026 |
+| [Arbiter](history/campaigns/arbiter/README.md) | Optional local models that rerank and gather evidence, with the agent-cost studies that tested them | Closed 29 November 2026 |
 | [Split](split/split-plan.md) | Separating the service, the command-line client and a UI-only extension | Closed, November 2026 |
 | [Simplify](history/campaigns/simplify/simplify-plan.md) | Restructuring the code and reducing AIRK to one resident process | Closed, November 2026 |
 | [One AIRK](history/campaigns/one-airk/one-airk.md) | A single executable with a loopback MCP endpoint | Closed, November 2026 |
@@ -66,24 +84,6 @@ The folders under `campaigns/` and `history/campaigns/` use the names the work w
 | [Sidebar 1.1](history/campaigns/sidebar-1.1/README.md) | Renderings of the first sidebar and usage report | Closed, October 2026 |
 | [Research for 1.9.0](research/plan-v190.md) | The November 2026 research plan for projects, shared indexes and source verification | Closed |
 
-The [project history](HISTORY.md) gives the dates, outcomes and records of each.
-
-### Folders kept at their original paths
-
-These folders and files were not moved in the December 2026 reorganization, because code, test fixtures, packaging or published pages read their paths:
-
-- [split/](split/split-plan.md): the closed Split campaign. Wire fixtures and receipts cite its contracts.
-- [research/](research/plan-v190.md): the 1.9.0 research campaign. Tests read its contract fixtures.
-- [indexing/performance-plan.md](indexing/performance-plan.md): the plain index store plan of 24 November 2026. The model catalog cites it.
-- `images/`, `workbench/images/` and `explorer/images/`: images packaged into the extension, the downloads page and release notes.
-- The files listed under "Files at this level", and the 43 dated records directly under [history/](history/README.md).
-
-The [reorganization tooling](../scripts/dev/docs-reorg/README.md) holds the move map and the reason for each kept path.
-
 ## Glossary
 
-Product terms such as index, index set, publication and grant are defined in the [architecture guide](architecture/airk-architecture.md#9-terms-used-in-this-guide). Terms used in plans and ledgers, such as receipt, qualification, I1, I2 and I3, are in its [agent workflow glossary](architecture/airk-architecture.md#agent-workflow-glossary).
-
-## Rules for contributors and agents
-
-Contributor policy is in [AGENTS.md](../AGENTS.md), the standing rules for repository agents, and [CONTRIBUTING.md](../CONTRIBUTING.md). The index this page replaced is kept as a [dated record](history/superseded/documentation-index-2026-12-06.md).
+Product terms such as index, publication and grant are defined in the [architecture guide](architecture/airk-architecture.md#9-terms-used-in-this-guide). Terms used in plans and ledgers, such as receipt, qualification, I1, I2 and I3, are in its [agent workflow glossary](architecture/airk-architecture.md#agent-workflow-glossary).

@@ -14,9 +14,11 @@ Collections without a saved policy use machine-aware sizing. AIRK detects physic
 | Raw reads per index pass | 16 GiB |
 | UTF-8 or extracted text per file | 32 MiB |
 
-For 16 GiB RAM the source/extracted/read budgets are 2/4/8 GiB; for 8 GiB RAM the source/extracted/read budgets are 1/2/4 GiB; for 4 GiB they are 512 MiB/1/2 GiB. The per-file admission limit never exceeds the source budget. These are admission limits, **not qualified workload sizes**. [Scale qualification](../../architecture/scale-qualification.md) records measurements.
+For 16 GiB RAM the source/extracted/read budgets are 2/4/8 GiB; for 8 GiB RAM the source/extracted/read budgets are 1/2/4 GiB; for 4 GiB they are 512 MiB/1/2 GiB. The per-file admission limit never exceeds the source budget. These are admission limits, **not qualified workload sizes**. [Scale qualification](../../archives/architecture/scale-qualification.md) records measurements.
 
 ## Index detail
+
+**AIRK 1.8 and 1.9 detail settings.**
 
 Each collection selects how much derived evidence to retain. **Agent Lean (`agent_lean`) is the default for new collections from 1.2.3.** Existing saved extraction policies retain their selected level until explicitly changed; existing collections without a saved policy retain their published level.
 
@@ -47,11 +49,15 @@ Written definition and heading spans are captured independently of optional fact
 
 ### Execution and compression
 
+**AIRK 1.8 and 1.9 controls and format evidence.**
+
 The former `execution` command (no longer available; `airk` has no equivalent) reported CPU/memory admission and the storage-root slot policy. `AIRK_EXECUTION_MODE` selects `automatic`, `interactive` or `throughput`; existing worker settings remain bounded ceilings. These estimates do not enforce an RSS limit. The former `index --scheduled --progress` emitted committed progress as JSON on stderr, preserving final stdout JSON; `airk index` has neither option. Discovery totals remain unknown until a complete inventory.
 
 Optional retained-object compression is off by default. The former `compression set automatic` command affected future immutable writes, and `compression repack --max-files 32` rewrote a bounded batch through the recovery journal, continued with the returned `next_after` using `--after`. Neither command exists any longer and `airk` has no equivalent. See [the release notes](../../releases/release-1.2.0.md#optional-lossless-retained-object-compression) for byte limits, exact evidence guarantees and accounting scope.
 
 ## Inspect and configure
+
+**AIRK 1.8 and 1.9 commands.**
 
 In **AIRK: Manage Indexes and Sources**, choose the index under **Registered indexes**, set **Project settings view** to **scan limits** and select **Read settings**. The policy reports the automatic recommendation and any saved override. **Inspect source status** reads the cached inspection. For a fresh measurement, run `airk inspect` for the selected project, then read the inspection again after the job finishes.
 
@@ -98,6 +104,8 @@ Use an isolated data root for workload qualification. Inspect skipped files, mea
 The 512 MiB inventory ceiling includes full change-tracking metadata. Code-heavy repositories can exceed the former 128 MiB ceiling even with less than 100 MiB of source. Writers, retrieval readers and retained-catalog readers share this ceiling; AIRK does not discard continuity records to fit it. Decoded metadata, serialization and validation can consume substantially more memory than the encoded inventory. Inventory overflow still fails publication and retains the previous generation.
 
 ## Bounded extraction workers
+
+**AIRK 1.8 and 1.9 rollout evidence.**
 
 `AIRK_EXTRACT_WORKERS` requests 1–4 extraction workers; the default remains **1** pending workload qualification. Invalid values fail explicitly. Worker count is an execution setting and does not change extraction identity or evidence. DOCX, XLSX, PPTX and sources above the 4 MiB structured-input ceiling always run serially after pending work drains. Reuse and storage callbacks also run on the coordinator.
 

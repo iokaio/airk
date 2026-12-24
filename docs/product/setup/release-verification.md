@@ -4,7 +4,7 @@ Use this procedure to tie the exact package you install to its source revision a
 
 ## What the chain shows, and what it does not
 
-For 1.9.0 the producer was signed rehearsal `49071014250` on protected main. The GitHub publication used that exact assembly. Its platform packages and then-universal VSIX can be checked against the published [release.json](https://github.com/iokaio/airk/releases/download/v1.9.0/release.json) and [SHA256SUMS](https://github.com/iokaio/airk/releases/download/v1.9.0/SHA256SUMS). [Publication record](../../releases/release-1.9.0.md#publication-2026-12-13)
+Use the release inventory for the tag and platform you actually downloaded. As a dated example, for AIRK 1.9.0 the producer was signed rehearsal `49071014250` on protected main. The GitHub publication used that exact assembly. Its platform packages and then-universal VSIX can be checked against the published [release.json](https://github.com/iokaio/airk/releases/download/v1.9.0/release.json) and [SHA256SUMS](https://github.com/iokaio/airk/releases/download/v1.9.0/SHA256SUMS). [Publication record](../../releases/release-1.9.0.md#publication-2026-12-13)
 
 The check confirms that:
 
@@ -95,6 +95,8 @@ the [GitHub CLI verification reference](https://cli.github.com/manual/gh_attesta
 describes repository, workflow and source-ref constraints.
 
 ## Historical schema-1 Mac installed-artifact and channel acceptance
+
+**Historical AIRK 1.8–1.9 schema-1 evidence.** For 1.10, use the verification procedure above.
 
 Bundle verification alone does not qualify the installed launcher. The
 [issue 66 review](https://github.com/iokaio/airk/issues/66#issuecomment-6710990197)

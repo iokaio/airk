@@ -40,7 +40,7 @@ Observed use during this optimization work provides narrower evidence:
 | An indexed draft hash matched a live SHA-256 check. | Preserve source hashes and validators; the comparison, not the indexed hash alone, established equality. |
 | Capabilities enumerates the complete adapter catalog; the current status response reports publication information rather than live-source verification. | Make capability discovery compact and scoped, and distinguish index readiness from freshness. |
 
-This is not a tool-frequency study or a measured token-saving claim. In particular, `airk_status` alone does **not** establish freshness. Scheduler observations currently come from `airk_changes`; an idle scheduler still does not prove that live bytes match indexed bytes. The [current runtime](../architecture/current-index-runtime.md) retains one publication and rejects expired exact tokens rather than supplying historical evidence.
+This is not a tool-frequency study or a measured token-saving claim. In particular, `airk_status` alone does **not** establish freshness. Scheduler observations currently come from `airk_changes`; an idle scheduler still does not prove that live bytes match indexed bytes. The [current runtime](../archives/architecture/current-index-runtime.md) retains one publication and rejects expired exact tokens rather than supplying historical evidence.
 
 ## Spend indexing work on useful evidence
 

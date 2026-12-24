@@ -4,70 +4,7 @@
 
 `airksvc` is the resident service. `airk` is the command-line client. The browser connects to the loopback service, and the VS Code extension uses native CLI and Admin interfaces for owner operations. MCP clients connect directly to the loopback endpoint. AIRK starts, contacts and searches for no agent program. [Architecture](airk-architecture.md) · [Agent setup](../product/setup/agent-integration.md)
 
-## Process model in 1.9.0
-
-`airksvc` is the single resident service per user and installation. `airk` is the command-line client. Each VS Code window uses a native `airk session`. Standalone MCP clients connect to the resident service over loopback HTTP. A user-started Workbench session can run a temporary host and launch one selected agent CLI on Send. Closing the session ends its temporary processes. [Architecture](airk-architecture.md) · [Workbench release notes](../releases/release-1.9.0.md#per-turn-airk-tools-for-workbench-agents)
-
-## Historical process model (1.8.22)
-
-> **Split Phase 4 (non-shippable interim).** The one-resident-process rule is
-> unchanged. `airksvc` is now the service only: `airksvc` with no arguments, or
-> `airk service start`, starts it detached as a private role. `airk` is
-> the CLI, so typed commands are `airk` one-shots. Since U110 agents start
-> no AIRK process at all: `/mcp` takes no token, so agent entries carry no
-> credential helper. The per-window helper
-> becomes `airk session`; on this branch the extension still starts the
-> retired `airk service session` until split Phase 6. The table below keeps the
-> 1.8.22 names. See the [split plan](../split/split-plan.md) §4.3 and §5.
-
-**Exactly one `airk.exe` stays resident per user and installation: the
-service.** This was decided by the user on 10 November 2026 (see the top of
-[one-airk.md](../history/campaigns/one-airk/one-airk.md)). The implementation and its Windows evidence are
-in the [one-process ledger](../history/campaigns/simplify/one-process-ledger.md) and the
-[1.8.22 record](../releases/release-1.8.22.md). Linux, macOS and the installed
-process-topology check are still pending.
-
-Stable, preview and custom installations are separate installations. Each has
-its own service, so a machine with two installations has two services.
-
-### What runs where
-
-| Process | Purpose | Owner and lifetime |
-|---|---|---|
-| The service (`airksvc __airk_role service-login` from login startup, or started on demand by `airk service start`) | HTTPS MCP endpoint, metadata broker, durable jobs, resource admission, workspace default scopes and shared MiniLM inference. It also hosts every project owner, cleanup owner and the source watcher. | One per installation. It never exits when idle in HTTPS mode, keeps running after VS Code closes and starts again at sign-in. A second `serve`, `managed-serve`, `foreground` or `host` start is refused with a `service_already_running:` message (JSON `code` `operation_failed`). |
-| `airk session` | The window's native helper. It relays control requests and runs allowlisted CLI commands in-process, so a window starts one process instead of one per operation. | One per VS Code window. It exits when its window's extension host ends (see the exception below). |
-| `airk` and installer one-shots | Commands that a user types, and installer steps. Since U110 coding agents run no credential helper. | Exit when the command finishes. |
-| `airk tools shell` | Interactive terminal tool. | Opened and closed by the user. |
-
-Synchronous optional-model control callbacks use the project owner's existing
-multithread runtime through its blocking boundary. Outside-runtime and
-current-thread callers use local or joined scoped IO drivers; they do not add
-resident processes, permanent per-session runtimes or detached work. All callback
-requests preserve their original authority, attempt and absolute deadline.
-Legacy next-read callbacks also require the supplied original attempt and narrow
-its remaining allowance against both clocks and the caller's remaining budget;
-they never mint a new request ID, absolute expiry or settings-retry window.
-Missing or expired original attempts refuse optional dispatch while canonical
-reads retain their existing original authority and fallback rules.
-
-Project owners, cleanup owners and the source watcher run on service threads.
-Each project owner has its own runtime, lock and execution scope. The
-per-project query endpoint keeps its name and protocol and is served by the
-service process. Earlier releases ran these as separate `airk-index`,
-`airk-source` or `project-worker`/`derived-worker`/`source-worker` processes.
-The service no longer starts them, and project owners never start a Unix
-`process-guardian`.
-
-**Agents start no AIRK process.** They connect directly to the service at
-`http://127.0.0.1:<port>/mcp`. There is no launcher, stdio frontend or proxy
-per agent. See [agent setup](../product/setup/agent-integration.md).
-
-`scripts/check-self-spawn.py` fails if production code starts its own
-executable outside its reviewed roster, or adds any process start, including one
-whose image path arrives through a parameter, that is not on its reviewed
-list.
-
-### A stuck owner is quarantined
+## A stuck owner is quarantined
 
 An owner running inside the service cannot be killed. When it is stopped:
 
@@ -126,6 +63,73 @@ An earlier draft made the whole service exit with code 76 so that the OS
 manager restarted it. That was replaced because one stuck project could
 crash-loop all projects.
 
+## Process model in 1.9.0
+
+**AIRK 1.9.0 historical process model.**
+
+`airksvc` is the single resident service per user and installation. `airk` is the command-line client. Each VS Code window uses a native `airk session`. Standalone MCP clients connect to the resident service over loopback HTTP. A user-started Workbench session can run a temporary host and launch one selected agent CLI on Send. Closing the session ends its temporary processes. [Architecture](airk-architecture.md) · [Workbench release notes](../releases/release-1.9.0.md#per-turn-airk-tools-for-workbench-agents)
+
+## Historical process model (1.8.22)
+
+**AIRK 1.8.22 historical process model.**
+
+> **Split Phase 4 (non-shippable interim).** The one-resident-process rule is
+> unchanged. `airksvc` is now the service only: `airksvc` with no arguments, or
+> `airk service start`, starts it detached as a private role. `airk` is
+> the CLI, so typed commands are `airk` one-shots. Since U110 agents start
+> no AIRK process at all: `/mcp` takes no token, so agent entries carry no
+> credential helper. The per-window helper
+> becomes `airk session`; on this branch the extension still starts the
+> retired `airk service session` until split Phase 6. The table below keeps the
+> 1.8.22 names. See the [split plan](../split/split-plan.md) §4.3 and §5.
+
+**Exactly one `airk.exe` stays resident per user and installation: the
+service.** This was decided by the user on 10 November 2026 (see the top of
+[one-airk.md](../history/campaigns/one-airk/one-airk.md)). The implementation and its Windows evidence are
+in the [one-process ledger](../history/campaigns/simplify/one-process-ledger.md) and the
+[1.8.22 record](../releases/release-1.8.22.md). Linux, macOS and the installed
+process-topology check are still pending.
+
+Stable, preview and custom installations are separate installations. Each has
+its own service, so a machine with two installations has two services.
+
+### What runs where
+
+| Process | Purpose | Owner and lifetime |
+|---|---|---|
+| The service (`airksvc __airk_role service-login` from login startup, or started on demand by `airk service start`) | HTTPS MCP endpoint, metadata broker, durable jobs, resource admission, workspace default scopes and shared MiniLM inference. It also hosts every project owner, cleanup owner and the source watcher. | One per installation. It never exits when idle in HTTPS mode, keeps running after VS Code closes and starts again at sign-in. A second `serve`, `managed-serve`, `foreground` or `host` start is refused with a `service_already_running:` message (JSON `code` `operation_failed`). |
+| `airk session` | The window's native helper. It relays control requests and runs allowlisted CLI commands in-process, so a window starts one process instead of one per operation. | One per VS Code window. It exits when its window's extension host ends (see the exception below). |
+| `airk` and installer one-shots | Commands that a user types, and installer steps. Since U110 coding agents run no credential helper. | Exit when the command finishes. |
+| `airk tools shell` | Interactive terminal tool. | Opened and closed by the user. |
+
+Synchronous optional-model control callbacks use the project owner's existing
+multithread runtime through its blocking boundary. Outside-runtime and
+current-thread callers use local or joined scoped IO drivers; they do not add
+resident processes, permanent per-session runtimes or detached work. All callback
+requests preserve their original authority, attempt and absolute deadline.
+Legacy next-read callbacks also require the supplied original attempt and narrow
+its remaining allowance against both clocks and the caller's remaining budget;
+they never mint a new request ID, absolute expiry or settings-retry window.
+Missing or expired original attempts refuse optional dispatch while canonical
+reads retain their existing original authority and fallback rules.
+
+Project owners, cleanup owners and the source watcher run on service threads.
+Each project owner has its own runtime, lock and execution scope. The
+per-project query endpoint keeps its name and protocol and is served by the
+service process. Earlier releases ran these as separate `airk-index`,
+`airk-source` or `project-worker`/`derived-worker`/`source-worker` processes.
+The service no longer starts them, and project owners never start a Unix
+`process-guardian`.
+
+**Agents start no AIRK process.** They connect directly to the service at
+`http://127.0.0.1:<port>/mcp`. There is no launcher, stdio frontend or proxy
+per agent. See [agent setup](../product/setup/agent-integration.md).
+
+`scripts/check-self-spawn.py` fails if production code starts its own
+executable outside its reviewed roster, or adds any process start, including one
+whose image path arrives through a parameter, that is not on its reviewed
+list.
+
 ### The window session's exception
 
 On owner loss (the extension host exited), the session accepts nothing more
@@ -170,6 +174,8 @@ indicate a lifecycle problem:
 
 ## History: before 1.8.22
 
+**AIRK releases before 1.8.22.**
+
 The rest of this page describes earlier releases. It is kept as a dated record
 and is not current behavior.
 
@@ -189,7 +195,7 @@ Before 1.8.22, AIRK used one elected service per user/machine installation and i
 | `airk-service` | Metadata broker, durable jobs, resource admission and connection grants. It does not perform project retrieval or load a separate model for every agent. | One elected instance for its installation/control namespace. Background monitoring or accepted work can keep it running after VS Code closes. |
 | `airk-source` | Native source watching and reconciliation for the service's registered roots. | Shared service-owned source worker, rather than one watcher per agent. |
 | `airk-index` | Opens a scoped project kernel/store and serves retrieval/index work. | Service-owned project worker; the number depends on admitted projects/work. It can retire independently of an MCP frontend. |
-| `airk-embed` | Shared offline inference pool. Compatible project sessions reuse loaded model state. | Service-owned helper, not one model process per MCP connection. See [embedding ownership](service/service-embedding.md). |
+| `airk-embed` | Shared offline inference pool. Compatible project sessions reuse loaded model state. | Service-owned helper, not one model process per MCP connection. See [embedding ownership](../archives/architecture/service/service-embedding.md). |
 | `airk … mcp` | One stdio MCP frontend: request IDs, response mode, client attribution and configured source/project scope. | Launched by an agent or Explorer for that connection. Separate connections have separate streams and protocol state. This frontend obtains service grants and talks directly to project workers. |
 | `airk service console …` | Persistent private control transport for Explorer's management operations. | Extension-owned connection, separate from its evidence MCP connection. It is not another broker or project indexer. |
 | `airk-launcher` | Resolves the selected installation/runtime and forwards arguments, stdio and exit status. It performs no indexing or inference. | Connection-owned forwarding process on Windows; Unix replaces it with the selected command. |
@@ -259,7 +265,7 @@ Get-CimInstance Win32_Process |
 Correlate parent creation times as well as PIDs because Windows reuses PIDs. Native diagnostics provide service/worker identity separately from quick index status. The [installed lifecycle fixture](../../scripts/check-service-install.py) and [client lifetime checks](../../scripts/check-client-lifetime.py) test EOF, abrupt owner loss, another live session's preservation and shared-service survival in isolated installations. They do not certify that an external agent closes every obsolete conversation connection.
 
 
-The service resource setting `inference_threads` controls ordinary MiniLM
+**AIRK 1.9 and earlier.** The service resource setting `inference_threads` controlled ordinary MiniLM
 embedding jobs. The optional Arbiter uses the fixed execution tier declared by
 its explicitly selected profile; an eight-thread profile requires its separately
 qualified physical-core fit. Global enablement and immutable-index/task

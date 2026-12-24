@@ -1,11 +1,10 @@
 # Collection-owned model objects
 
-AIRK uses local models. Current installers bundle the two pinned trained MiniLM
-exports; the service owns their shared inference sessions. Explicit custom model
+**Historical AIRK 1.8 and 1.9 model storage.** Installers of those releases bundled the pinned MiniLM exports and the service owned their shared inference sessions. For 1.10, see [current search](../../product/interfaces/search-execution.md). Explicit custom model
 directories remain inputs to the collection-owned storage path described here.
 Published generations preserve verified immutable model objects and their exact
-pipeline identity. See [bundled model policy](../../product/indexing/embedded-models.md) for current build
-inputs and the explicit rebuild required by historical embedding pipelines.
+pipeline identity. See [bundled model policy](../../archives/product/indexing/embedded-models.md) for the earlier build
+inputs and the rebuild required by those embedding pipelines.
 
 ## Storage and identity
 

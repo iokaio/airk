@@ -14,9 +14,13 @@ Admin browser access uses the same-account peer check and AIRK's browser credent
 
 ## Earlier Admin pages
 
+**AIRK 1.8 and 1.9.** The earlier pages and controls below are a development record.
+
 The sections below record previous browser trust and management flows.
 
 ## How sign-in works
+
+**AIRK 1.8 and 1.9 sign-in record.**
 
 `airk` asks the service, over its owner-only control pipe, for a single-use
 code. The page exchanges it once for the session cookie `airk_admin`
@@ -38,6 +42,8 @@ local user (Windows: the connection's owning process; Linux:
 
 ## Optional Arbiter stages
 
+**AIRK 1.8 and 1.9 experiment.**
+
 The approved source design separates **Focus** (independent
 Qwen3-Reranker-0.6B ranking) from **Arbiter** (Qwen3-1.7B) evidence gathering;
 the Large model (Qwen3-4B) was retired in step LH. The new stage controls
@@ -55,7 +61,8 @@ Use the [Arbiter operator guide](../../history/campaigns/arbiter/user-guide.md) 
 hardware requirements, offline provisioning, drain/removal and original-request
 recovery. Actual CLI/schema definitions remain authoritative for control inputs.
 
-## What works in this version
+<a id="what-works-in-this-version"></a>
+## What worked in AIRK 1.8 and 1.9
 
 Admin uses the same service handlers as `airk` for service health, catalog
 pages, index status and progress, jobs, recovery plans, storage and logs.
@@ -119,11 +126,11 @@ program, data, state, cache and logs.
   written.
 
 Each purge first shows the exact plan, and runs only after you type the
-location's path. Indexes are removed in the Index library, never here.
+location's path. In AIRK 1.8 and 1.9, indexes were removed in the Index library, never here. In 1.10, use
+[Folders → Removed folders](service-project-retirement.md).
 
-**Service** › **Start at sign-in** (Windows, U101) shows, turns on or turns
-off login startup. Turning it off is refused while the service itself was
-started at sign-in; stop it and run `airk service login uninstall`.
+In AIRK 1.8 and 1.9, **Service** › **Start at sign-in** controlled login startup on Windows.
+For 1.10, see [starting at sign-in](service-installation.md).
 
 Read event history and usage reports from the private CLI. The [operation
 table](../../../fixtures/split/i3/admin_operations.json) lists the current

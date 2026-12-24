@@ -16,6 +16,13 @@ Inputs, beside this file:
     python scripts/dev/docs-reorg/docs_reorg.py apply              # git mv, edits
     python scripts/dev/docs-reorg/docs_reorg.py check              # exit 1 on a problem
 
+`--map <file>` runs another move map in place of move-map.txt, for a later set
+of moves. The shared exclusions.txt still applies. Beside the named map,
+`<name>.exclusions.txt` adds exclusions and `<name>.literal-edits.txt` gives its
+literal edits (`<name>` is the map's file name without `.txt`); the literal
+edits of move-map.txt are not used with a named map. The map and the inputs
+beside it are never edited, wherever they are kept.
+
 `apply` computes every edit against the old locations, then moves, then writes.
 Files are handled as bytes, so line endings, byte-order marks and non-UTF-8
 files are kept; only the ASCII path span that changes is replaced.
@@ -28,7 +35,8 @@ Two kinds of reference are rewritten:
 - repository-relative path strings (`docs/...`, with `/` or `\\`) in every
   other place: prose, code comments, scripts, manifests, and `main` branch
   GitHub URLs. A path below another folder (`server/docs/...`), an absolute
-  local path, and a URL pinned to a tag or commit are left alone.
+  local path, a URL pinned to a tag or commit, and a path in a commit
+  (`git show <commit>:docs/...`) are left alone.
 
 Running it again is safe: files already at their new path are skipped, and the
 string pass is driven by the map, not by what moved in this run.
@@ -58,6 +66,8 @@ ATTR = re.compile(rb"""\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNOR
 TOKEN = re.compile(rb"docs(?:/|\\\\|\\)[A-Za-z0-9_][A-Za-z0-9_.\-/\\]*")
 PREFIX_STOP = re.compile(rb"[\s\"'`()<>\[\]{},;=|!?*^]")
 RELATIVE_PREFIX = re.compile(rb"^(?:[/\\]+)?(?:\.{1,2}(?:/|\\\\|\\)+)*$")
+# `git show <commit>:docs/...` names the file as it was in that commit.
+PINNED_REVISION = re.compile(rb"(?:^|[^0-9A-Za-z])(?:[0-9a-f]{7,40}|HEAD|v\d+(?:\.\d+)*)(?:[~^]\d*)*:$")
 MAIN_URL = re.compile(rb"(?:github\.com/iokaio/airk/(?:blob|tree)/main/|raw\.githubusercontent\.com/iokaio/airk/main/)$")
 
 
@@ -70,44 +80,62 @@ def tracked(root):
 
 
 class Config:
-    def __init__(self, here=HERE):
+    def __init__(self, here=HERE, move_map=None):
+        """Read move-map.txt and its inputs, or a named map and the inputs beside it."""
+        if move_map is None:
+            map_file = here / "move-map.txt"
+            exclusion_files = [here / "exclusions.txt"]
+            literal_file = here / "literal-edits.txt"
+        else:
+            map_file = Path(move_map)
+            stem = map_file.name[:-4] if map_file.name.endswith(".txt") else map_file.name
+            exclusion_files = [here / "exclusions.txt", map_file.with_name(stem + ".exclusions.txt")]
+            literal_file = map_file.with_name(stem + ".literal-edits.txt")
+            if not map_file.is_file():
+                raise SystemExit(f"{map_file}: no such move map")
+        # The inputs name old paths on purpose, so the string pass never edits them.
+        self.inputs = {path.resolve() for path in (map_file, literal_file, *exclusion_files)}
         self.rules = []            # (old, new, flags)
         self.no_edit = []          # globs of files never edited; a reference found there blocks apply
         self.frozen = []           # globs of dated data never edited; references there are not live
         self.no_link_check = []    # globs of files whose links are not checked
         self.link_ok = set()       # (file, target) pairs accepted as unresolved
         self.literals = []         # (path, old, new)
-        for number, line in enumerate((here / "move-map.txt").read_text(encoding="utf-8").splitlines(), 1):
+        for number, line in enumerate(map_file.read_text(encoding="utf-8").splitlines(), 1):
             if not line.strip() or line.startswith("#"):
                 continue
             old, arrow, rest = line.partition(" => ")
             if not arrow:
-                raise SystemExit(f"move-map.txt:{number}: expected 'old => new'")
+                raise SystemExit(f"{map_file.name}:{number}: expected 'old => new'")
             old, parts = old.strip(), rest.split()
             new, flags = parts[0], set(parts[1:])
             if new == "=":
                 new = old
             if old.endswith("/") != new.endswith("/"):
-                raise SystemExit(f"move-map.txt:{number}: a directory rule needs a directory on both sides")
+                raise SystemExit(f"{map_file.name}:{number}: a directory rule needs a directory on both sides")
             self.rules.append((old, new, flags))
-        for line in (here / "exclusions.txt").read_text(encoding="utf-8").splitlines():
-            line = line.split("#", 1)[0].strip() if not line.startswith("link-ok") else line.strip()
-            if not line:
+        for exclusion_file in exclusion_files:
+            if not exclusion_file.is_file():
+                if exclusion_file.parent == here and exclusion_file.name == "exclusions.txt":
+                    raise SystemExit(f"{exclusion_file}: the shared exclusions are missing")
                 continue
-            kind, _, rest = line.partition(" ")
-            rest = rest.strip()
-            if kind == "no-edit":
-                self.no_edit.append(rest)
-            elif kind == "frozen":
-                self.frozen.append(rest)
-            elif kind == "no-link-check":
-                self.no_link_check.append(rest)
-            elif kind == "link-ok":
-                path, _, target = rest.partition(" ")
-                self.link_ok.add((path, target.strip()))
-            else:
-                raise SystemExit(f"exclusions.txt: unknown entry {line!r}")
-        literal_file = here / "literal-edits.txt"
+            for line in exclusion_file.read_text(encoding="utf-8").splitlines():
+                line = line.split("#", 1)[0].strip() if not line.startswith("link-ok") else line.strip()
+                if not line:
+                    continue
+                kind, _, rest = line.partition(" ")
+                rest = rest.strip()
+                if kind == "no-edit":
+                    self.no_edit.append(rest)
+                elif kind == "frozen":
+                    self.frozen.append(rest)
+                elif kind == "no-link-check":
+                    self.no_link_check.append(rest)
+                elif kind == "link-ok":
+                    path, _, target = rest.partition(" ")
+                    self.link_ok.add((path, target.strip()))
+                else:
+                    raise SystemExit(f"{exclusion_file.name}: unknown entry {line!r}")
         if literal_file.is_file():
             for line in literal_file.read_text(encoding="utf-8").splitlines():
                 if not line.strip() or line.startswith("#"):
@@ -300,6 +328,8 @@ def build_plan(root, config, layout):
         data = full.read_bytes()
         if not is_text(path, data) or config.is_frozen(path) or path.startswith(SELF_DIR):
             continue
+        if full.resolve() in config.inputs:
+            continue
         suffix = posixpath.splitext(path)[1].lower()
         final = layout.pending.get(path, path)
         locked = config.excluded(path)
@@ -365,6 +395,8 @@ def build_plan(root, config, layout):
             prefix = before[stop.end():] if stop else before
             if prefix and not RELATIVE_PREFIX.match(prefix) and not MAIN_URL.search(before):
                 if prefix[-1:] in (b"/", b"\\") or re.match(rb"[\w.~-]", prefix[-1:]):
+                    continue
+                if PINNED_REVISION.search(prefix):
                     continue
             # Rebuild the matched span in the separator style it used.
             if back:
@@ -473,8 +505,10 @@ def main(argv=None, root=ROOT):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("mode", choices=("plan", "apply", "check"))
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--map", dest="move_map", metavar="FILE",
+                        help="run this move map in place of move-map.txt, with the inputs named beside it")
     args = parser.parse_args(argv)
-    config = Config()
+    config = Config(move_map=args.move_map)
     files = tracked(root)
     layout = Layout(config, files, root)
     plan = build_plan(root, config, layout)

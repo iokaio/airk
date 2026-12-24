@@ -339,7 +339,7 @@ P14 checkpoints below. Manual acceptance remains separate; no promotion is claim
 This is the planned promotion record, not a published release. The current
 working version remains **1.8.8**. P9 exclusions, P10 splitting and P11a/P11b
 profile work are accepted for unpublished local development. P12's explicit
-[reference refresh/requery](../product/interfaces/source-verification.md#explicit-reference-refresh)
+[reference refresh/requery](../archives/product/interfaces/source-verification.md#explicit-reference-refresh)
 passed 39 focused Windows native tests, all 12 final release qualification
 stages and 19 scoped Neo tests with successful cleanup. Primary review accepted
 P12 for unpublished local development; installed-editor and final plan acceptance
@@ -424,13 +424,13 @@ Their validated implementation will carry forward into 1.9.0.
   are independent of retained indexing detail; omission preserves legacy defaults.
   Conflicting old/new flags reject. No storage/profile migration or implicit
   enrichment occurs. Rich search keeps focused snippets; `full_chunks` remains
-  an independent explicit choice. See [the reply guide](../product/interfaces/reply-detail.md).
+  an independent explicit choice. See [the reply guide](../archives/product/interfaces/reply-detail.md).
 
 - **P2b — evidence guidance:** optional bounded reasons
   distinguish returned capability, retention, work, selection and truncation
   observations. Empty results remain unknown. Workbench displays inert next-read
   advice and retains it in exports. No profile/storage or hidden scan changes.
-  See [evidence guidance](../product/interfaces/evidence-guidance.md).
+  See [evidence guidance](../archives/product/interfaces/evidence-guidance.md).
 
 - **P3 - design safeguards:** [ADRs, schemas and original fixtures](../research/contracts-v190/README.md) fix explicit many-to-many scope, persistent denial ownership, migration/recovery boundaries and dated verification contracts. This phase changes documentation/design validation only; it activates no schema, source verification, trim, split or new profile.
 
@@ -448,7 +448,7 @@ explicitly skips checks; Require preserves full attempted evidence and a
 nonretryable failure when checks do not satisfy the requirement. Plans deduplicate
 final references, and Workbench/Inspector/Checker preserve original dates and
 uncertainty. No source refresh or schema upgrade occurs in P4. See the
-[guide](../product/interfaces/source-verification.md) and [phase ledger](../research/implementation-v190.md).
+[guide](../archives/product/interfaces/source-verification.md) and [phase ledger](../research/implementation-v190.md).
 P4 passed local native/transport checks and frozen/preceding latency and relevance
 gates. Report adds intentional checking cost: small-file median 135.76 ms versus
 66.67 ms with Off in the final warm-cache campaign. This does not qualify installed

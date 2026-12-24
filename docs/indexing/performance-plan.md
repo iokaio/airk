@@ -74,7 +74,7 @@ was run for this plan.
 
 Sources: the [ledger](https://github.com/iokaio/airk/blob/71bc4ad1e90a7a441332e48a8da716c1f5d475ba/docs/simplify/one-process-ledger.md#L15813) (line 15813
 onward), [00-setup.md section 2.3](../history/campaigns/arbiter/answer-evaluation/00-setup.md),
-[semantic-index-optimization.md](../product/indexing/semantic-index-optimization.md) and the
+[semantic-index-optimization.md](../archives/product/indexing/semantic-index-optimization.md) and the
 [October speed review](../history/indexing-speed-review-2026-10-21.md).
 
 Three readings of these figures:

@@ -2344,7 +2344,7 @@ Nothing is committed. The section below is the earlier pickup note and is now hi
 
 **Then, in order:**
 
-3. Fill in the docs placeholders that the docs agent marked "see the ledger": the stuck-owner status field names and reason, the drain period, the PDF wait and retry bounds, and whether circuit-open is reported separately. They are in `docs/architecture/process-model.md` and `docs/releases/release-1.8.21.md`. Also fix `docs/architecture/service/service-progress.md:22`, which still says exit code 76.
+3. Fill in the docs placeholders that the docs agent marked "see the ledger": the stuck-owner status field names and reason, the drain period, the PDF wait and retry bounds, and whether circuit-open is reported separately. They are in `docs/architecture/process-model.md` and `docs/releases/release-1.8.21.md`. Also fix `docs/archives/architecture/service/service-progress.md:22`, which still says exit code 76.
 4. Run one combined validation:
    - scoped Clippy, then `integ-tests-r2` above;
    - rerun the 15 tests that failed only in the worktree, in the main checkout: 6 `project_worker_split`/`split_tests` lib tests, plus `native_owner_recovery` Ã—3, `permanent_trim`, `reference_refresh` and `split` Ã—4;

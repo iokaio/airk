@@ -41,8 +41,6 @@ Native support means the shipped binary contains the parser/extractor. No Python
 
 These are bounded grammar profiles, not complete compiler/type-system semantics. Declarations containing grammar errors are suppressed and file_info reports partial-syntax. Macros, overloaded/dynamic names and cross-file references remain unresolved. A `.h` file defaults to C; explicit overrides or qualified [captured header context](extraction-policy.md#captured-header-context) can select C++. Grammar-recognized syntax does not guarantee that every declaration has a named fact extractor.
 
-P10 focused qualification passed 18 adapter unit tests and native grammar builds on Windows, and 19 kernel pipeline cases on Linux. Those cases cover original retained bytes, warm and compatible-move reuse, bounded key queries where native continuity is qualified, and profile changes without unrelated-file reparsing. Final P12 platform qualification remains pending. Clojure/EDN and Gradle structural cues do not imply native declaration continuity; unknown body/documentation dimensions remain unknown. See the [first](../../architecture/extraction/v2-general-languages-b-first.md), [data](../../architecture/extraction/v2-general-languages-b-data.md), and [functional](../../architecture/extraction/v2-general-languages-b-functional.md) batch receipts for exact dependencies and limits.
-
 Explicit PostgreSQL/MySQL profiles add separately labeled structural procedure evidence for selected complete headers and bodies. PostgreSQL accepts qualified SQL/PLpgSQL literal or dollar-quoted bodies; MySQL accepts selected nested BEGIN/END bodies with ordinary semicolon framing. Delimiter changes, unsupported control-flow and quote modes remain partial. Oracle and SQL Server written evidence requires the separate specialist profiles below; those also retain explicit procedural limits.
 
 ### Specialist source profiles
@@ -137,6 +135,6 @@ OOXML entries are read in memory, not unpacked to the filesystem. External slide
 - Native syntax: 500,000 visited nodes and 10,000 facts per file.
 - DOCX: 256 tables, 32 nested table levels, 256 cells per row; table rows count toward the document fact/text budgets.
 - XLSX: 128 sheets, 10,000 rows per sheet, 100,000 stored cells/shared strings per workbook, 16 MiB of selected XML parts; sparse/merged ranges are never expanded. The shared 10,000-fact limit can be reached before the cell limit.
-- Response: 1–100 results and up to 65,536 payload bytes, metadata additional.
+- CLI search and map page size: 1 to 32 results. The defaults are 8 for search and 4 for map. Check the [CLI search reference](../../cli-reference.md#airk-search) for paging controls.
 
 These extraction bounds limit input and output sizes. They do not cap peak parser memory.

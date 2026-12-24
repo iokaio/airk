@@ -18,14 +18,15 @@ AIRK is a loopback-only local application for one operating system account. Its 
 | `airk` and the VS Code extension | The same-user native channel | **[current]** Owner-authorized reads and management operations. |
 | Browser Admin and Workbench | A browser session opened by AIRK | **[current]** Indexed evidence and browser-approved Admin operations. |
 
-Processes running under the same OS account can request evidence from folders shared with agents once the service verifies their peer identity. Configure agent access per folder. A default scope only selects where a client starts. [Agent setup](../product/setup/agent-integration.md)
+Processes running under the same OS account can request evidence from folders shared with agents once the service verifies their peer identity. Configure agent access per folder. A default scope only selects where a client starts. Sharing governs the agent routes and gives no protection against a program under the same account that reads the files directly. [Agent setup](../product/setup/agent-integration.md) · contract: [agent tools](../../crates/airk-service/src/service_runtime/CONTRACT.md#agent-tools-t15)
 
 ## Scope
 
 - **[current]** An *index* has an immutable identity and its own source roots. An *index set* is a named selection of indexes, not a merged store. Source: [architecture guide, principles](../architecture/airk-architecture.md#principles-and-vocabulary).
 - **[current]** Native commands can name a folder or group with `--in`. MCP resolves the configured scope or the client's workspace default. If neither resolves, a project call returns `scope_required`. [MCP tools](../product/interfaces/mcp.md)
-- **[current]** A combined read keeps each member's publication identity and checks revocation, grant replacement, source policy and scope again before delivery. An admitted Window read pauses the idle timeout while it runs, up to its original deadline. The Window owner renews independently while calls are outstanding. Closing the Window or revoking its authority immediately blocks delivery. [Combined-read design (decision 89)](../campaigns/workbench-v2/combined-read-rework.md)
+- **[current]** A combined read keeps each member's publication identity and checks revocation, grant replacement, source policy and scope again before delivery. An admitted Window read pauses the idle timeout while it runs, up to its original deadline. The Window owner renews independently while calls are outstanding. Closing the Window or revoking its authority immediately blocks delivery. [Combined reads](../product/interfaces/combined-reads.md) · [design record (decision 89)](../campaigns/workbench-v2/combined-read-rework.md)
 - **[current]** Permanent source exclusions are enforced natively before capture. Source: [source policy](../product/indexing/source-policy.md).
+- **[current]** A folder that cannot be reached, or an online network folder that is withheld from agents, can block agent reads of other folders when AIRK cannot prove that the folders do not overlap. The owner can still search the other available folders. Source: [known issues](../releases/known-issues.md#a-disconnected-drive-or-private-network-folder-can-block-agent-reads).
 
 ## What leaves the machine
 

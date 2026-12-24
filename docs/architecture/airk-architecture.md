@@ -1,6 +1,10 @@
 # AIRK Architecture
 
-AIRK indexes approved code and document folders with one resident service. The CLI, browser and VS Code read through service interfaces. Coding agents use the six scoped MCP tools over loopback. Clients share the service's [combined evidence reads](../../crates/airk-service/src/service_runtime/evidence_read.rs). Indexes are derived from the original sources. Trim uses deterministic retrieval, replacing the model-based retrieval and scoring of 1.9.
+AIRK indexes approved code and document folders with one resident service, `airksvc` (entry point in `airk-cli`). The command-line client, `airk` (in `airkctl`), browser and VS Code read through service interfaces. Coding agents use the six scoped MCP tools over loopback. Clients share the service's [combined evidence reads](../../crates/airk-service/src/service_runtime/evidence_read.rs). Indexes are derived from the original sources. Trim uses deterministic retrieval, replacing the model-based retrieval and scoring of 1.9.
+
+- **Clients:** Browser Workbench and Admin, VS Code and the CLI read through service interfaces. Coding agents use the [public MCP tools](../product/interfaces/mcp.md) through the loopback gateway.
+- **Service and worker:** The service owns admissions, scope, jobs and the resident project workers. The source watcher is supervised separately within the service. [Process ownership](process-model.md)
+- **Index:** Ingest reads eligible source files, Store publishes and protects derived state, and Kernel runs canonical retrieval. [Component contracts](#component-contract-map)
 
 The diagrams retain the 1.9 architecture, including its per-window helper and model paths. Refer to the prose and current component contracts for Trim. [AIRK 1.10.0 release notes](../releases/release-1.10.0.md)
 
@@ -19,6 +23,8 @@ does not mean the live workspace has stopped changing. A **namespace** binds a
 catalog to its owning installation/state. A **grant** is native authority to
 read a selection under an owner and lifetime. An index name, file path or saved
 preference is not a grant.
+
+Ingest checks the source again when it opens it. It walks an approved root read-only, refuses redirected path components and non-files, and checks file identity and size or change observations before using bytes. Windows holds the relevant handles during the read. Detection of replacement or a concurrent change can fail the scan and leave the previous publication. These checks do not make a transactional snapshot of a live filesystem. [Source-read implementation](../../crates/airk-ingest/src/source_read.rs) · [Source-scope contract](../../crates/airk-ingest/src/source_scope/CONTRACT.md)
 
 The boundaries have practical consequences:
 
@@ -78,14 +84,14 @@ and custom installations have separate ownership. Index, query, cleanup,
 source-watch owners run inside that service, with bounded
 thread/runtime/resource ownership.
 
-The editor runs scoped CLI requests and uses native Admin operations. Temporary native processes also handle installer steps and isolated PDF extraction.
+The editor runs scoped CLI requests and uses native Admin operations. Temporary native processes handle installer steps. The supported document adapters and file limits are listed under [Formats](../product/indexing/formats.md).
 
 | Boundary | What crosses it | Owning implementation |
 |---|---|---|
 | I1 | Same-user local control requests, scoped reads and private native Admin calls | [IPC framing and peer admission](../../crates/airk-ipc/CONTRACT.md) |
 | I2 | CLI results, exit codes and reviewed request identities | [airk contract](../../crates/airkctl/src/contract/CONTRACT.md) |
 | I3 | Browser Admin HTTP authentication, operation admission and envelopes | [AdminPlane](../../crates/airk-https/src/admin_plane/CONTRACT.md) |
-| Evidence HTTP / MCP | Scoped read tools and cited results | [Read-surface parity](../product/interfaces/read-interface-parity.md), [canonical MCP](../../crates/airk-mcp/src/lib.rs) |
+| Evidence HTTP / MCP | Scoped read tools and cited results | [Read-surface parity](../product/interfaces/read-interface-parity.md), [MCP adapter](../../crates/airk-mcp/src/remote/CONTRACT.md), [evidence executor](../../crates/airk-service/src/service_runtime/evidence_read.rs) |
 
 Editor management uses the same native Admin owner through a private I1/I2
 bridge; it does not forge browser HTTP credentials. Cookie/anti-forgery custody
@@ -119,7 +125,9 @@ in-process worker lifetime. Catalog mutations, installation,
 host adapters and endpoint contracts have separate owners. These are Rust
 components inside the matched native product, not separately deployed services.
 
-`airk-mcp` owns the canonical read handlers and tool schemas. Kernel owns
+`airk-mcp` owns the MCP adapter, bundled Help and the reads that a private
+worker runs on one index. The combined evidence executor is in `airk-service`,
+and Core defines the six agent tool schemas. Kernel owns
 collection-scoped execution, publication, gathering and plans. Ingest owns
 discovery/extraction; Store owns persisted state and its native filesystem
 ownership; Retrieval owns retrieval algorithms. Core and Process have no AIRK dependencies. `airk`
@@ -143,15 +151,15 @@ development dependencies. It is not a feature-resolution or linker graph.
 | `airk-store` | Persisted catalogs/current state, SQLite/FTS5, leases, locks, quotas, journals and guarded filesystem ownership. |
 | `airk-retrieval` | Deterministic retrieval algorithms. |
 | `airk-kernel` | Index-scoped execution, publication, retrieval/rank fusion, bounded gathering and Workbench plans. |
-| `airk-mcp` | Canonical evidence handlers, schemas, result conversion and official MCP SDK adapters. |
+| `airk-mcp` | MCP SDK adapter, bundled Help, result conversion and the private worker's reads on one index. |
 | `airk-catalog-control` | Native catalog mutations, setup/index jobs and revision/ownership-controlled management. |
 | `airk-installer` | Native installation/replacement adapters and predecessor ownership/retirement responsibilities. |
 | `airk-supervisor` | In-process worker lifecycle, admission and service execution/resource supervision. |
 | `airk-frontend` | Service-side clients, scope resolution, combined composition and canonical read adapters. |
 | `airk-https` | Loopback HTTP ingress, browser/native Admin handlers, sessions and bounded response delivery. |
 | `airk-service` | Resident composition, native dispatch, source policy and private setup/login roles. |
-| `airk-cli` | The `airksvc` executable entry and role admission; public user commands belong to `airk`. |
-| `airkctl` | The `airk` executable: user commands, the I2 session, native client custody and reviewed agent-configuration editing. |
+| `airk-cli` | Service entry and private native role admission. |
+| `airkctl` | User commands, I2 sessions, native client custody and reviewed agent-configuration editing. |
 
 These are code owners, not deployment units. Browser/editor packages consume
 Rust-generated contracts and shared presentation/validation algorithms; they
@@ -184,10 +192,7 @@ do not implement another native catalog, source authority or model worker.
 
 The manifests and [boundary gate](../../scripts/dev/boundary_check.py) remain
 the enforcement sources; this explanatory inventory creates no new permitted
-edge. Source ownership and allowed direction are also described in the
-[architecture reference](architecture.md). Its dated pre-split descriptions
-must be read with the current [split decisions](../split/split-plan.md) and
-contracts, particularly for extracted crate owners.
+edge. Follow the [component contracts](#component-contract-map) for current ownership. The [pre-split architecture reference](architecture.md) and [split decisions](../split/split-plan.md) record how the boundaries changed.
 
 ## 4. Read-only sources and derived publication
 
@@ -216,6 +221,8 @@ contract](../../crates/airk-store/src/store_fs/CONTRACT.md),
 [reviewed configuration edits](../../crates/airk-ipc/src/agent_clients/CONTRACT.md).
 
 ## 5. Canonical queries and delivery
+
+**The figure shows AIRK 1.9.** AIRK 1.10 has no gte scoring step.
 
 ![One admitted read feeds canonical per-index retrieval, optional built-in gte scoring of a bounded candidate prefix, whole-selection composition, source verification and guarded delivery.](images/05-query-and-answer.png)
 
@@ -249,7 +256,10 @@ The editor's W4 grant binds its live window lease and checked catalog
 selection. Browser Admin admits each request's explicit selection at the
 current catalog revision and holds that grant through delivery. Every
 continuation receives a fresh grant under the same admission checks.
-Decisions 20 and 25 removed browser sessions, leases and expiry. Native Admin
+A browser that opens Admin or Workbench holds a signed session cookie, which
+lasts less than 400 days. Sign-out ends all browser sessions at once; if AIRK
+cannot save it, an old cookie in another browser can work after a restart. The [Admin HTTP
+contract](../../crates/airk-https/src/admin_plane/CONTRACT.md) defines it. Native Admin
 through the editor bridge binds A2 to its own session.
 Lease/session end, replacement, service restart and revocation have explicit
 native consequences. The service checks namespace, immutable index, actual
@@ -342,7 +352,7 @@ release, universal hardware-support, independent accuracy or turn-saving claim.
 | Journal | Durable transition state used to settle or resume an interrupted owned operation. |
 | CAS | Compare-and-swap: publish a mutation only if the expected native revision still matches. |
 | FTS5 | SQLite full-text-search indexing for the lexical path. |
-| DiskANN | The selected disk-backed vector-search engine, separate from lexical SQLite storage. |
+| DiskANN | Vector-search design retained in the AIRK 1.9 diagrams. AIRK 1.10 uses lexical retrieval. |
 | Calibration | Measured policy/threshold preparation for a specified model/task; not evidence of independent final qualification. |
 | Admission / delivery fence | Native checks at work acceptance and at actual result delivery; a renderer cannot replace them. |
 | Qualified artifact | An identified build/package with the required checks actually observed, not merely current source. |
@@ -392,13 +402,13 @@ Paths below are repository-relative unless qualified by a crate. Private roots a
 | `crates/airk-process/`, `crates/airk-host/` | Native processes, platform adapters, install files/layout and checkpoint fences | Host `src/{native_command,install_files,install_layout,checkpoint_fence}/CONTRACT.md` |
 | `crates/airk-ingest/`, `crates/airk-store/`, `crates/airk-retrieval/` | Extraction, persisted indexes and retrieval | Store `src/store_fs/CONTRACT.md`; otherwise owning source/tests |
 | `crates/airk-kernel/` | Publication, query execution, budgets and Workbench plans | Owning source/tests and `docs/architecture/architecture.md` |
-| `crates/airk-mcp/` | Canonical evidence handlers, MCP schemas and SDK transport | `docs/product/interfaces/read-interface-parity.md`, native schemas/tests |
+| `crates/airk-mcp/` | MCP adapter, SDK transport, bundled Help and the private worker's reads on one index. The agent tool schemas are in `airk-core` and the canonical evidence executor is in `airk-service`. | [HTTP read contract](../../crates/airk-mcp/src/remote/CONTRACT.md) |
 | `crates/airk-ipc/` | Same-user transport, frames and I1 control protocol | `CONTRACT.md` |
 | `crates/airkctl/` | CLI, session and agent-config writing | `src/contract/CONTRACT.md` (I2) |
 | `crates/airk-endpoint/`, `crates/airk-https/` | Endpoint contracts, loopback HTTP gateway and Admin handlers | Endpoint `src/admin_contract/CONTRACT.md`; HTTPS `src/admin_plane/CONTRACT.md` (I3) |
 | `crates/airk-catalog-control/`, `crates/airk-frontend/` | Catalog mutations and service-side client/read adapters | Owning source/tests; I1/I2/I3 where crossed |
 | `crates/airk-supervisor/` | In-process workers | Owning source/tests and `docs/architecture/process-model.md` |
-| `crates/airk-installer/`, `crates/airk-service/`, `crates/airk-cli/` | Installation, resident service/setup and thin `airksvc` executable | Service `src/setup_role/CONTRACT.md`; Core install-record contract |
+| `crates/airk-installer/`, `crates/airk-service/`, `crates/airk-cli/` | Installation, resident service/setup, canonical evidence reads and the thin service executable | [Service runtime contract](../../crates/airk-service/src/service_runtime/CONTRACT.md), including [agent sharing and scope](../../crates/airk-service/src/service_runtime/CONTRACT.md#agent-tools-t15); Service `src/setup_role/CONTRACT.md`; Core install-record contract |
 | `packages/vscode/` | VS Code host of the shared Workbench, Admin and Help, the folder list and setup | I2, section "The VS Code extension", plus `docs/split/contracts.md` |
 | `packages/admin/` | Browser/Admin presentation and shared UI workflows | I3 plus `docs/split/contracts.md` |
 | `skills/` | Source of the shipped skills and their behavior cases | Core `src/skill_catalog/CONTRACT.md` and `skills/README.md` |

@@ -20,6 +20,8 @@ Turn on **Available to AI agents** for the folders agents can read. In **Agent s
 
 ## Historical registration checkpoints
 
+**AIRK 1.8 and 1.9.** The checkpoints refer to the earlier Project and registration flow.
+
 These checkpoints describe the retired extension reservation adapter. Current reviewed folder setup uses the native index setup flow.
 
 Historical onboarding follow-up (25 October 2026; superseded by P6f): trusted VSIX activation automatically prepares and submits registrations for new workspace folders using native defaults or User storage selection, then queues model setup and indexing with automatic watching. The native canonical-path, reservation, isolation and trust checks below still apply. Existing saved 1.4 bindings are retained without changing their storage, watching or index work. Manual storage changes still show an exact review. The dated checkpoint and artifact results below describe the earlier manual-only setup.

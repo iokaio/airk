@@ -37,7 +37,7 @@ Use a retry receipt only for the same request and within its reported limits.
 [Combined reads](combined-reads.md)
 
 Use the native owner command `airk index status --in <folder>` or Admin for
-index status and readiness. [CLI developer guide](cli-developer-guide.md)
+index status and readiness. [CLI developer guide](../../archives/product/interfaces/cli-developer-guide.md)
 
 The earlier native catalog and its 1.8 transport examples are preserved in
 `git show 816ca8cba:docs/product/interfaces/mcp-developer-guide.md`.

@@ -46,7 +46,7 @@ additional model profile.
 
 ## Experiment evidence before integration
 
-See [Semantic index optimization](../product/indexing/semantic-index-optimization.md) for reproducible inputs,
+See [Semantic index optimization](../archives/product/indexing/semantic-index-optimization.md) for reproducible inputs,
 asset hashes, measurement scope and limitations. The local Windows AVX2 benchmark
 used the published 1.5.12 helper and ONNX Runtime 1.22.1, with two fresh processes
 per profile and identical 2,048-passage BigDotNetProject samples.

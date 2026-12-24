@@ -4,6 +4,8 @@ AIRK 1.10 searches indexed text and extracted facts with deterministic ranking. 
 
 ## Earlier lexical fallback and helper availability
 
+**AIRK 1.8.8 and 1.9.** This section describes the earlier vector and hybrid search, not the 1.10 search procedure above.
+
 The rest of this page documents the earlier vector and hybrid search implementations.
 
 The 1.8.8 P6c working implementation distinguishes the search that ran from
@@ -37,7 +39,7 @@ exports preserve the native metadata; explicitly selected exports disclose their
 subset. Plans report semantic incompleteness independently of clipping, including
 evidence-only output that intentionally omits raw step results.
 
-[Source verification](source-verification.md) defaults to Report and supports
+[Source verification](../../archives/product/interfaces/source-verification.md) defaults to Report and supports
 explicit Off and Require. A verified citation establishes the bounded source
 check recorded in its receipt; it does not establish complete semantic retrieval.
 Require can refuse stale evidence even when lexical fallback itself is allowed.

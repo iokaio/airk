@@ -1,6 +1,8 @@
 # Source folders and aliases
 
-P9 [permanent exclusions](source-policy.md) bind canonical source identity,
+In AIRK 1.10, use [Folders or `airk folder`](../../cli-reference.md#airk-folder-add) to review sources and [groups](../setup/service-project-setup.md#choose-what-to-search) to search separate indexes together.
+
+[Permanent exclusions](source-policy.md) bind canonical source identity,
 independently of alias spelling and ordinary extraction settings. Native source
 changes on policy-bearing indexes refuse until a qualified reconciliation adapter
 can preserve those bindings, including after the last deny is unblocked. A new
@@ -9,6 +11,10 @@ After the first exclusion the source folders of that index are fixed, also when
 the exclusion is later removed: adding or removing one is refused with
 `source_folders_fixed_by_exclusion`. Retire the index, then add the folder again
 with the source folders you want. Source files are not changed.
+
+## Earlier source alias commands
+
+**AIRK 1.2 through 1.9.** The `collections roots` commands below belong to the older interface.
 
 A collection has one permanent primary root and up to sixteen explicitly registered additional source folders. This lets code in one repository share a collection with separate requirements, specifications or supporting documents. AIRK does not discover other folders automatically. Every source remains read-only.
 
@@ -29,6 +35,8 @@ Primary-root paths remain unchanged. Additional files use `@alias/original/relat
 The primary root cannot contain a file or directory named `@alias` for a registered alias. Registration and indexing reject that collision instead of silently combining two different sources. The full prefixed path must fit the normal indexed-path limit. File-count, source/extracted byte, raw-read and traversal budgets apply across the entire collection, rather than restarting for each folder.
 
 ## Configuration and published evidence
+
+**AIRK 1.2 through 1.9 alias configuration.**
 
 Source configuration is stored in `roots.json` under the managed collection and bound to its primary root. Adding or removing an alias changes the configuration for the next index. It does not rewrite an existing revision. List output distinguishes configured and indexed mappings and reports `pending_index` until publication succeeds.
 

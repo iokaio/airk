@@ -1,0 +1,4 @@
+# Exclusions added for archive-map.txt. The shared exclusions.txt also applies.
+# These two files state the archive decisions in terms of the old paths.
+frozen docs/campaigns/docs-reorg/plan.md
+frozen docs/campaigns/docs-reorg/dispositions.tsv

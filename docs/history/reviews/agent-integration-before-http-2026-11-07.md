@@ -6,13 +6,13 @@ adjusted for the archive directory. See [current integration](../../product/setu
 
 # Coding-agent MCP setup research
 
-The unpublished **1.8.8** P8 working build can [copy agent scope instructions](../../product/interfaces/recommendations.md)
+The unpublished **1.8.8** P8 working build can [copy agent scope instructions](../../archives/product/interfaces/recommendations.md)
 for an explicit reviewed Project/index subset. Generated examples follow the
 installed catalog, retain origin/publication and budget rules and never write
 client configuration or grant access. Use this path for current combined-scope
 guidance; the versioned setup research below retains its historical catalogs.
 
-In 1.6.1, managed connections name the stable launcher and source folder (`--root <folder> mcp`), rather than persisting storage paths and internal binding IDs. The 27-tool catalog separates lightweight `status` from detailed `diagnostics`; routine access checks should use status, and troubleshooting should explicitly call diagnostics. See [the source-scope and migration contract](../../product/interfaces/unified-mcp.md).
+In 1.6.1, managed connections name the stable launcher and source folder (`--root <folder> mcp`), rather than persisting storage paths and internal binding IDs. The 27-tool catalog separates lightweight `status` from detailed `diagnostics`; routine access checks should use status, and troubleshooting should explicitly call diagnostics. See [the source-scope and migration contract](../../archives/product/interfaces/unified-mcp.md).
 
 ## Project instructions (1.5.12)
 
@@ -24,9 +24,9 @@ The bundled **Project instructions for AI agents** help topic explains the workf
 
 ## Connection setup
 
-Current source exposes one unified endpoint; see the [catalog and startup migration](../../product/interfaces/unified-mcp.md). The native evidence adapter retains nineteen compatibility aliases, including `airk_help`, `airk_parse` and `airk_query_scope`. The fifteen-tool 1.3 statements below describe that historical source.
+Current source exposes one unified endpoint; see the [catalog and startup migration](../../archives/product/interfaces/unified-mcp.md). The native evidence adapter retains nineteen compatibility aliases, including `airk_help`, `airk_parse` and `airk_query_scope`. The fifteen-tool 1.3 statements below describe that historical source.
 
-The 1.5.11 connection correction checks native project registrations before setup and updates both storage and project identity when the user explicitly replaces a recognized connection for the same source/collection. Codex creation/update verifies the saved connection and reports failures separately from file writes. The earlier client research below retains its original date; see the [current setup contract](../../product/interfaces/unified-mcp.md#startup-migration).
+The 1.5.11 connection correction checks native project registrations before setup and updates both storage and project identity when the user explicitly replaces a recognized connection for the same source/collection. Codex creation/update verifies the saved connection and reports failures separately from file writes. The earlier client research below retains its original date; see the [current setup contract](../../archives/product/interfaces/unified-mcp.md#startup-migration).
 
 Management → Agents → **Check AIRK connection** shows preparation, handshake, tool-list and status stages, elapsed time and a copyable result. It checks AIRK through the installed launcher, independently of the agent's session. A successful check does not prove an agent loaded the same configuration. Ask the agent to discover deferred tools and call `status` before reporting unavailability. If that fails, collect the actual client's MCP error, not only its model's assessment.
 
@@ -34,7 +34,7 @@ The extension's probe allows 90 seconds. Codex documents a 10-second default ser
 
 The [1.5.9 stdio correction](../../releases/release-1.5.9.md) covers discovery, legacy initialization and a delayed-discovery fallback on independent simultaneous connections. Do not infer successful tool discovery from an initialization/connected badge alone: require `tools/list` and a successful scoped call. A model's initial claim that no tools are visible may reflect delayed client discovery; it is not a transport log. An index with blocked freshness is a separate condition from MCP tool availability. Client-private approval/deferral settings remain client-owned.
 
-Reviewed against official client documentation on **13 October 2026**. This is a dated compatibility/design matrix, not a claim of live testing every client. The unreleased 1.3.0 source exposes fifteen read-only tools. Native protocol tests exercise its real stdio lifecycle, changes and conditional reads with CLI/MCP parity. The extension registers a VS Code MCP provider and previews supported native client formats, plus connection details/guidance for Amazon Q and Windsurf/Devin. The current inventory includes bounded code facts, relationships and [remembered-evidence validation](../../product/interfaces/changes.md); historical reads and checkpoints are unsupported in 1.2. Client versions, precedence and policy require live integration checks.
+Reviewed against official client documentation on **13 October 2026**. This is a dated compatibility/design matrix, not a claim of live testing every client. The unreleased 1.3.0 source exposes fifteen read-only tools. Native protocol tests exercise its real stdio lifecycle, changes and conditional reads with CLI/MCP parity. The extension registers a VS Code MCP provider and previews supported native client formats, plus connection details/guidance for Amazon Q and Windsurf/Devin. The current inventory includes bounded code facts, relationships and [remembered-evidence validation](../../archives/product/interfaces/changes.md); historical reads and checkpoints are unsupported in 1.2. Client versions, precedence and policy require live integration checks.
 
 The common launch is one native binary with explicit --root, --data-dir and --collection followed by mcp. The container alternative is docker exec -i airk airk followed by the same scope arguments. No agent-specific retrieval server is needed, but registration and configuration formats differ.
 
@@ -44,7 +44,7 @@ To share a workspace index between agents, reuse its root, data directory and co
 
 ## Verified client routes
 
-Claude Code, Gemini CLI, Antigravity and VS Code registration were additionally reviewed on **17 October 2026**; see Antigravity’s [MCP setup and validation steps](../../product/setup/antigravity-mcp.md).
+Claude Code, Gemini CLI, Antigravity and VS Code registration were additionally reviewed on **17 October 2026**; see Antigravity’s [MCP setup and validation steps](../../archives/product/setup/antigravity-mcp.md).
 
 | Client | Official configuration/registration | Extension setup route / remaining work |
 |---|---|---|
@@ -53,7 +53,7 @@ Claude Code, Gemini CLI, Antigravity and VS Code registration were additionally 
 | Claude Code | Project .mcp.json with mcpServers, or claude mcp add with project/local/user scope | Install the project entry while preserving existing settings; leave server approval to Claude Code. [Official setup](https://code.claude.com/docs/en/mcp) |
 | Cursor | Project .cursor/mcp.json/global ~/.cursor/mcp.json; Cursor also exposes its own extension registration API | Feature-detect vscode.cursor.mcp.registerServer; otherwise preview the project file. The API is Cursor-specific. [MCP setup](https://prod.cursor.com/docs/mcp), [extension API](https://prod.cursor.com/docs/extension-api) |
 | Gemini CLI | Project/user .gemini/settings.json uses mcpServers; gemini mcp add supports scope selection | Install the scoped project entry, preserving existing settings and trust/allowlist policy. [Official MCP guide](https://geminicli.com/docs/tools/mcp-server/) |
-| Google Antigravity IDE / CLI | Workspace .agents/mcp_config.json or global ~/.gemini/config/mcp_config.json; mcpServers with a stdio command and args | The Google Antigravity picker installs the project entry. Native manual setup can reuse --client gemini output at the Antigravity location; no native --client antigravity flag or live-client qualification yet. [AIRK instructions](../../product/setup/antigravity-mcp.md), [Google MCP guide](https://antigravity.google/docs/mcp) |
+| Google Antigravity IDE / CLI | Workspace .agents/mcp_config.json or global ~/.gemini/config/mcp_config.json; mcpServers with a stdio command and args | The Google Antigravity picker installs the project entry. Native manual setup can reuse --client gemini output at the Antigravity location; no native --client antigravity flag or live-client qualification yet. [AIRK instructions](../../archives/product/setup/antigravity-mcp.md), [Google MCP guide](https://antigravity.google/docs/mcp) |
 | Cline CLI / IDE extension | CLI ~/.cline/data/settings/cline_mcp_settings.json, configurable path; IDE Configure MCP Servers opens its actual settings JSON | Offer the mcpServers fragment and guide the IDE picker. Avoid assuming an OS-specific extension storage path. [Official configuration](https://docs.cline.bot/mcp/mcp-overview) |
 | Roo Code | Project .roo/mcp.json overrides global mcp_settings.json | Preview a project mcpServers merge or guide Edit Project MCP. [Official project documentation](https://roocodeinc.github.io/Roo-Code/features/mcp/using-mcp-in-roo/) |
 | OpenCode | Stable docs use mcp.<name>, type local, executable-plus-arguments command array; V2 docs use mcp.servers.<name> | Detect/configure the installed major version; do not overwrite a V2 schema with V1. [Stable guide](https://opencode.ai/docs/en/mcp-servers/), [V2 guide](https://dev.opencode.ai/v2/docs/mcp-servers/) |
@@ -115,6 +115,6 @@ Run a native helper self-check and a stdio handshake/tool-list/status probe in t
 
 ### One connection in 1.5.7
 
-The current branch replaces the former 1.5.0 two-server design with one airk endpoint and 26 uniquely named tools. See [the catalog and migration contract](../../product/interfaces/unified-mcp.md). Supported project files are consolidated on trusted startup after registration; user-wide/client-private settings remain under the client's controls. Restart each coding agent and approve renamed tools after migration. Native setup prints the same single endpoint; the extension additionally supplies the verified UI adapter descriptor.
+The current branch replaces the former 1.5.0 two-server design with one airk endpoint and 26 uniquely named tools. See [the catalog and migration contract](../../archives/product/interfaces/unified-mcp.md). Supported project files are consolidated on trusted startup after registration; user-wide/client-private settings remain under the client's controls. Restart each coding agent and approve renamed tools after migration. Native setup prints the same single endpoint; the extension additionally supplies the verified UI adapter descriptor.
 
 VS Code registers one workspace definition, with explicit configured-project selection in a multi-root workspace. A recognized manual .vscode/mcp.json entry owns its disabled/tool policies, so the provider does not add a duplicate. Other clients still need their own setup; VS Code's registry does not configure them.

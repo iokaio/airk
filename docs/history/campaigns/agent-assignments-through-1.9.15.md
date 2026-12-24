@@ -8,7 +8,7 @@ All unlinked filesystem paths below are repository-relative unless absolute or p
 
 **Release milestone, 13 December 2026.** Workbench v2 shipped in AIRK 1.9.0. [Merged PR #85](https://github.com/iokaio/airk/pull/85) · [Publication record](../../releases/release-1.9.0.md#publication-2026-12-13) · [Open issues](../../campaigns/workbench-v2/known-issues.md)
 
-**13 December 2026 — AIRK 1.9.1 (current assignment).** The owner started the [1.9.1 implementation plan](../../roadmap/1.9.1/impl-plan.md) on `fix/1.9.1-fixes` ("Add those changes to the plan and push the fix branch. Then launch the pairs."). It repairs the 1.9 first-run experience before 1.9 is announced.
+**13 December 2026 — AIRK 1.9.1 (current assignment).** The owner started the [1.9.1 implementation plan](../../archives/roadmap/1.9.1/impl-plan.md) on `fix/1.9.1-fixes` ("Add those changes to the plan and push the fix branch. Then launch the pairs."). It repairs the 1.9 first-run experience before 1.9 is announced.
 
 - **Coordinator.** Claude Code Opus 5.5 coordinates in Orca, integrates and keeps the ledger. It does not write product code.
 - **Seats from 17 December 2026 ([decision 164](../../campaigns/workbench-v2/decisions.md)).** The owner moved every Claude Code worker seat to Antigravity (`agy`), because the Claude Code allowance is used up and further use draws paid credits. Only the coordinator and its successors stay Claude Code. A Grok seat reviews every candidate diff instead of the coordinator; the coordinator rules on the findings and lands. Claude Code stays an agent under test; ask the owner before any further Claude Code test turn.

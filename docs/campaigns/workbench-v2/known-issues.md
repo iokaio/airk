@@ -1,5 +1,7 @@
 # Known issues
 
+For AIRK 1.10, use the [current known issues](../../releases/known-issues.md). This page records AIRK 1.9.0.
+
 ## Issues in AIRK 1.9.0
 
 ### An empty console window stays open after you sign in to Windows
