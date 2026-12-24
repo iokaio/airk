@@ -2,7 +2,7 @@
 
 `airk` is the command-line client for AIRK Service. Use it to add folders, build indexes, read evidence and configure MCP clients. The [CLI reference](cli-reference.md) is generated from the same parser as `airk <command> --help`.
 
-1. Install AIRK for your platform, or open the extracted portable ZIP with its launcher. [Installation](product/setup/service-installation.md)
+1. Install AIRK for your platform. [Installation](product/setup/service-installation.md)
 2. Verify the installation with `airk doctor`. Add one source folder with `airk folder add <path> --name <name>` and approve the review.
 3. Check readiness with `airk index status --in <name>`. Use `airk search <query> --in <name>` to find a known term in that folder.
 4. Use `airk read <path> --lines 10:24 --in <name>` to read a source range. A prior result's citation reference can be reopened with `airk read --ref <reference>` or checked with `airk verify <reference>`.
@@ -60,26 +60,7 @@ To make that PATH change persistent, add the export to the startup file used by
 your shell. Setup preserves existing commands when it selects another alias
 or you choose no alias.
 
-Portable packages do not register PATH. From the extracted package's root:
-
-```powershell
-.\rk.cmd --help
-.\rk.cmd doctor
-```
-
-```sh
-# macOS or Linux
-./rk --help
-./rk doctor
-```
-
-The portable shortcut selects its packaged matching client, including the app
-bundle layout on macOS. You can also invoke the canonical client directly:
-`.\runtime\airk.exe --help` on Windows, `./runtime/airk --help` on Linux,
-or `./runtime/AIRK.app/Contents/MacOS/airk --help` on macOS. CLI help works
-without starting the service; service commands still need their normal setup
-and runtime prerequisites. See [native installation](product/setup/service-installation.md)
-for managed setup, ZIP launch and installation recovery.
+Portable packages leave PATH unchanged. From the extracted folder, run `.\rk.cmd` on Windows or `./rk` on Linux and macOS with `open`, `doctor`, `service stop`, `skills list`, `skills show NAME` or `skills guide CLIENT`. The launcher's `--help` displays the full CLI reference. Commands outside this list need an installed AIRK. [Use the portable ZIP](../installers/guide/installation.md#use-the-portable-zip)
 
 ## Earlier CLI contracts
 

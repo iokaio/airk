@@ -4,7 +4,7 @@ AIRK comes in three forms for each platform. Each one works offline and needs no
 
 - VS Code package (.vsix): the extension with AIRK setup inside it.
 - Standalone installer: the AIRK service, the airk command and the browser pages. VS Code is not needed.
-- Portable ZIP: extract it and run it. It installs nothing.
+- Portable ZIP: run AIRK from an extracted folder. Follow Use the portable ZIP below.
 
 The VS Code package and the standalone installer share one AIRK installation. Use either first. The second one finds the installation and reuses it. For new storage, Setup creates the index, service state, cache and log folders below trim in the chosen parent folders. For the exact paths after setup, run airk doctor --json and look under data.location.
 
@@ -29,25 +29,39 @@ Removing the extension leaves the AIRK service, the airk command and your data i
 
 ## Use the portable ZIP
 
-Extract the whole ZIP into a new private folder that you can write to, and keep its files together. Use the real folder path, not a link to it. Choose a folder where it can stay: the copy does not start after its folder is moved or renamed. On macOS, use /private/tmp instead of /tmp. Open a terminal in that folder.
+Extract the whole ZIP into a new folder under your user profile on Windows or your home folder on Linux and macOS. A private folder gives you write access and keeps other user accounts out. Use a real folder path and keep the extracted files together. If you use a temporary location on macOS, use /private/tmp instead of /tmp. On Windows, folders at the top of a drive, such as D:\AIRK, often inherit shared access.
 
-On Windows, in PowerShell:
+On Windows, open PowerShell in the folder with the downloaded ZIP. The commands use local app data as the parent. If it is shared, set $parent to a private folder in your profile. Unblock the ZIP before extracting it.
 
 ```
+$zip = 'airk-@VERSION@-x86_64-pc-windows-msvc-portable.zip'
+$parent = $env:LOCALAPPDATA
+$destination = Join-Path $parent 'airk-portable-@VERSION@'
+if (Test-Path -LiteralPath $destination) { throw 'Choose a new destination folder.' }
+Unblock-File -LiteralPath $zip
+Expand-Archive -LiteralPath $zip -DestinationPath $destination
+Set-Location -LiteralPath $destination
 .\rk.cmd open
 ```
 
-On Linux and macOS:
+On Linux, open a terminal in the folder with the downloaded ZIP and run the following. On a Mac, use airk-@VERSION@-aarch64-apple-darwin-portable.zip for Apple silicon or airk-@VERSION@-x86_64-apple-darwin-portable.zip for Intel in the first line.
 
 ```
-./rk open
+zip=airk-@VERSION@-x86_64-unknown-linux-gnu-portable.zip
+destination="$HOME/airk-portable-@VERSION@"
+mkdir -m 700 "$destination" &&
+  unzip "$zip" -d "$destination" &&
+  cd "$destination" &&
+  ./rk open
 ```
 
-Approve each source folder in Admin. The copy keeps its indexes, settings and logs in the .airk-portable folder beside it. It does not change PATH, sign-in startup, VS Code or an installed AIRK. Run the same launcher with doctor to see its version and location.
+If Windows reports "airk: alternate streams require manual recovery", unblock the downloaded ZIP and extract it again into a new folder. If AIRK reports "airk: private object grants foreign access", extract into a new private folder under your own profile. On Linux or macOS, create the destination with mkdir -m 700 as above.
 
-If another AIRK copy is running, the launcher names it and stops. Stop that copy from its own Admin first. The ZIP also contains the VS Code package. Installing it is optional.
+Approve each source folder in Admin. The copy keeps its indexes, settings and logs in .airk-portable. If another AIRK copy is running, stop it from its own Admin before opening this one.
 
-Keep the folder where you first started the copy. It does not start after the folder is moved or renamed, or when its drive gets another letter. Move the folder back, or extract a new copy and add your folders again. Stop the copy before you delete its folder:
+Run .\rk.cmd on Windows or ./rk on Linux and macOS with open, doctor, service stop, skills list, skills show NAME or skills guide CLIENT. Other commands need an installed AIRK.
+
+Keep the copy where it first ran. If its path or drive letter changes, move the folder back or extract a new copy and add your source folders again. Use your platform's stop command before deleting the folder.
 
 ```
 .\rk.cmd service stop

@@ -1,6 +1,6 @@
 # Offline service installation and lifecycle
 
-Choose one of three packages for your platform from [AIRK downloads](https://airk.ioka.io/): the VS Code package, the standalone installer or the portable ZIP. Each one works offline and is complete. The VS Code package contains the standalone installer. The two share one AIRK installation, so you can use either first. Then add your source folders and create an index in Management.
+Choose one of three packages for your platform from [AIRK downloads](https://airk.ioka.io/): the VS Code package, the standalone installer or the portable ZIP. Each one works offline and is complete. The VS Code package contains the standalone installer. The two share one AIRK installation, so you can use either first. For the ZIP, follow the [portable instructions](../../../installers/guide/installation.md#use-the-portable-zip). Add your source folders in Admin.
 
 The [installation guide](../../../installers/guide/installation.md) and the [upgrade guide](../../../installers/guide/upgrades.md) are also inside every package. When the same release is already installed and healthy, setup offers **Reuse** and changes nothing. If it finds damage, it offers **Repair** and keeps your indexes, settings and shortcut. To check an installation yourself, run `airk service repair`.
 

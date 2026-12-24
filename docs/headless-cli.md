@@ -1,10 +1,12 @@
 # Running AIRK headless
 
-Install AIRK with the [standalone installer](product/setup/service-installation.md) or use the portable ZIP from a writable folder. Run `airk doctor` and `airk service status` to check a managed installation. For portable AIRK, substitute `./rk` or `.\rk.cmd` for `airk`.
+For headless use, install AIRK with the [standalone installer](product/setup/service-installation.md). Run `airk doctor` and `airk service status` to check the installation.
 
 Add folders with `airk folder add <path> --name <name>` and approve the review. Check each index with `airk index status --in <name>`. Use `airk overview`, `airk search`, `airk read`, `airk map` and `airk verify` for evidence. Add `--json` for the CLI JSON envelope. The [CLI reference](cli-reference.md) describes each command and selector.
 
 Connect a coding agent with `airk mcp connect <client> --in <folder-or-group>` once you have shared the folder with agents. Use `airk mcp test <client>` to test the reviewed entry against AIRK. [Agent setup](product/setup/agent-integration.md)
+
+The portable ZIP opens the browser pages and offers `open`, `doctor`, `service stop`, `skills list`, `skills show NAME` and `skills guide CLIENT` through `.\rk.cmd` on Windows or `./rk` on Linux and macOS. [Use the portable ZIP](../installers/guide/installation.md#use-the-portable-zip)
 
 ## Earlier headless feature map
 

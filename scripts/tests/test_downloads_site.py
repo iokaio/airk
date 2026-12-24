@@ -233,6 +233,7 @@ class BuiltPage(unittest.TestCase):
             html = (output / "index.html").read_text(encoding="utf-8")
         for command in ("airk folder add", "airk open workbench", "airk mcp connect"):
             self.assertIn(f"<code>{command}</code>", html)
+        self.assertIn('href="https://github.com/iokaio/airk/blob/main/installers/guide/installation.md#use-the-portable-zip"', html)
         for retired in ("airk workbench", "airk library", "airk agents", "universal VSIX"):
             self.assertNotIn(retired, html)
 

@@ -13,7 +13,7 @@ Already have AIRK? The extension reuses a compatible installation. A stopped ser
 
 Choose **Not now** to leave Setup. **AIRK: Set Up or Repair AIRK** opens the review later. Set up the service in a local window. A remote window cannot run this setup for the local computer.
 
-To use AIRK without VS Code, choose a standalone installer or portable ZIP from the [AIRK downloads page](https://airk.ioka.io/index.html) or [GitHub Releases](https://github.com/iokaio/airk/releases). A portable copy keeps its own storage. The extension connects to the managed service.
+To use AIRK without VS Code, choose a standalone installer or portable ZIP from the [AIRK downloads page](https://airk.ioka.io/index.html) or [GitHub Releases](https://github.com/iokaio/airk/releases). A portable copy keeps its own storage in the extracted folder. The extension connects to the managed service. [Use the portable ZIP](https://github.com/iokaio/airk/blob/main/installers/guide/installation.md#use-the-portable-zip)
 
 ## Install the VS Code extension from a VSIX
 

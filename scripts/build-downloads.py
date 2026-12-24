@@ -170,7 +170,8 @@ def render_downloads(records):
 CHOICES = (("VS Code package", "The extension with AIRK setup inside it.", "Download VSIX", "VS Code package"),
            ("Installer", "The service, the airk command and the browser pages. VS Code is not needed.",
             "Download installer", "standalone installer"),
-           ("Portable ZIP", "Extract it and run it. It installs nothing.", "Download ZIP", "portable ZIP"))
+           ("Portable ZIP", f'Run from a private folder. <a href="{GITHUB}/blob/main/installers/guide/installation.md#use-the-portable-zip">Portable instructions</a>.',
+            "Download ZIP", "portable ZIP"))
 
 
 def render_choice(record, choice, artifact, manifest, where):

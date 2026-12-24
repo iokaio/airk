@@ -110,7 +110,12 @@ its own and Windows permits it, which proves that they run no more.
 
 ## Portable packages
 
-Extract the archive into a private writable folder. Start Trim from that folder
+Extract the archive into a private writable folder that grants no access to
+other user accounts. Windows admission refuses alternate streams, including
+a download's `Zone.Identifier`. Unblock the ZIP before extraction. [Use the
+portable ZIP](guide/installation.md#use-the-portable-zip)
+
+Start Trim from that folder
 with `.\rk.cmd open` on Windows or `./rk open` on Unix. The package launcher
 selects its own verified native pair, the archive's private storage and the
 explicit service entry. The archive records no managed registration and the

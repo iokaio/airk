@@ -86,7 +86,7 @@ Removing a folder from the library requires review and preserves both the source
 
 ## Native CLI
 
-These examples use an installed AIRK, its default shortcut `rk`, and a folder named `project-a` that you have added in Admin. For the portable ZIP, open AIRK with `./rk open` on Unix or `.\rk.cmd open` on Windows, then use Admin and Workbench to manage and search your folders.
+These examples use an installed AIRK, its default shortcut `rk`, and a folder named `project-a` that you have added in Admin. For the portable ZIP, follow the [portable instructions](installers/guide/installation.md#use-the-portable-zip), then use Admin and Workbench to manage and search your folders.
 
 ```console
 rk folder list

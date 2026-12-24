@@ -165,19 +165,21 @@
         "zip",
         "extract",
         "without installing",
-        "usb",
-        "no installer",
         "rk.cmd",
         "launcher",
-        "second copy",
-        "try airk"
+        "unblock-file",
+        "zone.identifier",
+        "alternate streams",
+        "manual recovery",
+        "private object",
+        "foreign access"
       ],
       "applicability": "implemented",
       "relatedAirkHelp": [
         "portable"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Run AIRK from a ZIP\n\nExtract the whole ZIP into a new private folder that you can write to, and keep its files together. Use the real folder path, not a link to it. Choose a folder where it can stay: the copy does not start after its folder is moved or renamed. On macOS, use `/private/tmp` instead of `/tmp`. Open a terminal in that folder.\n\nOn Windows, in PowerShell:\n\n```\n.\\rk.cmd open\n```\n\nOn Linux and macOS:\n\n```\n./rk open\n```\n\nApprove each source folder in Admin. The copy keeps its indexes, settings and logs in the `.airk-portable` folder beside it. It does not change PATH, sign-in startup, VS Code or an installed AIRK. Run the same launcher with `doctor` to see its version and location.\n\nIf another AIRK copy is running, the launcher names it and stops. Stop that copy from its own Admin first. The ZIP also contains the VS Code package. Installing it is optional.\n\nUse `rk skills list`, `rk skills show NAME` and `rk skills guide CLIENT` to read the skills in the ZIP and see how to add them yourself."
+      "body": "# Run AIRK from a ZIP\n\nUse a new private folder where you can write and other accounts have no access. Use a real path and keep the files together. On Windows, a drive-root folder such as `D:\\AIRK` often inherits shared access.\n\nIn PowerShell, from the download folder, replace `NAME.zip` with the downloaded filename. If local app data is shared, set `$parent` to a private folder in your profile.\n\n```\n$zip = 'NAME.zip'\n$parent = $env:LOCALAPPDATA\n$destination = Join-Path $parent 'airk-portable'\nif (Test-Path -LiteralPath $destination) { throw 'Choose a new destination folder.' }\nUnblock-File -LiteralPath $zip\nExpand-Archive -LiteralPath $zip -DestinationPath $destination\nSet-Location -LiteralPath $destination\n.\\rk.cmd open\n```\n\nOn Linux or macOS, from the download folder, replace `NAME.zip` with the ZIP for your system.\n\n```\ndestination=\"$HOME/airk-portable\"\nmkdir -m 700 \"$destination\" &&\n  unzip NAME.zip -d \"$destination\" &&\n  cd \"$destination\" &&\n  ./rk open\n```\n\nFor `airk: alternate streams require manual recovery`, unblock the ZIP and extract it again in a new folder. For `airk: private object grants foreign access`, extract it in a new private folder under your profile or home, as above.\n\nApprove source folders in **Admin**. The copy keeps its storage in `.airk-portable`. If another copy is running, stop it from its own **Admin** first.\n\nThe launcher also accepts `doctor` and `service stop`. Read the bundled skills with `.\\rk.cmd skills list`, `.\\rk.cmd skills show NAME`, or `.\\rk.cmd skills guide CLIENT` on Windows and `./rk skills list`, `./rk skills show NAME`, or `./rk skills guide CLIENT` on Linux and macOS. Other commands need an installed AIRK."
     },
     {
       "id": "upgrades",
@@ -252,18 +254,22 @@
         "portable upgrade",
         "new zip",
         "extract",
-        "copy",
         "move folder",
         "import portable data",
         "portable version",
-        "go back"
+        "go back",
+        "unblock-file",
+        "alternate streams",
+        "manual recovery",
+        "private object",
+        "foreign access"
       ],
       "applicability": "implemented",
       "relatedAirkHelp": [
         "upgrade-portable"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Upgrade the portable ZIP\n\nStop the old copy. Extract the new ZIP into a different folder and start it there. The new copy has its own empty storage, so approve your source folders again and let AIRK build the indexes. The old folder is not changed. To go back, stop the new copy and start the old one.\n\nKeep the folder where you first started the copy. It does not start after the folder is moved or renamed, or when its drive gets another letter. Move the folder back, or extract a new copy and add your folders again. Stop the copy before you delete its folder:\n\n```\n.\\rk.cmd service stop\n./rk service stop\n```"
+      "body": "# Upgrade the portable ZIP\n\nStop the old copy from its folder with `.\\rk.cmd service stop` on Windows or `./rk service stop` on Linux and macOS.\n\nOn Windows, run `Unblock-File` on the downloaded ZIP, then use `Expand-Archive` to extract it into a new private folder in your profile. Change to that folder and run `.\\rk.cmd open`. On Linux and macOS, make a new folder under your home with `mkdir -m 700`, unzip there, change to that folder and run `./rk open`. See `airk help portable` for the commands.\n\nIf you see `airk: alternate streams require manual recovery`, unblock the ZIP before extracting it again. If you see `airk: private object grants foreign access`, use a private folder that other accounts cannot access.\n\nThe new copy starts with empty storage. Approve your source folders again and build their indexes. To go back, stop the new copy and start the old one. Keep each copy in its original folder. If its path or drive letter changes, move it back or extract a new copy and add your folders again.\n\nUse the launcher with `open`, `doctor` and `service stop`. To read bundled skills, use `.\\rk.cmd skills list`, `.\\rk.cmd skills show NAME` and `.\\rk.cmd skills guide CLIENT` on Windows, or `./rk skills list`, `./rk skills show NAME` and `./rk skills guide CLIENT` on Linux and macOS."
     },
     {
       "id": "upgrade-vsix",
@@ -3829,12 +3835,14 @@
             "zip",
             "extract",
             "without installing",
-            "usb",
-            "no installer",
             "rk.cmd",
             "launcher",
-            "second copy",
-            "try airk"
+            "unblock-file",
+            "zone.identifier",
+            "alternate streams",
+            "manual recovery",
+            "private object",
+            "foreign access"
           ],
           "portable-registration": [
             "portable registration",
@@ -4139,11 +4147,15 @@
             "portable upgrade",
             "new zip",
             "extract",
-            "copy",
             "move folder",
             "import portable data",
             "portable version",
-            "go back"
+            "go back",
+            "unblock-file",
+            "alternate streams",
+            "manual recovery",
+            "private object",
+            "foreign access"
           ],
           "upgrade-vsix": [
             "update extension",
@@ -4955,7 +4967,7 @@
       },
       {
         "id": "portable",
-        "text": "Extract the whole ZIP into a new private folder that you can write to, and keep its files together. Use the real folder path, not a link to it. Choose a folder where it can stay: the copy does not start after its folder is moved or renamed. On macOS, use `/private/tmp` instead of `/tmp`. Open a terminal in that folder.\n\nOn Windows, in PowerShell:\n\n```\n.\\rk.cmd open\n```\n\nOn Linux and macOS:\n\n```\n./rk open\n```\n\nApprove each source folder in Admin. The copy keeps its indexes, settings and logs in the `.airk-portable` folder beside it. It does not change PATH, sign-in startup, VS Code or an installed AIRK. Run the same launcher with `doctor` to see its version and location.\n\nIf another AIRK copy is running, the launcher names it and stops. Stop that copy from its own Admin first. The ZIP also contains the VS Code package. Installing it is optional.\n\nUse `rk skills list`, `rk skills show NAME` and `rk skills guide CLIENT` to read the skills in the ZIP and see how to add them yourself.",
+        "text": "Use a new private folder where you can write and other accounts have no access. Use a real path and keep the files together. On Windows, a drive-root folder such as `D:\\AIRK` often inherits shared access.\n\nIn PowerShell, from the download folder, replace `NAME.zip` with the downloaded filename. If local app data is shared, set `$parent` to a private folder in your profile.\n\n```\n$zip = 'NAME.zip'\n$parent = $env:LOCALAPPDATA\n$destination = Join-Path $parent 'airk-portable'\nif (Test-Path -LiteralPath $destination) { throw 'Choose a new destination folder.' }\nUnblock-File -LiteralPath $zip\nExpand-Archive -LiteralPath $zip -DestinationPath $destination\nSet-Location -LiteralPath $destination\n.\\rk.cmd open\n```\n\nOn Linux or macOS, from the download folder, replace `NAME.zip` with the ZIP for your system.\n\n```\ndestination=\"$HOME/airk-portable\"\nmkdir -m 700 \"$destination\" &&\n  unzip NAME.zip -d \"$destination\" &&\n  cd \"$destination\" &&\n  ./rk open\n```\n\nFor `airk: alternate streams require manual recovery`, unblock the ZIP and extract it again in a new folder. For `airk: private object grants foreign access`, extract it in a new private folder under your profile or home, as above.\n\nApprove source folders in **Admin**. The copy keeps its storage in `.airk-portable`. If another copy is running, stop it from its own **Admin** first.\n\nThe launcher also accepts `doctor` and `service stop`. Read the bundled skills with `.\\rk.cmd skills list`, `.\\rk.cmd skills show NAME`, or `.\\rk.cmd skills guide CLIENT` on Windows and `./rk skills list`, `./rk skills show NAME`, or `./rk skills guide CLIENT` on Linux and macOS. Other commands need an installed AIRK.",
         "title": "Run AIRK from a ZIP"
       },
       {
@@ -4975,7 +4987,7 @@
       },
       {
         "id": "upgrade-portable",
-        "text": "Stop the old copy. Extract the new ZIP into a different folder and start it there. The new copy has its own empty storage, so approve your source folders again and let AIRK build the indexes. The old folder is not changed. To go back, stop the new copy and start the old one.\n\nKeep the folder where you first started the copy. It does not start after the folder is moved or renamed, or when its drive gets another letter. Move the folder back, or extract a new copy and add your folders again. Stop the copy before you delete its folder:\n\n```\n.\\rk.cmd service stop\n./rk service stop\n```",
+        "text": "Stop the old copy from its folder with `.\\rk.cmd service stop` on Windows or `./rk service stop` on Linux and macOS.\n\nOn Windows, run `Unblock-File` on the downloaded ZIP, then use `Expand-Archive` to extract it into a new private folder in your profile. Change to that folder and run `.\\rk.cmd open`. On Linux and macOS, make a new folder under your home with `mkdir -m 700`, unzip there, change to that folder and run `./rk open`. See `airk help portable` for the commands.\n\nIf you see `airk: alternate streams require manual recovery`, unblock the ZIP before extracting it again. If you see `airk: private object grants foreign access`, use a private folder that other accounts cannot access.\n\nThe new copy starts with empty storage. Approve your source folders again and build their indexes. To go back, stop the new copy and start the old one. Keep each copy in its original folder. If its path or drive letter changes, move it back or extract a new copy and add your folders again.\n\nUse the launcher with `open`, `doctor` and `service stop`. To read bundled skills, use `.\\rk.cmd skills list`, `.\\rk.cmd skills show NAME` and `.\\rk.cmd skills guide CLIENT` on Windows, or `./rk skills list`, `./rk skills show NAME` and `./rk skills guide CLIENT` on Linux and macOS.",
         "title": "Upgrade the portable ZIP"
       },
       {

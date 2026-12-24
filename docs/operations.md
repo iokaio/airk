@@ -4,7 +4,7 @@
 
 Install the service for your platform and add a folder in Admin under **Folders**. Use **Where to search** in Workbench to select a folder, group or part of a folder. [Installation and recovery](product/setup/service-installation.md) · [Folder setup](product/setup/service-project-setup.md)
 
-For portable use, extract the ZIP into a private, writable folder and run `.\rk.cmd open` on Windows or `./rk open` on macOS and Linux. To inspect or stop that copy, use the same launcher with `doctor` or `service stop`. Setup refuses retired portable registrations while preserving the extracted copy. [Retired registration recovery](product/setup/service-installation.md#retired-portable-registrations)
+For portable use, follow the [portable instructions](../installers/guide/installation.md#use-the-portable-zip) to extract and open the copy from a private folder. To inspect or stop that copy, use the same launcher with `doctor` or `service stop`. Setup refuses retired portable registrations while preserving the extracted copy. [Retired registration recovery](product/setup/service-installation.md#retired-portable-registrations)
 
 For an agent, first share the folder in Admin or via `airk folder edit <folder> --mcp on`. Open **Agent setup** or review an entry with `airk mcp connect codex --in <folder-or-group>`. After saving, reload the client. [Agent setup](product/setup/agent-integration.md)
 

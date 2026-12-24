@@ -63,27 +63,38 @@ Open **AIRK**, then **Admin**, in a local VS Code window. Check the extension ve
 
 ## portable
 action: Run AIRK from a ZIP
-words: portable, zip, extract, without installing, usb, no installer, rk.cmd, launcher, second copy, try airk
+words: portable, zip, extract, without installing, rk.cmd, launcher, unblock-file, zone.identifier, alternate streams, manual recovery, private object, foreign access
 
-Extract the whole ZIP into a new private folder that you can write to, and keep its files together. Use the real folder path, not a link to it. Choose a folder where it can stay: the copy does not start after its folder is moved or renamed. On macOS, use `/private/tmp` instead of `/tmp`. Open a terminal in that folder.
+Use a new private folder where you can write and other accounts have no access. Use a real path and keep the files together. On Windows, a drive-root folder such as `D:\AIRK` often inherits shared access.
 
-On Windows, in PowerShell:
+In PowerShell, from the download folder, replace `NAME.zip` with the downloaded filename. If local app data is shared, set `$parent` to a private folder in your profile.
 
 ```
+$zip = 'NAME.zip'
+$parent = $env:LOCALAPPDATA
+$destination = Join-Path $parent 'airk-portable'
+if (Test-Path -LiteralPath $destination) { throw 'Choose a new destination folder.' }
+Unblock-File -LiteralPath $zip
+Expand-Archive -LiteralPath $zip -DestinationPath $destination
+Set-Location -LiteralPath $destination
 .\rk.cmd open
 ```
 
-On Linux and macOS:
+On Linux or macOS, from the download folder, replace `NAME.zip` with the ZIP for your system.
 
 ```
-./rk open
+destination="$HOME/airk-portable"
+mkdir -m 700 "$destination" &&
+  unzip NAME.zip -d "$destination" &&
+  cd "$destination" &&
+  ./rk open
 ```
 
-Approve each source folder in Admin. The copy keeps its indexes, settings and logs in the `.airk-portable` folder beside it. It does not change PATH, sign-in startup, VS Code or an installed AIRK. Run the same launcher with `doctor` to see its version and location.
+For `airk: alternate streams require manual recovery`, unblock the ZIP and extract it again in a new folder. For `airk: private object grants foreign access`, extract it in a new private folder under your profile or home, as above.
 
-If another AIRK copy is running, the launcher names it and stops. Stop that copy from its own Admin first. The ZIP also contains the VS Code package. Installing it is optional.
+Approve source folders in **Admin**. The copy keeps its storage in `.airk-portable`. If another copy is running, stop it from its own **Admin** first.
 
-Use `rk skills list`, `rk skills show NAME` and `rk skills guide CLIENT` to read the skills in the ZIP and see how to add them yourself.
+The launcher also accepts `doctor` and `service stop`. Read the bundled skills with `.\rk.cmd skills list`, `.\rk.cmd skills show NAME`, or `.\rk.cmd skills guide CLIENT` on Windows and `./rk skills list`, `./rk skills show NAME`, or `./rk skills guide CLIENT` on Linux and macOS. Other commands need an installed AIRK.
 
 ## upgrades
 action: Upgrade to a new version
@@ -143,17 +154,17 @@ AIRK 1.10 keeps its own data in a `trim` folder alongside the old storage, so do
 
 ## upgrade-portable
 action: Upgrade the portable ZIP
-words: portable upgrade, new zip, extract, copy, move folder, import portable data, portable version, go back
+words: portable upgrade, new zip, extract, move folder, import portable data, portable version, go back, unblock-file, alternate streams, manual recovery, private object, foreign access
 
-Stop the old copy. Extract the new ZIP into a different folder and start it there. The new copy has its own empty storage, so approve your source folders again and let AIRK build the indexes. The old folder is not changed. To go back, stop the new copy and start the old one.
+Stop the old copy from its folder with `.\rk.cmd service stop` on Windows or `./rk service stop` on Linux and macOS.
 
-Keep the folder where you first started the copy. It does not start after the folder is moved or renamed, or when its drive gets another letter. Move the folder back, or extract a new copy and add your folders again. Stop the copy before you delete its folder:
+On Windows, run `Unblock-File` on the downloaded ZIP, then use `Expand-Archive` to extract it into a new private folder in your profile. Change to that folder and run `.\rk.cmd open`. On Linux and macOS, make a new folder under your home with `mkdir -m 700`, unzip there, change to that folder and run `./rk open`. See `airk help portable` for the commands.
 
-```
-.\rk.cmd service stop
-./rk service stop
-```
+If you see `airk: alternate streams require manual recovery`, unblock the ZIP before extracting it again. If you see `airk: private object grants foreign access`, use a private folder that other accounts cannot access.
 
+The new copy starts with empty storage. Approve your source folders again and build their indexes. To go back, stop the new copy and start the old one. Keep each copy in its original folder. If its path or drive letter changes, move it back or extract a new copy and add your folders again.
+
+Use the launcher with `open`, `doctor` and `service stop`. To read bundled skills, use `.\rk.cmd skills list`, `.\rk.cmd skills show NAME` and `.\rk.cmd skills guide CLIENT` on Windows, or `./rk skills list`, `./rk skills show NAME` and `./rk skills guide CLIENT` on Linux and macOS.
 ## upgrade-vsix
 action: Upgrade when the VS Code package came first
 words: update extension, upgrade vsix, install from vsix, offline extension update, review upgrade, extension version, reload

@@ -21,7 +21,7 @@ Use **Agent setup** to view and manage AIRK skills. On the command line, `airk s
 
 ## Standalone onboarding without VS Code
 
-Install AIRK with the standalone installer or extract the portable ZIP. Open Admin with `airk open admin` for a managed installation, or the portable launcher with `open admin`. Add a folder, share it with agents and follow [the setup steps above](#select-scope-and-provision-the-actual-client).
+Install AIRK with the standalone installer and run `airk open admin`. Add a folder, share it with agents and follow [the setup steps above](#select-scope-and-provision-the-actual-client). For the portable ZIP, follow the [portable instructions](../../../installers/guide/installation.md#use-the-portable-zip) and open **Agent setup** in Admin. The command-line agent setup requires an installed AIRK.
 
 ## Earlier installations
 
@@ -91,7 +91,7 @@ Qualify the process which will connect. A host cannot reach a container's privat
 
 ### Standalone onboarding without VS Code
 
-For Trim portable use, extract the archive to a private, writable folder and run `.\rk.cmd open` on Windows or `./rk open` on macOS and Linux from that folder. Approve source folders separately in AIRK Management. The portable launcher provides `open`, `doctor`, `service stop` and the forms of `skills` that only read: `skills list`, `skills show NAME` and `skills guide`.
+For portable use, follow the [portable instructions](../../../installers/guide/installation.md#use-the-portable-zip) and approve your source folders in Admin. The portable launcher provides `open`, `doctor`, `service stop` and the forms of `skills` that only read: `skills list`, `skills show NAME` and `skills guide`.
 
 For managed agent setup, install [AIRK Service](service-installation.md). Use `airk mcp connect` with a supported client name, or `airk mcp config` to get an entry to install manually. Follow the review and verification for that client. [Agent commands](../../cli-reference.md#airk-mcp-connect) · [Published packages](../../releases/release-1.9.0.md#platforms-and-packages)
 
