@@ -29,7 +29,7 @@ When upgrading from a published 1.9 release, approve the service replacement in 
 
 ![AIRK Workbench in the browser showing ranked results and a cited Python passage](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/release-1.10/airk-workbench-web.png)
 
-![AIRK Admin in the browser showing the ready index for a fictional payout export](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/release-1.10/airk-admin-web.png)
+![AIRK Admin in the browser showing three indexed folders of a fictional payout project](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/release-1.10/airk-admin-web.png)
 
 ## Search with the Workbench
 

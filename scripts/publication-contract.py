@@ -34,7 +34,7 @@ SCREENSHOTS={
         'AIRK Workbench in the browser showing ranked results and a cited Python passage'),
     'airk-admin-web.png': (
         'Admin in the browser', 'Manage the folders you approved and see whether their indexes are ready.',
-        'AIRK Admin in the browser showing the ready index for a fictional payout export'),
+        'AIRK Admin in the browser showing three indexed folders of a fictional payout project'),
 }
 LEGACY_ADMIN_SCREEN='airk-admin-vscode.png'
 CURRENT_SCREENSHOT_VERSION=(1,10,0)

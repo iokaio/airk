@@ -15,10 +15,11 @@ AIRK 1.10 uses three dark-theme product screenshots. The same PNGs appear on the
 
 ## Run on Windows
 
-Supply the verified human shell, Node, Playwright Chromium in `AIRK_BROWSER`, the installed CLI and its disposable installation ID, the matching test-support CLI for the browser entry, the candidate VSIX and SHA-256, and the path to `Code.exe`. Use two separate new directories outside the user profile. Put the fixture in a short fictional path and the run logs in private scratch.
+Supply the verified human shell, Node, Playwright Chromium in `AIRK_BROWSER`, the installed CLI and its disposable installation ID, the matching test-support CLI for the browser entry, the candidate VSIX and SHA-256, and the path to `Code.exe`. Use two separate new directories outside the user profile. For the approved AIRK 1.10.0 capture, use `D:\airkinstallers\payout-demo` for the fictional fixture and put the run logs in private scratch.
 
 ```powershell
 $env:AIRK_BROWSER = $chromium
+$fictionalDirectory = 'D:\airkinstallers\payout-demo'
 $capture = @(
   '--version', '1.10.0', '--airk', $airk, '--disposable-install-id', $fixtureInstallId,
   '--sign-in-airk', $debugClient, '--vsix', $vsix, '--vsix-sha256', $vsixSha256, '--editor', $code,

@@ -187,6 +187,7 @@ class BuiltPage(unittest.TestCase):
             for heading in ("Admin in the browser", "Workbench in the browser", "Workbench in VS Code"):
                 self.assertIn(f"<strong>{heading}</strong>", html)
             self.assertNotIn("<!-- RELEASE_DOWNLOADS -->", html)
+            self.assertIn('alt="AIRK Admin in the browser showing three indexed folders of a fictional payout project"', html)
             self.assertNotIn("<!-- PRODUCT_SCREENSHOTS -->", html)
             self.assertNotIn("placeholder", html.lower())
             self.assertIn("https://airk.ioka.io/", html)

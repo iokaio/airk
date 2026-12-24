@@ -994,6 +994,9 @@ class GithubReleaseContracts(MainReleaseFixture):
         self.assertEqual(release.extension.package.verify_listing_images(listing), [base + name for name in names])
         notes = release.interface_previews("1.10.0", COMMIT)
         self.assertEqual(release.extension.package.verify_listing_images(notes), [base + name for name in names])
+        admin = f"![AIRK Admin in the browser showing three indexed folders of a fictional payout project]({base}airk-admin-web.png)"
+        self.assertIn(admin, listing)
+        self.assertIn(admin, notes)
         self.assertNotIn("Workbench console", notes)
         self.assertNotIn("Management in VS Code", notes)
 
