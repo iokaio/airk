@@ -3,11 +3,13 @@
 import type { ComponentChildren, JSX } from 'preact';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Icon, type IconName } from '../icons';
-import type { Failure, Rec, Reply } from './native';
+import { NOT_ANSWERING, type Failure, type Rec, type Reply } from './native';
 import { pageHost } from '../pageHost';
 import { closeSent, forgetDraft, leaveSent, openSent, unfinished, type Sendable, type Sent } from '../kept';
 import { currentSession } from '../session';
 import { apply, lookUp, type Applied, type Reviewed } from './change';
+
+const noAnswer = (unknown: boolean): Failure => ({ code: 'no_answer', message: NOT_ANSWERING, unknown });
 
 /** One read. The last value stays on screen while it runs again, and a late reply to an older question is dropped. */
 export function useRead<T>(read: ((signal: AbortSignal) => Promise<Reply<T>>) | null, watch: readonly unknown[]): {
@@ -18,15 +20,17 @@ export function useRead<T>(read: ((signal: AbortSignal) => Promise<Reply<T>>) | 
   const [state, setState] = useState<{ value: T | null; failure: Failure | null; busy: boolean; at: number | null }>({ value: null, failure: null, busy: read !== null, at: null });
   const [turn, setTurn] = useState(0);
   useEffect(() => {
-    if (read === null) return;
+    if (read === null) { setState(now => now.busy ? { ...now, busy: false } : now); return; }
     const ended = new AbortController(), at = Date.now();
     setState(now => ({ ...now, busy: true }));
-    void read(ended.signal).then(reply => {
+    void Promise.resolve().then(() => read(ended.signal)).then(reply => {
       if (ended.signal.aborted) return;
       setState(now => reply.ok ? { value: reply.value, failure: null, busy: false, at } : { ...now, failure: reply.failure, busy: false });
+    }, () => {
+      if (!ended.signal.aborted) setState(now => ({ ...now, failure: noAnswer(false), busy: false }));
     });
     return () => ended.abort();
-  }, [...watch, turn]);
+  }, [...watch, turn, read !== null]);
   return { ...state, again: useCallback(() => setTurn(now => now + 1), []) };
 }
 
@@ -37,13 +41,17 @@ export function useAction(): { busy: boolean; failure: Failure | null; clear(): 
   useLayoutEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   return {
     busy, failure, clear: () => setFailure(null),
-    async run(work, done) {
+    async run<T>(work: () => Promise<Reply<T>>, done: (value: T) => void) {
       if (running.current) return;
       running.current = true; setBusy(true); setFailure(null);
-      const reply = await work();
-      running.current = false;
+      let reply: Reply<T>;
+      try { reply = await work(); }
+      catch { reply = { ok: false, failure: noAnswer(true) }; }
+      finally {
+        running.current = false;
+        if (alive.current) setBusy(false);
+      }
       if (!alive.current) return;
-      setBusy(false);
       if (reply.ok) done(reply.value); else setFailure(reply.failure);
     },
   };
@@ -65,7 +73,8 @@ export function useSent<T>(): { busy: boolean; failure: Failure | null; clear():
   useLayoutEffect(() => () => { if (latest.current) leaveSent(latest.current.sent); }, []);
   const follow = (change: Sendable<T>, ask: () => Promise<Reply<T>>, [done, pending]: Outcome<T>) => void work.run(async () => {
     if (latest.current) closeSent(latest.current.sent);
-    const outcome = ask().then(sure), sent = openSent({ doing: change.doing, outcome, check: () => change.check().then(sure), draft: change.draft, undone: value => change.undone?.(value as T) ?? null });
+    const settle = (read: () => Promise<Reply<T>>) => Promise.resolve().then(read).then(sure, (): Reply<T> => ({ ok: false, failure: noAnswer(true) }));
+    const outcome = settle(ask), sent = openSent({ doing: change.doing, outcome, check: () => settle(() => change.check()), draft: change.draft, undone: value => change.undone?.(value as T) ?? null });
     latest.current = { change, sent };
     const reply = await outcome;
     if (reply.ok && unfinished(reply.value)) { leaveSent(sent); return reply; }

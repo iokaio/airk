@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The browser shell: Workbench, Admin and Help below one header. Help works
 // without a session, without an index and while the service is stopped.
+import { openPopup } from '../../ui/src/popup';
 import type { ComponentChildren, JSX } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Opening } from '../../ui/src/evidence/host';
@@ -257,14 +258,20 @@ export function AppearanceMenu({ appearance }: { appearance: BrowserAppearance }
   const [choice, setChoice] = useState(appearance.read()), [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
   useEffect(() => appearance.subscribe(setChoice), []);
   useLayoutEffect(() => applyAppearance(document.documentElement, choice), [choice]);
-  useLayoutEffect(() => { if (open) box.current?.querySelector<HTMLElement>('[aria-checked=true]')?.focus(); }, [open]);
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open || !panel.current) return;
+    const release = openPopup(panel.current, button.current, () => setOpen(false));
+    panel.current.querySelector<HTMLElement>('[aria-checked=true]')?.focus({ preventScroll: true });
+    return release;
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const outside = (event: Event) => { if (event.target instanceof Node && !box.current?.contains(event.target)) setOpen(false); };
     document.addEventListener('pointerdown', outside);
     return () => document.removeEventListener('pointerdown', outside);
   }, [open]);
-  const close = () => { setOpen(false); button.current?.focus(); };
+  const close = () => { setOpen(false); button.current?.focus({ preventScroll: true }); };
   const keys = (event: KeyboardEvent) => {
     if (event.key === 'Escape' && open) { event.preventDefault(); close(); return; }
     if (event.key === 'Tab') { setOpen(false); return; }
@@ -275,7 +282,7 @@ export function AppearanceMenu({ appearance }: { appearance: BrowserAppearance }
   };
   return <div class="appearance" ref={box} onKeyDown={keys}>
     <button ref={button} type="button" aria-haspopup="menu" aria-expanded={open ? 'true' : 'false'} aria-label={`Appearance: ${NAMES[choice]}`} onClick={() => setOpen(now => !now)}><Icon name="sun" /><span>{NAMES[choice]}</span><Icon name="chevron" size={14} /></button>
-    {open && <div class="menu"><p id="appearance-title">Appearance</p>
+    {open && <div class="menu" popover="manual" ref={panel}><p id="appearance-title">Appearance</p>
       <div role="menu" aria-labelledby="appearance-title" aria-describedby="appearance-note">{APPEARANCES.map(item => <button key={item} type="button" role="menuitemradio" tabIndex={-1} aria-checked={item === choice ? 'true' : 'false'}
         onClick={() => { appearance.write(item); setChoice(item); close(); }}><Icon name="check" /><span>{NAMES[item]}</span></button>)}</div>
       <p id="appearance-note" class="muted">Applies to AIRK in this browser. High contrast takes priority.</p></div>}

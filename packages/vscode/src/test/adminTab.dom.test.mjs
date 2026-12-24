@@ -216,3 +216,17 @@ test('a change in Admin goes through the operation of the browser', options, asy
   assert.equal(f.sent('indexes.watch')[0].configure_watch.enabled, false);
   await f.user.see(`document.querySelector('[role=switch]').getAttribute('aria-checked') === 'false'`);
 });
+
+test('both Management menus remain reachable in a short scaled editor tab', options, async t => {
+  const { f } = await open(t, 'admin', { size: { width: 330, height: 140 }, scale: 1.5 });
+  for (const label of ['Appearance: Follow editor', 'More actions']) {
+    await f.user.press(control(label));
+    await f.user.see(`(() => {
+      const menu = document.querySelector('.appearance .menu');
+      const { top, left, bottom, right } = menu.getBoundingClientRect();
+      return top >= 0 && left >= 0 && bottom <= innerHeight && right <= innerWidth;
+    })()`, { patience: 1000 });
+    await f.user.key('Escape');
+    await f.user.see(`!document.querySelector('.appearance .menu') && document.activeElement === (${control(label)})`);
+  }
+});

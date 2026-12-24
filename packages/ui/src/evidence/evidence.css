@@ -353,21 +353,24 @@ div.ev-inline-problem { flex-direction: column; align-items: flex-start; }
 
 /* Dialogs */
 .ev-dialog {
-  width: min(620px, calc(100vw - 24px)); max-width: none; max-height: calc(100vh - 32px); margin: auto; padding: 0; border: 1px solid var(--ev-edge);
+  width: min(620px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 32px); margin: auto; overflow: hidden; padding: 0; border: 1px solid var(--ev-edge);
   border-radius: 10px; background: var(--ev-card); color: var(--ev-ink); box-shadow: 0 14px 44px rgb(0 0 0 / .28);
 }
 .ev-dialog::backdrop { background: rgb(9 22 29 / .5); }
-.ev-dialog-body { display: flex; flex-direction: column; gap: 13px; padding: 16px 20px; }
-.ev-dialog-body > header, .ev-dialog-body > footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.ev-dialog-body > footer { justify-content: flex-end; padding-top: 4px; }
+.ev-dialog-body { display: flex; flex-direction: column; gap: 13px; padding: 16px 20px; max-height: calc(100dvh - 34px); }
+.ev-dialog-body > header, .ev-dialog-body > footer { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 10px; }
+.ev-dialog-body > footer { flex-wrap: wrap; justify-content: flex-end; padding-top: 4px; }
+.ev-dialog-content { display: flex; flex-direction: column; gap: 13px; min-height: 0; margin: -5px; padding: 5px; overflow: auto; scroll-padding: 5px; }
+.ev-dialog-content > * { flex: none; }
+@media (max-height: 320px) {
+  .ev-dialog-body { gap: 8px; padding-block: 8px; }
+}
 .ev-copied { display: flex; flex: 1 1 auto; align-items: center; gap: 7px; font-weight: 600; }
 .ev-builder-fields { display: flex; flex-direction: column; gap: 11px; min-inline-size: 0; }
 .ev-expression-label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
 .ev-dialog .ev-expression-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
-.ev-dialog-builder { overflow: hidden; }
-.ev-dialog-builder .ev-dialog-body { max-height: calc(100dvh - 34px); gap: 8px; }
-.ev-dialog-builder .ev-dialog-body > :is(header, footer) { flex: none; }
-.ev-dialog-builder .ev-dialog-body > footer { flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--ev-edge); }
+.ev-dialog-builder .ev-dialog-body { gap: 8px; }
+.ev-dialog-builder .ev-dialog-body > footer { padding-top: 10px; border-top: 1px solid var(--ev-edge); }
 .ev-dialog-builder #ev-builder-form {
   min-height: 0; margin-inline: -5px; padding: 5px; overflow: auto; scroll-padding: 5px;
 }

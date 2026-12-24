@@ -164,7 +164,8 @@ function dialogBox<N>({ h, c }: Context<N>, name: string, title: string, body: C
         (event.shiftKey ? last : first)?.focus();
       }
     } },
-  h('div', { class: 'ev-dialog-body' }, h('header', null, h('h2', { id: 'ev-dialog-title' }, title), h('button', { type: 'button', class: 'ev-button ev-bare', 'aria-label': 'Close', title: 'Close', onClick: c.closeDialog }, icon(h, 'close'))), ...body, h('footer', null, ...actions)));
+  h('div', { class: 'ev-dialog-body' }, h('header', null, h('h2', { id: 'ev-dialog-title' }, title), h('button', { type: 'button', class: 'ev-button ev-bare', 'aria-label': 'Close', title: 'Close', onClick: c.closeDialog }, icon(h, 'close'))),
+    ...(name === 'builder' ? body : [h('div', { class: 'ev-dialog-content' }, ...body)]), h('footer', null, ...actions)));
 }
 const copyState = <N>({ h }: Context<N>, copied: boolean | null, done: string): Child<N> => copied === null ? null
   : h('p', { class: `ev-copied ${copied ? 'ev-good' : 'ev-warn'}`, role: 'status' }, copied ? icon(h, 'check') : null, copied ? done : 'The text could not be copied. Select it and copy it yourself.');

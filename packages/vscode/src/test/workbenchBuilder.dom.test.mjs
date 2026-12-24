@@ -113,3 +113,23 @@ test('the dark narrow editor keeps suggestions and the builder keyboard accessib
   await f.user.key('Escape');
   assert.deepEqual(await f.errors(), []);
 });
+
+test('the Plain filter keeps the footer reachable in a short editor webview', { skip: browserSkip, timeout: 60_000 }, async t => {
+  const browser = await browserHarness();
+  let f;
+  t.after(async () => { try { await f?.close(); } finally { await browser.close(); } });
+  f = await editorPage(browser, 'workbench', { size: { width: 340, height: 240 }, scale: 1.5 });
+  const w = workbenchSteps(f.user, browser);
+  await w.choose('Payments');
+  await w.tab('Find');
+  await w.press('Filter');
+  await f.user.see(`(() => {
+    const dialog = document.querySelector('dialog[open]');
+    return dialog && [...dialog.querySelectorAll('header button, footer button')].every(button => {
+      const { top, bottom } = button.getBoundingClientRect();
+      return top >= 0 && bottom <= innerHeight;
+    });
+  })()`, { patience: 1000 });
+  await w.press('Cancel');
+  assert.equal(await f.focused(), 'Filter');
+});

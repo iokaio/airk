@@ -175,3 +175,20 @@ test('the dark browser builder stacks and scrolls below 720 pixels', options, as
   await page.user.key('Escape');
   assert.equal(await page.focused(), 'Query builder');
 });
+
+test('the Plain filter keeps its header and footer in view while its fields scroll', options, async t => {
+  const page = await workbenchPage(t);
+  await page.choose('Payments');
+  await page.tab('Find');
+  await page.press('Filter');
+  await page.browser.call('Emulation.setDeviceMetricsOverride', { width: 340, height: 240, deviceScaleFactor: 1.5, mobile: false });
+  await page.user.see(`(() => {
+    const dialog = document.querySelector('dialog[open]');
+    return dialog && [...dialog.querySelectorAll('header button, footer button')].every(button => {
+      const { top, bottom } = button.getBoundingClientRect();
+      return top >= 0 && bottom <= innerHeight;
+    });
+  })()`, { patience: 1000 });
+  await page.press('Cancel');
+  assert.equal(await page.focused(), 'Filter');
+});

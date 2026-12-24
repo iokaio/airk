@@ -64,7 +64,7 @@ code, pre, .mono { font-family: var(--mono); font-size: .93em; overflow-wrap: an
 .appearance > button:hover, .appearance > button[aria-expanded='true'] { border-color: var(--control); }
 .appearance .icon-chevron, .button .icon-chevron { transition: transform .12s; }
 [aria-expanded='true'] > .icon-chevron { transform: rotate(180deg); }
-.menu { position: absolute; z-index: 20; top: calc(100% - 4px); right: 0; width: 230px; padding: 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--card); color: var(--ink); box-shadow: 0 8px 24px var(--shade); }
+.menu { position: fixed; inset: auto; margin: 0; border: 0; overflow: auto; color: inherit; width: 230px; padding: 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--card); color: var(--ink); box-shadow: 0 8px 24px var(--shade); }
 .menu > p:first-child { padding: 2px 8px 6px; font-weight: 650; }
 .menu > p:last-child { padding: 8px 8px 2px; border-top: 1px solid var(--edge); font-size: 12px; }
 .menu [role='menuitemradio'] { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 4px 8px; border: 0; border-radius: 5px; background: none; cursor: pointer; text-align: start; }
@@ -259,9 +259,14 @@ input[type='checkbox'] { width: 16px; height: 16px; accent-color: var(--accent);
 .lines .accent { color: var(--accent); }
 
 /* Folder picker */
-.overlay { position: fixed; z-index: 40; inset: 0; display: grid; place-items: center; padding: 16px; background: var(--shade); }
-.picker { display: flex; flex-direction: column; gap: 10px; width: min(720px, 100%); height: min(640px, 100%); padding: 20px 22px; border: 1px solid var(--edge); border-radius: 10px; background: var(--card); }
-.picker > * { flex: none; }
+.overlay {
+  position: fixed; inset: 0; margin: auto; padding: 0; border: 0; color: inherit; background: transparent;
+  width: min(720px, calc(100% - 32px)); height: min(640px, calc(100% - 32px)); max-width: none; max-height: none; overflow: hidden;
+}
+.overlay::backdrop { background: var(--shade); }
+.picker { display: flex; flex-direction: column; gap: 10px; height: 100%; padding: 20px 22px; border: 1px solid var(--edge); border-radius: 10px; background: var(--card); }
+.picker-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
+.picker-body > *, .picker-actions { flex: none; }
 .picker .row { display: flex; align-items: flex-end; gap: 10px; }
 .picker .folders { flex: 1 1 auto; min-height: 90px; padding: 6px 10px; overflow: auto; border: 1px solid var(--edge); border-radius: 6px; }
 .picker .folders li { padding: 3px 0; }
@@ -273,6 +278,10 @@ input[type='checkbox'] { width: 16px; height: 16px; accent-color: var(--accent);
 .picker button.link { padding-inline: 4px; border-color: transparent; background: none; color: var(--accent); }
 .picker button:disabled { cursor: default; opacity: .55; }
 .picker .picker-actions { justify-content: flex-end; }
+@media (max-height: 360px) {
+  .overlay { height: calc(100% - 16px); }
+  .picker { gap: 6px; padding-block: 10px; }
+}
 
 /* Help */
 .help-head { display: grid; grid-template-columns: 250px 1fr; gap: 14px 40px; align-items: start; }

@@ -9,7 +9,7 @@
 import type { JSX } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { PageVisible } from './pageVisibility';
-import { currentSession } from './session';
+import { currentSession, onSessionChange } from './session';
 import { call, type CallResult } from './api';
 import { body, CALLS } from './operations';
 import { presentError } from '../../ui/src/errorCatalog';
@@ -49,7 +49,7 @@ const FAILURES: Record<string, string> = {
 export function listingOf(result: CallResult): { listing: FolderListing } | { error: string } {
   if (result.kind === 'ok') {
     const value = result.envelope.result as { listing?: FolderListing } | null;
-    if (value !== null && typeof value === 'object' && value.listing !== undefined) return { listing: value.listing };
+    if (value !== null && typeof value === 'object' && validListing(value.listing)) return { listing: value.listing };
     return { error: 'The service answered without a folder listing.' };
   }
   if (result.kind === 'failed') {
@@ -61,6 +61,21 @@ export function listingOf(result: CallResult): { listing: FolderListing } | { er
   }
   if (result.kind === 'no_session') return { error: 'Reload this view to browse folders.' };
   return { error: 'The service did not answer the listing.' };
+}
+
+function validListing(listing: FolderListing | undefined): listing is FolderListing {
+  const marksValid = (entry: { indexes?: FolderEntry['indexes']; airk_location?: string }) =>
+    (entry.airk_location === undefined || typeof entry.airk_location === 'string') &&
+    (entry.indexes === undefined || (Array.isArray(entry.indexes) && entry.indexes.every(mark =>
+      mark && typeof mark.index === 'string' && (mark.use === 'indexed_root' || mark.use === 'index_data'))));
+  const named = (entry: { name: string; path: string }) =>
+    entry && typeof entry.name === 'string' && typeof entry.path === 'string';
+  return !!listing && marksValid(listing) && (listing.path === undefined || typeof listing.path === 'string') &&
+    (listing.parent === undefined || typeof listing.parent === 'string') &&
+    (listing.continuation === undefined || typeof listing.continuation === 'string') &&
+    Array.isArray(listing.breadcrumb) && listing.breadcrumb.every(named) &&
+    Array.isArray(listing.entries) && listing.entries.every(entry =>
+      named(entry) && (entry.kind === 'folder' || entry.kind === 'link') && marksValid(entry));
 }
 
 export async function browse(path: string | null, showHidden: boolean, after: string | null) {
@@ -139,7 +154,10 @@ export function FolderPicker(props: {
   onClose: () => void;
 }): JSX.Element {
   const visible = useContext(PageVisible);
-  const readListing = props.readListing ?? browse;
+  async function readListing(...args: Parameters<typeof browse>): ReturnType<typeof browse> {
+    try { return await (props.readListing ?? browse)(...args); }
+    catch { return { error: 'The service did not answer the listing.' }; }
+  }
   const [starts, setStarts] = useState<FolderEntry[]>([]);
   const [listing, setListing] = useState<FolderListing | null>(null);
   const [typed, setTyped] = useState(props.initial);
@@ -147,7 +165,8 @@ export function FolderPicker(props: {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [newName, setNewName] = useState('');
-  const dialog = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const folders = useRef<HTMLUListElement>(null);
   const pathInput = useRef<HTMLInputElement>(null);
   // Only the newest listing request may update the dialog.
   const ticket = useRef(0);
@@ -157,44 +176,31 @@ export function FolderPicker(props: {
   visibleNow.current = visible;
   const current = (): boolean => alive.current && visibleNow.current && owner.current === currentSession();
   useLayoutEffect(() => () => { alive.current = false; ticket.current++; }, []);
-  // Host navigation can hide a retained page while its modal is open. Revoke
-  // pending reads before closing its focus trap and background inertness.
-  useLayoutEffect(() => {
-    if (!visible) { alive.current = false; ticket.current++; props.onClose(); }
-  }, [visible]);
+  const close = () => { alive.current = false; ticket.current++; props.onClose(); };
+  // A hidden retained page or replaced session can no longer own a folder read.
+  useLayoutEffect(() => { if (!visible) close(); }, [visible]);
+  useLayoutEffect(() => onSessionChange(session => {
+    if (alive.current && session !== owner.current) close();
+  }), []);
 
-  // Focus moves into the dialog and returns to the opener when it closes.
   useLayoutEffect(() => {
+    const modal = dialog.current;
+    if (!modal || !visible) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    // Isolate sibling branches at every ancestor, including the host's other
-    // pages and body-level controls. Preserve pre-existing inert state.
-    const background: { element: HTMLElement; inert: boolean }[] = [];
-    let branch: HTMLElement | null = dialog.current;
-    while (branch !== null && branch !== document.body) {
-      const parent: HTMLElement | null = branch.parentElement;
-      if (parent === null) break;
-      for (const sibling of parent.children) {
-        if (sibling instanceof HTMLElement && sibling !== branch) {
-          background.push({ element: sibling, inert: sibling.inert });
-          sibling.inert = true;
-        }
-      }
-      branch = parent;
-    }
-    pathInput.current?.focus();
+    modal.showModal();
+    pathInput.current?.focus({ preventScroll: true });
+    // A host can hide a retained document before notifying its page.
+    const size = new ResizeObserver(() => { if (modal.open && !modal.getClientRects().length) modal.close(); });
+    size.observe(modal);
     return () => {
-      for (const previous of background) previous.element.inert = previous.inert;
-      if (opener?.isConnected) opener.focus();
+      size.disconnect();
+      modal.close();
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
 
-  /** Escape closes; Tab stays inside the dialog (aria-modal). */
+  /** Keep sequential keyboard navigation inside the open dialog. */
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      props.onClose();
-      return;
-    }
     if (event.key !== 'Tab' || dialog.current === null) return;
     const focusable = [
       ...dialog.current.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), [href]'),
@@ -214,6 +220,8 @@ export function FolderPicker(props: {
   const open = async (path: string | null, after: string | null = null, showHidden = hidden): Promise<void> => {
     if (!current()) return;
     const mine = ++ticket.current;
+    const active = document.activeElement;
+    if (active instanceof HTMLButtonElement && dialog.current?.contains(active)) pathInput.current?.focus({ preventScroll: true });
     setBusy(true);
     const answer = await readListing(path, showHidden, after);
     if (!current() || mine !== ticket.current) return;
@@ -227,6 +235,7 @@ export function FolderPicker(props: {
     if (after !== null && listing !== null && next.path === listing.path) {
       setListing({ ...next, entries: [...listing.entries, ...next.entries] });
     } else {
+      if (next.path !== listing?.path) folders.current?.scrollTo(0, 0);
       setListing(next);
       setNewName('');
     }
@@ -280,123 +289,127 @@ export function FolderPicker(props: {
   ]).get(selectedPath);
 
   return (
-    <div class="overlay" role="dialog" aria-modal="true" aria-labelledby="folder-picker-title" onKeyDown={onKeyDown} ref={dialog}>
+    <dialog class="overlay" role="dialog" aria-modal="true" aria-labelledby="folder-picker-title" onKeyDown={onKeyDown}
+      onCancel={event => { event.preventDefault(); close(); }}
+      onClose={() => { if (alive.current) close(); }} ref={dialog}>
       <div class="picker">
-        <h3 id="folder-picker-title">{props.title}</h3>
-        {props.description && <p class="muted">{props.description}</p>}
-        <div class="actions">
-          <span class="muted">Start at:</span>
-          {starts.map((entry) => (
-            <button
-              type="button"
-              class="small"
-              key={entry.path}
-              title={entry.path}
-              onClick={() => void open(entry.path)}
-            >
-              {START_LABEL[entry.start ?? ''] ?? 'Folder'}: {entry.name}
-            </button>
-          ))}
-        </div>
-        <form
-          class="row"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void open(typed.trim() === '' ? null : typed.trim());
-          }}
-        >
-          <label class="field wide">
-            Path
-            <input
-              ref={pathInput}
-              type="text"
-              autocomplete="off"
-              spellcheck={false}
-              value={typed}
-              onInput={(event) => setTyped(event.currentTarget.value)}
-            />
-          </label>
-          <button type="submit" disabled={busy}>
-            Go
-          </button>
-        </form>
-        {listing !== null && listing.path !== undefined ? (
-          <div class="actions crumbs">
-            {listing.breadcrumb.map((crumb, index) => (
-              <span key={crumb.path}>
-                {index > 0 ? ' › ' : ''}
-                <button type="button" class="link" disabled={busy} onClick={() => void open(crumb.path)}>
-                  {/^([A-Z]:)[\\/]*$/i.exec(readableFolderPath(crumb.path))?.[1] ?? crumb.name}
-                </button>
-              </span>
+        <div class="picker-body">
+          <h3 id="folder-picker-title">{props.title}</h3>
+          {props.description && <p class="muted">{props.description}</p>}
+          <div class="actions">
+            <span class="muted">Start at:</span>
+            {starts.map((entry) => (
+              <button
+                type="button"
+                class="small"
+                key={entry.path}
+                title={entry.path}
+                onClick={() => void open(entry.path)}
+              >
+                {START_LABEL[entry.start ?? ''] ?? 'Folder'}: {entry.name}
+              </button>
             ))}
-            <button type="button" class="small" onClick={() => void open(listing.parent ?? null)}>
-              ↑ Parent
-            </button>
           </div>
-        ) : null}
-        {error !== null ? <p class="error">{error}</p> : null}
-        {listing !== null && marks(listing) !== '' ? <p class="muted">This folder: {marks(listing)}</p> : null}
-        <ul class="folders">
-          {(listing?.entries ?? []).map((entry) => (
-            <li key={entry.path}>
-              {entry.kind === 'link' ? (
-                <span class="muted" title={entry.path}>
-                  <span aria-hidden="true">⤷ </span>
-                  {entry.name} (link: not followed)
-                </span>
-              ) : (
-                <button type="button" class="link" title={entry.path} disabled={busy} onClick={() => void open(entry.path)}>
-                  <span aria-hidden="true">📁 </span>
-                  {entry.name}
-                </button>
-              )}
-              {entry.hidden ? <span class="muted"> (hidden)</span> : null}
-              {marks(entry) !== '' ? <span class="muted"> — {marks(entry)}</span> : null}
-            </li>
-          ))}
-          {listing !== null && listing.entries.length === 0 ? <li class="muted">No folders here.</li> : null}
-        </ul>
-        <div class="actions">
-          {listing?.continuation !== undefined && here !== null ? (
-            <button type="button" class="small" disabled={busy} onClick={() => void open(here, listing.continuation ?? null)}>
-              Show more
-            </button>
-          ) : null}
-          {here !== null ? (
-            <label class="check">
+          <form
+            class="row"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void open(typed.trim() === '' ? null : typed.trim());
+            }}
+          >
+            <label class="field wide">
+              Path
               <input
-                type="checkbox"
-                checked={hidden}
-                onChange={(event) => {
-                  setHidden(event.currentTarget.checked);
-                  void open(here, null, event.currentTarget.checked);
-                }}
+                ref={pathInput}
+                type="text"
+                autocomplete="off"
+                spellcheck={false}
+                value={typed}
+                onInput={(event) => setTyped(event.currentTarget.value)}
               />
-              Show hidden folders
+            </label>
+            <button type="submit" disabled={busy}>
+              Go
+            </button>
+          </form>
+          {listing !== null && listing.path !== undefined ? (
+            <div class="actions crumbs">
+              {listing.breadcrumb.map((crumb, index) => (
+                <span key={crumb.path}>
+                  {index > 0 ? ' › ' : ''}
+                  <button type="button" class="link" disabled={busy} onClick={() => void open(crumb.path)}>
+                    {/^([A-Z]:)[\\/]*$/i.exec(readableFolderPath(crumb.path))?.[1] ?? crumb.name}
+                  </button>
+                </span>
+              ))}
+              <button type="button" class="small" onClick={() => void open(listing.parent ?? null)}>
+                ↑ Parent
+              </button>
+            </div>
+          ) : null}
+          {error !== null ? <p class="error">{error}</p> : null}
+          {listing !== null && marks(listing) !== '' ? <p class="muted">This folder: {marks(listing)}</p> : null}
+          <ul class="folders" ref={folders}>
+            {(listing?.entries ?? []).map((entry) => (
+              <li key={entry.path}>
+                {entry.kind === 'link' ? (
+                  <span class="muted" title={entry.path}>
+                    <span aria-hidden="true">⤷ </span>
+                    {entry.name} (link: not followed)
+                  </span>
+                ) : (
+                  <button type="button" class="link" title={entry.path} disabled={busy} onClick={() => void open(entry.path)}>
+                    <span aria-hidden="true">📁 </span>
+                    {entry.name}
+                  </button>
+                )}
+                {entry.hidden ? <span class="muted"> (hidden)</span> : null}
+                {marks(entry) !== '' ? <span class="muted"> — {marks(entry)}</span> : null}
+              </li>
+            ))}
+            {listing !== null && listing.entries.length === 0 ? <li class="muted">No folders here.</li> : null}
+          </ul>
+          <div class="actions">
+            {listing?.continuation !== undefined && here !== null ? (
+              <button type="button" class="small" disabled={busy} onClick={() => void open(here, listing.continuation ?? null)}>
+                Show more
+              </button>
+            ) : null}
+            {here !== null ? (
+              <label class="check">
+                <input
+                  type="checkbox"
+                  checked={hidden}
+                  onChange={(event) => {
+                    setHidden(event.currentTarget.checked);
+                    void open(here, null, event.currentTarget.checked);
+                  }}
+                />
+                Show hidden folders
+              </label>
+            ) : null}
+          </div>
+          {listing?.truncated ? <p class="muted">This folder has very many entries; some folders may not be listed.</p> : null}
+          {listing !== null && !listing.marks_complete ? (
+            <p class="muted">Index marks could not all be read; a folder without a mark may still be indexed.</p>
+          ) : null}
+          {props.allowNew && here !== null ? (
+            <label class="field wide">
+              New folder inside this one (optional; the setup creates it)
+              <input
+                type="text"
+                autocomplete="off"
+                spellcheck={false}
+                class={newValid ? '' : 'invalid'}
+                value={newName}
+                onInput={(event) => setNewName(event.currentTarget.value)}
+              />
             </label>
           ) : null}
+          <p>
+            Selected: <strong title={selectedPath}>{selectedName ?? 'choose a folder'}</strong>
+          </p>
         </div>
-        {listing?.truncated ? <p class="muted">This folder has very many entries; some folders may not be listed.</p> : null}
-        {listing !== null && !listing.marks_complete ? (
-          <p class="muted">Index marks could not all be read; a folder without a mark may still be indexed.</p>
-        ) : null}
-        {props.allowNew && here !== null ? (
-          <label class="field wide">
-            New folder inside this one (optional; the setup creates it)
-            <input
-              type="text"
-              autocomplete="off"
-              spellcheck={false}
-              class={newValid ? '' : 'invalid'}
-              value={newName}
-              onInput={(event) => setNewName(event.currentTarget.value)}
-            />
-          </label>
-        ) : null}
-        <p>
-          Selected: <strong title={selectedPath}>{selectedName ?? 'choose a folder'}</strong>
-        </p>
         <div class="actions picker-actions">
           <button type="button" class="secondary" onClick={props.onClose}>
             Cancel
@@ -412,6 +425,6 @@ export function FolderPicker(props: {
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

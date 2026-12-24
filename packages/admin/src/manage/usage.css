@@ -21,8 +21,7 @@ main:has(.usage-page) { position: relative; }
 .usage .usage-picker-measure { position: absolute; visibility: hidden; white-space: pre; pointer-events: none; }
 .usage .usage-picker input { width: 100%; padding-inline-end: 36px; text-overflow: ellipsis; }
 .usage .usage-picker-input > button { position: absolute; inset-block-start: 0; inset-inline-end: 0; width: 36px; }
-.usage .usage-picker-popover { position: absolute; inset: calc(100% + 4px) 0 auto; background: var(--card); border: 1px solid var(--control); border-radius: 6px; }
-.usage .usage-picker-popover ul { max-height: 230px; overflow: auto; }
+.usage .usage-picker-popover { position: fixed; inset: auto; margin: 0; padding: 0; max-height: 230px; overflow: auto; color: inherit; background: var(--card); border: 1px solid var(--control); border-radius: 6px; }
 .usage .usage-picker-popover li { padding: 6px 10px; min-height: 34px; cursor: pointer; overflow-wrap: anywhere; }
 .usage .usage-picker-popover :is(.active, li:hover) { background: var(--selected); }
 .usage .usage-picker-popover [aria-selected='true'] { font-weight: 700; }

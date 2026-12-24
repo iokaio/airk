@@ -54,8 +54,8 @@ export function mountWorkbench<N>(
     // A focus event during a draw can change the state. Draw once more instead of nesting.
     if (drawing) { again = true; return; }
     drawing = true;
-    do { again = false; drawOnce(); } while (again);
-    drawing = false;
+    try { do { again = false; drawOnce(); } while (again); }
+    finally { drawing = false; }
   }
   function drawOnce() {
     const before = shown, state = controller.state, active = document.activeElement as HTMLElement | null, inside = active !== null && root.contains(active);
@@ -90,7 +90,7 @@ export function mountWorkbench<N>(
       if (was !== null && now === null) opener = undefined;
       return;
     }
-    if (was !== null && now === null) { restoreScroll(state); (find(opener) ?? find(OPENERS[was]) ?? find('where'))?.focus(); opener = undefined; return; }
+    if (was !== null && now === null) { restoreScroll(state); (find(opener) ?? find(OPENERS[was]) ?? find('where'))?.focus({ preventScroll: true }); opener = undefined; return; }
     const old = before?.panes[before.tab].preview ?? null, next = state.panes[state.tab].preview, title = () => root.querySelector<HTMLElement>('#ev-preview-title')?.focus();
     if (before && before.tab === state.tab && next && name && /^(cite|start|ends)/.test(name) && next.source !== old?.source) source = name;
     if (before && before.tab === state.tab) {

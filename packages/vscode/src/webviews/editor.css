@@ -20,7 +20,6 @@ input[type='text'], select { min-height: 28px; padding-block: 3px; }
 .menu [role='menuitem']:is(:hover, :focus) { background: var(--selected); }
 /* The title bar of the view has the button, so the menu opens below its corner. */
 .appearance.corner { position: static; }
-.appearance.corner > .menu { position: fixed; top: 4px; right: 8px; max-width: calc(100vw - 16px); }
 
 .check { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; }
 .check > input { flex: none; margin-top: 2px; }

@@ -96,8 +96,11 @@ function preview(state, change) {
 }
 const review = hex('0c', 32), applied = state => ({ status: 'catalog_applied', receipt: { schema: 1, operation_id: hex('0f', 32), caller: hex('0b', 32), key: { namespace: hex('07', 32), epoch: 3, nonce: hex('0a', 32) }, request_digest: hex('0c', 64), catalog_revision: state.revision, authority_fence_required: false } });
 
-const LISTING = { path: null, parent: null, truncated: false, entries: [{ name: 'Local disk (D:)', path: 'D:\\', readable: true }, { name: 'AIRK data', path: HOME, readable: true, airk_location: 'data' }] };
-const inside = path => ({ path, parent: null, truncated: false, entries: ['checks', 'docs', 'private-notes', 'src'].map(name => ({ name, path: `${path.replace(/\\$/, '')}\\${name}`, readable: true })) });
+const LISTING = { schema: 1, breadcrumb: [], truncated: false, marks_complete: true, entries: [
+  { name: 'Local disk (D:)', path: 'D:\\', kind: 'folder' }, { name: 'AIRK data', path: HOME, kind: 'folder', airk_location: 'data' },
+] };
+const inside = path => ({ schema: 1, path, breadcrumb: [], truncated: false, marks_complete: true,
+  entries: ['checks', 'docs', 'private-notes', 'src'].map(name => ({ name, path: `${path.replace(/\\$/, '')}\\${name}`, kind: 'folder' })) });
 
 /** What a healthy service answers. */
 export function answer(operation, body, state) {

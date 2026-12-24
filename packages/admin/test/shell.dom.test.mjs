@@ -262,3 +262,17 @@ test('high contrast of the system has priority over the chosen appearance', opti
   }
   await page.browser.evaluate(`localStorage.removeItem('airk.appearance')`);
 });
+
+test('the shared shell appearance menu stays reachable in a short scaled window', options, async t => {
+  const page = await shellPage(t, { path: '/admin/help' });
+  await page.browser.call('Emulation.setDeviceMetricsOverride', { width: 330, height: 145, deviceScaleFactor: 1.5, mobile: false });
+  await page.user.press("document.querySelector('.appearance > button')");
+  assert.ok(await page.user.see(`(() => {
+    const menu = document.querySelector('.appearance .menu');
+    const { top, left, bottom, right } = menu.getBoundingClientRect();
+    return top >= 0 && left >= 0 && bottom <= innerHeight && right <= innerWidth;
+  })()`, { patience: 1000 }));
+  await page.user.key('End');
+  await page.user.key('Enter');
+  await page.user.see("!document.querySelector('.appearance .menu') && document.activeElement.matches('.appearance > button')");
+});

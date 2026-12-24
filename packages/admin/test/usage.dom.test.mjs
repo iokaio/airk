@@ -294,3 +294,19 @@ test('One call to multiple folders and one folderless call retain their own scop
     await page.see('2 calls · 1 failed');
   }
 });
+
+test('the Usage picker keeps its list inside a short viewport and leaves focus in the field', options, async t => {
+  const state = usageFolders(), result = example(state);
+  const page = await shellPage(t, { path: usagePath, state, ask: operation => operation === 'usage.read' ? result : undefined });
+  await page.see('355 calls · 7 failed');
+  await page.browser.call('Emulation.setDeviceMetricsOverride', { width: 440, height: 320, deviceScaleFactor: 1.5, mobile: false });
+  await page.user.press(field);
+  await page.user.see(`(() => {
+    const popup = document.querySelector('.usage-picker-popover');
+    const { top, left, bottom, right } = popup.getBoundingClientRect();
+    return top >= 0 && left >= 0 && bottom <= innerHeight && right <= innerWidth;
+  })()`, { patience: 1000 });
+  await page.user.key('ArrowDown');
+  await page.user.key('Enter');
+  await page.user.see(`!document.querySelector('.usage-picker-popover') && document.activeElement === ${field}`);
+});

@@ -95,6 +95,16 @@ fn a_person_adds_searches_shares_and_removes_folders_in_the_browser() -> Result<
 #[test]
 #[ignore = "needs the private I4 console, compiled VS Code host and Playwright Chromium"]
 fn expression_journey_reads_two_pages_in_the_private_browser_and_editor() -> Result<()> {
+    browser_and_editor("expression-live.mjs", "/admin/workbench")
+}
+
+#[test]
+#[ignore = "needs the private I4 console, compiled VS Code host and Playwright Chromium"]
+fn folder_picker_keeps_its_controls_in_the_private_browser_and_editor() -> Result<()> {
+    browser_and_editor("folder-picker-live.mjs", "/admin/manage/folders")
+}
+
+fn browser_and_editor(driver: &str, page: &str) -> Result<()> {
     let client = journey_client()?;
     let parent = std::env::temp_dir().canonicalize()?;
     let install = I4Fixture::prepare(&parent, &client)?;
@@ -110,27 +120,27 @@ fn expression_journey_reads_two_pages_in_the_private_browser_and_editor() -> Res
         let address = airkctl::admin::browser_entry_for_fixture(
             &install.control,
             env!("CARGO_PKG_VERSION"),
-            "/admin/workbench",
+            page,
         )
         .map_err(|error| anyhow::anyhow!("browser sign-in refused: {}", error.code))?;
         let sources = sources.path().to_str().context("invalid source path")?;
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut driver = Command::new("node")
+        let mut child = Command::new("node")
             .creation_flags(NO_WINDOW)
             .current_dir(root)
-            .arg("scripts/ui-review/expression-live.mjs")
+            .arg(format!("scripts/ui-review/{driver}"))
             .arg(&install.root)
             .arg(&install.airkctl)
             .arg(&install.control)
             .arg(sources.trim_start_matches(r"\\?\"))
             .stdin(Stdio::piped())
             .spawn()?;
-        let mut input = driver.stdin.take().context("expression driver input")?;
+        let mut input = child.stdin.take().context("browser driver input")?;
         let handed_off = serde_json::to_writer(&mut input, &address);
         drop(input);
-        let status = driver.wait()?;
+        let status = child.wait()?;
         handed_off?;
-        ensure!(status.success(), "the private expression journey failed");
+        ensure!(status.success(), "the private journey {driver} failed");
         Ok(())
     })();
     service.shutdown()?;

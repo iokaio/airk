@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The appearance of AIRK in VS Code. A high contrast theme of the editor wins.
+import { openPopup } from '../../../ui/src/popup';
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from '../../../admin/src/icons';
@@ -34,14 +35,20 @@ export function AppearanceMenu({ button }: { button: boolean }): JSX.Element {
     before.current = document.activeElement;
     setOpen(now => !now);
   }), [button]);
-  useLayoutEffect(() => { if (open) box.current?.querySelector<HTMLElement>('[aria-checked=true]')?.focus(); }, [open]);
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open || !panel.current) return;
+    const release = openPopup(panel.current, opener.current, () => setOpen(false));
+    panel.current.querySelector<HTMLElement>('[aria-checked=true]')?.focus({ preventScroll: true });
+    return release;
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const outside = (event: Event) => { if (event.target instanceof Node && !box.current?.contains(event.target)) setOpen(false); };
     document.addEventListener('pointerdown', outside);
     return () => document.removeEventListener('pointerdown', outside);
   }, [open]);
-  const close = () => { setOpen(false); (opener.current ?? before.current as HTMLElement | null)?.focus?.(); };
+  const close = () => { setOpen(false); (opener.current ?? before.current as HTMLElement | null)?.focus?.({ preventScroll: true }); };
   const keys = (event: KeyboardEvent) => {
     if (!open) return;
     if (event.key === 'Escape') { event.preventDefault(); close(); return; }
@@ -54,7 +61,7 @@ export function AppearanceMenu({ button }: { button: boolean }): JSX.Element {
   const choose = (value: Appearance) => { setWindowState({ ...windowState(), appearance: value }); act({ kind: 'appearance', value }); close(); };
   return <div class={button ? 'appearance' : 'appearance corner'} ref={box} onKeyDown={keys}>
     {button && <button ref={opener} type="button" aria-haspopup="menu" aria-expanded={open ? 'true' : 'false'} aria-label={`Appearance: ${nameOf(choice)}`} onClick={() => setOpen(now => !now)}><Icon name="sun" /><span>{nameOf(choice)}</span><Icon name="chevron" size={14} /></button>}
-    {open && <div class="menu"><p id="appearance-title">Appearance</p>
+    {open && <div class="menu" popover="manual" ref={panel}><p id="appearance-title">Appearance</p>
       <div role="menu" aria-labelledby="appearance-title" aria-describedby="appearance-note">{CHOICES.map(([value, name]) => <button key={value} type="button" role="menuitemradio" tabIndex={-1} aria-checked={value === choice ? 'true' : 'false'}
         onClick={() => choose(value)}><Icon name="check" /><span>{name}</span></button>)}</div>
       <p id="appearance-note" class="muted">Applies to AIRK in VS Code. High contrast takes priority.</p></div>}

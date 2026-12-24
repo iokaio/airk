@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { openPopup } from '../../../ui/src/popup';
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from '../icons';
@@ -12,6 +13,7 @@ export function UsageFolderPicker({ options, selected, label, disabled, change }
 }): JSX.Element {
   const [open, setOpen] = useState(false), [query, setQuery] = useState(''), [index, setIndex] = useState(-1);
   const input = useRef<HTMLInputElement>(null), measure = useRef<HTMLSpanElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
   const [clipped, setClipped] = useState(false);
   useLayoutEffect(() => {
     const field = input.current, sample = measure.current;
@@ -32,6 +34,9 @@ export function UsageFolderPicker({ options, selected, label, disabled, change }
   const start = () => { setOpen(true); setIndex(shown.findIndex(option => option.id === selected)); };
   const clear = () => { setQuery(''); setIndex(-1); input.current?.focus(); };
   useEffect(() => { if (disabled) reset(); }, [disabled]);
+  useLayoutEffect(() => {
+    if (open && popup.current) return openPopup(popup.current, input.current, reset, 'stretch');
+  }, [open, shown.length]);
   useEffect(() => {
     if (open && index >= 0) document.getElementById(LIST + '-' + index)?.scrollIntoView({ block: 'nearest' });
   }, [open, index]);
@@ -64,7 +69,7 @@ export function UsageFolderPicker({ options, selected, label, disabled, change }
         }} />
       <button type="button" class="button icon" tabIndex={-1} aria-label={open ? 'Close folders' : 'Choose a folder'} disabled={disabled}
         onMouseDown={event => event.preventDefault()} onClick={() => { input.current?.focus(); if (open) reset(); else start(); }}><Icon name="chevron" /></button>
-      {open && <div class="usage-picker-popover">
+      {open && <div class="usage-picker-popover" popover="manual" ref={popup}>
         <ul id={LIST} role="listbox" aria-label="Folders">
           {shown.map((option, at) => <li key={option.id ?? ''} id={LIST + '-' + at} role="option" aria-selected={option.id === selected}
             class={at === index ? 'active' : undefined} onMouseDown={event => event.preventDefault()} onClick={() => choose(option.id)}>{option.label}</li>)}

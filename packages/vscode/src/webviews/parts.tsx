@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // What the three pages share: the state of the window, the Admin session and
 // the one step that helps while AIRK cannot answer.
+import { openPopup } from '../../../ui/src/popup';
 import type { ComponentChildren, JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { pathOf } from '../../../admin/src/address';
@@ -66,7 +67,13 @@ export type MenuItem = { label: string; run(): void };
 /** A button that opens a short list of actions. */
 export function ActionMenu({ label, items, children }: { label: string; items: readonly MenuItem[]; children: ComponentChildren }): JSX.Element {
   const [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => { if (open) box.current?.querySelector<HTMLElement>('[role=menuitem]')?.focus(); }, [open]);
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open || !panel.current) return;
+    const release = openPopup(panel.current, button.current, () => setOpen(false));
+    panel.current.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true });
+    return release;
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const outside = (event: Event) => { if (event.target instanceof Node && !box.current?.contains(event.target)) setOpen(false); };
@@ -75,7 +82,7 @@ export function ActionMenu({ label, items, children }: { label: string; items: r
   }, [open]);
   const keys = (event: KeyboardEvent) => {
     if (!open) return;
-    if (event.key === 'Escape') { event.preventDefault(); setOpen(false); button.current?.focus(); return; }
+    if (event.key === 'Escape') { event.preventDefault(); setOpen(false); button.current?.focus({ preventScroll: true }); return; }
     if (event.key === 'Tab') { setOpen(false); return; }
     const rows = [...box.current!.querySelectorAll<HTMLElement>('[role=menuitem]')], at = rows.indexOf(document.activeElement as HTMLElement);
     const next = event.key === 'ArrowDown' ? (at + 1) % rows.length : event.key === 'ArrowUp' ? (at + rows.length - 1) % rows.length : event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : -1;
@@ -84,6 +91,6 @@ export function ActionMenu({ label, items, children }: { label: string; items: r
   };
   return <div class="appearance more" ref={box} onKeyDown={keys}>
     <button ref={button} type="button" aria-haspopup="menu" aria-expanded={open ? 'true' : 'false'} aria-label={label} onClick={() => setOpen(now => !now)}>{children}</button>
-    {open && <div class="menu" role="menu" aria-label={label}>{items.map(item => <button key={item.label} type="button" role="menuitem" tabIndex={-1} onClick={() => { setOpen(false); button.current?.focus(); item.run(); }}><span>{item.label}</span></button>)}</div>}
+    {open && <div class="menu" popover="manual" ref={panel} role="menu" aria-label={label}>{items.map(item => <button key={item.label} type="button" role="menuitem" tabIndex={-1} onClick={() => { setOpen(false); button.current?.focus({ preventScroll: true }); item.run(); }}><span>{item.label}</span></button>)}</div>}
   </div>;
 }
