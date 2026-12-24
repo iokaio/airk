@@ -1,6 +1,6 @@
 # Build and review the Windows app and VS Code extension
 
-For AIRK 1.10.1, build the matching `airksvc` service and `airk` CLI, then package the Windows x64 installer, VSIX and portable ZIP. The target-specific VSIX contains the installer and can set up AIRK offline. [Build and package commands](../../CONTRIBUTING.md#local-product-builds)
+For AIRK 1.10.2, build the matching `airksvc` service and `airk` CLI, then package the Windows x64 installer, VSIX and portable ZIP. The target-specific VSIX contains the installer and can set up AIRK offline. [Build and package commands](../../CONTRIBUTING.md#local-product-builds)
 
 The [1.8.14 manual-test record](../releases/release-1.8.14.md) describes the earlier bundled-extension build and its installed-editor evidence.
 

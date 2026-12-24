@@ -16,7 +16,7 @@ param(
     [string]$UpgradeFixtureRoot,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$UpgradePayloadInventorySha256,
     [switch]$UpgradeInstalled,
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.10.1',
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.10.2',
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$PredecessorVersion = '1.9.15',
     [string]$RepoRoot = 'D:\code\github\munarium',
     [string]$ReceiptDir,
