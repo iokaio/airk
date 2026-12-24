@@ -9,7 +9,7 @@ import { pathOf, topicPath } from '../address';
 import { isUnconfirmedChange } from '../api';
 import { visibleText } from '../helpText';
 import { Link, type Go } from '../navigation';
-import type { AgentSetupCalls } from '../pageHost';
+import { pageHost, type AgentSetupCalls } from '../pageHost';
 import { pickReply, rec, str, type Reply } from './native';
 import { Button, CopyButton, Notice, Pill, Switch, Trouble, focusSoon, useAction, useRead } from './parts';
 import { CLIENTS, type SkillClient } from './skills';
@@ -90,6 +90,25 @@ function ConnectionTest({ client, calls, turn, defaultName, run, connect }: {
     {checking && <p role="status">Testing the entry in the settings file…</p>}
     <Button look="primary" busy={checking} onClick={run}>{report ? 'Test again' : 'Test connection'}</Button>
   </section>;
+}
+
+function SettingsFile({ client, file }: { client: SkillClient; file: string }): JSX.Element {
+  const { openAgentFile } = pageHost();
+  const [state, setState] = useState<'busy' | 'missing' | 'failed' | null>(null);
+  const [lifetime] = useState(() => new AbortController());
+  useLayoutEffect(() => () => lifetime.abort(), [lifetime]);
+  const path = <code>{visibleText(file)}</code>;
+  if (!openAgentFile) return <p>Settings file {path}</p>;
+  const open = async () => {
+    setState('busy');
+    const result = await openAgentFile(client, lifetime.signal);
+    if (!lifetime.signal.aborted) setState(result === 'opened' ? null : result ?? 'failed');
+  };
+  return <>
+    <div class="actions"><p>Settings file {path}</p><Button busy={state === 'busy'} onClick={open}>Open file</Button></div>
+    {state === 'missing' && <Notice>This file does not exist yet.</Notice>}
+    {state === 'failed' && <Notice tone="bad">VS Code could not open this file.</Notice>}
+  </>;
 }
 
 export function AgentConnection({ client, calls, go, epoch, details, showDetails }: {
@@ -280,7 +299,7 @@ export function AgentConnection({ client, calls, go, epoch, details, showDetails
       {(showConfig || byHand) && <div class="agent-config">
         <Trouble failure={config.failure} again={config.again} />
         {config.value?.selected === selected && !config.busy && <>
-          <p>Settings file <code>{visibleText(config.value.config.file)}</code></p>
+          <SettingsFile client={client} file={config.value.config.file} />
           <pre class="agent-config-text">{visibleText(config.value.config.text)}</pre>
           <CopyButton text={config.value.config.text} label="Copy settings" />
         </>}

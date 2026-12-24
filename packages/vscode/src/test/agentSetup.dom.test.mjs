@@ -68,6 +68,10 @@ for (const theme of ['light', 'dark']) test('Management Agent setup in ' + theme
   });
   page = await editorPage(browser, 'admin', { theme, path: '/admin/manage/agents', size: { width: 1120, height: 850 },
     async onAsk(question) {
+      if (question.kind === 'open-agent-file') {
+        assert.deepEqual(question, { kind: 'open-agent-file', client: 'codex' });
+        return theme === 'light' ? 'missing' : null;
+      }
       if (question.kind !== 'agent-setup') return undefined;
       const { operation, body } = question;
       calls.push({ operation, body });
@@ -113,6 +117,8 @@ for (const theme of ['light', 'dark']) test('Management Agent setup in ' + theme
   await page.says(file);
   assert.doesNotMatch(await page.text(), /Open Admin in browser|last seen|connected/i);
   await capture(browser, theme, 'connection');
+  await press('Open file');
+  await page.says(theme === 'light' ? 'This file does not exist yet.' : 'VS Code could not open this file.');
   await press('Connect');
   await page.until(() => previews === 1);
   assert.equal(seen('agents.apply').length, 0);

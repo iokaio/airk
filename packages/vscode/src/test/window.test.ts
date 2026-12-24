@@ -225,6 +225,33 @@ function over(t: TestContext, root = ROOT) {
     const answers = () => view.webview.posts.filter(post => post.type === 'answer').map(({ id, value }) => [id, value]);
     return { vscode, window, answers, ask: (id: number, ask: object) => view.webview.send({ type: 'ask', id, ask }) };
 }
+test('Agent setup opens only the existing service-selected settings file while access is current', async t => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'airk-agent-file-')), file = path.join(folder, 'config.toml');
+    t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+    const { vscode, window } = over(t);
+    const service = window.airkctl as unknown as { current: object; command(args: readonly string[]): Promise<object> };
+    service.current = { kind: 'ready' };
+    const calls: string[][] = [];
+    service.command = async args => {
+        calls.push([...args]);
+        return { class: 'success', exitCode: 0, data: { client: 'codex', file, text: 'example' } };
+    };
+    const open = () => window.ask({ kind: 'open-agent-file', client: 'codex' }, new AbortController().signal);
+    assert.equal(await open(), 'missing');
+    assert.equal(fs.existsSync(file), false);
+    assert.deepEqual(vscode.opened, []);
+    fs.writeFileSync(file, 'existing');
+    assert.equal(await open(), 'opened');
+    assert.deepEqual(vscode.opened, [{ path: file, options: { preview: false } }]);
+    const read = vscode.workspace.openTextDocument;
+    vscode.workspace.openTextDocument = async uri => { vscode.workspace.isTrusted = false; return read(uri); };
+    assert.equal(await open(), null);
+    assert.equal(await open(), null);
+    assert.equal(vscode.opened.length, 1);
+    assert.deepEqual(calls, Array(3).fill(['mcp', 'config', 'codex', '--setup']));
+    assert.equal(fs.readFileSync(file, 'utf8'), 'existing');
+});
+
 for (const [name, withdrawal, expected] of [
     ['a refusal of the service', refused('scoped_read_unavailable'), { kind: 'refused', code: 'scoped_read_unavailable', message: 'scoped_read_unavailable.', retryable: false }],
     ['another scope', refused('read_context_changed', { details: { kind: 'changed', what: 'scope' } }), { kind: 'refused', code: 'read_context_changed', message: 'read_context_changed.', retryable: false, details: { kind: 'changed', what: 'scope' } }],

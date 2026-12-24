@@ -7,6 +7,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { AdminUiObservation } from './adminUiContract';
+import { CALLS } from './adminCalls';
 import { AdminUiHost } from './adminUiHost';
 import { AgentSetupHost } from './agentSetupHost';
 import { currentAppearance, saveAppearance } from './appearance';
@@ -172,13 +173,26 @@ export class AirkWindow implements vscode.Disposable, PageHost {
         switch (ask.kind) {
             case 'evidence': case 'tree': case 'expression': return this.read(ask.kind, ask.request, signal);
             case 'open-original': return this.original(ask, signal);
-            case 'agent-setup': {
-                const access = this.access;
-                return this.agentSetup.call(ask.operation, ask.body,
-                    (argv, timeout, read) => this.airkctl.command(argv, timeout, read),
-                    () => this.access === access && !this.disposed && this.airkctl.state.kind === 'ready'
-                        && vscode.workspace.isTrusted && nativeExecutionAllowed(),
-                    AbortSignal.any([signal, access.signal]));
+            case 'agent-setup': case 'open-agent-file': {
+                const access = this.access, ended = AbortSignal.any([signal, access.signal]);
+                const current = () => !ended.aborted && this.access === access && !this.disposed && this.airkctl.state.kind === 'ready'
+                    && vscode.workspace.isTrusted && nativeExecutionAllowed();
+                const call = (operation: string, body: unknown) => this.agentSetup.call(operation, body,
+                    (argv, timeout, read) => this.airkctl.command(argv, timeout, read), current, ended);
+                if (ask.kind === 'agent-setup') { return call(ask.operation, ask.body); }
+                const reply = await call(CALLS.agentsConfig, { client: ask.client, default: null });
+                const config = reply.kind === 'ok' && record(reply.envelope.result);
+                if (!current() || !config || config.client !== ask.client || typeof config.file !== 'string' || !path.isAbsolute(config.file)) { return null; }
+                try {
+                    if (!(await fs.promises.stat(config.file)).isFile() || !current()) { return null; }
+                    const document = await vscode.workspace.openTextDocument(vscode.Uri.file(config.file));
+                    if (!current()) { return null; }
+                    await vscode.window.showTextDocument(document, { preview: false });
+                    return 'opened';
+                } catch (error) {
+                    const code = record(error)?.code;
+                    return code === 'ENOENT' || code === 'FileNotFound' ? 'missing' : null;
+                }
             }
             case 'copy': if (signal.aborted) { return false; } await vscode.env.clipboard.writeText(String(ask.text)); return true;
             case 'save': {
