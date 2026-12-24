@@ -1,6 +1,6 @@
 # Upgrade to a new version
 
-If you are moving from a published AIRK 1.9 release, start with the next section. For later versions, see [Updating a compatible installation](#updating-a-compatible-installation).
+If you are moving from a published AIRK 1.9 release, start with the next section. For later versions, see the section "Updating a compatible installation" below.
 
 ## Moving from AIRK 1.9
 
