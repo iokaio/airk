@@ -23,6 +23,9 @@ Use the [product orientation](docs/ai/README.md) and [architecture glossary](doc
 - Complete the authorized outcome across approved milestones without repeated permission requests. Routine implementation, diagnosis, regression, documentation and validation choices are autonomous; failures and handoffs are not approval gates. Continue independent work when a dependency is blocked.
 - Ask for unresolved user-owned decisions, material scope expansion, a new crate unless already approved with extraction criteria met, or changes to wire shapes, digest inputs or persisted formats without a recorded contract decision. Obtain any required human consent.
 - Commit or push reviewed milestones only within the current assignment's authorized branch/remote scope. Publication, deployment, merging, opening a PR and messaging others each require explicit authorization.
+- A branch closes when its pull request merges. Do not commit or push to it afterward, not even release records or documentation. Once a release PR is open, push to its branch only corrections that the PR needs. Start later work on a new branch from the updated `origin/main`, never from the closed branch.
+- Put every record that can be written beforehand in the release PR. Keep facts known only after the merge, such as run IDs and publication results, in private run state, then commit them through the next PR or, when the owner authorizes one, a documentation-only PR.
+- Change `main` only through a merged PR. Never commit on local `main`; keep it clean and update it only by fast-forward from `origin/main`.
 - Preserve unfinished and unrelated work; exclude unrelated improvements. Report facts, correct problems and continue. Do not apologize, invent approvals or claim unobserved results.
 
 ## Source and architecture

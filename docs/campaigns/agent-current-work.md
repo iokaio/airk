@@ -1,10 +1,10 @@
 # Current agent assignment
 
-**AIRK 1.10.0 · Trim · `feat/1.10-trim` · 24 December 2026**
+**AIRK 1.10.1 · Trim · published from `main` · 24 December 2026**
 
-**AIRK 1.10.0 is published** on GitHub, on https://airk.ioka.io/ and on the VS Code Marketplace, from main f0772c764. The newest section of the [ledger](trim/ledger.md) holds the evidence and the work left for after 1.10. Reuse the existing Trim Run.
+**AIRK 1.10.1 is published** on GitHub, on https://airk.ioka.io/ and on the VS Code Marketplace, from main dd745b0b5. The newest section of the [ledger](trim/ledger.md) holds the evidence and the work left for after 1.10. Reuse the existing Trim Run.
 
-The owner's authority for the release pull request, merge, tag and publication covered 1.10.0 only and is used up. What remains is the records on `feat/1.10-trim` and the cleanup of our own test copies. A change on main, such as release records, needs a new yes from the owner. Never start `extension-release.yml` again with `publish=true` for 1.10.0: it would open a pull request for the next version.
+The owner's authority for the release pull request, merge, tag and publication covered 1.10.0 and 1.10.1 only and is used up. What remains is the cleanup of our own test copies. `feat/1.10-trim` and `fix/1.10.1-fix` are closed: do not commit to them, push them or branch from them. Later work starts on a new branch from the updated `origin/main`, under the [authority rules](../../AGENTS.md#authority), and each PR and merge needs a new yes from the owner. Never start `extension-release.yml` again with `publish=true` for a published version: it would open a pull request for the next version.
 
 A later release follows [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) on its exact final commit, then the [release procedure](../development/release-workflow.md). Earlier decisions stay in force: [Decision 175](workbench-v2/decisions.md) ended 1.9.x, and its coordinator chain is never resumed. The [implementation plan](../trim-plan.md) and the [accelerated plan](trim/faster-delivery-proposal.md) describe how the finished packages were built.
 
@@ -20,7 +20,7 @@ Keep the reviewed plan, linked specifications, mocks and generator together. The
 
 ## Authority and costs
 
-- Push `feat/1.10-trim` to origin after each landed milestone, so that a hardware failure loses nothing that has landed (Decision 189, 20 December). A pushed commit is a backup and not a passed phase. Any PR, merge, tag, deployment, publication or announcement needs separate authorization.
+- Decision 189 (20 December), which had each landed milestone pushed to `feat/1.10-trim` as a backup, ended with the release. A new assignment names its own branch and push scope. Any PR, merge, tag, deployment, publication or announcement needs separate authorization.
 - **No new spending is required for planning.** Earlier test budgets, purchased-credit permissions and vendor data grants do not carry over. For authorized execution, check [subscription and launcher status](../history/campaigns/bearing/subscription-dispatch.md#check-once-per-launch-environment), allowed data and coverage before using a seat. Use included capacity within that authority. Before using purchased credits, making a metered call or incurring another charge, check for a current Trim approval covering that cost. If none exists, explain the purpose and expected cost and obtain approval. Record the ceiling and actual usage in the ledger. Continue independent work within scope.
 - Keep credentials, private study material, indexed sources, live state and transcripts out of worker checkouts and packets. Confirm what each provider may receive before sharing. Forward evaluation uses only munarium, askthefiles and ServiceWire. Payments and Work are synthetic regression cases.
 
@@ -29,7 +29,7 @@ Keep the reviewed plan, linked specifications, mocks and generator together. The
 1. One coordinator works in Orca, with [`peer:successor` for handoff](../trim-plan.md#transfer-the-coordinator-role). A successor inherits only the remaining authorized work. On resume, reconcile the live workers and pending reviews first.
 2. Codex GPT 6.2 Sol writes and Grok 4.7 reviews, both with high effort. A reviewer never wrote what it reviews. The coordinator also reads each change and alone integrates, pushes and starts workflows.
 3. Keep development coordination outside the product. The [release scope](../drastically-simplify.md#release-scope) retires model-based retrieval and agent launching. Rebuild every index from approved sources; 1.9.x data is not migrated.
-4. Private builds used the numbers from 1.9.201 to 1.9.207. **1.10.0** is the public release. A later private build consumes the next free number.
+4. Private builds used the numbers from 1.9.201 to 1.9.207. **1.10.1** is the public release. A later private build consumes the next free number.
 5. Each supported OS and architecture needs a self-contained offline VSIX, a standalone installer and a portable ZIP. Any missing or unverified combination blocks the release. [Required packages](../drastically-simplify/installation-and-migration.md#required-packages) · [Upgrade checks](../drastically-simplify/acceptance-criteria.md#distribution-and-upgrade-checks)
 
 ## Build targets and private state
