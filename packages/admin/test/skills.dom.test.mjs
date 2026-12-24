@@ -331,14 +331,19 @@ test('a refusal is shown in the words of the service, and nothing is claimed', o
   await page.read();
 });
 
-test('a second copy and a folder that AIRK did not look into are named', options, async t => {
+test('the list and review omit other copies and unchecked folders', options, async t => {
   const copy = 'C:\\Users\\Public\\.codex\\skills\\airk-plan', page = await open(t, {}, { skillsMore: { copies: { 'airk-plan': [{ path: copy, wins: 'unknown' }] }, destination: { chosen_by: 'COPILOT_HOME', not_checked: ['C:\\elsewhere\\skills'] } } });
-  await page.see(`Plan is also in ${copy}. Codex does not say which copy it uses.`);
+  const check = async () => {
+    const text = await page.read();
+    assert.ok(text.includes(SHARED));
+    assert.ok(!text.includes(copy) && !text.includes('C:\\elsewhere\\skills'));
+    assert.doesNotMatch(text, /is also in|which copy it uses|did not look there|second copy/i);
+  };
+  await page.see(SHARED);
+  await check();
   await page.press('Install all 11');
   await page.see('COPILOT_HOME names this folder.');
-  await page.see('Codex also reads C:\\elsewhere\\skills. AIRK did not look there, and a second copy can be in it.');
-  await page.see(`Plan is also in ${copy}.`);
-  await page.read();
+  await check();
 });
 
 test('a name and a text with hidden characters are shown with them, and no text of a file becomes markup', options, async t => {

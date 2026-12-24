@@ -354,6 +354,39 @@ fn a_script_previews_applies_and_removes_exactly_what_it_reviewed() {
 }
 
 #[test]
+fn list_and_review_keep_other_folders_in_json_only() {
+    let desk = Desk::new();
+    let copy = desk.folder().join("airk-navigate");
+    fs::create_dir_all(&copy).unwrap();
+    // VS Code also reads Claude's folder, but this file blocks the path.
+    fs::write(desk.home().join(".claude"), "occupied").unwrap();
+    for args in [
+        &["list", "--client", "vscode"][..],
+        &["install", "vscode", "airk-navigate", "--preview"],
+    ] {
+        let (code, reply) = desk.json(args);
+        assert_eq!(code, 0, "{reply}");
+        let data = &reply["data"];
+        let row = if args[0] == "list" {
+            &data["skills"][0]
+        } else {
+            &data["changes"][0]["skill"]
+        };
+        assert_eq!(row["other_copies"][0]["path"], json!(copy));
+        assert_eq!(
+            data["destination"]["not_checked"].as_array().unwrap().len(),
+            1
+        );
+        let (code, text, _) = desk.run(args, None);
+        assert_eq!(code, 0, "{text}");
+        assert!(text.contains("airk-navigate") && text.contains("Also read by"));
+        for hidden in ["Second copy", "Not checked", ".agents", ".claude"] {
+            assert!(!text.contains(hidden), "{text}");
+        }
+    }
+}
+
+#[test]
 fn a_person_sees_the_change_and_decides() {
     let desk = Desk::new();
     let install = ["install", "codex", "airk-review"];

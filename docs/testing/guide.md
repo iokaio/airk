@@ -440,9 +440,7 @@ AIRK can't see whether the client found them, so this check is yours.
 
 - For VS Code, Copilot CLI, Grok CLI and Antigravity CLI, Agent setup also asks for a **Skills folder**. Keep
   **Only for** your client.
-- Some clients read each other's folders. The review names them under the folder path. If you set up more
-  than one client, AIRK may warn that a skill "is also in" another folder and that the client "does not say
-  which copy it uses". Matching copies from the same AIRK version are harmless, so you can carry on.
+- Some clients read each other's folders. The review names them under the folder path.
 - A skill listed as **Already current** or **Left alone**, or as `Unchanged` in the terminal, was there
   before this test. Write its name down for case 10.
 
