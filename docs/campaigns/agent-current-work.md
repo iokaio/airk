@@ -1,17 +1,12 @@
 # Current agent assignment
 
-**AIRK 1.10.0 · Trim · `feat/1.10-trim` · 23 December 2026**
+**AIRK 1.10.0 · Trim · `feat/1.10-trim` · 24 December 2026**
 
-**The release of 1.10.0 is active.** All Trim packages are landed. The owner tested the signed Windows build 1.9.207 by hand on 23 December, accepted it and asked for the release. The newest sections of the [ledger](trim/ledger.md) hold the request, the remaining steps, the evidence and the accepted limits. Reuse the existing Trim Run.
+**AIRK 1.10.0 is published** on GitHub, on https://airk.ioka.io/ and on the VS Code Marketplace, from main f0772c764. The newest section of the [ledger](trim/ledger.md) holds the evidence and the work left for after 1.10. Reuse the existing Trim Run.
 
-What the owner authorized, for 1.10.0 only: the version and all texts, pushes of `feat/1.10-trim`, one release pull request, CI and its corrections, the merge, the signing rehearsal, the tag, the GitHub release, the website and the Marketplace. Two conditions hold:
+The owner's authority for the release pull request, merge, tag and publication covered 1.10.0 only and is used up. What remains is the records on `feat/1.10-trim` and the cleanup of our own test copies. A change on main, such as release records, needs a new yes from the owner. Never start `extension-release.yml` again with `publish=true` for 1.10.0: it would open a pull request for the next version.
 
-- The owner approves the three new product pictures before anything is published.
-- The owner is told before a test replaces the AIRK installation on their workstation.
-
-The pull request comes from the branch `release-1.10.0`, which holds one signed-off commit with the tree of `feat/1.10-trim`. The full history stays on `feat/1.10-trim`. Corrections land there first. No other branch is pushed.
-
-Follow [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) on the exact final commit, then the [release procedure](../development/release-workflow.md). Earlier decisions stay in force: [Decision 175](workbench-v2/decisions.md) ended 1.9.x, and its coordinator chain is never resumed. The [implementation plan](../trim-plan.md) and the [accelerated plan](trim/faster-delivery-proposal.md) describe how the finished packages were built.
+A later release follows [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) on its exact final commit, then the [release procedure](../development/release-workflow.md). Earlier decisions stay in force: [Decision 175](workbench-v2/decisions.md) ended 1.9.x, and its coordinator chain is never resumed. The [implementation plan](../trim-plan.md) and the [accelerated plan](trim/faster-delivery-proposal.md) describe how the finished packages were built.
 
 ## Where to start
 
@@ -25,7 +20,7 @@ Keep the reviewed plan, linked specifications, mocks and generator together. The
 
 ## Authority and costs
 
-- Push `feat/1.10-trim` to origin after each landed milestone, so that a hardware failure loses nothing that has landed (Decision 189, 20 December). A pushed commit is a backup and not a passed phase. The release steps of 1.10.0 are authorized as described above. Any later PR, merge, tag, deployment, publication or announcement needs separate authorization.
+- Push `feat/1.10-trim` to origin after each landed milestone, so that a hardware failure loses nothing that has landed (Decision 189, 20 December). A pushed commit is a backup and not a passed phase. Any PR, merge, tag, deployment, publication or announcement needs separate authorization.
 - **No new spending is required for planning.** Earlier test budgets, purchased-credit permissions and vendor data grants do not carry over. For authorized execution, check [subscription and launcher status](../history/campaigns/bearing/subscription-dispatch.md#check-once-per-launch-environment), allowed data and coverage before using a seat. Use included capacity within that authority. Before using purchased credits, making a metered call or incurring another charge, check for a current Trim approval covering that cost. If none exists, explain the purpose and expected cost and obtain approval. Record the ceiling and actual usage in the ledger. Continue independent work within scope.
 - Keep credentials, private study material, indexed sources, live state and transcripts out of worker checkouts and packets. Confirm what each provider may receive before sharing. Forward evaluation uses only munarium, askthefiles and ServiceWire. Payments and Work are synthetic regression cases.
 
