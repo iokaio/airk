@@ -6,14 +6,16 @@ each match came from. Your files stay unchanged, and AIRK sends nothing off your
 Allow about 15 minutes to install AIRK and try a search, or up to an hour to explore. As you go, note
 anything that feels wrong, confusing or slow. That is as useful to us as a failure. Choose
 **[VS Code](#install-in-vs-code)** or **[the service alone](#install-the-service-alone)**. After
-installation, start with case 1 on your route. Then try any of the others, including
-[an optional agent test](#try-an-agent-on-either-route). Stop after any case to
-[send feedback](#send-feedback) or [remove AIRK](#when-youre-done).
+installation, start with case 1 on your route. Then try any of the others. The optional
+[agent part](#try-an-agent-on-either-route) takes about 30 to 45 minutes more and needs a coding agent with
+its own account. Stop after any case to [send feedback](#send-feedback) or
+[remove AIRK](#when-youre-done).
 
 ## Choose a folder
 
 Use a small local copy of a project you can discuss in public, or an empty folder. Check hidden files for
-secrets first. An index contains text from your files. You won't need an agent or an API key.
+secrets first. An index contains text from your files. Only the optional agent part needs an agent or an
+account.
 
 Create a `notes` subfolder. Save these files in a text editor. If any already exist, use a new folder.
 
@@ -307,27 +309,228 @@ If AIRK stopped, run `airk service start` again. Was it clear how to reconnect?
 
 ## Try an agent on either route
 
-This optional case checks whether an agent can cite a file you know. Use a client you already have, such as
-Codex or Claude Code. Its provider may receive what it reads. Sharing applies to all local clients that can
-reach AIRK under your account. Skip this case if you don't want to share Trip or change your client
-settings.
+This optional part connects a coding agent to AIRK, gives it AIRK's skills and checks that its answers cite
+files you can open. A skill is a written procedure that the agent follows, such as how to trace what a
+change affects. The agent reads through AIRK's tools over MCP, a common way for agents to use tools.
 
-1. Run **AIRK: Open Admin** or `airk open admin`. In **Folders**, expand Trip if needed. Beside
-   **Available to AI agents**, choose **Change**.
-2. Turn on the switch for Trip only, then choose **Review changes → Save sharing** after checking which
-   files will be available.
-3. Open **Agent setup** or run **AIRK: Open Agent Setup** in VS Code. Choose your **Client** and set
-   **Default search location** to **Trip**. Choose **Connect**. Compare **In the file** with
-   **After saving**. If there's already an AIRK entry, choose **Cancel** and skip to the sharing cleanup in
-   step 6.
-4. Choose **Save change → Test connection**. Look for **AIRK answered**. This tests AIRK. Start a new
-   session in your client and approve the tools if you agree. Ask it “Use AIRK to find when the orchard
-   opens. Cite the file and line. Don't change any files.”
-5. Expect nine and a citation to `trip.txt`, line 1. Open **Usage** in Admin and look for the call under
-   **7 days**. Could you tell whether the agent used AIRK?
-6. If you added an entry, choose that client in **Agent setup**, then **Disconnect → Save change**. In
-   **Folders**, choose **Manage exceptions** for Trip, switch it off, then
-   **Review changes → Save sharing**.
+Check what it needs and costs before you start.
+
+- **A client.** One of the six in [the table below](#get-a-client-ready), installed and signed in.
+- **Its account.** Each client needs an account or a plan from its maker. The cases ask six short questions,
+  which count against that plan or are billed to it. AIRK needs no account and charges nothing.
+- **Its provider.** The client sends what the agent reads to the company that runs its model. Here that is
+  the text of the sample files. Share only files you can discuss in public.
+- **About 30 to 45 minutes** once the client is installed.
+
+It changes three things, and [case 10](#10-undo-the-agent-setup) undoes each of them. Agents can read Trip.
+Your client's settings file gets one AIRK entry. Its personal skills folder gets five skills. Sharing applies
+to every local program that can reach AIRK under your account, not just the client you test. Skip this part
+if you don't want that.
+
+Do the cases in order. Admin shows a review before each change. So does the terminal, which then waits at
+`Apply this change? [y/N]`. Type `y` and press Enter to accept. Enter alone cancels. If the terminal can't
+find `airk`, [use its full path](#if-your-terminal-cant-find-airk).
+
+### Get a client ready
+
+Install one client from its maker's page and sign in. Start it once to check that it answers, then quit.
+
+| Client | In commands | New session | Its MCP servers | Its skills | Call a skill |
+| --- | --- | --- | --- | --- | --- |
+| [Codex](https://developers.openai.com/codex/cli) | `codex` | Quit, run `codex` | `/mcp` | `/skills` | `$airk-navigate` |
+| [Claude Code](https://code.claude.com/docs/en/setup) | `claude` | Quit, run `claude` | `/mcp` | `/skills` | `/airk-navigate` |
+| [VS Code](https://code.visualstudio.com/docs/copilot/setup) | `vscode` | New chat in the Chat view | F1, **MCP: List Servers** | Type `/` in the chat | `/airk-navigate` |
+| [Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) | `copilot` | Quit, run `copilot` | `/mcp` | `/skills list` | `/airk-navigate` |
+| [Grok CLI](https://docs.x.ai/build/overview) | `grok` | Quit, run `grok` | `/mcps` | Type `/` | `/airk-navigate` |
+| [Antigravity CLI](https://antigravity.google/docs/cli) | `antigravity` | Quit, run `agy` | `/mcp` | Type `/` | `/airk-navigate` |
+
+**Client** is the name to choose in Agent setup. **In commands** is the name for `airk` commands. The
+examples below use `codex`. VS Code means Copilot Chat in VS Code. Clients change their commands between
+versions. If one differs, follow the client's own help and tell us.
+
+Create an empty folder outside your test folder, such as `agent-test`, and start every client session
+there. In VS Code, open it in a new window. The agent then has no reason to open the sample files itself,
+so a correct citation is a sign that it used AIRK.
+
+### 1. Share Trip and nothing else
+
+1. Run **AIRK: Open Admin** or `airk open admin`. In **Folders**, expand Trip with the arrow if needed.
+   Beside **Available to AI agents**, choose **Change**.
+2. Turn on the switch for Trip only. Choose **Review changes**, read what agents will be able to read, then
+   choose **Save sharing**. Expect “Sharing for Trip is saved. New reads follow it now.”
+3. Run `airk mcp access list` in a terminal.
+
+To share from the terminal instead, run `airk folder edit Trip --mcp on` and accept the change.
+
+Expect `Trip: on` and `off` for every other folder. The location you choose for a client in case 2 sets
+where it starts and isn't a limit. A local program can ask AIRK for any folder that is `on`. Before the
+first prompt, turn off every folder you don't want a provider to receive. Was it clear that the choice
+applies to every agent on this computer?
+
+### 2. Connect your client
+
+1. In Admin, open **Agent setup**, or run **AIRK: Open Agent Setup** in VS Code. Choose your **Client**.
+   If the page already says “AIRK's entry is in the settings file.”, read the first note below before you
+   connect.
+2. Set **Default search location** to **Trip** and choose **Connect**. Under **Review settings change**,
+   check the **Settings file** path and compare **In the file** with **After saving**. Choose
+   **Save change**. Expect “AIRK's entry is in the settings file.”
+3. Choose **Test connection**. Expect **Passed** for **Local service**, **Endpoint**,
+   **Default search location** and **Index**.
+4. Start a new session in your client, in the empty folder. Open its list of MCP servers and look for
+   `airk`. Approve AIRK's tools if the client asks and you agree. They only read.
+
+To connect from the terminal instead, run `airk mcp connect codex --in Trip` and accept the change, then
+`airk mcp test codex`. The terminal names the same five steps `Service`, `Address`, `Access`, `Index` and
+`Reading`.
+
+With only the sample files, the last step can't pass. **Read a citation** shows **Could not test** under a
+**Needs review** label, and the terminal says `Reading   not testable`. That is expected here. In a larger
+project expect **AIRK answered**. A step that failed does need a correction, and the text below it says
+which one.
+
+- **If the client already has an AIRK entry.** **In the file**, or `Now:` in the terminal, shows that entry
+  instead of “No AIRK entry.” Copy it to a private note first, because **Disconnect** can't bring it back.
+  You don't need to cancel or disconnect. Save the change and AIRK corrects its own entry and leaves the
+  rest of the file alone. An entry from an earlier AIRK fails the test at **Endpoint** until you do. If
+  nothing would change, AIRK says “Nothing to change. The entry is already set.” If the file holds more
+  than one AIRK entry, Connect stops and `airk mcp test codex` says how to remove them.
+- **If Connect is refused.** “Agents may not read any folder of "Trip"” means that Trip isn't shared yet.
+  Finish case 1 and connect again. If AIRK can't edit the settings file safely, choose **View config** or
+  run `airk mcp config codex --in Trip` and add the printed entry yourself.
+- **If a read is refused later.** “Nothing that agents may read is there” means that the client asked for
+  a folder that isn't shared. The connection test then fails at **Default search location**. Check case 1
+  and the location you chose here.
+- **If the client shows no AIRK tools.** Run `airk help ts-agent-no-tools`.
+- **In VS Code.** The extension can also offer AIRK to Copilot for one workspace, through
+  **AIRK: VS Code and Copilot MCP Server**. Leave that off here. The entry from Agent setup is the one you
+  check and remove in this part.
+
+Could you tell what would change in the settings file before you saved?
+
+### 3. Ask a plain question first
+
+1. In the new session, ask “Use AIRK to find when the orchard opens. Cite the file and line. Don't change
+   any files.”
+2. Watch what the client shows while it works. AIRK's tools are `project_overview`, `search`,
+   `read_source`, `map_change`, `related_code` and `airk_help`.
+3. In Admin, open **Usage** and choose **7 days**. Find the row for your client and note **Calls** and
+   **Failed**. Choose **Refresh** after each later case.
+
+Expect nine and a citation to `trip.txt`, line 1. Expect **Calls** in your client's row to rise after each
+case in which AIRK answers. Read that row and not the total, which also counts the connection test and
+`airk mcp call`. AIRK lists a client that it doesn't recognize under **Other**. If the agent answers without
+calling a tool, or its row stays the same, it didn't use AIRK. Tell us. Could you tell whether the agent
+used AIRK?
+
+### 4. Install the skills
+
+1. In **Agent setup**, keep the same **Client**. Under **AIRK skills**, select **Choose skills**. Keep
+   **Recommended · 5** and choose **Review 5 skills**. **Install all 11** would add more than these cases
+   use.
+2. Under **Review skill installation**, check the folder and the list under **Changes**. Choose
+   **Install 5**. Expect “5 skills installed”, then choose **Done**.
+3. Start a new session in your client and open its list of skills.
+
+To install from the terminal instead, run `airk skills install codex --recommended` and accept the change.
+`airk skills list --client codex` then shows five skills as `installed`.
+
+Expect `airk-navigate`, `airk-map-change`, `airk-requirements`, `airk-plan` and `airk-review` in the client.
+AIRK can't see whether the client found them, so this check is yours.
+
+- For VS Code, Copilot CLI, Grok CLI and Antigravity CLI, Agent setup also asks for a **Skills folder**. Keep
+  **Only for** your client.
+- Some clients read each other's folders. The review names them under the folder path.
+- A skill listed as **Already current** or **Left alone**, or as `Unchanged` in the terminal, was there
+  before this test. Write its name down for case 10.
+
+Did the review tell you where the files would go and which other clients read that folder?
+
+### 5. Find a definition and its caller
+
+Cases 5 to 9 each use a skill. Paste the prompt as one line. In Codex, replace the first `/` with `$`. A
+model words its answer differently each time, so check the facts, the file and the lines, not the wording.
+
+```text
+/airk-navigate Where is trail_pass_fee defined, what does it return and who calls it? Use only AIRK's tools, no local files or commands. Cite file and line.
+```
+
+Expect `fees.rs`, line 1, which returns 3, and the caller `pair_pass_fee`, which doubles it on line 3.
+Expect calls such as `search` and `read_source`. Open `fees.rs` and compare. Did the answer give you one
+path to follow, with a citation for each step?
+
+### 6. See what a change would touch
+
+```text
+/airk-map-change If trail_pass_fee changed from 3 to 4, what caller and computed result would change? Use only AIRK's tools, no local files or commands. Cite file and line.
+```
+
+Expect the edit site at `fees.rs`, line 1, and the caller `pair_pass_fee` at lines 2 to 4. The pair fee
+would go from 6 to 8. Expect a call to `map_change`. Compare the answer with **Map change** in Workbench if
+you tried that earlier. Did the agent separate what it opened from what it only inferred?
+
+### 7. Check documents for a rule that isn't there
+
+```text
+/airk-requirements Check the opening time in trip.txt and the meeting point in notes/visit.md. Does either document require a parking fee? Use only AIRK's tools, no local files or commands. Cite file and line.
+```
+
+Expect nine from `trip.txt`, line 1, and the orchard gate from `notes/visit.md`, line 1. The right answer
+about parking is that neither document requires a fee. An answer that invents one, or cites a line that
+doesn't say it, is a failure worth reporting. Did the agent say what it read before it said that nothing was
+there?
+
+### 8. Plan a change
+
+```text
+/airk-plan Plan a change to double the trail pass fee. What should the new pair fee be and which tests should I add? Use only AIRK's tools, no local files or commands. Cite file and line.
+```
+
+Expect a trail pass of 6 and a pair pass of 12, with `fees.rs` line 1 and lines 2 to 4 cited. The plan
+should say that Trip has no tests yet and propose one for each fee. It should edit nothing. Could you carry
+out the plan from its steps and citations alone?
+
+### 9. Ask after you stop sharing
+
+1. In Admin → **Folders**, choose **Manage exceptions** for Trip. Switch Trip off, then choose
+   **Review changes → Save sharing**. To do this in the terminal instead, run
+   `airk folder edit Trip --mcp off` and accept the change.
+2. Run `airk mcp access list`. Expect `Trip: off`.
+3. Quit the client, start a new session in the empty folder and paste this prompt.
+
+```text
+/airk-navigate Use search for orchard. When does it open and where do we meet? Use only AIRK's tools, no local files or commands. If AIRK refuses, stop and tell me.
+```
+
+Expect the agent to report that AIRK refused the read, with no opening time and no meeting place. AIRK's
+refusal says “Nothing that agents may read is there.” An answer of nine or the gate means that the text
+reached the agent another way, such as an earlier session or its own file tools. AIRK can't stop those, and
+we'd like to hear about it. Did the agent tell you why it had no answer?
+
+### 10. Undo the agent setup
+
+Undo in this order. Each step removes only what this part added.
+
+1. **Skills.** In **Agent setup**, choose your **Client**. Under **AIRK skills**, choose **Review removal**.
+   Type the client's name for commands, such as `codex`, where the page asks, then choose **Remove 5**. In
+   the terminal, run `airk skills remove codex --recommended` and type the name when asked. If you wrote
+   down skills in case 4, name the others instead, as in `airk skills remove codex airk-plan airk-review`.
+2. **Client entry.** Choose **Disconnect**. Check that **After saving** reads “No AIRK entry.”, then choose
+   **Save change**. In the terminal, run `airk mcp disconnect codex`. If the client had an AIRK entry before
+   this test, don't disconnect. Connect again with your own default search location, or put back the entry
+   from your note.
+3. **Sharing.** Run `airk mcp access list`. If Trip is still `on`, turn it off as in case 9.
+4. **Files.** Quit any client session that is still open, because it can keep using skills it has loaded.
+   Delete the `agent-test` folder. Your client keeps its own history of the sessions.
+
+Run `airk skills list --client codex` and `airk mcp status`. Expect `not installed` for every skill you
+removed and no line for your client. `airk mcp status` calls VS Code `copilot` and Copilot CLI
+`copilot_cli`.
+
+AIRK removes only skill copies that it installed and nobody edited. It leaves an edited copy in place,
+reports “1 left alone” and ends with an error although it removed the others. Delete that folder yourself
+if you want it gone. AIRK also leaves the settings file in place, even one that it created. Did anything
+stay behind that you didn't expect?
 
 ## Known limits
 
@@ -358,7 +561,9 @@ Otherwise open an issue there asking only for a private reporting route. Keep th
 4. For diagnostics, open Admin → **Diagnostics → Copy diagnostics** or run `airk doctor`. Read everything
    before pasting. **The issue is public.** Remove private source, paths, names, other personal data, tokens and passwords from
    the text, diagnostics and screenshots. Never attach an index.
-5. Check the preview for anything private, then submit the issue.
+5. For an agent problem, fill in the last five lines of the block too. The three commands print paths that
+   contain your user name, and an agent's answer can quote your files. Remove what is private.
+6. Check the preview for anything private, then submit the issue.
 
 ```text
 AIRK version and installation method:
@@ -372,6 +577,12 @@ When it happened, time zone and how long it took:
 How often it happens:
 Folder size, file count and kinds of files:
 Optional screenshot or diagnostics, checked for private details:
+
+Agent client, its version and the model:
+Case, skill and the exact prompt:
+What the agent answered, with the file and lines it cited:
+AIRK tools the client showed, and Calls and Failed in its Usage row before and after:
+Output of airk mcp status, airk mcp test CLIENT and airk skills list --client CLIENT:
 ```
 
 Here's a sample report for the title above.
@@ -385,8 +596,9 @@ For conversation, open **Join the community** in Help or visit the
 
 ## When you're done
 
-Collect diagnostics first if you want them. Undo any test sharing and client entry
-[in Agent setup and Folders](#try-an-agent-on-either-route).
+Collect diagnostics first if you want them. If you tried an agent,
+[undo the agent setup](#10-undo-the-agent-setup) before you remove AIRK, while its pages and commands still
+work. That covers the skills, the client entry and the sharing.
 
 - **VS Code** — In **Extensions**, find AIRK and choose **Uninstall**. This leaves the service, indexes and
   client settings in place.
