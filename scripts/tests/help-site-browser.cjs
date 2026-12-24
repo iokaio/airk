@@ -67,7 +67,7 @@ if (!fixture) {
 
   search('exclude files from indexing');
   assertUnrelatedHidden();
-  assert.deepEqual(visible(), ['index-exclude', 'search-hide-files', 'indexing'].map(href));
+  assert.deepEqual(visible(), ['index-exclude', 'search-hide-files', 'ignore-files'].map(href));
 
   search(fixture.question + ' unmatchedword');
   assert.equal(guide.hidden, false, 'an unmatched word does not discard a matching guide');
