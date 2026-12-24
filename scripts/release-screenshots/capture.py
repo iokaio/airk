@@ -188,6 +188,9 @@ def main():
         parser.error("The bound CLI did not report the requested release and disposable installation")
     if command("folder", "list")["folders"] or command("group", "list")["groups"]:
         parser.error("Capture requires a fresh disposable installation with an empty library")
+    state = (command("doctor").get("location") or {}).get("state")
+    if not isinstance(state, str) or not Path(state).is_absolute() or not Path(state).is_dir():
+        parser.error("The bound CLI did not report an absolute service state directory")
     directory.mkdir(exist_ok=False)
     staging = directory / "shots"
     staging.mkdir()
@@ -208,7 +211,8 @@ def main():
                   "fixtureRoots": [str(folder.root) for folder in folders], "scope": scope, "query": FIXTURE["query"],
                   "file": FIXTURE["file"], "forbidden": str(forbidden), "staging": str(staging), "fullPage": True}
         inputs = {
-            "web": {**common, "previewResult": True, "signInAirk": str(args.sign_in_airk.resolve(strict=True))},
+            "web": {**common, "previewResult": True, "signInAirk": str(args.sign_in_airk.resolve(strict=True)),
+                    "serviceState": state},
             "vscode": {**common, "workspace": str(folders[0].root), "editorFile": str(editor_file),
                        "run": str(directory / "vscode"), "editor": str(args.editor.resolve(strict=True)),
                        "vsix": str(args.vsix.resolve(strict=True)), "vsixSha256": args.vsix_sha256, "version": args.version},

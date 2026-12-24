@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Captures Admin and the Workbench of an installed AIRK in a private Chromium,
 // with the fictional payout folder. capture.py starts it with one JSON file:
-// signInAirk, fixtureRoot, folder, query, file, forbidden and staging.
+// signInAirk, serviceState, fixtureRoots, folders, query, file, forbidden and staging.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -21,8 +21,9 @@ const ENTRY = /^http:\/\/127\.0\.0\.1:[1-9][0-9]*\/admin\/enter\?l=[a-f0-9]{64}$
 const withoutEntry = value => String(value).replace(/\/admin\/enter\?[^\s"'<>]*/g, '/admin/enter');
 
 /** One sign-in address of the test-support client, which waits until the browser has used it. */
-async function withEntry(airk, cwd, use) {
-  const client = spawn(airk, ['--test-browser-entry', 'open'], { cwd, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+export async function withEntry(airk, state, cwd, use, launch = spawn) {
+  const args = ['--test-browser-entry', 'open', 'workbench', '--service-runtime-dir', state];
+  const client = launch(airk, args, { cwd, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
   const lines = createInterface({ input: client.stdout }), closed = once(client, 'close');
   try {
     const [entry] = await Promise.race([once(lines, 'line', { signal: AbortSignal.timeout(30_000) }), closed.then(() => [])]);
@@ -81,7 +82,7 @@ export async function captureWorkbenchQuery(browser, user, input) {
   }
 }
 
-/** `open` brings the signed-in browser to Admin. */
+/** Enter Admin from the signed-in browser. */
 export async function captureWeb(browser, input, open) {
   const user = person(browser), admin = adminSteps(user), saved = [];
   try {
@@ -120,7 +121,7 @@ async function main(file) {
   input.forbidden = JSON.parse(await readFile(input.forbidden, 'utf8'));
   const browser = await browserHarness();
   try {
-    await withEntry(input.signInAirk, input.fixtureRoot, async entry => {
+    await withEntry(input.signInAirk, input.serviceState, input.fixtureRoots[0], async entry => {
       await captureWeb(browser, input, () => browser.call('Page.navigate', { url: entry }));
     });
   } finally { await browser.close(); }

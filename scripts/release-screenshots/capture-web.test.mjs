@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,11 +9,26 @@ import { test } from 'node:test';
 import { folder, payments, shellFixture } from '../../packages/admin/test/shellFixture.mjs';
 import { browserHarness, browserSkip } from '../../packages/ui/test/browserHarness.mjs';
 import { assertCleanFrame, FRAME } from './capture-vscode.mjs';
-import { captureWeb } from './capture-web.mjs';
+import { captureWeb, withEntry } from './capture-web.mjs';
 import visibleText from './visibleText.cjs';
 
 const options = { skip: browserSkip, timeout: 60_000 };
 const PROOF = 'a'.repeat(64);
+
+test('the separate sign-in client uses the bound service state path as one argument', async () => {
+  const state = 'D:\\capture run\\state\\service', cwd = 'D:\\payout demo';
+  const address = `http://127.0.0.1:32768/admin/enter?l=${PROOF}`;
+  const client = new EventEmitter();
+  client.stdout = new PassThrough();
+  client.kill = () => client.emit('close');
+  await withEntry('debug-airk.exe', state, cwd, entry => assert.equal(entry, address), (file, args, options) => {
+    assert.equal(file, 'debug-airk.exe');
+    assert.deepEqual(args, ['--test-browser-entry', 'open', 'workbench', '--service-runtime-dir', state]);
+    assert.deepEqual(options, { cwd, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    queueMicrotask(() => client.stdout.end(address + '\n'));
+    return client;
+  });
+});
 
 /** The whole app with hand-written replies, one private browser and an empty run folder. */
 async function run(t, state) {
