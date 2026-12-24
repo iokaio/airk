@@ -210,6 +210,7 @@ COPY packages/ui/src/evidence/whereView.ts ./packages/ui/src/evidence/whereView.
 COPY packages/ui/src/evidence/wire.ts ./packages/ui/src/evidence/wire.ts
 COPY packages/ui/src/evidence/words.ts ./packages/ui/src/evidence/words.ts
 COPY packages/ui/src/manual.ts ./packages/ui/src/manual.ts
+COPY packages/ui/src/popup.ts ./packages/ui/src/popup.ts
 COPY packages/admin/src/manage/MoveIndex.tsx ./packages/admin/src/manage/MoveIndex.tsx
 COPY packages/admin/src/manage/SkillPages.tsx ./packages/admin/src/manage/SkillPages.tsx
 COPY packages/admin/src/manage/setup.ts ./packages/admin/src/manage/setup.ts

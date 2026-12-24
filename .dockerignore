@@ -270,6 +270,7 @@ packages/vscode/src/test/fixtures/**
 !packages/ui/src/helpSchema.ts
 !packages/ui/src/helpSearch.ts
 !packages/ui/src/nativeSessionLifetime.ts
+!packages/ui/src/popup.ts
 !packages/vscode/src/generated/i2.schema.json
 !packages/vscode/src/test/fixtures/httpAuthorityDigest.json
 !rust-toolchain.toml

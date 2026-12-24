@@ -187,7 +187,7 @@ class ServiceInstallerSource(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         post = text[text.index("procedure CurStepChanged"):text.index("function GetCustomSetupExitCode")]
         read = post.index("if IndexesAgain then ReadIndexOutcome(RecoveryField(SetupOperation, 'keeps-indexes'));")
-        self.assertLess(post.index("RunSetup(PreflightImage(SetupOperation), SetupOperation, '')"), read)
+        self.assertLess(post.index("CompleteSetup(PreflightImage(SetupOperation), SetupOperation)"), read)
         self.assertLess(read, post.index("FinalizationSucceeded := True;"))
 
     def test_a_changed_storage_choice_needs_a_new_review(self):
@@ -199,7 +199,7 @@ class ServiceInstallerSource(unittest.TestCase):
     def test_finish_only_claims_service_start_and_path_when_confirmed(self):
         text = SCRIPT.read_text(encoding="utf-8")
         post = text[text.index("procedure CurStepChanged"):text.index("function GetCustomSetupExitCode")]
-        self.assertLess(post.index("RunSetup(PreflightImage"), post.index("StartConfirmed := StartAfterSetup and not StaysStopped;"))
+        self.assertLess(post.index("CompleteSetup(PreflightImage"), post.index("StartConfirmed := StartAfterSetup and not StaysStopped;"))
         self.assertIn("StaysStopped := FileExists(ExtractFileDir(SetupOperation) + '\\stays-stopped.txt');", post)
         self.assertRegex(post, r"\n      end;\n      \{[^\n]*\}\n      StaysStopped := FileExists")
         self.assertIn("'AIRK stays stopped, as you chose. To start it, run airk service start.'", text)
@@ -1219,6 +1219,7 @@ if child.stdout.readline().strip() != b"ready":
             for key, value in {
                 "SCENARIO_ROOT": json.dumps(str(scenario)), "FIXTURE_ROOT": json.dumps(str(private)),
                 "MARK_PLACED": "false", "FINAL_EXIT": "0", "SEAL_EXIT": "0", "MUTEX_NAME": "inert",
+                "SAY_STARTER_ADVISORY": "false",
             }.items():
                 stub = stub.replace(key, value)
             source.write_text(stub, encoding="utf-8")
