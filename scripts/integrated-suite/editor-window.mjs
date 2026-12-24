@@ -16,6 +16,7 @@ import { readBrowserEndpoint } from '../../packages/ui/test/browserCdp.mjs';
 const execute = promisify(execFile), text = value => JSON.stringify(value);
 export const EXTENSION = 'iokaio.airk';
 const HOLDER = fileURLToPath(new URL('./editor-holder.cjs', import.meta.url));
+const RESIZE = fileURLToPath(new URL('./resize-editor-window.ps1', import.meta.url));
 /** A window that asks nothing by itself, so a dialog is always one that AIRK opened. */
 const SETTINGS = {
   'airk.mcp.registrationEnabled': false, 'chat.disableAIFeatures': true, 'extensions.autoCheckUpdates': false, 'extensions.autoUpdate': false,
@@ -129,7 +130,7 @@ export async function openWindow(own, { workspace, goto, development, installHom
   const child = spawn(own.editor, [...workspace ? [workspace] : [], ...goto ? ['--goto', goto] : [], ...own.folders, '--new-window', '--disable-workspace-trust',
     '--disable-telemetry', '--skip-welcome', '--skip-release-notes', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
     ...development ? [`--extensionDevelopmentPath=${development}`, `--extensionTestsPath=${HOLDER}`] : []],
-  { env: { ...own.env, ...installHome ? { AIRK_TEST_INSTALL_HOME: installHome } : {} }, stdio: ['ignore', log, log], windowsHide: true });
+  { env: { ...own.env, ...installHome ? { AIRK_TEST_INSTALL_HOME: installHome } : {} }, stdio: ['ignore', log, log], windowsHide: !size });
   closeSync(log);
   const exited = new Promise(done => { child.once('exit', code => done({ code })); child.once('error', error => done({ error })); });
   let cdp, closing;
@@ -149,14 +150,15 @@ export async function openWindow(own, { workspace, goto, development, installHom
   try {
     const { port, browserEndpoint } = await readBrowserEndpoint(join(own.directory, 'profile'), fail => void exited.then(result => fail(new Error('VS Code ended before it opened: ' + text(result)))), { limit: 60_000 });
     cdp = await protocol(`ws://127.0.0.1:${port}${browserEndpoint}`);
-    const [{ sessionId: main, target }] = await inTime(async () => { const found = await cdp.sessions(({ type, url }) => type === 'page' && /workbench/.test(url)); return found.length === 1 ? found : null; }, 'its window', 60_000);
-    if (size) {
-      const { windowId } = await cdp.call('Browser.getWindowForTarget', { targetId: target.targetId });
-      await cdp.call('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
-      await cdp.call('Browser.setWindowBounds', { windowId, bounds: size });
-    }
+    const [{ sessionId: main }] = await inTime(async () => { const found = await cdp.sessions(({ type, url }) => type === 'page' && /workbench/.test(url)); return found.length === 1 ? found : null; }, 'its window', 60_000);
     const frame = { evaluate: expression => cdp.evaluate(expression, main), call: (method, params) => cdp.call(method, params, main) }, user = person(frame);
     await user.see(`document.querySelector('.monaco-workbench .statusbar-item')`, { patience: 60_000 });
+    if (size) {
+      // Electron omits the Chromium Browser window management methods.
+      await execute('pwsh', ['-NoProfile', '-NonInteractive', '-File', RESIZE,
+        '-EditorProcess', String(child.pid), '-Width', String(size.width), '-Height', String(size.height)],
+      { env: own.env, timeout: 20_000, windowsHide: true });
+    }
 
     /** One page of AIRK. Pointer and keys go through the window, as from a person. */
     async function page(name) {

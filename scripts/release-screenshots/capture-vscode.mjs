@@ -23,7 +23,8 @@ export function assertCleanFrame(frame, text) {
 async function main(file) {
   const input = JSON.parse(await readFile(file, 'utf8')), forbidden = JSON.parse(await readFile(input.forbidden, 'utf8')), vsix = await readFile(input.vsix);
   assert.equal(createHash('sha256').update(vsix).digest('hex'), input.vsixSha256.toLowerCase(), 'The VSIX is not the reviewed one');
-  const own = await privateEditor({ editor: input.editor, directory: join(input.run, 'editor'), settings: { 'airk.appearance': 'dark' } });
+  const own = await privateEditor({ editor: input.editor, directory: join(input.run, 'editor'),
+    settings: { 'airk.appearance': 'dark', 'window.zoomLevel': -1 } });
   await installExtension(own, input.vsix, input.version);
   const window = await openWindow(own, { workspace: input.workspace, goto: input.editorFile, size: { width: 1440, height: 900 } });
   /** Checks everything that the picture shows, before and after it is taken. */

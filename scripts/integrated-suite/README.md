@@ -46,6 +46,8 @@ For the 1.8.232 rerun, the coordinator's private desktop lane allows visible win
 
 `Test-SuiteBinding.ps1` and `Test-KeepDataSuite.ps1` check both runners without an installation. Each check that decides a verdict also has wrong replies that it must refuse. `python -B -m unittest scripts.tests.test_store_census scripts.tests.test_compare_reads scripts.tests.test_keep_data_evidence` does the same for the Python helpers.
 
+The release capture uses `resize-editor-window.ps1` to size the visible private VS Code window. The driver passes the PID it launched and the requested width and height. The helper verifies that the window belongs to that process before resizing it.
+
 ## Receipts
 
 Retain the run-specific summaries, typed refusals, original raw read and service outputs, and cleanup observations in the private artifact root. A `-WhatIf` plan exercises argument selection only. An installed verdict requires execution with the reviewed artifact identities.
