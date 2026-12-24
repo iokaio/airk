@@ -187,13 +187,20 @@ class ProjectProtectionTests(unittest.TestCase):
         self.record("restored.json", "start.json")
         self.assertEqual(self.cli("compare", "--run", "fixture", "start.json", "restored.json")[0], 0)
 
+    @unittest.skipUnless(os.name == "nt", "Windows device names")
+    def test_reserved_names_are_refused(self):
+        for name in ("CON", "nul.txt", "folder/LPT1.log", "ends-with-dot.", "ends-with-space "):
+            with self.subTest(name), self.assertRaises(guard.GuardError):
+                guard.file_name(name)
+        self.assertEqual(guard.file_name("folder/console.txt"), "folder/console.txt")
+
     @unittest.skipUnless(os.name == "nt", "ordinary Windows checkout file kinds")
     def test_windows_ordinary_project_file_kinds(self):
         self.git("config", "core.autocrlf", "true")
         self.git("config", "core.ignorecase", "true")
         self.git("config", "core.longpaths", "true")
         long_name = "/".join(["long-" + "a" * 55, "long-" + "b" * 55,
-                              "long-" + "c" * 55, "file.txt"])
+                              "long-" + "c" * 55, "long-" + "d" * 55, "file.txt"])
         self.assertGreater(len(str(self.project / long_name)), 260)
         files = {
             "read-only.txt": b"read-only fixture\n",
