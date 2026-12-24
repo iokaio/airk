@@ -10,7 +10,7 @@ Use the scoped MCP tools from your coding agent, or run equivalent evidence work
 | --- | --- | --- |
 | Architect | Where does a proposed change reach? | **[current]** `map_change` gathers edit sites, tests, contracts and consumers. `related_code` follows one kind of relationship. |
 | Developer | Where is this defined and used? | **[current]** Start with `project_overview`, then use `search` and `read_source` to inspect the cited code. |
-| QA engineer | Is this claim supported by the indexed evidence? | **[current]** Inspect coverage and freshness, then reopen the citation with `read_source` or verify it with `airk verify`. |
+| QA engineer | Is this claim supported by the indexed evidence? | **[current]** Inspect coverage and freshness, and reopen the citation with `read_source` to see the indexed passage. To check the saved file, run `airk verify <reference>`. |
 | Technical writer | What source supports this product description? | **[current]** Search across folders and file types, then use `read_source` with a citation or original document locator. |
 
 Tool inputs and limits are in the [agent tool schemas](../../crates/airk-core/src/agent_tools.rs). Command forms are in the [CLI reference](../cli-reference.md). Decision numbers refer to the [decision record](../campaigns/workbench-v2/decisions.md).
@@ -21,7 +21,7 @@ Tool inputs and limits are in the [agent tool schemas](../../crates/airk-core/sr
 - **Ask, then read.** Use `search` to locate a passage and `read_source` to inspect it. The tools return bounded results and say when they truncate.
 - **Use `airk_help` for questions about AIRK itself.** It answers from Help bundled with the installed build, so it matches that build. Source: [Help contract](../../crates/airk-mcp/src/help/CONTRACT.md).
 - **Keep the citation.** Retain the locator and indexed revision so another reader can check the evidence.
-- **Check freshness before relying on old evidence.** Reopen or verify the citation before acting.
+- **Check freshness before relying on old evidence.** Reopening a citation with `read_source` shows the indexed passage, not the saved file. To check the saved file before acting, read the freshness and verification result or run `airk verify <reference>`.
 - **Do not expect pushed context.** AIRK adds nothing to your context through hooks. Source: decision 9.
 
 ## What to read to evaluate AIRK in each role

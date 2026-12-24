@@ -7,9 +7,9 @@ You are an AI agent that has been pointed at this repository. This page is the o
 These pages describe AIRK 1.10.2, which is the current release and the source in this checkout. [1.10.2 release notes](../releases/release-1.10.2.md)
 
 - Treat a statement about the product as current only when an owner in the table below supports it.
-- Decisions 176 to 193 in the [decision record](../campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110) govern 1.10. An earlier decision in that record still applies unless a later decision or a contract replaces it.
-- AIRK 1.10 has no AI model, vector search, PDF indexing, change history or agent launching. A document that describes one of these describes an earlier version.
-- Pages under `docs/archives/` and `docs/history/` never describe 1.10. [current-and-historical.md](current-and-historical.md) gives the status of every other folder.
+- Decisions 176 to 193 in the [decision record](../campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110) govern 1.10. Decisions below 176 were made for 1.9 or earlier. Rely on one only where a current contract or current page cites it. Decisions 8 and 64, for example, added the tools `read_work` and `read_document`, and neither exists in 1.10: the current tool list is in [agent_tools.rs](../../crates/airk-core/src/agent_tools.rs).
+- AIRK 1.10 ranks indexed text and facts deterministically. It has no embedding or reranking model to choose, download or change, and no vector search, PDF indexing, change history or agent launching. A document that describes one of these describes an earlier version.
+- Pages under `docs/archives/` and `docs/history/` preserve earlier versions. Some open with a short note about 1.10; for 1.10 instructions, follow the current owner that the page links to. [current-and-historical.md](current-and-historical.md) gives the status of every other folder.
 
 Each claim in these pages carries one label. **[current]** is implemented in this checkout according to the cited contract, decision or code. **[plan]** is decided or planned and not established as implemented. **[historical]** was true of an earlier version or a closed campaign.
 
@@ -31,6 +31,7 @@ Catalogs of 16, 27, 28 or 29 tools, and a tool named `answer`, belong to earlier
 | --- | --- |
 | What does a command do? | [CLI reference](../cli-reference.md), generated from the parser |
 | What does an agent tool accept and return? | [MCP tools](../product/interfaces/mcp.md) and the [tool schemas](../../crates/airk-core/src/agent_tools.rs) |
+| What may an agent read, and what does sharing with agents protect? | [Agent tools](../../crates/airk-service/src/service_runtime/CONTRACT.md#agent-tools-t15) in the service contract and the [HTTP read contract](../../crates/airk-mcp/src/remote/CONTRACT.md) |
 | How is AIRK structured? | [Architecture guide](../architecture/airk-architecture.md) |
 | Which crate owns a behavior, and under which contract? | [Component contract map](../architecture/airk-architecture.md#component-contract-map), then that crate's `CONTRACT.md` |
 | How is AIRK installed or upgraded? | [Installation](../../installers/guide/installation.md) and [upgrades](../../installers/guide/upgrades.md) |
@@ -53,9 +54,10 @@ Catalogs of 16, 27, 28 or 29 tools, and a tool named `answer`, belong to earlier
 
 ## If you change this repository
 
-To answer questions about AIRK, this page and its links are enough. To edit code or documents, read these before your first command, in this order:
+To answer questions about AIRK, this page and its links are enough. To edit code or documents, take these steps in this order:
 
-1. [AGENTS.md](../../AGENTS.md): the standing rules for execution identity, authority, validation and commits.
-2. The [current assignment](../campaigns/agent-current-work.md): the branch, the scope and the authorized actions.
-3. The [component contract map](../architecture/airk-architecture.md#component-contract-map): find the `CONTRACT.md` that owns the behavior and read it before you change that behavior.
-4. The row of the [validation matrix](../../CONTRIBUTING.md#agent-validation-matrix) that matches your change: it names the checks you must run.
+1. Read [AGENTS.md](../../AGENTS.md): the standing rules for execution identity, authority, validation and commits.
+2. Verify your execution identity as AGENTS.md requires, before any other shell or filesystem operation.
+3. Read the [current assignment](../campaigns/agent-current-work.md): the branch, the scope and the authorized actions.
+4. In the [component contract map](../architecture/airk-architecture.md#component-contract-map), find the `CONTRACT.md` that owns the behavior and read it before you change that behavior.
+5. Read the row of the [validation matrix](../../CONTRIBUTING.md#agent-validation-matrix) that matches your change: it names the checks you must run.

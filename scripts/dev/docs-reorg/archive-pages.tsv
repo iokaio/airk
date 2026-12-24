@@ -51,3 +51,4 @@ docs/archives/design/proposal/	1.9, the images of the interface redesign proposa
 docs/archives/product/setup/service-installation.md	1.4 through 1.9, including pre-release installers	docs/product/setup/service-installation.md	installation and recovery
 docs/archives/product/interfaces/mcp.md	1.5 through 1.9 and pre-release transports	docs/product/interfaces/mcp.md	the MCP tools
 docs/archives/product/setup/agent-integration.md	1.8 and 1.9	docs/product/setup/agent-integration.md	coding-agent setup
+docs/archives/cli.md	1.8 and 1.9	docs/cli.md	the command-line guide

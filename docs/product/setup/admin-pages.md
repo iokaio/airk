@@ -61,9 +61,8 @@ Use the [Arbiter operator guide](../../history/campaigns/arbiter/user-guide.md) 
 hardware requirements, offline provisioning, drain/removal and original-request
 recovery. Actual CLI/schema definitions remain authoritative for control inputs.
 
-## What works in this version
-
-**AIRK 1.8 and 1.9 evidence record.**
+<a id="what-works-in-this-version"></a>
+## What worked in AIRK 1.8 and 1.9
 
 Admin uses the same service handlers as `airk` for service health, catalog
 pages, index status and progress, jobs, recovery plans, storage and logs.
@@ -127,11 +126,11 @@ program, data, state, cache and logs.
   written.
 
 Each purge first shows the exact plan, and runs only after you type the
-location's path. Indexes are removed in the Index library, never here.
+location's path. In AIRK 1.8 and 1.9, indexes were removed in the Index library, never here. In 1.10, use
+[Folders → Removed folders](service-project-retirement.md).
 
-**Service** › **Start at sign-in** (Windows, U101) shows, turns on or turns
-off login startup. Turning it off is refused while the service itself was
-started at sign-in; stop it and run `airk service login uninstall`.
+In AIRK 1.8 and 1.9, **Service** › **Start at sign-in** controlled login startup on Windows.
+For 1.10, see [starting at sign-in](service-installation.md).
 
 Read event history and usage reports from the private CLI. The [operation
 table](../../../fixtures/split/i3/admin_operations.json) lists the current

@@ -4,7 +4,7 @@
 
 Remove a folder in **Folders** in Admin, or run `airk folder remove <folder> --preview`. Review the proposal and use the request ID with `--apply` and the current name with `--confirm` to remove it from the library. The source files and the stored index stay on disk.
 
-To reclaim storage, open **Folders → Removed folders** and choose **Review the stored index → Review and delete** for the folder. To preview the purge in a terminal, run `airk index purge --in <removed-folder> --preview`. The separate purge review lists the derived storage to delete. Applying it deletes the stored index and that folder's usage counts. Source files stay in place.
+To reclaim storage, open **Folders → Removed folders** and choose **Review the stored index → Review and delete** for the folder. To preview the purge in a terminal, run `airk index purge --in <removed-folder> --preview`. The separate purge review lists the derived storage to delete. Applying it deletes the folder's usage counts and queues deletion of its owned index files. Cleanup waits for live readers and preserves unknown or foreign state. Check **Removed folders** for progress and **Diagnostics** for failures. Source files stay in place. [Removal contract](../../../crates/airk-store/src/service/registry/CONTRACT.md#removed-folders-and-their-stored-index)
 
 The sections below document earlier retirement contracts.
 

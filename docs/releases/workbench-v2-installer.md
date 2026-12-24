@@ -1,5 +1,7 @@
 # Workbench installer release notes
 
+> **AIRK 1.9 installer notes.** AIRK 1.10 has no scoring or embedding models and no `airk scoring` command. For 1.10, read [installation and recovery](../product/setup/service-installation.md) and the [1.10.0 release notes](release-1.10.0.md).
+
 ## Built-in local scoring
 
 Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle. MiniLM builds the semantic index. The embedded gte scorer reranks Search results and selects Screen context offline. Both scoring options default on. Use `airk scoring status` to check model verification and readiness. Run `airk scoring off` to turn off Search reranking or `airk scoring off --screen-context` to turn off Screen context selection. If no pair finishes by the deadline, Workbench explains the fallback to ordinary Search order or unscored Screen context. [Scoring contract](../campaigns/workbench-v2/scoring-contract.md)

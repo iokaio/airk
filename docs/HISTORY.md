@@ -29,7 +29,7 @@ The Rust workspace has 18 crates. The [architecture guide](architecture/airk-arc
 | `airk-store` | Persisted catalogs and index state, locks, quotas and guarded file ownership |
 | `airk-retrieval` | Deterministic retrieval algorithms |
 | `airk-kernel` | Index-scoped execution: publication, query, ranking and Workbench plans |
-| `airk-mcp` | The canonical read handlers, MCP tool schemas and bundled Help |
+| `airk-mcp` | The MCP transport adapters, bundled Help and the private worker's reads on one index. Agent reads run through the executor in `airk-service`, and the tool schemas are in `airk-core` |
 | `airk-catalog-control` | Catalog changes, index setup and management jobs |
 | `airk-installer` | Installation, replacement and removal of predecessors |
 | `airk-supervisor` | In-process worker lifetime and admission |
@@ -59,7 +59,7 @@ Clients and transports call the service and kernel. The kernel uses ingest, stor
 | `scripts/tests/` | Python tests of the scripts |
 | `scripts/integrated-suite/` | The installed-product test suite described in the [integrated test plan](development/testing/integrated-suite.md) |
 | `scripts/arbiter-answer-eval/`, `scripts/bearing-study/` | Evaluation tooling retained from the Arbiter and Bearing campaigns |
-| `scripts/workbench-scoring/`, `scripts/ui-review/` | Scoring model packaging and interface review capture, retained from Workbench v2. AIRK 1.10 ships no model |
+| `scripts/workbench-scoring/`, `scripts/ui-review/` | Scoring model packaging and interface review capture, retained from Workbench v2. AIRK 1.10 ships no embedding or reranking model |
 | `installers/` | Installer wrappers for Windows (Inno Setup), macOS and Linux, under one [wrapper contract](../installers/CONTRACT.md) |
 | `fixtures/cli-golden/` | Expected command-line output |
 | `fixtures/wire/`, `fixtures/split/` | Wire cases and receipts shared by the Rust, TypeScript and Python tests |
@@ -183,7 +183,7 @@ The version numbers below are source versions. A version with a release record w
 ### Trim: AIRK 1.10 (18 to 24 December 2026)
 
 - **Problem.** The 1.9 product had more features than could be made reliable: models, vector search, agent sessions and their records.
-- **Outcome.** AIRK 1.10.0 replaced model-based retrieval with deterministic search. It removed the models, local inference and vector search ([decision 177](campaigns/workbench-v2/decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim)), and agent launching, so that AIRK only helps to install its MCP entry and skills ([decision 190](campaigns/workbench-v2/decisions.md#decision-190--airk-only-helps-to-install-its-mcp-entry-and-its-skills)). Every index is rebuilt, and replacing 1.9 starts with new storage (decisions 176, 179 and 180). Workbench has Overview, Find and Map change, the six MCP tools stay, and search expressions ship as a preview ([decision 193](campaigns/workbench-v2/decisions.md#decision-193--search-expressions-and-the-query-builder-ship-in-110-as-a-preview)). Private candidates were numbered 1.9.201 to 1.9.207. 1.10.0, 1.10.1 and 1.10.2 were published on 24 December; 1.10.1 gave the AIRK tab in VS Code a shorter name so that Chat keeps its place, and 1.10.2 stopped VS Code from telling agents that AIRK is unavailable.
+- **Outcome.** AIRK 1.10.0 replaced model-based retrieval with deterministic search. It removed the embedding and reranking models and vector search ([decision 177](campaigns/workbench-v2/decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim)), and agent launching, so that AIRK only helps to install its MCP entry and skills ([decision 190](campaigns/workbench-v2/decisions.md#decision-190--airk-only-helps-to-install-its-mcp-entry-and-its-skills)). Every index is rebuilt, and replacing 1.9 starts with new storage (decisions 176, 179 and 180). Workbench has Overview, Find and Map change, the six MCP tools stay, and search expressions ship as a preview ([decision 193](campaigns/workbench-v2/decisions.md#decision-193--search-expressions-and-the-query-builder-ship-in-110-as-a-preview)). Private candidates were numbered 1.9.201 to 1.9.207. 1.10.0, 1.10.1 and 1.10.2 were published on 24 December; 1.10.1 gave the AIRK tab in VS Code a shorter name so that Chat keeps its place, and 1.10.2 stopped VS Code from telling agents that AIRK is unavailable.
 - **Records.** [Design](drastically-simplify.md), [implementation plan](trim-plan.md), [delivery record](campaigns/trim/ledger.md), decisions 176 to 193 in the [decision record](campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110), release notes for [1.10.0](releases/release-1.10.0.md), [1.10.1](releases/release-1.10.1.md) and [1.10.2](releases/release-1.10.2.md), [known issues](releases/known-issues.md), [working-method retrospective](drastic-method.md).
 
 ### Documentation archive (24 December 2026)

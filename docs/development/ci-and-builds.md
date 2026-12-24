@@ -32,7 +32,7 @@ DCO check. [CI workflow](../../.github/workflows/ci.yml) · [Planner](../../scri
 | Apple Silicon | `macos-15` | Contracts and the child-process group fixture | Native arm64 service and CLI, Developer ID signing and notarization |
 | Intel Mac | `macos-15-intel` | Contracts | Native x64 service and CLI, Developer ID signing and notarization |
 
-Each release row builds a model-free runtime, runs the service self-test and exercises lexical indexing and retrieval through the matched CLI. Each platform reports its tests independently. The rehearsal builds no container image. [AIRK 1.10 does not run inside Docker](../releases/release-1.10.0.md#known-issues).
+Each release row builds a model-free runtime, runs the service self-test and exercises lexical indexing and retrieval through the matched CLI. Each platform reports its tests independently. The hosted rehearsal verifies the staged runtime and packages. Local qualification covers the installed lifecycle and abrupt-kill recovery before the release PR. The rehearsal builds no container image. [AIRK 1.10 does not run inside Docker](../releases/release-1.10.0.md#known-issues).
 
 
 <a id="split-products-admin-bundle-service-pair-and-universal-vsix-unreleased"></a>

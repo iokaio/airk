@@ -37,8 +37,7 @@ We'll call the folder containing `trip.txt` **Trip** in AIRK. Make sure none of 
 
 ## Choose one download
 
-For **1.10.2**, use the candidate files or, after publication, get them from [AIRK downloads](https://airk.ioka.io/#downloads) or
-[GitHub Releases](https://github.com/iokaio/airk/releases). Use the row for your computer. The VS Code
+Download **1.10.2** from [AIRK downloads](https://airk.ioka.io/#downloads) or the [1.10.2 release](https://github.com/iokaio/airk/releases/tag/v1.10.2). Use the row for your computer. The VS Code
 package includes the service installer. You need just one file.
 
 | System | VS Code package | Service alone |
@@ -385,7 +384,7 @@ With only the sample files, the last step can't pass. **Read a citation** shows 
 project expect **AIRK answered**. A step that failed does need a correction, and the text below it says
 which one.
 
-- **If the client already has an AIRK entry.** Use the review to record its exact settings and scope before you change it. **Disconnect** removes entries and cannot restore yours. Connect preserves unrelated settings. If the destination has several AIRK entries or the review has changed, stop and review the configuration yourself.
+- **If the client already has an AIRK entry.** Save a private copy of the entry shown under **In the file** or `Now:`, including its scope. **Disconnect** removes entries and cannot restore yours. Save the reviewed change to update AIRK's entry and keep other settings. An old endpoint can fail **Endpoint** until the entry is corrected. If nothing changed, AIRK says the entry is already set. If several AIRK entries exist, Connect refuses and `airk mcp test codex` gives the next step. Record every entry before removing any, and skip the test if you cannot restore them safely. If the review has changed, start a new one.
 - **If Connect is refused.** “Agents may not read any folder of "Trip"” means that Trip isn't shared yet.
   Finish case 1 and connect again. If AIRK can't edit the settings file safely, choose **View config** or
   run `airk mcp config codex --in Trip` and add the printed entry yourself.
@@ -500,10 +499,12 @@ we'd like to hear about it. Did the agent tell you why it had no answer?
 
 ### 10. Undo the agent setup
 
-1. **Skills.** Review which copies were actually added for this test. Remove those named skills only, for example `airk skills remove codex airk-plan airk-review`, and keep existing or edited copies.
-2. **Client entry.** Use the exact settings destination you recorded. If it had no AIRK entry before the test, review **Disconnect** and check that only the test entry will be removed. If there was an entry, use your client's settings editor to restore exactly the prior AIRK entry from your private note. Leave other settings alone. If the entry or file has since changed, check the latest settings before saving. Reload the client and compare its AIRK entry or absence with your note.
+1. **Skills.** If the test added all five recommended skills, choose **Agent setup → AIRK skills → Review removal**, enter the client name and choose **Remove 5**. In a terminal run `airk skills remove codex --recommended`. If some skills were there before the test, remove only the copies you added, by name. Keep earlier and edited copies.
+2. **Client entry.** If the recorded settings file had no AIRK entry, choose **Disconnect**. Confirm that **After saving** says “No AIRK entry.” before saving. In a terminal use `airk mcp disconnect codex` with the same project selector if you used one. If there was already an AIRK entry, restore its exact earlier settings in the client's editor. Preserve unrelated edits. Review any concurrent change before saving, then reload the client and compare the entry with your note.
 3. **Sharing.** Restore Trip's original switch and any exceptions you changed. Run `airk mcp access list --json` and compare it with your before-list. Check Trip's exceptions in Admin.
 4. **Files.** Quit any open test session and delete the empty `agent-test` folder. Your client keeps its own session history.
+
+Run `airk skills list --client codex` to check that the removed copies say `not installed`. Run `airk mcp status` and compare the entry at the recorded settings destination with your note. A client may still have an entry at another destination.
 
 AIRK removes only skill copies that it installed and nobody edited. It leaves an edited copy in place,
 reports “1 left alone” and ends with an error although it removed the others. Delete that folder yourself

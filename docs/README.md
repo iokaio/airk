@@ -6,7 +6,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes co
 
 | You are | Start with | Then |
 | --- | --- | --- |
-| A user | The [README](../README.md) to install AIRK and run a first search | `airk help`, the [command-line guide](cli.md), [agent setup](product/setup/agent-integration.md), [operations](operations.md) |
+| A user | The [README](../README.md): [install AIRK](../README.md#install) and run a [first search](../README.md#from-a-folder-to-a-cited-result) | `airk help`, the [command-line guide](cli.md), [agent setup](product/setup/agent-integration.md), [operations](operations.md) |
 | A tester | The [testing guide](testing/guide.md) | [Send feedback](testing/guide.md#send-feedback) |
 | A contributor | [CONTRIBUTING.md](../CONTRIBUTING.md) | The [architecture guide](architecture/airk-architecture.md) and its [component contract map](architecture/airk-architecture.md#component-contract-map) |
 | An AI agent | [ai/README.md](ai/README.md) to answer questions about AIRK | [AGENTS.md](../AGENTS.md) before changing the repository |
@@ -14,12 +14,15 @@ AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes co
 ## For reviewers
 
 - **Claims and limits.** The [README](../README.md) says what AIRK does and what it does not do. [Trust and scope](ai/trust-and-scope.md) says who may read what, and which limits the owner accepted.
-- **What was checked for 1.10.2.** On Windows, 441 VS Code, 494 Admin and 85 selected Rust tests, scoped Clippy and the repository checks passed. In a private VS Code 1.151.1, the first start wrote the routing setting and a value set by the user survived the next start. [1.10.2 record](campaigns/trim/ledger.md#airk-1102-agents-are-no-longer-told-that-airk-is-unavailable-24-december-generations-32-and-33)
-- **What was not checked.** No agent turn ran with the changed extension, and the record names no Linux or macOS run for 1.10.2. AIRK 1.10.0 shipped on a shortened qualification by the owner's decision: its Linux run was stopped after six failures, one of them unexplained, and the Mac ran only what hosted CI runs there. [1.10.0 record](campaigns/trim/ledger.md#the-owner-accepts-19207-and-asks-for-the-release-of-1100-23-december-generations-29-and-30)
+- **What was checked for 1.10.2.** AIRK 1.10.2 is published as [v1.10.2](https://github.com/iokaio/airk/releases/tag/v1.10.2). On Windows, 441 VS Code, 494 Admin and 85 selected Rust tests, scoped Clippy and the repository checks passed. In a private VS Code 1.151.1, the first start wrote the routing setting and a value set by the user survived the next start. [1.10.2 record](campaigns/trim/ledger.md#airk-1102-agents-are-no-longer-told-that-airk-is-unavailable-24-december-generations-32-and-33)
+- **What was not checked.** For 1.10.2, no agent turn ran with the changed extension, the record names no Linux or macOS run, and no installed, upgrade or fresh-install test is recorded. AIRK 1.10.0 shipped on a qualification that the owner shortened on all three platforms. [1.10.0 record](campaigns/trim/ledger.md#the-owner-accepts-19207-and-asks-for-the-release-of-1100-23-december-generations-29-and-30)
+  - *Windows.* The signed build, the upgrade from 1.9.207, uninstall, a fresh installation, the VSIX and the portable ZIP were verified in place of the full local procedure.
+  - *Linux.* The run was stopped with 1,639 native tests passed, six failed and 297 not started. One of the six failures is unexplained.
+  - *Mac.* The full Mac test was waived. The Mac ran the checks that hosted CI runs on macOS. Separately, 1,922 of 1,924 native tests of the six affected crates passed; the other two need more open files than its SSH session allows and pass at the Terminal's limit.
 - **Known issues.** [Known issues](releases/known-issues.md) lists every open issue with its workaround and status.
-- **Boundaries.** Clients call the service, and the lower crates do not depend on the higher ones. CI runs `scripts/dev/boundary_check.py`, which fails on a crate dependency outside the reviewed list. [Components and dependency direction](architecture/airk-architecture.md#3-native-components-and-dependency-direction)
-- **Security.** AIRK serves one OS account on loopback, and agents use no token. [SECURITY.md](../SECURITY.md) states the model and how to report a vulnerability, and the [local HTTP API](product/interfaces/local-http-api.md#what-still-guards-the-api) says what guards each route.
-- **Decisions.** Each numbered decision records its reason and who made it. [Decisions 176 to 193](campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110) govern 1.10. For example, [decision 177](campaigns/workbench-v2/decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim) removed models and vector search.
+- **Boundaries.** In the code, clients call the service, and the lower crates do not depend on the higher ones. CI runs `scripts/dev/boundary_check.py`, which fails on a crate dependency outside the reviewed list. [Components and dependency direction](architecture/airk-architecture.md#3-native-components-and-dependency-direction) For access, the agent routes accept only a loopback caller under the same OS account, with the listener's exact Host and no browser Origin, and return only folders shared with agents. [HTTP read contract](../crates/airk-mcp/src/remote/CONTRACT.md) · [agent tools and sharing](../crates/airk-service/src/service_runtime/CONTRACT.md#agent-tools-t15)
+- **Security.** AIRK serves one OS account on loopback, and agents use no token. [Trust and scope](ai/trust-and-scope.md#the-boundary) states the model, and the [local HTTP API](product/interfaces/local-http-api.md#what-still-guards-the-api) says what guards each route. [SECURITY.md](../SECURITY.md) says how to report a vulnerability and what purge does and does not delete.
+- **Decisions.** [Decisions 176 to 193](campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110) govern 1.10. Each names who made it, and most give the reason. For example, decision 176 has every index rebuilt for 1.10 because 1.9 had no production use and keeping its readers and data conversion would have delayed the smaller product. [Decision 177](campaigns/workbench-v2/decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim) removed the embedding and reranking models and vector search.
 
 ## Map
 
@@ -34,10 +37,10 @@ AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes co
 | [development/](development/) | Builds, CI, signing, versioning, the release workflow and `testing/` |
 | [releases/](releases/README.md) | One record per version, and the [known issues](releases/known-issues.md) |
 | [cli.md](cli.md), [cli-reference.md](cli-reference.md), [headless-cli.md](headless-cli.md) | The command-line guide, the reference generated from the parser, and running AIRK without VS Code |
-| [operations.md](operations.md), [agents-window.md](agents-window.md), [inspiration.md](inspiration.md) | Operating and recovering an installation; trying AIRK in the VS Code Agents window; the projects that informed the design |
+| [operations.md](operations.md), [agents-window.md](agents-window.md), [inspiration.md](inspiration.md) | Operating and recovering an installation; why AIRK 1.10 uses an ordinary VS Code window and not the Agents window; the projects that informed the design |
 | [campaigns/agent-current-work.md](campaigns/agent-current-work.md) | The current assignment for agents working in this repository |
 
-**Records and proposals: none of these describes AIRK 1.10.2.**
+**Records and proposals.** These mostly preserve earlier procedures, decisions and plans. For 1.10 instructions, follow the current page that a record links to. The Trim and decision records hold observations and decisions about 1.10; read them for evidence.
 
 | Folder or file | Holds | Status |
 | --- | --- | --- |

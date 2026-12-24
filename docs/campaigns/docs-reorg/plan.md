@@ -151,3 +151,11 @@ Package A is ordinary edits, one commit per step; reverting restores every page.
 ## Authority
 
 This plan authorizes nothing. Execution, push, pull request and merge each need your approval.
+
+## Execution result, 24 December 2026
+
+- **Done.** The archive moves, the entry pages, the current procedures and the known-issues page are committed on `docs/reorg-docs`. The older part of `docs/cli.md` also moved, to `docs/archives/cli.md`.
+- **Review.** Fable and Sol wrote separate files and reviewed each other's. Together they reported 34 findings: 33 are fixed and one waits for the owner. Each writer then checked the other's main corrections, and Sol checked the coordinator's last ones.
+- **Reader tests.** Eight fresh readers tested the pages and two more repeated the failed areas. The repeat routing test answered all five questions by following links. The repeat test of everyday questions passed seven of ten; the three failures were corrected afterwards and were not tested with another reader.
+- **Checks.** The repository check, the archive, map, notice and disposition checks, the documentation script tests and the whitespace check passed. No build, Cargo test, installation, service or agent turn against AIRK was run, by the owner's choice of documentation only. The README example was checked against the parser and output code, not run.
+- **Waiting for the owner.** `CONTRIBUTING.md`, "Before a release PR", still offers a Docker container for the full Linux gate. The review recommends WSL only, because 92 tests that failed in Docker passed in Ubuntu ([1.10 record](../trim/ledger.md)).

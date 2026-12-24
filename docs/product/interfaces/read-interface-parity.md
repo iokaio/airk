@@ -2,7 +2,7 @@
 
 ## Current per-surface selections
 
-The selectors reviewed on 8 December 2026 remain below as evidence of that source. For AIRK 1.10, compare the current `search`, `read_source`, `map_change` and `related_code` responses with equivalent native reads. Use the actual public schemas from `airk mcp describe` and the [CLI reference](../../cli-reference.md) to select inputs.
+For AIRK 1.10, compare the current `search`, `read_source`, `map_change` and `related_code` responses with equivalent native reads. Use the actual public schemas from `airk mcp describe` and the [CLI reference](../../cli-reference.md) to select inputs.
 
 There is no universal four-surface parity runner. Select the affected rows below
 and retain their separate results; this roster describes executable checks, not
@@ -42,12 +42,7 @@ cargo nextest run --profile ci -p airk-cli --no-default-features --features test
 node --test packages/vscode/out/test/airkctlSession.test.js packages/vscode/out/test/evidenceRelay.test.js packages/vscode/out/test/cliReply.test.js packages/vscode/src/test/adminUiContract.test.mjs
 ```
 
-For multi-index Workbench Search, run the shared Workbench and browser page
-checks. The model-free Windows check
-`model_free_full_reads_preserve_native_order_and_scope` compares Find Code
-and Passage Search under native open and window selection. It checks the
-loopback refusal `scoped_read_unavailable` for `find_code` and the MCP catalog
-refusal `UNKNOWN_TOOL` for `search_passages`. Select
+For multi-index Workbench Search, run the shared Workbench and browser page checks. The Windows test `model_free_full_reads_preserve_native_order_and_scope` sends `search` with and without a kind filter over the owner route, MCP HTTP and the MCP pipe. It compares ordering, selection, coverage and citations, and checks that a retired scoring setting is refused as unknown. Select
 `browser_evidence_preserves_the_complete_native_reply` with
 `airk-cli/test-i4-fixture` to compare typed search and document reads through
 the owner pipe and signed-in browser. Earlier Workbench record-transfer fixtures
@@ -57,7 +52,7 @@ describe AIRK 1.9.
 node --test packages/ui/test/evidenceController.test.mjs packages/admin/test/workbenchPage.dom.test.mjs
 ```
 
-List the selection before running it and confirm four matches. Only the first, fifth, eighth and tenth names in the earlier selection have matching test functions.
+List the selection before running it and confirm four matches. The table records which selectors from the 8 December 2026 roster still have a test function.
 
 | Earlier selector | Current source |
 | --- | --- |
@@ -71,6 +66,8 @@ List the selection before running it and confirm four matches. Only the first, f
 | `open_reads_list_scopes_and_expand_groups` | [combined_reads.rs](../../../crates/airk-cli/tests/combined_reads.rs) |
 | `agent_reads_use_the_configured_scope_or_a_workspace_default` | Missing |
 | `two_member_open_set_retains_ranked_scope` | [combined_reads.rs](../../../crates/airk-cli/tests/combined_reads.rs) |
+
+Admin management receipts and public evidence replies have distinct authority and applicability. Preserve all applicable inputs and result fields, including fields unknown to the consumer, in copies and exports. Generated-schema checks alone do not establish preservation through native readers, real transports or the UI.
 
 For changed Admin bundle bytes, run `npm run build --prefix packages/admin`
 and `npm run check --prefix packages/admin`; affected embedded-asset checks and
@@ -177,7 +174,7 @@ evidence payloads gain no placeholder field or source/model/index work.
 
 Audit dated November 1, 2026, for the 1.8.7 candidate. Equivalent read requests must retain complete native data through each interface. Workbench wraps reads in bounded plans; `airk tools call airk_<operation>` returns the native MCP result envelope. The tools shell uses that same call path and pretty-prints its text content. Dedicated CLI aliases below are convenience argument builders; their documented defaults can differ. Use `tools help` and `tools call --args-file` for the complete native input schema.
 
-Since split Phase 4 the CLI is `airk`; the aliases below keep their names and arguments.
+In AIRK 1.8 and 1.9 the CLI was `airk` with the aliases below. Of these aliases, AIRK 1.10 retains `airk search` and `airk read`; use the current parser for arguments.
 
 | Native operation | Workbench command | Dedicated CLI alias, where present |
 |---|---|---|
@@ -200,9 +197,11 @@ Since split Phase 4 the CLI is `airk`; the aliases below keep their names and ar
 
 In AIRK 1.10, MCP `search`, `map_change`, `related_code` and `read_source` use the same service read execution as their corresponding CLI evidence commands. Compare publication identity, citations, coverage, continuations and errors through the actual transports.
 
-`airk parse --execute '/status'` and Workbench execute the same native `airk_parse` handler. `airk tools call airk_parse --args-file request.json` accepts an explicit bounded plan. This is a read-only composition layer, not an agent or management runner.
+In AIRK 1.8 and 1.9, `airk parse --execute '/status'` and Workbench called the same native `airk_parse` handler. `airk tools call airk_parse --args-file request.json` accepted an explicit bounded read-only plan.
 
 ## Shared implementation and data
+
+**AIRK 1.8–1.9 plan execution and fixture evidence.** For 1.10, use the current selections above.
 
 The kernel validates plan scope, revision, bindings, fan-out and budgets. The MCP adapter supplies a callback that invokes its canonical handlers inside the already admitted blocking lifetime. Inner reads use the refreshed outer kernel, one outer usage record and its execution permit. They cannot recursively invoke parse, management or transport operations. All 17 operations retain the MCP presentation, including `items` fact records, provenance/readiness and complete capabilities/help. Failed reads retain their complete native receipt under the same byte budgets.
 

@@ -16,7 +16,7 @@ The 18 native crates have these responsibilities. The [architecture guide](../ar
 | --- | --- | --- |
 | Foundations | `airk-core`, `airk-process` | Shared contracts and types; process and operating system primitives. No AIRK dependencies |
 | Engine | `airk-ingest`, `airk-store`, `airk-retrieval`, `airk-kernel` | Extract, persist, retrieve; the kernel composes them per index |
-| Canonical reads | `airk-mcp` | One implementation of each read, the tool schemas and bundled Help |
+| MCP adapter | `airk-mcp` | The MCP transport adapters, bundled Help and the private worker's reads on one index. Agent evidence reads go through the executor in `airk-service` to the selected index workers; `airk_help` answers from bundled Help. The tool schemas are in `airk-core` |
 | Service | `airk-service`, `airk-https`, `airk-frontend`, `airk-supervisor`, `airk-catalog-control`, `airk-installer`, `airk-endpoint`, `airk-host`, `airk-ipc` | The resident product: transports, admission, workers, catalog changes and installation |
 | Executables | `airk-cli` (builds `airksvc`), `airkctl` (builds `airk`) | Entry points. The client depends only on core, process and IPC and never opens a store |
 
@@ -37,7 +37,7 @@ The [component contract map](../architecture/airk-architecture.md#component-cont
 1. **[current]** A person creates an index over reviewed source folders. Opening a folder does not index it. Source: [project setup](../product/setup/service-project-setup.md).
 2. **[current]** Ingest discovers files under ignore and source policy, hashes them, and extracts text, chunks, code facts and document facts with their original locations (line, page, section, cell). Source: [architecture guide, section 4](../architecture/airk-architecture.md#4-read-only-sources-and-derived-publication), [formats](../product/indexing/formats.md).
 3. **[current]** The kernel publishes an indexed revision. Readers see one current publication per index; a publication identifies what was indexed, not the live state of the workspace. Source: architecture guide, "Principles and vocabulary".
-4. **[current]** The service watches saved sources and keeps the index current. Source: [source watching](../architecture/service/service-source-watching.md).
+4. **[current]** For folders with watching on, the service reconciles saved changes into the index. Read the reported freshness before you rely on a result. Where watching is off, request a refresh with `airk index refresh --in <folder>`. Source: [source watching](../architecture/service/service-source-watching.md).
 5. **[current]** No change history is kept (retired 29 November 2026). Use Git for history. Source: the [archived contract](../archives/architecture/service/service-change-retention.md) records the retirement.
 
 The plain index store holds indexed publications. The separate local SQLite registry uses write-ahead logging (WAL) for catalog and service metadata. A backup of the registry is one portable database file. [Store index contract](../../crates/airk-store/src/index/CONTRACT.md)

@@ -2,50 +2,72 @@
 
 AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your code and documents on your own machine. You and your coding agents search it for definitions, uses, passages and document facts, and each result keeps its source location and indexed revision.
 
-**Who it is for.** Developers who want their coding agents to cite the source they read, and anyone who needs exact search across several local projects. Use it from a terminal, a browser or VS Code.
+**Who it is for.** Developers who want their coding agents to cite the source they read, and anyone who needs exact search across several local projects. Use it from a terminal, from VS Code or from its two browser pages: Admin for folders and settings, and Workbench for searching.
 
-**What it does not do.** AIRK needs no account, cloud service, API key or AI model. Search is deterministic: it finds the words you type and does not interpret a question. AIRK reads the folders you approve and never changes them. It starts no agent programs and keeps no change history, so use Git for that. It does not index PDF files and does not run inside a Docker container.
+**What it does not do.** AIRK needs no account, cloud service or API key, and it has no embedding model to choose, download or change. It sends no source text, questions or usage data off your machine. A coding agent that you connect is a separate program, and it may send the passages it reads to its own model provider. Search is deterministic: it finds the words you type and does not interpret a question. AIRK reads the folders you approve and never changes them. It starts no agent programs and keeps no change history, so use Git for that. It does not index PDF files and does not run inside a Docker container.
 
-**Status.** AIRK 1.10.2 is the current release, for Windows x64, macOS on Apple silicon and Intel, and Linux x64. Search expressions are a preview and their syntax may change. [Release notes](docs/releases/release-1.10.2.md) · [Known issues](docs/releases/known-issues.md)
+**Status.** AIRK 1.10.2 is the current release, for Windows x64, macOS on Apple silicon and Intel, and Linux x64. Search expressions are a preview and their syntax may change. [Release notes](docs/releases/release-1.10.2.md) · [GitHub release](https://github.com/iokaio/airk/releases/tag/v1.10.2) · [Known issues](docs/releases/known-issues.md)
 
 ## From a folder to a cited result
 
-With AIRK installed, approve one folder and search it. Admin and Workbench offer the same steps in a browser: run `airk open`.
+First [install AIRK](#install) with the VS Code extension or the standalone installer, and open a new terminal. If the terminal cannot find `airk`, use the full command path that Setup printed or the [default path for your system](docs/testing/guide.md#if-your-terminal-cant-find-airk). The portable ZIP cannot run these commands; use its Admin and Workbench pages instead.
+
+Make a folder named `trip` and save a file `trip.txt` in it with the one line `The orchard opens at nine.` From the folder that contains `trip`, add it and check its index. Admin and Workbench offer the same steps in a browser: run `airk open`.
 
 ```console
-airk folder add ./exporter --name Exporter
-airk index status --in Exporter
-airk search "settlement date" --in Exporter
-airk read <path> --lines 10:24 --in Exporter
+airk folder add ./trip --name Trip
+airk index status --in Trip
 ```
 
-1. `folder add` shows the folder, what is left out and where the index is stored, and asks before it starts. AIRK indexes nothing that you have not approved.
-2. `index status` says when the index is ready.
-3. `search` finds passages that contain every word. Each result carries its original location, its revision and a citation.
-4. `read` opens a bounded passage of an indexed file, here lines 10 to 24. Later, `airk verify <reference>` checks whether a cited file still has its place and content.
+1. `folder add` shows the folder, what is left out and where the index is stored, and asks before it starts. Type `y` to approve. AIRK indexes nothing that you have not approved.
+2. Repeat `index status` until it shows `Index: ready`.
+
+Then search and read:
+
+```console
+airk search orchard --in Trip
+airk read trip.txt --lines 1:1 --in Trip
+```
+
+3. `search` finds passages that contain every word and prints each with its file and place. This example shows the layout; it is not a captured run:
+
+   ```text
+   folder:Trip   1 folder   Index current   Coverage complete
+
+     1  trip.txt  line 1  [misc, text]
+        The orchard opens at nine.
+
+   Total 1
+
+   Refs  --json and --markdown give each citation a reference for airk read --ref and airk verify.
+   ```
+
+4. `read` opens a bounded passage of an indexed file, here line 1. To reopen exactly what a search found, run the search with `--markdown` or `--json` and pass a result's reference to `airk read --ref <reference> --in Trip`. `airk verify <reference> --in Trip` checks whether the file still has that place and content.
+
+Add a folder of your own code the same way.
 
 ## Install
 
-**If AIRK 1.9 is installed,** download the 1.10 standalone installer for your computer from [Downloads](https://airk.ioka.io/#downloads) and run it. The VS Code extension cannot use or upgrade 1.9. Setup leaves the old indexes and settings in place and starts with an empty folder list, so add your folders again and review agent access. [Moving from AIRK 1.9](installers/guide/upgrades.md#moving-from-airk-19)
+**If AIRK 1.9 is installed,** download the 1.10 standalone installer for your computer from [Downloads](https://airk.ioka.io/#downloads) and run it. The VS Code extension cannot use or upgrade 1.9. AIRK 1.10 does not read 1.9 indexes. Setup leaves the old indexes and settings where they are and starts with an empty folder list, so add your folders again, let AIRK index them anew and review agent access. [Moving from AIRK 1.9](installers/guide/upgrades.md#moving-from-airk-19)
 
 **For a new installation,** choose one package. Each works offline.
 
-- **VS Code extension.** Install [AIRK: Local Search for Coding Agents](https://marketplace.visualstudio.com/items?itemName=iokaio.airk) from **Extensions** in VS Code 1.140 or later. It includes the AIRK installer for your platform. Then open **AIRK Nav** in the Activity Bar, choose **Set up AIRK** and approve the review. Offline, install the VSIX for your platform with **Extensions → … → Install from VSIX…**.
+- **VS Code extension.** Install [AIRK: Local Search for Coding Agents](https://marketplace.visualstudio.com/items?itemName=iokaio.airk) from **Extensions** in VS Code 1.140 or later. It includes the AIRK installer for your platform. Then open **AIRK Nav** in the Activity Bar, choose **Set up AIRK** and approve the review. Offline, install the VSIX (the extension as one file) for your platform with **Extensions → … → Install from VSIX…**.
 - **Standalone installer.** Use it to run AIRK without VS Code. It installs the AIRK service, the `airk` command and the browser pages.
-- **Portable ZIP.** Run AIRK from an extracted folder. Follow the [portable instructions](installers/guide/installation.md#use-the-portable-zip) exactly, because AIRK refuses a folder that other accounts can use.
+- **Portable ZIP.** Run AIRK from an extracted folder without installing it. Follow the [portable instructions](installers/guide/installation.md#use-the-portable-zip) exactly, because AIRK refuses a folder that other accounts can use.
 
-| Your computer | Standalone installer on [Downloads](https://airk.ioka.io/#downloads) |
-| --- | --- |
-| Windows x64 | `airk-<version>-x86_64-pc-windows-msvc-installer.exe` |
-| Mac with Apple silicon | `airk-<version>-aarch64-apple-darwin-installer.dmg` |
-| Mac with an Intel processor | `airk-<version>-x86_64-apple-darwin-installer.dmg` |
-| Linux x64, or Ubuntu under WSL | `airk-<version>-x86_64-unknown-linux-gnu-installer.tar.gz` |
+| Your computer | Standalone installer on [Downloads](https://airk.ioka.io/#downloads) | To install |
+| --- | --- | --- |
+| Windows x64 | `airk-<version>-x86_64-pc-windows-msvc-installer.exe` | Run the file |
+| Mac with Apple silicon | `airk-<version>-aarch64-apple-darwin-installer.dmg` | Open the disk image, then open **Install AIRK.command** |
+| Mac with an Intel processor | `airk-<version>-x86_64-apple-darwin-installer.dmg` | The same |
+| Linux x64, or Ubuntu under WSL | `airk-<version>-x86_64-unknown-linux-gnu-installer.tar.gz` | `tar -xzf <file>`, `cd` into the extracted folder, then `./install.sh` |
 
-The VSIX and the portable ZIP carry the same platform name. Opening a folder in VS Code does not index it: add it in Admin under **Folders** or with `airk folder add`. [Installation guide](installers/guide/installation.md) · [Upgrades](installers/guide/upgrades.md) · [Installation and recovery](docs/product/setup/service-installation.md)
+No installer needs an administrator password or `sudo`. On a new Linux installation with a working systemd user manager, `./install.sh --login-startup` makes AIRK start when you sign in. To start it yourself, run `airk service start`. The Linux archive and the Mac disk image each hold a README with the full steps. The VSIX and the portable ZIP carry the same platform name. Opening a folder in VS Code does not index it: add it in Admin under **Folders** or with `airk folder add`. [Installation guide](installers/guide/installation.md) · [Upgrades](installers/guide/upgrades.md) · [Installation and recovery](docs/product/setup/service-installation.md)
 
 ## Connect a coding agent
 
-Claude Code, Codex, GitHub Copilot, Grok and Google Antigravity connect through their own MCP client. In Admin or in VS Code, open **Agent setup** to review and save AIRK's MCP entry and to manage optional skills. In a terminal, `airk mcp connect codex --in <folder-or-group>` does the same after a review, and `airk mcp config codex --in <folder-or-group>` prints the entry for manual setup.
+Claude Code, Codex, GitHub Copilot, Grok and Google Antigravity connect through their own MCP client. MCP (Model Context Protocol) is the standard way a coding agent calls outside tools. In Admin or in VS Code, open **Agent setup** to review and save AIRK's MCP entry and to manage optional skills. In a terminal, `airk mcp connect codex --in <folder-or-group>` does the same after a review, and `airk mcp config codex --in <folder-or-group>` prints the entry for manual setup.
 
 Agents read only the folders that you share with agents. They connect to `http://127.0.0.1:<port>/mcp` without a token, so any process that AIRK admits under your OS account can request evidence from those folders.
 
@@ -55,12 +77,12 @@ The six read-only tools are `project_overview`, `search`, `read_source`, `map_ch
 
 - **Manual.** `airk help` in a terminal, or `airk open help` for the same Help in the browser.
 - **Command line.** The [CLI guide](docs/cli.md), the [CLI reference](docs/cli-reference.md) with every command, and [running AIRK without VS Code](docs/headless-cli.md). The installer offers `rk` as a short name for `airk`.
-- **Agents.** The [MCP tools](docs/product/interfaces/mcp.md) and [agent setup](docs/product/setup/agent-integration.md). To try AIRK in the VS Code Agents window, see [Using AIRK in the VS Code Agents window](docs/agents-window.md).
+- **Agents.** The [MCP tools](docs/product/interfaces/mcp.md) and [agent setup](docs/product/setup/agent-integration.md). In VS Code, use AIRK in an [ordinary window](docs/product/setup/vscode-extension.md); the [Agents window note](docs/agents-window.md) records the 1.9 experiment.
 - **Everything else.** The [documentation hub](docs/README.md) has one route each for users, testers, contributors and agents.
 
 ## Evaluate AIRK
 
-- [For reviewers](docs/README.md#for-reviewers): what AIRK claims, what was checked for 1.10.2 and what was not, with the boundaries, the security model and the decisions behind them.
+- [For reviewers](docs/README.md#for-reviewers): what AIRK claims, what was tested for 1.10.2 and what was not, with the boundaries, the security model and the reasons behind them.
 - [Known issues](docs/releases/known-issues.md): every open issue with its workaround and status.
 - [Testing guide](docs/testing/guide.md): try 1.10 yourself in VS Code or with the service alone, and send feedback.
 

@@ -265,7 +265,7 @@ Get-CimInstance Win32_Process |
 Correlate parent creation times as well as PIDs because Windows reuses PIDs. Native diagnostics provide service/worker identity separately from quick index status. The [installed lifecycle fixture](../../scripts/check-service-install.py) and [client lifetime checks](../../scripts/check-client-lifetime.py) test EOF, abrupt owner loss, another live session's preservation and shared-service survival in isolated installations. They do not certify that an external agent closes every obsolete conversation connection.
 
 
-The service resource setting `inference_threads` controls ordinary MiniLM
+**AIRK 1.9 and earlier.** The service resource setting `inference_threads` controlled ordinary MiniLM
 embedding jobs. The optional Arbiter uses the fixed execution tier declared by
 its explicitly selected profile; an eight-thread profile requires its separately
 qualified physical-core fit. Global enablement and immutable-index/task

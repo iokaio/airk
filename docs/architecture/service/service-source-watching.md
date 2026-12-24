@@ -1,6 +1,6 @@
 # Service-owned saved-source reconciliation
 
-One source watcher owns native directory notifications for enabled projects. It is a supervised thread of the service process, not a process of its own. Its private bounded channel contains registration metadata, configuration digests, observations and source-change notices. Source-directory enumeration and potentially stalled filesystem calls run on that thread, apart from the service control plane. Initialization and activation precede watching. The watcher holds an OS lease until it has ended, which excludes successors while a predecessor survives. A watcher that does not stop is never killed: it is [quarantined](../process-model.md#a-stuck-owner-is-quarantined) with its lease.
+In AIRK 1.10, one source watcher owns native directory notifications for enabled folders. It is a supervised thread of the service process, not a process of its own. Its private bounded channel contains registration metadata, configuration digests, observations and source-change notices. Source-directory enumeration and potentially stalled filesystem calls run on that thread, apart from the service control plane. Initialization and activation precede watching. The watcher holds an OS lease until it has ended, which excludes successors while a predecessor survives. A watcher that does not stop is never killed: it is [quarantined](../process-model.md#a-stuck-owner-is-quarantined) with its lease.
 
 ## Unbroken watching
 
@@ -41,6 +41,10 @@ After a source job has succeeded, the service asks the watcher to close it. The 
 **Abandoned Windows adapters are counted separately, and that count never goes down.** An adapter that ends waits up to five seconds for its canceled reads. If some never finish, their memory stays allocated until the service exits. After three such adapters the service process creates no other one, whether a failure, a policy change or a new folder asks for it. The service then stops the running watcher, starts none and reports the stop as after the last failure. Only a restart of the service frees that memory.
 
 On macOS all folders share one event stream. Its restarts cannot be confirmed, so watching there prompts scans and never supports `current`.
+
+## Current watcher limits
+
+AIRK 1.10 limits the watcher to 8,192 directories per folder and 32,768 across the service, and 262,144 directory entries per folder per refresh. The watcher reserves 1/64 of detected memory, between 128 and 768 MiB. A heartbeat missing for 15 seconds starts supervised shutdown. A stuck watcher is [quarantined with its lease](../process-model.md#a-stuck-owner-is-quarantined).
 
 ## Earlier watcher evidence
 

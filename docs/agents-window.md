@@ -2,7 +2,7 @@
 
 ## AIRK 1.10
 
-Use an ordinary local VS Code window for the documented AIRK setup. Open **AIRK: Open Admin** to manage folders and the service. Open Workbench in the browser with `airk open workbench` or run `airk search` from a terminal. [VS Code setup](product/setup/vscode-extension.md) · [Coding-agent setup](product/setup/agent-integration.md)
+The VS Code Agents window is a separate window for agent sessions. For AIRK 1.10, use an ordinary local VS Code window. Open **AIRK: Open Admin** to manage folders and the service. Run **AIRK: Map Change** to start from a selected symbol. Open Workbench in the browser with `airk open workbench` or run `airk search` from a terminal. [VS Code setup](product/setup/vscode-extension.md) · [Coding-agent setup](product/setup/agent-integration.md)
 
 <a id="turn-airk-on"></a>
 <a id="using-it"></a>

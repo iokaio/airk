@@ -15,8 +15,8 @@ Part of the [agent entry set](README.md). Use this page to decide how much weigh
 | [docs/cli-reference.md](../cli-reference.md) | Current, generated | Exact commands of the source build |
 | [docs/product/](../product/), [docs/architecture/](../architecture/airk-architecture.md), [docs/development/](../development/) | Current, with marked passages about earlier versions | Text below a dated or versioned notice describes that version. Confirm a behavior against its contract before you quote it |
 | [docs/releases/](../releases/README.md) | Versioned | Use each record for its named version. The records identify published releases and local candidates |
-| [docs/archives/](../archives/README.md) | Earlier versions | Guides, interface pages and plans that do not apply to 1.10. Each page names its versions and its 1.10 replacement |
-| [docs/history/](../history/README.md) | Historical | Closed campaigns, reviews and superseded plans. Evidence of what was tried, never of current behavior |
+| [docs/archives/](../archives/README.md) | Earlier versions | Guides, interface pages and plans for earlier versions. Each page names its versions and its 1.10 replacement; follow that for 1.10 |
+| [docs/history/](../history/README.md) | Historical | Closed campaigns, reviews and superseded plans. Evidence of what was tried. For current behavior, use the current owner |
 | [docs/split/](../split/split-plan.md), [docs/research/](../research/plan-v190.md), [docs/indexing/performance-plan.md](../indexing/performance-plan.md) | Historical campaigns kept at their paths | Their contracts are still cited by fixtures. Later decisions amend them |
 | [docs/drastically-simplify.md](../drastically-simplify.md), [docs/trim-plan.md](../trim-plan.md) | The design and plan of 1.10.0, delivered | Mockups, milestones and targets describe the design. The release notes and contracts say what shipped |
 | [docs/roadmap/](../roadmap/README.md), [docs/design/](../design/screens/README.md) | Proposals; the 1.9 screen gallery | Not commitments and not current behavior. The roadmap index says what shipped |

@@ -1,6 +1,6 @@
 # Roadmap
 
-This folder holds proposals and follow-up lists. None of them is a commitment, and none describes AIRK 1.10.2. The owner approves each item before work starts. Most were written for the time after 1.9, before 1.10 removed models, vector search and agent launching, so check a proposal against the [current product](../README.md) before you rely on it.
+This folder holds proposals and follow-up lists. None of them is a commitment, and none is a guide to AIRK 1.10.2. The owner approves each item before work starts. Most were written for the time after 1.9, before 1.10 removed models, vector search and agent launching, so check a proposal against the [current product](../README.md) before you rely on it.
 
 ## Shipped
 

@@ -36,7 +36,7 @@ Read these before proposing that AIRK push information into an agent's context o
 
 Older documents describe these as present. None is in AIRK 1.10.
 
-- **[current]** No model, local inference or vector search. Source: [decision 177](../campaigns/workbench-v2/decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim).
+- **[current]** No embedding or reranking model and no vector search, so there is no model to choose, download or change. Ranking is deterministic; a small fixed [intent scorer](../../crates/airk-retrieval/src/intent.rs) that uses no embeddings remains in the retrieval crate. Source: [decision 177](../campaigns/workbench-v2/decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim).
 - **[current]** No agent launching. AIRK only helps to install its MCP entry and its skills. Source: [decision 190](../campaigns/workbench-v2/decisions.md#decision-190--airk-only-helps-to-install-its-mcp-entry-and-its-skills).
 - **[current]** No PDF indexing. PDF files are refused by name. Source: [`documents.rs`](../../crates/airk-ingest/src/documents.rs).
 - **[current]** No reading of 1.9 storage. Every index is rebuilt for 1.10, and replacing 1.9 uses new storage. Source: decisions 176, 179 and 180 in the [decision record](../campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110).

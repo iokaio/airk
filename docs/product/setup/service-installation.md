@@ -2,17 +2,17 @@
 
 ## Install, upgrade or repair
 
-**Moving from AIRK 1.9?** Run the 1.10 standalone installer for your computer first. The VS Code extension cannot use or upgrade 1.9. After Setup, choose **Check again** in VS Code if you use it. Setup leaves old indexes and settings in place and starts with an empty folder list. Add your folders again, review what agents may read and wait for indexing.
+**Moving from AIRK 1.9?** Run the 1.10 standalone installer for your computer first. The VS Code extension cannot use or upgrade 1.9. After Setup, choose **Check again** in VS Code if you use it. Setup leaves the old indexes and settings unread and in place, and starts with an empty folder list. Add your folders again, review what agents may read and wait for indexing.
 
 For a new installation, choose a standalone installer, a VSIX containing the same installer, or a portable ZIP with separate storage. Follow the [installation guide](../../../installers/guide/installation.md), the [portable ZIP instructions](../../../installers/guide/installation.md#use-the-portable-zip) or the [upgrade guide](../../../installers/guide/upgrades.md). The guides also ship inside the packages.
 
-Setup upgrades compatible managed 1.10 installations in their recorded locations. For the same release, it offers **Reuse** for a healthy installation or **Repair** for damaged program files. Repair preserves indexes, settings and the shortcut. Run `airk service repair` to inspect or repair the installed payload. On Mac or Linux, if Setup says program files are in use, close the named programs and run its finish command. See [known issues](../../releases/known-issues.md).
+Setup upgrades compatible managed 1.10 installations in their recorded locations. For the same release, it offers **Reuse** for a healthy installation or **Repair** for damaged program files. Repair preserves indexes, settings and the shortcut. Run `airk service repair` to inspect or repair the installed payload. On Mac or Linux, if Setup says program files are in use, close the named programs and run its finish command. If Setup reports `service_registry_schema_unsupported`, it leaves the installation unchanged. Follow the [unsupported-registry recovery](../../../installers/guide/upgrades.md#updating-a-compatible-installation). See [known issues](../../releases/known-issues.md) for other repair refusals.
 
 For a new managed store, the review shows each location. Setup creates it under `trim/<installation ID>/state-3` in the chosen parent. Run `airk doctor --json` and look under `data.location` to see the result. Preserve the parent folders that contain earlier installations' data.
 
 ## Startup registration and removal
 
-Setup starts a new installation once. Starting at sign-in is off by default. On Windows and macOS, change it with `airk service settings --login on` or `--login off`. On Linux, choose `--login-startup` at installation. Repair or an in-place update keeps the choice and respects an explicit Stop. If a Mac replacement needs fresh storage, check **System Settings → General → Login Items & Extensions** afterwards.
+Setup starts a new installation once. Starting at sign-in is off by default. On Windows and macOS, change it with `airk service settings --login on` or `--login off`. If macOS started AIRK at sign-in, run `airk service stop` and then `airk service start` before you turn it off. On Linux, only a new installation can enable this, with `./install.sh --login-startup` and a working systemd user manager. AIRK has no command to turn it on or off for an existing Linux installation. Repair or an in-place update keeps the choice and respects an explicit Stop. If a Mac replacement needs fresh storage, check **System Settings → General → Login Items & Extensions** afterwards.
 
 With **Keep running** off, the service stops after three minutes with no connected client, work, watched folder or signed-in browser holding it open. Start it again with `airk service start`. See [service lifetime](../../architecture/process-model.md) and [agent setup](agent-integration.md).
 
@@ -29,11 +29,11 @@ Run the next Setup as the same user. Check its preview to see whether it will us
 | Keep data | Result |
 | --- | --- |
 | Current formats | Setup uses the recorded folders, groups, settings, sharing and indexes. |
-| Older index format with usable settings | Setup keeps the configuration and rebuilds the affected indexes. These folders are searchable after their indexes are ready. |
-| Unsupported kept format | Setup names and leaves the older folders and uses fresh storage. Add the source folders again. |
-| Missing, replaced or damaged kept folders, or incomplete program cleanup | Setup reports the problem and refuses adoption. Finish the original cleanup, repair the named problem or choose different storage. |
+| Older index format with usable settings | Setup keeps the configuration and queues rebuilds. Search resumes when the indexes are ready. If Setup cannot queue a rebuild, it says so at the end. Rebuild that index in Admin. |
+| Unsupported kept format, including 1.9, or both the data and state folders are gone | Setup names the folders, leaves what still exists and uses fresh storage. Add the source folders again. |
+| One of the data or state folders is missing, a kept folder was replaced, ownership or data cannot be verified, or program cleanup is incomplete | Setup reports the problem and refuses adoption. Finish the original cleanup, repair the named problem or choose different storage. |
 
-Choose different locations in Setup to start empty, or use the silent Setup's `/DATA=` and `/CACHE=` options. Older retained data stays at its recorded paths. If an uninstaller reports `inno_program_cleanup_incomplete`, run the original uninstaller again before starting Setup. If Setup reports `kept_program_cleanup_incomplete`, it found program cleanup it could not verify. Follow the [Windows installer recovery notes](../../../installers/windows/README.md).
+Choose different locations in Setup to start empty, or use the silent Setup's `/DATA=` and `/CACHE=` options. The newest Keep that matches the selected locations decides, even if Setup cannot use it. To reuse an older Keep, name its original base folders. Setup leaves the other folders at their recorded paths. The uninstall records are under `%LOCALAPPDATA%\AIRK\install-pointer\setup-history`. If an uninstaller reports `inno_program_cleanup_incomplete`, run the original uninstaller again before starting Setup. If Setup reports `kept_program_cleanup_incomplete`, it found program cleanup it could not verify. Follow the [Windows installer recovery notes](../../../installers/windows/README.md).
 
 ### Retired portable registrations
 

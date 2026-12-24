@@ -1,8 +1,8 @@
 # AIRK
 
-> AIRK (Artifact Indexing and Retrieval Kernel) indexes approved code and document folders locally and returns bounded, cited evidence through MCP, the command line, the browser Workbench and VS Code. AIRK 1.10.2 is the current release. It uses deterministic local search and no AI model. Coding agents connect through their own MCP clients.
+> AIRK (Artifact Indexing and Retrieval Kernel) indexes approved code and document folders locally and returns bounded, cited evidence through MCP, the command line, the browser Workbench and VS Code. AIRK 1.10.2 is the current release. It ranks indexed text and facts deterministically and has no embedding or reranking model to choose or change. Coding agents connect through their own MCP clients.
 
-Read `docs/ai/README.md` first. It is the one map for agents: the status rule, the six tools, the owner of each kind of fact and the route for an agent that changes this repository. Pages under `docs/archives/` and `docs/history/` describe earlier versions and never AIRK 1.10.
+Read `docs/ai/README.md` first. It is the one map for agents: the status rule, the six tools, the owner of each kind of fact and the route for an agent that changes this repository. Pages under `docs/archives/` and `docs/history/` preserve earlier versions; for AIRK 1.10, follow the current owner that each links to.
 
 ## Start here
 

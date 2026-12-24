@@ -21,7 +21,7 @@ The following tables document earlier AIRK command-line and editor features. For
 | Extension feature | Headless equivalent |
 |---|---|
 | Start, stop and inspect the service | `airk service start` or `rk service start`; `rk service stop`, `restart` and `status`. From a local build, the private role `airksvc __airk_role service-foreground --runtime-dir <control>` runs a foreground service for development and tests |
-| Set up a new index and query Project | Use `service rpc` with native catalog draft, review, apply and receipt methods; see [current headless setup](cli.md#reviewed-index-and-project-setup-in-188). Legacy `init`/`service register` cannot create new indexes in an authority-1 catalog. |
+| Set up a new index and query Project | Use `service rpc` with native catalog draft, review, apply and receipt methods; see [AIRK 1.8.8 headless setup](archives/cli.md#reviewed-index-and-project-setup-in-188). Legacy `init`/`service register` cannot create new indexes in an authority-1 catalog. |
 | List projects | `rk projects` (installed runtime) or `rk projects --runtime-dir <control>` |
 | Index, pause, resume, watch | `rk <scope> index`, `pause`, `resume`, `watch on`/`watch off`, `inspect` |
 | Project settings | `rk <scope> settings <view>` to read; `configure --file`/`--stdin` to change |
@@ -30,7 +30,7 @@ The following tables document earlier AIRK command-line and editor features. For
 | Agent connection | `rk agents connect --client claude` (or `codex`, `vscode`) writes AIRK's entry; use `rk scope default` to set a workspace default (see [agent integration](product/setup/agent-integration.md#connect-from-a-terminal)); `airk agents list`, `airk agents repair` and `airk agents remove` manage entries. Check a scoped read over the loopback HTTP connection |
 | Management status and logs | `rk service status`, `service health`, `service logs`, `service rpc`, `tools call airk_status` and `airk_diagnostics` |
 | Retire an index | Prepare `catalog_source_mutation_draft` with `change: {"operation":"retire_index"}`, then explicitly apply its exact native request and preview digest through `catalog_apply`; inspect the exact receipt. [Retirement and physical cleanup](product/setup/service-project-retirement.md) are separate. |
-| Inspect, install or remove AIRK | [`airk service inventory`](cli-reference.md#airk-service-inventory) lists locations. [`airk service setup`](cli-reference.md#airk-service-setup) supports portable installation. [`airk service uninstall`](cli-reference.md#airk-service-uninstall) describes removal options. |
+| Inspect, install or remove AIRK | In AIRK 1.8 and 1.9, `airk service inventory` listed locations, `airk service setup` installed a portable copy and `airk service uninstall` described removal. For 1.10 use [installation and recovery](product/setup/service-installation.md) or [`airk service repair`](cli-reference.md#airk-service-repair). |
 
 Use `--index` or `--set` to select the index or set for a read, or save a workspace selection with `airk scope default`. A native CLI read can infer the single index covering the working folder. An MCP read with only a workspace path needs a saved default. [Scope and agent setup](product/setup/agent-integration.md#select-scope-and-provision-the-actual-client)
 

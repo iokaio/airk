@@ -199,7 +199,7 @@ Usage: airk [OPTIONS] <COMMAND>
 Usage: airk agents [OPTIONS] <COMMAND>
 ```
 
-**Implementation:** [agents.rs](../../../../crates/airkctl/src/agents.rs). Full options: [parser reference](../../../cli-reference.md#airk-agents).
+**Implementation:** [agents.rs](../../../../crates/airkctl/src/agents.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-agents).
 
 ## airk agents connect
 
@@ -211,7 +211,7 @@ Usage: airk agents [OPTIONS] <COMMAND>
 Usage: airk agents connect [OPTIONS] --client <CLIENT>
 ```
 
-**Implementation:** [manage.rs](../../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agent_clients/tests.rs](../../../../crates/airk-ipc/src/agent_clients/tests.rs). Full options: [parser reference](../../../cli-reference.md#airk-agents-connect).
+**Implementation:** [manage.rs](../../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agent_clients/tests.rs](../../../../crates/airk-ipc/src/agent_clients/tests.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-agents-connect).
 
 ## airk agents endpoint
 
@@ -223,7 +223,7 @@ Usage: airk agents connect [OPTIONS] --client <CLIENT>
 Usage: airk agents endpoint [OPTIONS]
 ```
 
-**Implementation:** [agents.rs](../../../../crates/airkctl/src/agents.rs). Full options: [parser reference](../../../cli-reference.md#airk-agents-endpoint).
+**Implementation:** [agents.rs](../../../../crates/airkctl/src/agents.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-agents-endpoint).
 
 ## airk agents list
 
@@ -235,7 +235,7 @@ Usage: airk agents endpoint [OPTIONS]
 Usage: airk agents list [OPTIONS]
 ```
 
-**Implementation:** [manage.rs](../../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agent_clients/tests.rs](../../../../crates/airk-ipc/src/agent_clients/tests.rs). Full options: [parser reference](../../../cli-reference.md#airk-agents-list).
+**Implementation:** [manage.rs](../../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agent_clients/tests.rs](../../../../crates/airk-ipc/src/agent_clients/tests.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-agents-list).
 
 ## airk agents remove
 
@@ -247,7 +247,7 @@ Usage: airk agents list [OPTIONS]
 Usage: airk agents remove [OPTIONS]
 ```
 
-**Implementation:** [manage.rs](../../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agent_clients/tests.rs](../../../../crates/airk-ipc/src/agent_clients/tests.rs). Full options: [parser reference](../../../cli-reference.md#airk-agents-remove).
+**Implementation:** [manage.rs](../../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agent_clients/tests.rs](../../../../crates/airk-ipc/src/agent_clients/tests.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-agents-remove).
 
 ## airk agents repair
 
@@ -259,7 +259,7 @@ Usage: airk agents remove [OPTIONS]
 Usage: airk agents repair [OPTIONS]
 ```
 
-**Implementation:** [manage.rs](../../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agent_clients/tests.rs](../../../../crates/airk-ipc/src/agent_clients/tests.rs). Full options: [parser reference](../../../cli-reference.md#airk-agents-repair).
+**Implementation:** [manage.rs](../../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agent_clients/tests.rs](../../../../crates/airk-ipc/src/agent_clients/tests.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-agents-repair).
 
 ## airk code-facts
 
@@ -271,7 +271,7 @@ Usage: airk agents repair [OPTIONS]
 Usage: airk code-facts [OPTIONS]
 ```
 
-**Implementation:** `evidence.rs`. Full options: [parser reference](../../../cli-reference.md#airk-code-facts).
+**Implementation:** `evidence.rs`. Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-code-facts).
 
 ## airk configure
 
@@ -283,7 +283,7 @@ Usage: airk code-facts [OPTIONS]
 Usage: airk configure [OPTIONS]
 ```
 
-**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../../cli-reference.md#airk-configure).
+**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-configure).
 
 ## airk context
 
@@ -295,7 +295,7 @@ Usage: airk configure [OPTIONS]
 Usage: airk context [OPTIONS] <PATH> <LINE>
 ```
 
-**Implementation:** `evidence.rs`. Full options: [parser reference](../../../cli-reference.md#airk-context).
+**Implementation:** `evidence.rs`. Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-context).
 
 ## airk facts
 
@@ -307,7 +307,7 @@ Usage: airk context [OPTIONS] <PATH> <LINE>
 Usage: airk facts [OPTIONS] [PATH_PREFIX]
 ```
 
-**Implementation:** `evidence.rs`. Full options: [parser reference](../../../cli-reference.md#airk-facts).
+**Implementation:** `evidence.rs`. Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-facts).
 
 ## airk files
 
@@ -319,7 +319,7 @@ Usage: airk facts [OPTIONS] [PATH_PREFIX]
 Usage: airk files [OPTIONS] [PREFIX]
 ```
 
-**Implementation:** `evidence.rs`. Full options: [parser reference](../../../cli-reference.md#airk-files).
+**Implementation:** `evidence.rs`. Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-files).
 
 ## airk imports
 
@@ -331,7 +331,7 @@ Usage: airk files [OPTIONS] [PREFIX]
 Usage: airk imports [OPTIONS] [PATH_PREFIX]
 ```
 
-**Implementation:** `evidence.rs`. Full options: [parser reference](../../../cli-reference.md#airk-imports).
+**Implementation:** `evidence.rs`. Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-imports).
 
 ## airk index
 
@@ -355,19 +355,19 @@ Usage: airk index [OPTIONS]
 Usage: airk info [OPTIONS] <PATH>
 ```
 
-**Implementation:** `evidence.rs`. Full options: [parser reference](../../../cli-reference.md#airk-info).
+**Implementation:** `evidence.rs`. Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-info).
 
 ## airk init
 
 **Purpose:** Acknowledge an existing reviewed index mapping and prepare its reserved storage.
 
-**Behavior and developer use:** In a current authority-1 catalog, the exact root, data directory and collection must already identify a ready reviewed index. `init` acknowledges that registration and prepares its reserved storage; it creates no index or grant and refuses a fresh unmapped root before creating storage. Use the [reviewed IndexSetup draft/apply/receipt journey](../../../cli.md#reviewed-index-and-project-setup-in-188) through `service rpc` for a new index. Authority-zero services retain their explicitly historical registration behavior. Source files remain unchanged.
+**Behavior and developer use:** In a current authority-1 catalog, the exact root, data directory and collection must already identify a ready reviewed index. `init` acknowledges that registration and prepares its reserved storage; it creates no index or grant and refuses a fresh unmapped root before creating storage. Use the [reviewed IndexSetup draft/apply/receipt journey](../../cli.md#reviewed-index-and-project-setup-in-188) through `service rpc` for a new index. Authority-zero services retain their explicitly historical registration behavior. Source files remain unchanged.
 
 ```text
 Usage: airk init [OPTIONS]
 ```
 
-**Implementation:** [registration.rs](../../../../crates/airkctl/src/registration.rs). Full options: [parser reference](../../../cli-reference.md#airk-init).
+**Implementation:** [registration.rs](../../../../crates/airkctl/src/registration.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-init).
 
 ## airk inspect
 
@@ -379,7 +379,7 @@ Usage: airk init [OPTIONS]
 Usage: airk inspect [OPTIONS]
 ```
 
-**Implementation:** [journal.rs](../../../../crates/airkctl/src/journal.rs). Full options: [parser reference](../../../cli-reference.md#airk-inspect).
+**Implementation:** [journal.rs](../../../../crates/airkctl/src/journal.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-inspect).
 
 ## airk jobs
 
@@ -391,7 +391,7 @@ Usage: airk inspect [OPTIONS]
 Usage: airk jobs [OPTIONS] <COMMAND>
 ```
 
-**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs), [journal.rs](../../../../crates/airkctl/src/journal.rs). Full options: [parser reference](../../../cli-reference.md#airk-jobs).
+**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs), [journal.rs](../../../../crates/airkctl/src/journal.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-jobs).
 
 ## airk outline
 
@@ -403,7 +403,7 @@ Usage: airk jobs [OPTIONS] <COMMAND>
 Usage: airk outline [OPTIONS] <PATH>
 ```
 
-**Implementation:** `evidence.rs`. Full options: [parser reference](../../../cli-reference.md#airk-outline).
+**Implementation:** `evidence.rs`. Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-outline).
 
 ## airk parse
 
@@ -422,7 +422,7 @@ the same native results and validation.
 Usage: airk parse [OPTIONS] [TEXT]
 ```
 
-**Implementation:** `evidence.rs`. Full options: [parser reference](../../../cli-reference.md#airk-parse).
+**Implementation:** `evidence.rs`. Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-parse).
 
 ## airk index pause
 
@@ -446,7 +446,7 @@ Usage: airk index pause [OPTIONS]
 Usage: airk progress [OPTIONS]
 ```
 
-**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../../cli-reference.md#airk-progress).
+**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-progress).
 
 ## airk projects
 
@@ -458,7 +458,7 @@ Usage: airk progress [OPTIONS]
 Usage: airk projects [OPTIONS]
 ```
 
-**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../../cli-reference.md#airk-projects).
+**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-projects).
 
 ## airk read
 
@@ -482,7 +482,7 @@ Usage: airk read [OPTIONS] --start-line <START_LINE> --end-line <END_LINE> <PATH
 Usage: airk refs [OPTIONS] <NAME>
 ```
 
-**Implementation:** `evidence.rs`. Full options: [parser reference](../../../cli-reference.md#airk-refs).
+**Implementation:** `evidence.rs`. Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-refs).
 
 ## airk relationships
 
@@ -494,7 +494,7 @@ Usage: airk refs [OPTIONS] <NAME>
 Usage: airk relationships [OPTIONS] <SYMBOL>
 ```
 
-**Implementation:** `evidence.rs`. Full options: [parser reference](../../../cli-reference.md#airk-relationships).
+**Implementation:** `evidence.rs`. Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-relationships).
 
 ## airk index resume
 
@@ -578,7 +578,7 @@ Usage: airk service [OPTIONS] <COMMAND>
 Usage: airk service abandon-lifecycle [OPTIONS] --request-id <REQUEST_ID>
 ```
 
-**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../../cli-reference.md#airk-service-abandon-lifecycle).
+**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-service-abandon-lifecycle).
 
 ## airk service health
 
@@ -590,7 +590,7 @@ Usage: airk service abandon-lifecycle [OPTIONS] --request-id <REQUEST_ID>
 Usage: airk service health [OPTIONS]
 ```
 
-**Implementation:** [service.rs](../../../../crates/airkctl/src/service.rs). Full options: [parser reference](../../../cli-reference.md#airk-service-health).
+**Implementation:** [service.rs](../../../../crates/airkctl/src/service.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-service-health).
 
 ## airk service logs
 
@@ -614,7 +614,7 @@ Usage: airk service logs [OPTIONS]
 Usage: airk service prepare-configuration [OPTIONS] --runtime-dir <RUNTIME_DIR> --service-project <PROJECT>
 ```
 
-**Implementation:** [registration.rs](../../../../crates/airkctl/src/registration.rs). Full options: [parser reference](../../../cli-reference.md#airk-service-prepare-configuration).
+**Implementation:** [registration.rs](../../../../crates/airkctl/src/registration.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-service-prepare-configuration).
 
 ## airk service prepare-registration
 
@@ -626,7 +626,7 @@ Usage: airk service prepare-configuration [OPTIONS] --runtime-dir <RUNTIME_DIR> 
 Usage: airk service prepare-registration [OPTIONS]
 ```
 
-**Implementation:** [registration.rs](../../../../crates/airkctl/src/registration.rs). Full options: [parser reference](../../../cli-reference.md#airk-service-prepare-registration).
+**Implementation:** [registration.rs](../../../../crates/airkctl/src/registration.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-service-prepare-registration).
 
 ## airk service prepare-storage
 
@@ -638,7 +638,7 @@ Usage: airk service prepare-registration [OPTIONS]
 Usage: airk service prepare-storage [OPTIONS] --runtime-dir <RUNTIME_DIR> --service-project <PROJECT>
 ```
 
-**Implementation:** [registration.rs](../../../../crates/airkctl/src/registration.rs). Full options: [parser reference](../../../cli-reference.md#airk-service-prepare-storage).
+**Implementation:** [registration.rs](../../../../crates/airkctl/src/registration.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-service-prepare-storage).
 
 ## airk service record-error
 
@@ -650,7 +650,7 @@ Usage: airk service prepare-storage [OPTIONS] --runtime-dir <RUNTIME_DIR> --serv
 Usage: airk service record-error [OPTIONS] --operation <OPERATION>
 ```
 
-**Implementation:** [record.rs](../../../../crates/airkctl/src/record.rs). Full options: [parser reference](../../../cli-reference.md#airk-service-record-error).
+**Implementation:** [record.rs](../../../../crates/airkctl/src/record.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-service-record-error).
 
 ## airk service register
 
@@ -662,7 +662,7 @@ Usage: airk service record-error [OPTIONS] --operation <OPERATION>
 Usage: airk service register [OPTIONS] --runtime-dir <RUNTIME_DIR>
 ```
 
-**Implementation:** [registration.rs](../../../../crates/airkctl/src/registration.rs). Full options: [parser reference](../../../cli-reference.md#airk-service-register).
+**Implementation:** [registration.rs](../../../../crates/airkctl/src/registration.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-service-register).
 
 ## airk service requests
 
@@ -674,7 +674,7 @@ Usage: airk service register [OPTIONS] --runtime-dir <RUNTIME_DIR>
 Usage: airk service requests [OPTIONS] <COMMAND>
 ```
 
-**Implementation:** [journal.rs](../../../../crates/airkctl/src/journal.rs). Full options: [parser reference](../../../cli-reference.md#airk-service-requests).
+**Implementation:** [journal.rs](../../../../crates/airkctl/src/journal.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-service-requests).
 
 ## airk service requests forget
 
@@ -686,7 +686,7 @@ Usage: airk service requests [OPTIONS] <COMMAND>
 Usage: airk service requests forget [OPTIONS] <NONCE>
 ```
 
-**Implementation:** [journal.rs](../../../../crates/airkctl/src/journal.rs). Full options: [parser reference](../../../cli-reference.md#airk-service-requests-forget).
+**Implementation:** [journal.rs](../../../../crates/airkctl/src/journal.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-service-requests-forget).
 
 ## airk service requests list
 
@@ -698,7 +698,7 @@ Usage: airk service requests forget [OPTIONS] <NONCE>
 Usage: airk service requests list [OPTIONS]
 ```
 
-**Implementation:** [journal.rs](../../../../crates/airkctl/src/journal.rs). Full options: [parser reference](../../../cli-reference.md#airk-service-requests-list).
+**Implementation:** [journal.rs](../../../../crates/airkctl/src/journal.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-service-requests-list).
 
 ## airk service requests prepare
 
@@ -710,7 +710,7 @@ Usage: airk service requests list [OPTIONS]
 Usage: airk service requests prepare [OPTIONS] --service-project <PROJECT>
 ```
 
-**Implementation:** [journal.rs](../../../../crates/airkctl/src/journal.rs). Full options: [parser reference](../../../cli-reference.md#airk-service-requests-prepare).
+**Implementation:** [journal.rs](../../../../crates/airkctl/src/journal.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-service-requests-prepare).
 
 ## airk service requests prepare-configuration
 
@@ -722,7 +722,7 @@ Usage: airk service requests prepare [OPTIONS] --service-project <PROJECT>
 Usage: airk service requests prepare-configuration [OPTIONS] --service-project <PROJECT> --file <FILE>
 ```
 
-**Implementation:** [journal.rs](../../../../crates/airkctl/src/journal.rs). Full options: [parser reference](../../../cli-reference.md#airk-service-requests-prepare-configuration).
+**Implementation:** [journal.rs](../../../../crates/airkctl/src/journal.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-service-requests-prepare-configuration).
 
 ## airk service requests retry
 
@@ -734,7 +734,7 @@ Usage: airk service requests prepare-configuration [OPTIONS] --service-project <
 Usage: airk service requests retry [OPTIONS] <NONCE>
 ```
 
-**Implementation:** [journal.rs](../../../../crates/airkctl/src/journal.rs). Full options: [parser reference](../../../cli-reference.md#airk-service-requests-retry).
+**Implementation:** [journal.rs](../../../../crates/airkctl/src/journal.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-service-requests-retry).
 
 ## airk service restart
 
@@ -760,7 +760,7 @@ In 1.8.5, `resources` and `configure_resources` expose the same concurrent evide
 Usage: airk service rpc [OPTIONS]
 ```
 
-**Implementation:** [service.rs](../../../../crates/airkctl/src/service.rs). Full options: [parser reference](../../../cli-reference.md#airk-service-rpc).
+**Implementation:** [service.rs](../../../../crates/airkctl/src/service.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-service-rpc).
 
 ## airk service shutdown
 
@@ -772,7 +772,7 @@ Usage: airk service rpc [OPTIONS]
 Usage: airk service shutdown [OPTIONS]
 ```
 
-**Implementation:** [service.rs](../../../../crates/airkctl/src/service.rs). Full options: [parser reference](../../../cli-reference.md#airk-service-shutdown).
+**Implementation:** [service.rs](../../../../crates/airkctl/src/service.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-service-shutdown).
 
 ## airk service start
 
@@ -820,7 +820,7 @@ Usage: airk service stop [OPTIONS]
 Usage: airk session [OPTIONS]
 ```
 
-**Implementation:** [session.rs](../../../../crates/airkctl/src/cli/session.rs). **Tests:** [session/tests.rs](../../../../crates/airkctl/src/cli/session/tests.rs). Full options: [parser reference](../../../cli-reference.md#airk-session).
+**Implementation:** [session.rs](../../../../crates/airkctl/src/cli/session.rs). **Tests:** [session/tests.rs](../../../../crates/airkctl/src/cli/session/tests.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-session).
 
 ## airk settings
 
@@ -832,7 +832,7 @@ Usage: airk session [OPTIONS]
 Usage: airk settings [OPTIONS] <VIEW>
 ```
 
-**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../../cli-reference.md#airk-settings).
+**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-settings).
 
 ## airk index status
 
@@ -858,7 +858,7 @@ Usage: airk index status [OPTIONS]
 Usage: airk symbol [OPTIONS] <NAME>
 ```
 
-**Implementation:** `evidence.rs`. Full options: [parser reference](../../../cli-reference.md#airk-symbol).
+**Implementation:** `evidence.rs`. Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-symbol).
 
 ## airk tools
 
@@ -870,7 +870,7 @@ Usage: airk symbol [OPTIONS] <NAME>
 Usage: airk tools [OPTIONS] <COMMAND>
 ```
 
-**Implementation:** [tools.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools.rs). **Tests:** [tools/tests.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools/tests.rs). Full options: [parser reference](../../../cli-reference.md#airk-tools).
+**Implementation:** [tools.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools.rs). **Tests:** [tools/tests.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools/tests.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-tools).
 
 ## airk tools call
 
@@ -882,7 +882,7 @@ Usage: airk tools [OPTIONS] <COMMAND>
 Usage: airk tools call [OPTIONS] <TOOL>
 ```
 
-**Implementation:** [tools.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools.rs). **Tests:** [tools/tests.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools/tests.rs). Full options: [parser reference](../../../cli-reference.md#airk-tools-call).
+**Implementation:** [tools.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools.rs). **Tests:** [tools/tests.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools/tests.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-tools-call).
 
 ## airk tools help
 
@@ -894,7 +894,7 @@ Usage: airk tools call [OPTIONS] <TOOL>
 Usage: airk tools help [OPTIONS] <TOOL>
 ```
 
-**Implementation:** [tools.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools.rs). **Tests:** [tools/tests.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools/tests.rs). Full options: [parser reference](../../../cli-reference.md#airk-tools-help).
+**Implementation:** [tools.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools.rs). **Tests:** [tools/tests.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools/tests.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-tools-help).
 
 ## airk tools list
 
@@ -906,7 +906,7 @@ Usage: airk tools help [OPTIONS] <TOOL>
 Usage: airk tools list [OPTIONS]
 ```
 
-**Implementation:** [tools.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools.rs). **Tests:** [tools/tests.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools/tests.rs). Full options: [parser reference](../../../cli-reference.md#airk-tools-list).
+**Implementation:** [tools.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools.rs). **Tests:** [tools/tests.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools/tests.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-tools-list).
 
 ## airk tools shell
 
@@ -918,7 +918,7 @@ Usage: airk tools list [OPTIONS]
 Usage: airk tools shell [OPTIONS]
 ```
 
-**Implementation:** [shell.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/shell.rs). Full options: [parser reference](../../../cli-reference.md#airk-tools-shell).
+**Implementation:** [shell.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/shell.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-tools-shell).
 
 ## airk usage
 
@@ -930,7 +930,7 @@ Usage: airk tools shell [OPTIONS]
 Usage: airk usage [OPTIONS] <COMMAND>
 ```
 
-**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../../cli-reference.md#airk-usage).
+**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-usage).
 
 ## airk usage calibrate
 
@@ -942,7 +942,7 @@ Usage: airk usage [OPTIONS] <COMMAND>
 Usage: airk usage calibrate [OPTIONS] --tokenizer <TOKENIZER> --baseline <BASELINE> --returned <RETURNED> --generation <GENERATION> --content-kind <CONTENT_KIND>
 ```
 
-**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../../cli-reference.md#airk-usage-calibrate).
+**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-usage-calibrate).
 
 ## airk usage clear
 
@@ -954,7 +954,7 @@ Usage: airk usage calibrate [OPTIONS] --tokenizer <TOKENIZER> --baseline <BASELI
 Usage: airk usage clear [OPTIONS]
 ```
 
-**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../../cli-reference.md#airk-usage-clear).
+**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-usage-clear).
 
 ## airk usage configure
 
@@ -966,7 +966,7 @@ Usage: airk usage clear [OPTIONS]
 Usage: airk usage configure [OPTIONS] --mode <MODE>
 ```
 
-**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../../cli-reference.md#airk-usage-configure).
+**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-usage-configure).
 
 ## airk usage feedback
 
@@ -978,7 +978,7 @@ Usage: airk usage configure [OPTIONS] --mode <MODE>
 Usage: airk usage feedback [OPTIONS] --usefulness <USEFULNESS> <REQUEST_ID>
 ```
 
-**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../../cli-reference.md#airk-usage-feedback).
+**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-usage-feedback).
 
 ## airk usage import
 
@@ -990,7 +990,7 @@ Usage: airk usage feedback [OPTIONS] --usefulness <USEFULNESS> <REQUEST_ID>
 Usage: airk usage import [OPTIONS] <FILE>
 ```
 
-**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../../cli-reference.md#airk-usage-import).
+**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-usage-import).
 
 ## airk usage policy
 
@@ -1002,7 +1002,7 @@ Usage: airk usage import [OPTIONS] <FILE>
 Usage: airk usage policy [OPTIONS]
 ```
 
-**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../../cli-reference.md#airk-usage-policy).
+**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-usage-policy).
 
 ## airk usage report
 
@@ -1014,7 +1014,7 @@ Usage: airk usage policy [OPTIONS]
 Usage: airk usage report [OPTIONS]
 ```
 
-**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../../cli-reference.md#airk-usage-report).
+**Implementation:** [cli.rs](../../../../crates/airkctl/src/cli.rs). Full options: [AIRK 1.9 parser reference](https://github.com/iokaio/airk/blob/v1.9.0/docs/cli-reference.md#airk-usage-report).
 
 ## airk version
 

@@ -1,6 +1,6 @@
 # Archived documentation
 
-This folder holds documentation for earlier versions of AIRK. Nothing in it describes AIRK 1.10. Each page opens with the versions it describes and a link to the page that covers the subject in 1.10. For current documentation, start at the [documentation index](../README.md).
+This folder holds documentation for earlier versions of AIRK. Each page opens with the versions it describes and a link to the page that covers the subject in 1.10; follow that link for 1.10 instructions. For current documentation, start at the [documentation index](../README.md).
 
 Archived pages keep their original folder structure below this directory.
 
@@ -41,6 +41,7 @@ A few pages for earlier versions remain in the current folders because a contrac
 | [Reviewed runtime upgrades and rollback](architecture/service/service-runtime-transitions.md) | 1.4 and 1.5 | [installation](../product/setup/service-installation.md) |
 | [Service storage ownership](architecture/service/service-storage-ownership.md) | 1.4 to 1.8 | [the architecture guide](../architecture/airk-architecture.md) |
 | [Service vector regeneration](architecture/service/service-vector-regeneration.md) | 1.4 to 1.9, whose vectors 1.10 removed | [search execution](../product/interfaces/search-execution.md) |
+| [Earlier AIRK CLI contracts](cli.md) | 1.8 and 1.9 | [the command-line guide](../cli.md) |
 | [Redesign proposal images (folder)](design/proposal/README.md) | 1.9, the images of the interface redesign proposal | [the screen gallery](../design/screens/README.md) |
 | [Native journey fixture compatibility — 8 November 2026](development/testing/fixture-compatibility.md) | 1.5 to 1.8, a test fixture record of 8 November 2026 | [the testing guide](../testing/guide.md) |
 | [Review of code-indexing recommendations](product/indexing/code-indexing-options.md) | 1.1, a review dated 13 October 2026 | [the formats AIRK indexes](../product/indexing/formats.md) |

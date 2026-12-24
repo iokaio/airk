@@ -6,8 +6,8 @@ Open **Agent setup** in Admin or VS Code. Connect an installed client, then relo
 
 1. In **Folders**, enable **Available to AI agents** for the folders you want to share. Use **Manage exceptions** to keep particular paths private. Sharing applies to all admitted clients under your account.
 2. Select a client and default folder or group in **Agent setup**. From a terminal, use [`airk mcp connect`](../../cli-reference.md#airk-mcp-connect), for example `airk mcp connect codex --in folder:Payments`. The CLI client names are `codex`, `claude`, `vscode`, `copilot`, `grok` and `antigravity`. Use `--project-folder <path>` for Codex, Claude Code or VS Code project settings.
-3. Check the before and after entry and the target file. To review in a script, use `--preview` and then `--apply <request-id>`. For a manual edit, `airk mcp config codex --in folder:Payments` prints the entry and its destination. To remove an entry, review `airk mcp disconnect codex` with the same project selector.
-4. [Verify the connection](#actual-verification). AIRK preserves unrelated settings and refuses a change if the reviewed entry or file has changed. Keep your own private copy if you need to restore a prior entry.
+3. Check the before and after entry and the target file. To review in a script, use `--preview` and then `--apply <request-id>`. For a manual edit, `airk mcp config codex --in folder:Payments` prints the entry and its destination. To disconnect, review `airk mcp disconnect codex` with the same project selector. This removes all AIRK entries from that settings file.
+4. [Verify the connection](#actual-verification). AIRK preserves unrelated settings and refuses a change if the reviewed entry or file has changed. If the client already has an AIRK entry, saving updates it. If the file holds several AIRK entries, Connect makes no change. Save private copies before you disconnect, or remove just one in the client's settings editor. Keep your own private copy if you need to restore a prior entry.
 
 The selection is the client's starting location. Sharing still applies. If the entry has no scope, AIRK can use a default set with `airk group default --workspace <path> --in folder:Payments`. See [MCP scope and evidence](../interfaces/mcp.md#scope-and-evidence).
 
@@ -19,7 +19,7 @@ The selection is the client's starting location. Sharing still applies. If the e
 
 ## Reconnecting after a replacement
 
-If AIRK is stopped, run `airk service start`. Run `airk mcp status` to see the current loopback address and defaults. If the port or default changed, review and save a new MCP entry, then reload the client. Review **Start AIRK when I sign in** and **Keep running for agents** under **Service startup**. An explicit Stop stays in effect until you start AIRK again.
+If AIRK is stopped, run `airk service start`. Run `airk mcp status` to see the current loopback address and defaults. See [MCP scope and evidence](../interfaces/mcp.md#scope-and-evidence) for same-account admission and the tokenless endpoint. If the port or default changed, review and save a new MCP entry, then reload the client. Review **Start AIRK when I sign in** and **Keep running for agents** under **Service startup**. On Linux, only a new installation can turn on starting at sign-in. An explicit Stop stays in effect until you start AIRK again.
 
 ## Optional skills
 

@@ -1,20 +1,13 @@
 # Architecture
 
-> **Historical reference; current guide updated 14 November 2026.** The body
-> below retains the earlier crate map, pre-split CLI ownership and no-answer
-> description. For the authoritative current branch overview, use the
-> [advanced-split visual architecture guide](airk-architecture.md)
-> and its six diagrams. Owning source/contracts define enforcement; the
-> current guide distinguishes implemented behavior from qualification.
+> **Historical AIRK 1.8 and 1.9 architecture, including the pre-split CLI and model-based retrieval.** For AIRK 1.10 structure and current contracts, use the [architecture guide](airk-architecture.md).
 
 AIRK is an independent local indexing and retrieval kernel. Source workspaces
 are authoritative and all index state is derived from them. AIRK does not
 reason, generate answers, manage agents, route model calls or require an
 external database or cloud provider.
 
-This page describes current boundaries: which crate owns what, which way
-dependencies point, and which component contracts govern each concern. It
-does not record status, qualification or history. The phase log this page
+This record describes the crate boundaries and component contracts of those releases. The phase log this page
 used to hold (through 9 November 2026) is kept in
 [docs/history/architecture-log-2026-11-09.md](../history/architecture-log-2026-11-09.md).
 Release state and qualification evidence are in the
@@ -120,7 +113,7 @@ flowchart TD
   accepted native work. A typed refusal before native acceptance may be
   retried once within its original budget. Uncertain executions and
   management mutations are never replayed.
-- **Inference.** MiniLM inference runs inside the service through one shared,
+- **Inference in AIRK 1.8 and 1.9.** MiniLM inference ran inside the service through one shared,
   bounded model owner. Retrieval owns the model catalog and shares one CPU encoder across embedding requests. See [service embedding](../archives/architecture/service/service-embedding.md).
 
 ## Read parity
