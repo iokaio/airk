@@ -112,7 +112,8 @@ its own and Windows permits it, which proves that they run no more.
 
 Extract the archive into a private writable folder that grants no access to
 other user accounts. Windows admission refuses alternate streams, including
-a download's `Zone.Identifier`. Unblock the ZIP before extraction. [Use the
+a download's `Zone.Identifier`. Unblock the ZIP and use `icacls` to remove
+inherited access from the new destination before extracting. [Use the
 portable ZIP](guide/installation.md#use-the-portable-zip)
 
 Start Trim from that folder

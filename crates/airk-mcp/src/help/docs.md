@@ -65,16 +65,16 @@ Open **AIRK**, then **Admin**, in a local VS Code window. Check the extension ve
 action: Run AIRK from a ZIP
 words: portable, zip, extract, without installing, rk.cmd, launcher, unblock-file, zone.identifier, alternate streams, manual recovery, private object, foreign access
 
-Use a new private folder where you can write and other accounts have no access. Use a real path and keep the files together. On Windows, a drive-root folder such as `D:\AIRK` often inherits shared access.
-
-In PowerShell, from the download folder, replace `NAME.zip` with the downloaded filename. If local app data is shared, set `$parent` to a private folder in your profile.
+Extract into a new folder using its real path. In PowerShell, from the download folder, replace `NAME.zip` with the downloaded filename. The `icacls` step removes inherited access from the new folder and grants your account full control.
 
 ```
 $zip = 'NAME.zip'
-$parent = $env:LOCALAPPDATA
-$destination = Join-Path $parent 'airk-portable'
+$destination = Join-Path $env:LOCALAPPDATA 'AIRK Portable'
 if (Test-Path -LiteralPath $destination) { throw 'Choose a new destination folder.' }
 Unblock-File -LiteralPath $zip
+New-Item -ItemType Directory -Path $destination -ErrorAction Stop | Out-Null
+icacls $destination /inheritance:r /grant:r "${env:USERDOMAIN}\${env:USERNAME}:(OI)(CI)F"
+if ($LASTEXITCODE -ne 0) { throw 'Could not make the destination private.' }
 Expand-Archive -LiteralPath $zip -DestinationPath $destination
 Set-Location -LiteralPath $destination
 .\rk.cmd open
@@ -90,7 +90,7 @@ mkdir -m 700 "$destination" &&
   ./rk open
 ```
 
-For `airk: alternate streams require manual recovery`, unblock the ZIP and extract it again in a new folder. For `airk: private object grants foreign access`, extract it in a new private folder under your profile or home, as above.
+For `airk: alternate streams require manual recovery`, unblock the ZIP before extracting again. For `airk: private object grants foreign access`, use a new folder and run `icacls` before extracting on Windows or `mkdir -m 700` on Linux and macOS.
 
 Approve source folders in **Admin**. The copy keeps its storage in `.airk-portable`. If another copy is running, stop it from its own **Admin** first.
 
@@ -158,13 +158,14 @@ words: portable upgrade, new zip, extract, move folder, import portable data, po
 
 Stop the old copy from its folder with `.\rk.cmd service stop` on Windows or `./rk service stop` on Linux and macOS.
 
-On Windows, run `Unblock-File` on the downloaded ZIP, then use `Expand-Archive` to extract it into a new private folder in your profile. Change to that folder and run `.\rk.cmd open`. On Linux and macOS, make a new folder under your home with `mkdir -m 700`, unzip there, change to that folder and run `./rk open`. See `airk help portable` for the commands.
+On Windows, unblock the ZIP with `Unblock-File`, create a new folder in local app data and use `icacls` to make it private before extracting with `Expand-Archive`. Open it with `.\rk.cmd open` from that folder. On Linux and macOS, make a new folder under your home with `mkdir -m 700`, unzip there, change to that folder and run `./rk open`. See `airk help portable` for the commands.
 
-If you see `airk: alternate streams require manual recovery`, unblock the ZIP before extracting it again. If you see `airk: private object grants foreign access`, use a private folder that other accounts cannot access.
+If you see `airk: alternate streams require manual recovery`, unblock the ZIP before extracting it again. If you see `airk: private object grants foreign access`, choose a fresh destination and make it private with the `icacls` or `mkdir -m 700` step before extracting.
 
 The new copy starts with empty storage. Approve your source folders again and build their indexes. To go back, stop the new copy and start the old one. Keep each copy in its original folder. If its path or drive letter changes, move it back or extract a new copy and add your folders again.
 
 Use the launcher with `open`, `doctor` and `service stop`. To read bundled skills, use `.\rk.cmd skills list`, `.\rk.cmd skills show NAME` and `.\rk.cmd skills guide CLIENT` on Windows, or `./rk skills list`, `./rk skills show NAME` and `./rk skills guide CLIENT` on Linux and macOS.
+
 ## upgrade-vsix
 action: Upgrade when the VS Code package came first
 words: update extension, upgrade vsix, install from vsix, offline extension update, review upgrade, extension version, reload
