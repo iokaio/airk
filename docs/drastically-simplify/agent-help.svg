@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Agent integration and Help</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, agent help view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#f3f7f8" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1440" height="68" rx="0" fill="#112e3b" stroke="none" stroke-width="1"/>
+<path transform="translate(30 20) scale(1)" d="M0 28 14 0l14 28H17l-3-7-3 7Z" fill="#78e1c4"/>
+<text x="68" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start" xml:space="preserve">AIRK</text>
+<text x="174" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Folders</text>
+<text x="292" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Groups</text>
+<text x="410" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Diagnostics</text>
+<text x="564" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#91ebd4" text-anchor="start" xml:space="preserve">Agent setup</text>
+<rect x="563" y="64" width="101" height="4" rx="2" fill="#81e7cf" stroke="none" stroke-width="1"/>
+<path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2" transform="translate(1223 24) scale(0.8333)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1253" y="41" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ffffff" text-anchor="start" xml:space="preserve">Follow system</text>
+<path d="M6 9l6 6 6-6" transform="translate(1364 25) scale(0.7500)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1398 23) scale(0.9167)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="118" y="126" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Agent setup    /    Setup examples</text>
+<text x="118" y="190" font-family="Segoe UI, Arial, sans-serif" font-size="31" font-weight="700" fill="#142f3c" text-anchor="start" xml:space="preserve">Use AIRK with your agent</text>
+<text x="118" y="222" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Use one agent. Try the guide first or add skills to your personal folder.</text>
+<rect x="118" y="260" width="322" height="566" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="147" y="308" font-family="Segoe UI, Arial, sans-serif" font-size="21" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Clients</text>
+<rect x="131" y="340" width="295" height="51" rx="7" fill="#d9f4ed" stroke="none" stroke-width="1"/>
+<text x="152" y="373" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Codex</text>
+<path d="M9 5l7 7-7 7" transform="translate(388 355) scale(0.8333)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="152" y="440" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Claude Code</text>
+<path d="M9 5l7 7-7 7" transform="translate(388 422) scale(0.8333)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="152" y="507" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Copilot in VS Code</text>
+<path d="M9 5l7 7-7 7" transform="translate(388 489) scale(0.8333)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="152" y="574" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Copilot CLI</text>
+<path d="M9 5l7 7-7 7" transform="translate(388 556) scale(0.8333)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="152" y="641" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Grok CLI</text>
+<path d="M9 5l7 7-7 7" transform="translate(388 623) scale(0.8333)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="152" y="708" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Antigravity CLI</text>
+<path d="M9 5l7 7-7 7" transform="translate(388 690) scale(0.8333)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="466" y="260" width="856" height="566" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="503" y="309" font-family="Segoe UI, Arial, sans-serif" font-size="23" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Codex</text>
+<rect x="1138" y="285" width="142" height="28" rx="14" fill="#d9f4ed" stroke="none" stroke-width="1"/>
+<text x="1209.0" y="304" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#006c60" text-anchor="middle" xml:space="preserve">Local client</text>
+<rect x="502" y="335" width="785" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<circle cx="520" cy="372" r="17" fill="#d9f4ed"/>
+<text x="520" y="378" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="middle" xml:space="preserve">1</text>
+<text x="556" y="379" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Connect the server</text>
+<text x="556" y="414" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Start in Payments. All clients can search the folders you enable for MCP.</text>
+<path d="M11 4H4v16h16v-7M14 3h7v7M21 3 11 13" transform="translate(556 443) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="581" y="458" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Review shared availability and client defaults</text>
+<circle cx="520" cy="522" r="17" fill="#d9f4ed"/>
+<text x="520" y="528" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="middle" xml:space="preserve">2</text>
+<text x="556" y="529" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Use a guide once</text>
+<text x="556" y="564" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Try the workflow in this session. No files will be installed.</text>
+<rect x="556" y="583" width="725" height="45" rx="6" fill="#f3f7f8" stroke="none" stroke-width="1"/>
+<text x="572" y="611" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Ask AIRK for its Review guide and check my change for missed callers.</text>
+<path d="M8 8h13v13H8ZM16 5V3H3v13h2" transform="translate(1243 595) scale(0.8333)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="520" cy="672" r="17" fill="#d9f4ed"/>
+<text x="520" y="678" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="middle" xml:space="preserve">3</text>
+<text x="556" y="679" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Keep the collection</text>
+<text x="556" y="714" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Choose Install all 11 in Agent setup, or ask a client with local write access.</text>
+<rect x="556" y="733" width="725" height="45" rx="6" fill="#f3f7f8" stroke="none" stroke-width="1"/>
+<text x="572" y="761" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Preview all AIRK skills for Codex. After my review, install missing ones.</text>
+<path d="M8 8h13v13H8ZM16 5V3H3v13h2" transform="translate(1243 745) scale(0.8333)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(467 865) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="492" y="880" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Manual installation</text>
+<path d="M12 6Q6 3 2 5v14q4-2 10 1 6-3 10-1V5q-4-2-10 1ZM12 6v14" transform="translate(1124 865) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1149" y="880" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Remove a skill</text>
+</svg>

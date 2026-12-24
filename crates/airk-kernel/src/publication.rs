@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Explicit producer and OCR writes share the current coordinator.
+//! Explicit producer writes share the current publication coordinator.
 use crate::Kernel;
 use airk_core::{Snapshot, changes::PublicationReason};
 use anyhow::Result;

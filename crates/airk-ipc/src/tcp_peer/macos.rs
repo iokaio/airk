@@ -305,25 +305,56 @@ fn endpoint(vflag: u8, address: &[u8; 16], port: c_int) -> Option<SocketAddrV4> 
     Some(SocketAddrV4::new(ip.into(), port))
 }
 
-/// Repeat the libproc lookup for the same process/FD and socket generation.
-/// A retained TCP end keeps the tuple associated with this connection.
-pub(super) fn recheck(peer: std::net::SocketAddr, local: std::net::SocketAddr) -> Option<bool> {
-    let (peer, local) = (super::v4(peer)?, super::v4(local)?);
+/// An observed socket descriptor and its identity in the owning process.
+pub(super) struct SocketProof {
+    pid: c_int,
+    fd: c_int,
+    uid: u32,
+    socket: (OwnSocket, u64, u64),
+}
+
+impl SocketProof {
+    pub(super) fn observe(peer: SocketAddrV4, local: SocketAddrV4) -> Option<Self> {
+        socket_proofs(peer, local)?
+            .next()
+            .filter(|proof| proof.socket.1 != 0)
+    }
+
+    pub(super) fn recheck(&self) -> Option<bool> {
+        Some(
+            self.socket.1 != 0
+                && uid_pids(self.uid)?.contains(&self.pid)
+                && tcp_endpoints(self.pid, self.fd) == Some(self.socket),
+        )
+    }
+}
+
+fn socket_proofs(
+    peer: SocketAddrV4,
+    local: SocketAddrV4,
+) -> Option<impl Iterator<Item = SocketProof>> {
     let target = OwnSocket {
         local: peer,
         remote: local,
     };
     // SAFETY: geteuid takes no pointers.
     let uid = unsafe { libc::geteuid() };
-    for (pid, fd) in own_socket_fds(uid)? {
-        let Some((socket, identity, generation)) = tcp_endpoints(pid, fd) else {
-            continue;
-        };
-        if socket == target
-            && identity != 0
-            && uid_pids(uid)?.contains(&pid)
-            && tcp_endpoints(pid, fd) == Some((target, identity, generation))
-        {
+    Some(own_socket_fds(uid)?.filter_map(move |(pid, fd)| {
+        let socket = tcp_endpoints(pid, fd)?;
+        (socket.0 == target).then_some(SocketProof {
+            pid,
+            fd,
+            uid,
+            socket,
+        })
+    }))
+}
+
+/// Repeat the libproc lookup for the same process/FD and socket generation.
+/// A retained TCP end keeps the tuple associated with this connection.
+pub(super) fn recheck(peer: std::net::SocketAddr, local: std::net::SocketAddr) -> Option<bool> {
+    for proof in socket_proofs(super::v4(peer)?, super::v4(local)?)? {
+        if proof.recheck()? {
             return Some(true);
         }
     }

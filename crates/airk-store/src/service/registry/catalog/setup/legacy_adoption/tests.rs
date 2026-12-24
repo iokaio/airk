@@ -5,17 +5,12 @@ use super::*;
 use airk_core::catalog_legacy_adoption::source_inventory_digest;
 
 fn fixture() -> Result<(tempfile::TempDir, ServiceRegistry, LegacyAdoptionPlan)> {
-    let (temp, mut registry, mut setup) = super::super::tests::fixture()?;
-    // This fixture qualifies metadata admission only. Match the complete
-    // production authority layout before changing its marker; a marker alone
-    // cannot turn the authority-zero physical schema into authority one.
-    let tx = registry.connection.transaction()?;
-    super::super::super::apply_authority_v1_layout(&tx)?;
-    tx.execute(
+    let (temp, registry, mut setup) = super::super::tests::fixture()?;
+    // This fixture qualifies metadata admission only.
+    registry.connection.execute(
         "UPDATE index_catalog_meta SET authority_contract=1 WHERE id=1",
         [],
     )?;
-    tx.commit()?;
     setup.setup_watch = false;
     let original_registration = ProjectRegistration::new(
         setup.registration.root.clone(),
@@ -59,8 +54,8 @@ fn fixture() -> Result<(tempfile::TempDir, ServiceRegistry, LegacyAdoptionPlan)>
     Ok((temp, registry, plan))
 }
 fn no_background_or_authority(registry: &ServiceRegistry) -> Result<()> {
-    let counts:(i64,i64,i64,i64,i64,i64)=registry.connection.query_row("SELECT (SELECT count(*) FROM service_watch),(SELECT count(*) FROM service_background),(SELECT count(*) FROM service_setup_pending),(SELECT count(*) FROM service_jobs),(SELECT count(*) FROM query_projects),(SELECT count(*) FROM sqlite_schema WHERE name='index_access_grants')",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)))?;
-    assert_eq!(counts, (0, 0, 0, 0, 0, 0));
+    let counts:(i64,i64,i64,i64,i64)=registry.connection.query_row("SELECT (SELECT count(*) FROM service_watch),(SELECT count(*) FROM service_background),(SELECT count(*) FROM service_jobs),(SELECT count(*) FROM query_projects),(SELECT count(*) FROM sqlite_schema WHERE name='index_access_grants')",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)))?;
+    assert_eq!(counts, (0, 0, 0, 0, 0));
     Ok(())
 }
 

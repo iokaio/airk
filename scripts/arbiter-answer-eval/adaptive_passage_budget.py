@@ -6,9 +6,23 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 
-from agent_cost_batch import working_set
-import fixture
+from common import working_set
 import prompt_need_audit as audit
+
+# The files the measured indexes left out: the experiment itself and two credential-like scripts.
+EXCLUSIONS = {
+    "airk": [
+        ("subtree", "docs/history/campaigns/arbiter/answer-evaluation"),
+        ("exact", "docs/history/campaigns/simplify/one-process-ledger.md"),
+        ("exact", "docs/campaigns/agent-current-work.md"),
+        ("subtree", "scripts/arbiter-answer-eval"),
+    ],
+    "bookbuilder": [
+        ("exact", "ironspire/scripts/set-rss-key.ps1"),
+        ("exact", "ironspire/scripts/set-sendgrid-key.ps1"),
+    ],
+    "munarium": [],
+}
 
 
 @dataclass(frozen=True)
@@ -131,7 +145,7 @@ def replay(campaign, receipt, reference, caller_limit):
         snapshot = meta["snapshot"] if meta["repository"] != "bookbuilder" else campaign / "agent-cost/E2E-r1/snapshots/bookbuilder"
         if snapshot.resolve(strict=True) != Path(item["source"]).resolve(strict=True):
             raise ValueError("Unexpected source root")
-        for _, path in fixture.EXCLUSIONS.get(meta["repository"], []):
+        for _, path in EXCLUSIONS.get(meta["repository"], []):
             if (snapshot / path).exists():
                 raise ValueError("Ineligible snapshot")
         needs = item["arguments"]["needs"]

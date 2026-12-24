@@ -168,14 +168,7 @@ def validate_runtime(runtime, version, target, source):
     if launcher != main and launcher not in files:
         raise ValueError("Runtime standalone launcher image is missing")
     allowed = {*executables, launcher, "airk-install.json", "airk-runtime.json", "airk-build.json", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"}
-    required = allowed | {"notices/inventory.json", "notices/bom.cdx.json", "notices/all-MiniLM-L6-v2/LICENSE", "notices/all-MiniLM-L6-v2/provenance.json"}
-    # The Windows 1.8.230 candidate is the first Candle pair with both embedded models.
-    if tuple(map(int, version.split("."))) >= (1, 8, 230):
-        for relative, (_, expected_digest) in builder.load_script("license-notices").model_notice_sources(ROOT).items():
-            name = "notices/" + relative
-            required.add(name)
-            if files.get(name) != expected_digest:
-                raise ValueError("Pinned model notice differs or is missing: " + name)
+    required = allowed | {"notices/inventory.json", "notices/bom.cdx.json"}
     if not required.issubset(files):
         raise ValueError("Runtime pair legal/notice inventory is incomplete")
     allowed = set(required)
@@ -207,17 +200,16 @@ def validate_runtime(runtime, version, target, source):
     return files, tuple(dict.fromkeys((*executables, launcher)))
 
 
-def split_candidate(common, files, executables, runtime, model_smoke):
-    """`airk-native-candidate/4` (split C7): both image digests, the admin binding from the
+def split_candidate(common, files, executables, runtime):
+    """`airk-native-candidate/5` (split C7): both image digests, the admin binding from the
     validated build receipt and the interface versions; no `vsix_target` (U29)."""
     pair = bounded_json(runtime / "airk-runtime.json", 4096)
     build = bounded_json(runtime / "airk-build.json", 65_536)
-    receipt = {"schema": "airk-native-candidate/4", **common,
+    receipt = {"schema": runtime_builder().split_receipts().NATIVE_CANDIDATE, **common,
                "airk_sha256": files[executables[0]], "airkctl_sha256": files[executables[1]],
                "admin_assets": {"inventory_sha256": build["admin_assets"]["inventory_sha256"],
                                 "bundle_sha256": build["admin_assets"]["bundle_sha256"]},
                "i1_protocol": pair["i1_protocol"], "i2_contract": pair["i2_contract"],
-               "embedded_model_smoke": model_smoke,
                "qualification": "native service pair candidate; installed acceptance and oldest OS not qualified"}
     runtime_builder().split_receipts().validate_native_candidate(receipt)
     return receipt
@@ -226,7 +218,7 @@ def split_candidate(common, files, executables, runtime, model_smoke):
 def source_packaging_metadata(path, target, signed):
     receipt = bounded_json(path, 4_194_304)
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
-    # A split pair is repackaged only from its own tested airk-native-candidate/4 receipt. The
+    # A split pair is repackaged only from its own tested airk-native-candidate/5 receipt. The
     # C7 owner is loaded beside this file (not through ROOT, which tests may relocate).
     specification = importlib.util.spec_from_file_location("airk_split_receipts", Path(__file__).with_name("split_receipts.py"))
     receipts = importlib.util.module_from_spec(specification)
@@ -316,15 +308,10 @@ def main():
     result = json.loads(capture(str(smoke / service), "__airk_role", "setup-interim", "runtime", "self-test"))
     if result.get("self_test") != "passed" or result.get("version") != version:
         raise SystemExit("Archived native service pair self-test failed")
-    catalog = json.loads((ROOT / "crates/airk-retrieval/src/model_catalog.json").read_text(encoding="utf-8"))
-    embedded = builder.verify_embedded_models(smoke, operating_system, version)
-    # The offline smoke selects the profile; the source catalog supplies its manifest.
-    model_smoke = builder.verify_model_smoke(smoke, operating_system, version)
-    selected = model_smoke["profile"]
-    profile = next((p for p in catalog["profiles"] if p["id"] == selected), None)
-    if profile is None:
-        raise SystemExit("Archived inference probe selected a profile outside the source catalog")
-    bundled_model = {"manifest": profile["manifest"]}
+    for name in builder.runtime_executables(operating_system, version):
+        markers = builder.scan_retired_markers(smoke / name)
+        if markers:
+            raise SystemExit(f"Archived executable {name} contains retired code markers: {markers}")
     common = {
         "version": version, "target": args.target,
         "commit": capture("git", "rev-parse", "HEAD"),
@@ -336,10 +323,9 @@ def main():
         "rustc": compiler, "cargo": source_manifest["cargo"] if source_manifest else capture("cargo", "--version"),
         "archive": archive.name, "archive_sha256": sha256(archive),
         "install_manifest_sha256": files["airk-install.json"], "payload": files,
-        "bundled_model": bundled_model, "embedded_models": embedded,
         "signed_distribution": signing is not None, "signing": signing,
     }
-    receipt = split_candidate(common, files, executables, runtime, model_smoke)
+    receipt = split_candidate(common, files, executables, runtime)
     (publish / "manifest.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     (publish / "SHA256SUMS").write_text(
         sha256(archive) + "  " + archive.name + "\n" +

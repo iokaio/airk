@@ -4,7 +4,7 @@ Use this procedure to tie the exact package you install to its source revision a
 
 ## What the chain shows, and what it does not
 
-For 1.9.0 the producer was signed rehearsal `49071014250` on protected main. The GitHub publication used that exact assembly. Check the platform packages and universal VSIX against the published [release.json](https://github.com/iokaio/airk/releases/download/v1.9.0/release.json) and [SHA256SUMS](https://github.com/iokaio/airk/releases/download/v1.9.0/SHA256SUMS). [Publication record](../../releases/release-1.9.0.md#publication-2026-12-13)
+For 1.9.0 the producer was signed rehearsal `49071014250` on protected main. The GitHub publication used that exact assembly. Its platform packages and then-universal VSIX can be checked against the published [release.json](https://github.com/iokaio/airk/releases/download/v1.9.0/release.json) and [SHA256SUMS](https://github.com/iokaio/airk/releases/download/v1.9.0/SHA256SUMS). [Publication record](../../releases/release-1.9.0.md#publication-2026-12-13)
 
 The check confirms that:
 
@@ -21,12 +21,12 @@ The check does **not** prove that rebuilding the source reproduces the same byte
 
    ```text
    gh release download v<version> --repo iokaio/airk --dir DIR --pattern SHA256SUMS --pattern release.json \
-     --pattern "airk-<version>.vsix*" --pattern "airk-<version>-x86_64-pc-windows-msvc*"
+     --pattern "airk-<version>-win32-x64.vsix*" --pattern "airk-<version>-x86_64-pc-windows-msvc*"
    ```
 
    The macOS and Linux targets are `darwin-arm64`/`aarch64-apple-darwin`, `darwin-x64`/`x86_64-apple-darwin` and `linux-x64`/`x86_64-unknown-linux-gnu`.
 
-   The verifier requires the current native pair and universal VSIX formats. It compares both native images and the VSIX inventory with their manifests and checks the installer and its service payload against the tested pair. For Linux it also reads each installer archive member.
+   The verifier requires the current native pair and target VSIX formats, which start with 1.9.201. It compares both native images and the VSIX inventory with their manifests and checks the installer and its service payload against the tested pair. It also checks that the VSIX contains exactly the published installer and that the portable ZIP contains exactly the published VSIX. To check an earlier release, use the verifier from that release's tag. For Linux it also reads each installer archive member.
 
 2. Resolve the expected source commit from a clone you trust: `git rev-parse "v<version>^{commit}"`.
 
@@ -47,12 +47,12 @@ The check does **not** prove that rebuilding the source reproduces the same byte
 The target filename pattern also downloads its separate portable ZIP and external manifest.
 The read-only verifier checks every portable archive file, the included manuals and inventory,
 and exact equality of `runtime/` bytes to the published native candidate. This does not
-establish portable setup or process behavior on that host. Current `release.json` uses
+establish portable launch or process behavior on that host. Current `release.json` uses
 `airk-github-release/2`, with an exact official installer capability map; old `/1` records
 remain historical formats and do not imply an automatic headless installation capability.
 
 After verifying the release and its live GitHub producer, check the published website against
-that same downloaded universal VSIX:
+the Windows VSIX downloaded from it:
 
 ```text
 python scripts/check-published-help.py --release-dir DIR --report artifacts/published-help.json
@@ -67,10 +67,12 @@ own checks. A local preview or an unpublished source manifest is not published H
 
 ## Artifact attestations
 
-GitHub artifact attestations for the standalone Linux installer and GitHub-hosted
-VSIX packages are implemented in the release workflow source. Their generation and
-published-artifact acceptance remain pending for 1.8.14. After an artifact and
-its attestation have actually been published, verify the downloaded bytes:
+The release workflow attests the four VSIXs, the portable archives with their
+manifests, and the installer packages for Windows, macOS (Apple silicon and Intel)
+and Linux. Release 1.9.0 has an attestation for the Linux installer only,
+not for the Windows and macOS installers. An installer manifest has no attestation
+of its own; check it by its digest in `release.json` and `SHA256SUMS`. Verify the
+downloaded package:
 
 ```console
 gh attestation verify <downloaded-artifact> -R iokaio/airk

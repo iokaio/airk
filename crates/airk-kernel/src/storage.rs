@@ -3,9 +3,6 @@
 use crate::Kernel;
 pub use airk_store::quota::QuotaPolicy;
 use airk_store::quota::{Quota, QuotaStatus};
-pub use airk_store::relocation::{
-    plan as relocation_plan, recover as recover_relocation, relocate,
-};
 use anyhow::{Result, ensure};
 
 impl Kernel {

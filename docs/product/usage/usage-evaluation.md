@@ -1,5 +1,7 @@
 # Measuring AIRK's value
 
+This guide documents evaluation with the retired Usage & Savings recorder in earlier AIRK versions.
+
 See the [Usage & Savings UI previews](../../history/campaigns/sidebar-1.1/usage-reporting.md) for rendered examples with fictional measurements.
 
 The **Usage & Savings** button on each collection opens a report for that collection. Start with **Smaller results**: it compares AIRK responses with the complete files they cite. The token estimate translates that difference into small pieces of text an AI would read. It is not a measurement of your agent's complete prompt or bill.
@@ -66,14 +68,6 @@ The comparison reports signed total/median/minimum/maximum differences and measu
 Session cost equivalents are hypothetical amounts at the supplied rates. They exclude provider-specific fees, cache-write tiers and discounts not represented by the scenario. They do not verify a provider bill or model compatibility. Subscription spending may remain unchanged. AIRK's local indexing time, disk usage and process counters are shown under developer details; retrieval latency is not time saved on the complete task.
 
 Matched-task cost differences are shown separately for uncached input, cached input and output. Each component requires complete counters for both sides of every pair in that group, and its applicable price. Positive amounts mean lower hypothetical cost with AIRK; negative amounts mean higher cost. Task-quality outcomes remain visible, including failed AIRK runs.
-
-## Independent accounting-overhead measurement
-
-```console
-python scripts/benchmark-usage.py --binary target/release/airk.exe --trials 1000 --workers 4 --require-complete --output target/usage-overhead.json
-```
-
-The harness creates original synthetic files in its own temporary workspace. It alternates recording enabled/disabled, then runs concurrent independent workers. It records external wall time including process startup, serialized output and ledger flush, and independently compares submitted calls with recorded calls. It reports losses rather than assuming the ledger is complete. `--require-complete` also exits unsuccessfully if the recorded count differs from the number of submitted successful calls, preserving the JSON measurements for diagnosis. This is a local CLI workload, not persistent MCP performance or evidence of agent savings. Run it on each target platform and representative storage/workloads before making overhead claims. Full-disk, process-kill and long-duration load qualification remain separate release gates.
 
 ## Longer-term progress
 

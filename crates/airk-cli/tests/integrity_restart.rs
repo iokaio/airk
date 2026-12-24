@@ -91,7 +91,7 @@ fn integrity_owner_process() -> Result<()> {
     let project = registration(&root)?;
     let control = root.join("control");
     let mut registry = ServiceRegistry::open(&control, namespace())?;
-    if mode == "setup" {
+    if matches!(mode.as_str(), "setup" | "automatic-commit") {
         registry.register(&project)?;
     }
     let bound = data_scope::bind(Path::new(&project.data_root), &control, namespace())?;
@@ -109,6 +109,47 @@ fn integrity_owner_process() -> Result<()> {
         Some(project.data_root.clone().into()),
         &project.collection,
     )?;
+    if mode == "automatic-commit" {
+        for completed in [true, false] {
+            let indexed = registry.enqueue_internal(
+                project.binding,
+                namespace(),
+                JobKind::Index,
+                airk_kernel::service_broker::new_instance_id()?,
+            )?;
+            let claimed = registry
+                .claim_job_id(&lease, indexed.id)?
+                .context("automatic claim")?;
+            let grant = allowance(identity, indexed.id)?;
+            airk_kernel::service_execution::activate(&grant)?;
+            let (_, receipt) = airk_kernel::service_execution::run(grant, || {
+                kernel.refresh_service_sources(airk_kernel::RefreshRequest {
+                    refresh: Some(airk_core::index_freshness::RefreshAttempt {
+                        job_id: indexed.id,
+                        attempt: claimed.attempts,
+                    }),
+                    explicit: false,
+                    watch: None,
+                })
+            })?;
+            if completed {
+                registry.complete_job(
+                    &lease,
+                    indexed.id,
+                    JobOutcome::Succeeded {
+                        revision: Some(receipt.proof.publication),
+                    },
+                )?;
+            } else {
+                event("automatic_committed", indexed.id, None)?;
+            }
+        }
+        // This pipe is the rendezvous between the committed scan and settlement.
+        // The parent retains the write end and kills the owner at this boundary.
+        let mut byte = [0_u8; 1];
+        std::io::stdin().lock().read_exact(&mut byte)?;
+        anyhow::bail!("the automatic owner was expected to be stopped before settlement");
+    }
     if mode == "setup" {
         let indexed = registry.enqueue_internal(
             project.binding,
@@ -504,8 +545,6 @@ fn native_project_worker_runjob_consumes_real_audit_completion() -> Result<()> {
             concurrent_queries: 1,
             response_bytes: airk_core::service::MAX_FRAME_BYTES,
         },
-        pool: None,
-        pool_pending: false,
     })?;
     ensure!(
         matches!(worker.reply()?, Reply::Activated),
@@ -516,6 +555,7 @@ fn native_project_worker_runjob_consumes_real_audit_completion() -> Result<()> {
     worker.send(&Control::RunJob {
         identity,
         allowance: grant,
+        watch: None,
     })?;
     ensure!(
         matches!(worker.reply()?, Reply::WorkAccepted),
@@ -552,10 +592,8 @@ fn native_project_worker_runjob_consumes_real_audit_completion() -> Result<()> {
                 .progress
                 .context("actual verified delta missing")?;
             ensure!(
-                // The existing post-success settings inspection contributes
-                // one verification event in addition to the65physical files.
-                progress.verified_objects == 66,
-                "actual worker aggregate must include65files plus1inspection: got {}; progress={progress:?}",
+                progress.verified_objects == 65,
+                "actual worker aggregate must verify all 65 files: got {}; progress={progress:?}",
                 progress.verified_objects
             );
             break;
@@ -685,8 +723,6 @@ fn native_project_worker_accepted_verify_cancel_and_closed_input_retain_owned_dr
                 concurrent_queries: 1,
                 response_bytes: airk_core::service::MAX_FRAME_BYTES,
             },
-            pool: None,
-            pool_pending: false,
         })?;
         ensure!(
             matches!(worker.reply()?, Reply::Activated),
@@ -704,6 +740,7 @@ fn native_project_worker_accepted_verify_cancel_and_closed_input_retain_owned_dr
         worker.send(&Control::RunJob {
             identity,
             allowance: grant,
+            watch: None,
         })?;
         ensure!(
             matches!(worker.reply()?, Reply::WorkAccepted),
@@ -770,7 +807,6 @@ fn native_project_worker_accepted_verify_cancel_and_closed_input_retain_owned_dr
                     grant: grant_id,
                     paused: false,
                     canceled: true,
-                    yield_to_source: false,
                 }),
                 keep_for_maintenance: false,
                 freshness: None,
@@ -834,8 +870,8 @@ fn native_project_worker_accepted_verify_cancel_and_closed_input_retain_owned_dr
                 "closed-input owner did not consume exact completion proof"
             );
             ensure!(
-                progress.verified_objects == 66,
-                "closed-input aggregate did not retain65files plus1inspection"
+                progress.verified_objects == 65,
+                "closed-input aggregate did not retain all 65 file verifications"
             );
         }
         let connection = rusqlite::Connection::open_with_flags(
@@ -864,5 +900,83 @@ fn native_project_worker_accepted_verify_cancel_and_closed_input_retain_owned_dr
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn durable_automatic_check_is_settled_by_the_restarted_native_worker() -> Result<()> {
+    use airk_cli::project_protocol::{self, Reply};
+    use airk_core::index_freshness::RefreshAttempt;
+
+    let owned = tempfile::tempdir()?;
+    let root = owned.path().canonicalize()?;
+    fs::write(root.join("fixture-owned"), MARKER)?;
+    fs::create_dir(root.join("source"))?;
+    let input = root.join("source/automatic.txt");
+    fs::write(&input, b"published automatic check\n")?;
+    let control = root.join("control");
+    airk_cli::local_ipc::prepare_root(&control)?;
+    let mut first = OwnedProcess::start(&root, "automatic-commit")?;
+    let event = first.event("automatic_committed")?;
+    let job = serde_json::from_value(event["job"].clone())?;
+    let registry = ServiceRegistry::open(&control, namespace())?;
+    assert_eq!(registry.job(job)?.state, JobState::Running);
+    first.kill_and_reap()?;
+    drop(first);
+
+    let project = registration(&root)?;
+    let kernel = airk_kernel::Kernel::open_service_collection_for_diagnostics(
+        Path::new(&project.root),
+        Some(project.data_root.clone().into()),
+        &project.collection,
+    )?;
+    let committed = kernel
+        .stored_reconciliation()?
+        .context("automatic check was not stored")?;
+    assert_eq!(
+        committed.refresh,
+        Some(RefreshAttempt {
+            job_id: job,
+            attempt: 1
+        })
+    );
+    // A second scan could not produce the saved proof once the source changes.
+    fs::write(&input, b"changed while the worker was down\n")?;
+
+    let mut replacement = NativeProtocolWorker::start(&root)?;
+    replacement.send(&project_protocol::Init {
+        engine: Sha256Digest::from_bytes([0; 32]),
+        runtime: control,
+        project: project.binding,
+        service: namespace(),
+        worker: airk_kernel::service_broker::new_instance_id()?,
+    })?;
+    let Reply::Ready { identity, .. } = replacement.reply()? else {
+        anyhow::bail!("replacement worker did not report Ready");
+    };
+    assert_eq!(registry.job(job)?.state, JobState::Running);
+    replacement.send(&project_protocol::Command::Activate {
+        identity,
+        allowance: airk_core::service::QueryAllowance {
+            concurrent_queries: 1,
+            response_bytes: airk_core::service::MAX_FRAME_BYTES,
+        },
+    })?;
+    ensure!(
+        matches!(replacement.reply()?, Reply::Activated),
+        "replacement worker did not complete activation",
+    );
+    let settled = registry.job(job)?;
+    assert_eq!((settled.state, settled.attempts), (JobState::Succeeded, 1));
+    assert_eq!(
+        settled.outcome,
+        Some(JobOutcome::Succeeded {
+            revision: Some(committed.publication)
+        }),
+    );
+    assert!(registry.next_pending_job(project.binding)?.is_none());
+    assert_eq!(kernel.stored_reconciliation()?, Some(committed));
+    replacement.stop()?;
+    assert_eq!(fs::read(&input)?, b"changed while the worker was down\n");
     Ok(())
 }

@@ -11,9 +11,6 @@ use anyhow::{Result, ensure};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 const MAX_RECORD: usize = MAX_INSPECTION_BYTES + 1024;
-pub(super) const SCHEMA:&str="CREATE TABLE IF NOT EXISTS service_inspections(
-    project TEXT PRIMARY KEY REFERENCES projects(binding),payload BLOB NOT NULL CHECK(length(payload)<=9216)) WITHOUT ROWID;";
-
 impl ServiceRegistry {
     pub fn record_inspection(
         &mut self,
@@ -44,8 +41,6 @@ impl ServiceRegistry {
                         | JobKind::Configure
                         | JobKind::Index
                         | JobKind::Reconcile
-                        | JobKind::Vectors
-                        | JobKind::ModelSetup
                         | JobKind::Rebuild
                         | JobKind::Repair
                         | JobKind::Recover
@@ -165,7 +160,7 @@ mod tests {
             fencing_generation: epoch,
         };
         let snapshot = InspectionSnapshot {
-            vector_engine_error: None,
+            schema: airk_core::service_inspection::InspectionSchema::V2,
             quota_policy_digest: None,
             project: project.binding,
             incarnation: Incarnation::from_bytes([7; 16]),
@@ -175,12 +170,9 @@ mod tests {
             source_state: SourceState::Available,
             recovery_required: Some(false),
             indexed_files: Some(0),
-            indexed_vectors: Some(0),
-            vectors_enabled: Some(false),
             index_detail: None,
             configured_retained_profile: None,
             published_retained_profile: None,
-            semantic: None,
             discovery: None,
             failure: None,
             storage: None,

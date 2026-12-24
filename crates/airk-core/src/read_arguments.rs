@@ -1,5 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Machine-readable read-input validation shared by native transports.
+
+/// A missing optional control differs from an explicitly null wire value.
+pub fn present_value<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+/// Optional narrowing of a project search. Resolution belongs to the native
+/// owner of the selected reader and its published source map.
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct SearchNodeFilter {
+    /// Exact indexed path, including its published alias for an additional root.
+    #[serde(
+        default,
+        deserialize_with = "present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "String", length(min = 1, max = 4096), regex(pattern = r"\S"))]
+    pub exact_path: Option<String>,
+    /// Canonical source root in the selected scope.
+    #[serde(
+        default,
+        deserialize_with = "present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "String", regex(pattern = "^src_[0-9a-f]{32}$"))]
+    pub source_root_id: Option<crate::index_catalog::SourceRootId>,
+}
+
+impl SearchNodeFilter {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        if let Some(path) = &self.exact_path {
+            anyhow::ensure!(!path.trim().is_empty(), "invalid exact indexed path");
+            crate::index_catalog::relative_path(path, false)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ReadArgumentError {
     pub code: &'static str,

@@ -41,6 +41,22 @@ impl Lookup<'_> {
         };
         framed_digest(b"current-posting-selector/1", &[kind, value.as_bytes()])
     }
+
+    fn engine(self) -> crate::index::PathLookup {
+        use crate::index::{PathLookup, Selector, SelectorKind};
+        let (kind, value) = match self {
+            Self::Files => return PathLookup::Files,
+            Self::Language(value) => return PathLookup::Language(value.to_owned()),
+            Self::FactName(value) => (SelectorKind::FactName, value),
+            Self::FactKind(value) => (SelectorKind::FactKind, value),
+            Self::EdgeSource(value) => (SelectorKind::EdgeSource, value),
+            Self::EdgeTarget(value) => (SelectorKind::EdgeTarget, value),
+        };
+        PathLookup::Selector(Selector {
+            kind,
+            value: value.to_owned(),
+        })
+    }
 }
 
 fn shard(path: &str) -> u8 {
@@ -447,11 +463,212 @@ pub struct PathPage {
     pub next_after: Option<String>,
 }
 
+/// Up to this many selected files are each asked for a name. A larger selection
+/// goes through the files that carry the name, and past as many of them as the
+/// selection has files it asks each file as well.
+const ASKED_ONE_BY_ONE: usize = 4096;
+
+/// The files that one read may use, decided once for the publication.
+#[derive(Default)]
+pub struct AdmittedFiles {
+    /// Row and path, in path order.
+    files: Vec<(i64, String)>,
+    /// The places in `files`, in row order.
+    by_row: Vec<usize>,
+}
+
+impl AdmittedFiles {
+    /// In path order.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.files.iter().map(|(_, path)| path.as_str())
+    }
+
+    fn place(&self, row: i64) -> Option<usize> {
+        (self.by_row)
+            .binary_search_by_key(&row, |at| self.files[*at].0)
+            .ok()
+            .map(|at| self.by_row[at])
+    }
+}
+
+/// How a visit of the files that carry a name ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NamedVisit {
+    /// Whether the last one was reached.
+    pub finished: bool,
+    /// Entries of the index that were looked at. Files that are not admitted
+    /// never add more than there are admitted ones, and none to a selection of
+    /// up to [`ASKED_ONE_BY_ONE`] files.
+    pub looked_at: u64,
+}
+
+fn carried(lookup: Lookup<'_>) -> Result<crate::index::Selector> {
+    match lookup.engine() {
+        crate::index::PathLookup::Selector(selector) => Ok(selector),
+        _ => anyhow::bail!("only a name is carried by files"),
+    }
+}
+
 impl CurrentRead {
+    /// The files of this publication that this reader and `admits` both accept.
+    /// `admits` runs while the index is held and must not reenter this reader.
+    pub fn admitted_files(
+        &self,
+        admits: impl Fn(&str) -> bool,
+        stopped: impl Fn() -> bool + Clone + Send + 'static,
+    ) -> Result<AdmittedFiles> {
+        let mut files = Vec::new();
+        self.interruptible(stopped, |index| {
+            index.each_file(|row, path, _| {
+                if self.accepts_path(path) && admits(path) {
+                    files.push((row, path.to_owned()));
+                }
+                Ok(())
+            })
+        })?;
+        self.token()?;
+        files.sort_unstable_by(|one, two| one.1.cmp(&two.1));
+        let mut by_row: Vec<usize> = (0..files.len()).collect();
+        by_row.sort_unstable_by_key(|at| files[*at].0);
+        Ok(AdmittedFiles { files, by_row })
+    }
+
+    /// Visit the admitted files that carry the name of `lookup`, in path order,
+    /// until `visit` returns false. What the selection leaves out does not add
+    /// to the work, so it can neither end nor shorten the answer.
+    pub fn visit_named(
+        &self,
+        lookup: Lookup<'_>,
+        admitted: &AdmittedFiles,
+        stopped: impl Fn() -> bool + Clone + Send + 'static,
+        mut visit: impl FnMut(&str) -> Result<bool>,
+    ) -> Result<NamedVisit> {
+        let selector = carried(lookup)?;
+        let ended = self.interruptible(stopped.clone(), |index| {
+            let live = || -> Result<()> {
+                ensure!(!stopped(), "the visit of a name ran out of time");
+                Ok(())
+            };
+            let mut looked_at = 0u64;
+            let most = admitted.files.len();
+            let mut places = (most > ASKED_ONE_BY_ONE).then(Vec::new);
+            if places.is_some() {
+                index.carriers(&selector, |row| {
+                    if looked_at == most as u64 {
+                        places = None;
+                        return Ok(false);
+                    }
+                    live()?;
+                    looked_at += 1;
+                    if let Some(places) = &mut places {
+                        places.extend(admitted.place(row));
+                    }
+                    Ok(true)
+                })?;
+            }
+            if let Some(mut places) = places {
+                places.sort_unstable();
+                for at in places {
+                    live()?;
+                    if !visit(&admitted.files[at].1)? {
+                        return Ok(NamedVisit {
+                            finished: false,
+                            looked_at,
+                        });
+                    }
+                }
+                return Ok(NamedVisit {
+                    finished: true,
+                    looked_at,
+                });
+            }
+            for (row, path) in &admitted.files {
+                live()?;
+                looked_at += 1;
+                if index.carries(&selector, *row)? && !visit(path)? {
+                    return Ok(NamedVisit {
+                        finished: false,
+                        looked_at,
+                    });
+                }
+            }
+            Ok(NamedVisit {
+                finished: true,
+                looked_at,
+            })
+        })?;
+        self.token()?;
+        Ok(ended)
+    }
+
+    /// The files that carry the name of `lookup`, that this reader accepts and
+    /// that `admitted` does not hold, or nothing when there are more than
+    /// `most`.
+    pub fn named_elsewhere(
+        &self,
+        lookup: Lookup<'_>,
+        admitted: &AdmittedFiles,
+        most: usize,
+        stopped: impl Fn() -> bool + Clone + Send + 'static,
+    ) -> Result<Option<Vec<String>>> {
+        let selector = carried(lookup)?;
+        let mut found = Some(Vec::new());
+        self.interruptible(stopped, |index| {
+            index.carriers(&selector, |row| {
+                if admitted.place(row).is_some() {
+                    return Ok(true);
+                }
+                let path = index.path_of(row)?;
+                if !self.accepts_path(&path) {
+                    return Ok(true);
+                }
+                if let Some(paths) = &mut found {
+                    if paths.len() == most {
+                        found = None;
+                        return Ok(false);
+                    }
+                    paths.push(path);
+                }
+                Ok(true)
+            })
+        })?;
+        self.token()?;
+        Ok(found)
+    }
+
     /// The plain index always stores terminal-call selectors (index CONTRACT.md).
     pub fn terminal_call_postings_complete(&self) -> Result<bool> {
         self.live()?;
         Ok(true)
+    }
+    /// Visit the files that `lookup` names under `prefix`, in path order and
+    /// with their languages, until `visit` returns false.
+    /// Returns whether the last one was reached. Only files that this reader's
+    /// scope and source policy admit are visited, and nothing is collected or
+    /// counted here, so a file that the caller passes over uses up no bound.
+    /// `visit` runs while the index is held and must not reenter this reader.
+    /// `stopped` ends the walk with an error, before each file and also inside
+    /// SQLite.
+    pub fn walk_paths(
+        &self,
+        lookup: Lookup<'_>,
+        prefix: &str,
+        stopped: impl Fn() -> bool + Clone + Send + 'static,
+        mut visit: impl FnMut(&str, &str) -> Result<bool>,
+    ) -> Result<bool> {
+        let engine = lookup.engine();
+        let finished = self.interruptible(stopped.clone(), |index| {
+            index.walk(&engine, prefix, |path, language| {
+                ensure!(!stopped(), "the path walk ran out of time");
+                if self.accepts_path(path) {
+                    visit(path, language)
+                } else {
+                    Ok(true)
+                }
+            })
+        })?;
+        self.token()?;
+        Ok(finished)
     }
     /// Authenticates all fixed shards before deciding absence or pagination.
     /// Only at most limit+1 matching paths are retained in memory. A caller's
@@ -498,27 +715,7 @@ impl CurrentRead {
                 && (1..=100_000).contains(&limit),
             "invalid current path lookup bounds"
         );
-        use crate::index::{MAX_PAGE, PathLookup, Selector, SelectorKind};
-        let engine = match lookup {
-            Lookup::Files => PathLookup::Files,
-            Lookup::Language(value) => PathLookup::Language(value.to_owned()),
-            Lookup::FactName(value) => PathLookup::Selector(Selector {
-                kind: SelectorKind::FactName,
-                value: value.to_owned(),
-            }),
-            Lookup::FactKind(value) => PathLookup::Selector(Selector {
-                kind: SelectorKind::FactKind,
-                value: value.to_owned(),
-            }),
-            Lookup::EdgeSource(value) => PathLookup::Selector(Selector {
-                kind: SelectorKind::EdgeSource,
-                value: value.to_owned(),
-            }),
-            Lookup::EdgeTarget(value) => PathLookup::Selector(Selector {
-                kind: SelectorKind::EdgeTarget,
-                value: value.to_owned(),
-            }),
-        };
+        let engine = lookup.engine();
         // Pages arrive in path order; filters run before the caller's limit.
         let mut paths = Vec::new();
         let mut bytes = 0usize;
@@ -526,8 +723,9 @@ impl CurrentRead {
         let mut truncated = false;
         'pages: loop {
             checkpoint()?;
-            let page = self
-                .with_index(|index| index.lookup(&engine, prefix, cursor.as_deref(), MAX_PAGE))?;
+            let page = self.with_index(|index| {
+                index.lookup(&engine, prefix, cursor.as_deref(), crate::index::MAX_PAGE)
+            })?;
             for path in page.paths {
                 checkpoint()?;
                 if self.accepts_path(&path) && select(&path)? {

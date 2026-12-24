@@ -19,13 +19,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub mod starter_job_fixture;
+
 /// The pre-parse selector for private roles.
 pub const SELECTOR: &str = "__airk_role";
 /// U93: the interim role that reaches the pre-split operations with Phase 7
 /// or developer owners; the `airk` binary parses its arguments.
 pub const INTERIM: &str = "setup-interim";
 /// Roles named by the contract, in the order of `fixtures/split/i4/role_admission.json`.
-pub const ROLES: [&str; 10] = [
+pub const ROLES: [&str; 11] = [
     "service-detached",
     "service-foreground",
     "observe-runtime-build",
@@ -35,13 +38,19 @@ pub const ROLES: [&str; 10] = [
     "service-login-control",
     "pdf-child",
     "record-error",
+    "saved-service-state",
     "setup",
 ];
 
 /// An admitted role with its verified-syntax inputs.
+#[allow(clippy::large_enum_variant, reason = "a process admits one role")]
 #[derive(Debug, PartialEq, Eq)]
 pub enum RoleRequest {
     ServiceDetached {
+        runtime_dir: PathBuf,
+        nonce: Incarnation,
+    },
+    ExtractedService {
         runtime_dir: PathBuf,
         nonce: Incarnation,
     },
@@ -54,6 +63,8 @@ pub enum RoleRequest {
     ObserveRuntimeBuild,
     /// Phase 4: the service in the foreground on an explicit control root,
     /// for development, tests and an external supervisor (was `airk serve`).
+    /// `idle_exit_seconds` is the idle time of a service that need not keep
+    /// running.
     ServiceForeground {
         runtime_dir: PathBuf,
         idle_exit_seconds: Option<u64>,
@@ -68,6 +79,10 @@ pub enum RoleRequest {
     RecordError {
         runtime_dir: PathBuf,
         operation: String,
+    },
+    /// Print what a stopped service saved about itself, for `airk mcp test`.
+    SavedServiceState {
+        runtime_dir: PathBuf,
     },
     /// Phase 7 (U33): run one setup operation file (`setup_role`).
     Setup(crate::setup_role::SetupRequest),
@@ -108,8 +123,13 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
             let mut fixture_root = None;
             let mut runtime_dir = None;
             let mut nonce = None;
+            let mut portable = false;
             let mut rest = arguments[1..].iter();
             while let Some(flag) = rest.next() {
+                if flag == "--portable" && !portable {
+                    portable = true;
+                    continue;
+                }
                 let value = rest
                     .next()
                     .context("role_admission_refused: missing role argument value")?;
@@ -141,6 +161,14 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 "role_admission_refused: --runtime-dir must be absolute"
             );
             let nonce = nonce.context("role_admission_refused: --start-request is required")?;
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            ensure!(
+                !portable || fixture_root.is_none(),
+                "role_admission_refused: extracted startup cannot select fixture registration"
+            );
+            if portable {
+                return Ok(RoleRequest::ExtractedService { runtime_dir, nonce });
+            }
             #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
             if let Some(root) = fixture_root {
                 ensure!(
@@ -248,7 +276,25 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 operation: operation.context("role_admission_refused: --operation is required")?,
             })
         }
+        "saved-service-state" => {
+            let [_, flag, runtime_dir] = arguments else {
+                bail!("role_admission_refused: --runtime-dir is required alone");
+            };
+            let runtime_dir = PathBuf::from(runtime_dir);
+            ensure!(
+                flag == "--runtime-dir" && runtime_dir.is_absolute(),
+                "role_admission_refused: an absolute --runtime-dir is required"
+            );
+            Ok(RoleRequest::SavedServiceState { runtime_dir })
+        }
         "setup" => {
+            use crate::setup_role::{ManagedPlacement, ReviewedPlacement, SetupMode, Transition};
+            const REVIEW_BASE_FLAGS: [&str; 4] = [
+                "--review-data-base",
+                "--review-state-base",
+                "--review-cache-base",
+                "--review-logs-base",
+            ];
             #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
             let mut fixture_root = None;
             let mut operation = None;
@@ -257,6 +303,18 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
             let mut wrapper_silent = false;
             let mut cli_alias = None;
             let mut cli_alias_search_path = None;
+            let mut placement_review = false;
+            let mut program_explicit = false;
+            let mut review_bases: [Option<PathBuf>; 4] = [None, None, None, None];
+            let mut unchosen_bases = None;
+            let mut review_transition = None;
+            let mut review_prior = None;
+            let mut review_operation = None;
+            let mut initial_handoff = false;
+            let mut wait_until = None;
+            let mut project_locations = false;
+            let mut installed_program = None;
+            let mut projection_directory = None;
             let mut rest = arguments[1..].iter();
             while let Some(flag) = rest.next() {
                 match flag.to_str() {
@@ -332,6 +390,104 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                         wrapper_script = Some(script);
                         mode = Some(crate::setup_role::SetupMode::WrapperLease);
                     }
+                    Some("--managed-placement-review") if !placement_review => {
+                        placement_review = true;
+                    }
+                    Some("--review-program-explicit") if !program_explicit => {
+                        program_explicit = true;
+                    }
+                    Some(flag) if REVIEW_BASE_FLAGS.contains(&flag) => {
+                        let role = REVIEW_BASE_FLAGS
+                            .iter()
+                            .position(|name| *name == flag)
+                            .unwrap();
+                        ensure!(
+                            review_bases[role].is_none(),
+                            "role_admission_refused: duplicate review base"
+                        );
+                        let base = PathBuf::from(
+                            rest.next()
+                                .context("role_admission_refused: missing review base")?,
+                        );
+                        ensure!(
+                            base.is_absolute(),
+                            "role_admission_refused: review base must be absolute"
+                        );
+                        review_bases[role] = Some(base);
+                    }
+                    // The bases that the page shows and nobody chose, as roles.
+                    Some("--review-unchosen-bases") if unchosen_bases.is_none() => {
+                        let value = rest
+                            .next()
+                            .and_then(|arg| arg.to_str())
+                            .context("role_admission_refused: missing unchosen review bases")?;
+                        let mut unchosen = [false; 4];
+                        for name in value.split(',') {
+                            let role = ["data", "state", "cache", "logs"]
+                                .iter()
+                                .position(|role| *role == name)
+                                .filter(|role| !unchosen[*role])
+                                .context("role_admission_refused: invalid unchosen review base")?;
+                            unchosen[role] = true;
+                        }
+                        unchosen_bases = Some(unchosen);
+                    }
+                    Some("--review-transition") if review_transition.is_none() => {
+                        let value = rest
+                            .next()
+                            .and_then(|arg| arg.to_str())
+                            .context("role_admission_refused: missing review transition")?;
+                        review_transition = Some(
+                            Transition::parse(value)
+                                .context("role_admission_refused: invalid review transition")?,
+                        );
+                    }
+                    Some("--review-prior-record-sha256") if review_prior.is_none() => {
+                        let value = rest
+                            .next()
+                            .and_then(|arg| arg.to_str())
+                            .context("role_admission_refused: missing prior record identity")?;
+                        review_prior = Some(if value == "none" {
+                            None
+                        } else {
+                            Some(value.parse()?)
+                        });
+                    }
+                    Some("--review-operation-sha256") if review_operation.is_none() => {
+                        review_operation = Some(
+                            rest.next()
+                                .and_then(|arg| arg.to_str())
+                                .context("role_admission_refused: missing operation identity")?
+                                .parse()?,
+                        );
+                    }
+                    Some("--initial-lease-handoff") if !initial_handoff => {
+                        initial_handoff = true;
+                    }
+                    Some("--wait-until") if wait_until.is_none() => {
+                        wait_until = Some(
+                            rest.next()
+                                .and_then(|arg| arg.to_str())
+                                .context("role_admission_refused: missing wait limit")?
+                                .parse()
+                                .context("role_admission_refused: invalid wait limit")?,
+                        );
+                    }
+                    Some("--project-installed-locations") if !project_locations => {
+                        project_locations = true;
+                    }
+                    Some("--installed-program") if installed_program.is_none() => {
+                        installed_program = Some(PathBuf::from(
+                            rest.next()
+                                .context("role_admission_refused: missing installed program")?,
+                        ));
+                    }
+                    Some("--projection-dir") if projection_directory.is_none() => {
+                        projection_directory = Some(PathBuf::from(
+                            rest.next()
+                                .context("role_admission_refused: missing projection directory")?,
+                        ));
+                    }
                     Some("--plan") if mode.is_none() => {
                         mode = Some(crate::setup_role::SetupMode::Plan);
                     }
@@ -340,6 +496,15 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                     }
                     Some("--prepare") if mode.is_none() => {
                         mode = Some(crate::setup_role::SetupMode::Prepare);
+                    }
+                    Some("--confirm-review") if mode.is_none() => {
+                        mode = Some(crate::setup_role::SetupMode::ConfirmReview);
+                    }
+                    Some("--report-complete") if mode.is_none() => {
+                        mode = Some(crate::setup_role::SetupMode::Report { failed: false });
+                    }
+                    Some("--report-failure") if mode.is_none() => {
+                        mode = Some(crate::setup_role::SetupMode::Report { failed: true });
                     }
                     Some("--seal-inno") if mode.is_none() => {
                         mode = Some(crate::setup_role::SetupMode::SealInno);
@@ -358,6 +523,16 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 "role_admission_refused: --wrapper-silent requires wrapper lease script"
             );
             let mode = mode.unwrap_or(crate::setup_role::SetupMode::Complete);
+            ensure!(
+                wait_until.is_none()
+                    || matches!(
+                        mode,
+                        crate::setup_role::SetupMode::ConfirmReview
+                            | crate::setup_role::SetupMode::RetirePredecessor
+                            | crate::setup_role::SetupMode::Prepare
+                    ),
+                "role_admission_refused: a wait limit requires a step that admits setup"
+            );
             let selects_alias = matches!(
                 cli_alias,
                 Some(
@@ -383,6 +558,96 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 mode != crate::setup_role::SetupMode::AliasProbe || selects_alias,
                 "role_admission_refused: CLI alias probe requires named or automatic selection"
             );
+            let has_review_args = review_transition.is_some()
+                || review_prior.is_some()
+                || review_operation.is_some()
+                || initial_handoff;
+            let base_count = review_bases.iter().flatten().count();
+            ensure!(
+                unchosen_bases.is_none() || base_count == 4,
+                "role_admission_refused: unchosen review bases require all four bases"
+            );
+            let unchosen = unchosen_bases.unwrap_or_default();
+            let managed_placement = if project_locations {
+                ensure!(
+                    mode == SetupMode::Complete
+                        && !has_review_args
+                        && !placement_review
+                        && !program_explicit
+                        && base_count == 0
+                        && cli_alias.is_none(),
+                    "role_admission_refused: installed location projection takes only program and directory"
+                );
+                let program = installed_program
+                    .context("role_admission_refused: installed program required")?;
+                let directory = projection_directory
+                    .context("role_admission_refused: projection directory required")?;
+                ensure!(
+                    program.is_absolute() && directory.is_absolute(),
+                    "role_admission_refused: projection paths must be absolute"
+                );
+                Some(ManagedPlacement::InstalledLocations { program, directory })
+            } else {
+                ensure!(
+                    installed_program.is_none() && projection_directory.is_none(),
+                    "role_admission_refused: installed projection paths require --project-installed-locations"
+                );
+                if placement_review {
+                    ensure!(
+                        mode == SetupMode::Plan && !has_review_args,
+                        "role_admission_refused: placement review requires Plan without initial placement arguments"
+                    );
+                    Some(ManagedPlacement::Review {
+                        bases: review_bases,
+                        unchosen,
+                        program_explicit,
+                    })
+                } else if has_review_args {
+                    ensure!(
+                        !program_explicit
+                            && matches!(
+                                mode,
+                                SetupMode::Prepare
+                                    | SetupMode::ConfirmReview
+                                    | SetupMode::WrapperLease
+                            )
+                            && initial_handoff == review_operation.is_some()
+                            && (!initial_handoff || mode == SetupMode::Prepare),
+                        "role_admission_refused: invalid initial placement arguments"
+                    );
+                    let transition = review_transition
+                        .context("role_admission_refused: review transition required")?;
+                    let prior_digest = review_prior
+                        .context("role_admission_refused: prior record identity required")?;
+                    ensure!(
+                        base_count
+                            == if transition == Transition::Retain {
+                                0
+                            } else {
+                                4
+                            }
+                            && prior_digest.is_none() == (transition == Transition::Fresh),
+                        "role_admission_refused: incomplete reviewed placement"
+                    );
+                    Some(ManagedPlacement::Initial(ReviewedPlacement {
+                        bases: review_bases,
+                        unchosen,
+                        transition,
+                        prior_digest,
+                        operation_digest: review_operation,
+                    }))
+                } else {
+                    ensure!(
+                        mode != SetupMode::ConfirmReview,
+                        "role_admission_refused: a review can only be confirmed with its values"
+                    );
+                    ensure!(
+                        !program_explicit && base_count == 0,
+                        "role_admission_refused: review values require native placement review"
+                    );
+                    None
+                }
+            };
             let operation = operation.context("role_admission_refused: --operation is required")?;
             ensure!(
                 operation.is_absolute(),
@@ -395,6 +660,8 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 wrapper_silent,
                 cli_alias,
                 cli_alias_search_path,
+                managed_placement,
+                wait_until,
             };
             #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
             if let Some(root) = fixture_root {
@@ -549,8 +816,26 @@ pub async fn run(request: RoleRequest) -> Result<()> {
     match request {
         RoleRequest::ServiceDetached { runtime_dir, nonce } => {
             #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-            crate::service_runtime::admit_required_runtime_fixture(&runtime_dir)?;
+            {
+                crate::service_runtime::admit_required_runtime_fixture(&runtime_dir)?;
+                starter_job_fixture::watch_controller()?;
+            }
             run_detached(&runtime_dir, nonce).await
+        }
+        RoleRequest::ExtractedService { runtime_dir, nonce } => {
+            let package = airk_ipc::portable::Package::verify(
+                &std::env::current_exe()?,
+                airk_ipc::portable::Image::Service,
+                env!("CARGO_PKG_VERSION"),
+            )?;
+            ensure!(
+                package.existing_control()?.as_deref() == Some(runtime_dir.as_path()),
+                "role_admission_refused: extracted service requires its package control directory"
+            );
+            let start = airk_process::directory::OpenedDirectory::open(&runtime_dir.join("start"))?;
+            airk_ipc::endpoint::require_private_directory_handle(start.as_file())?;
+            let mode = consume_start_request(&runtime_dir, nonce, now_unix_ms()?)?;
+            crate::service_runtime::serve_portable(&package, mode).await
         }
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
         RoleRequest::PortableFixtureDetached {
@@ -572,7 +857,7 @@ pub async fn run(request: RoleRequest) -> Result<()> {
         } => {
             // The single-instance lease and the owner-only control root are
             // the service's own admission, exactly as `airk serve` had them.
-            crate::service_runtime::serve_with_idle(
+            crate::service_runtime::serve_foreground(
                 &runtime_dir,
                 idle_exit_seconds.map(std::time::Duration::from_secs),
             )
@@ -614,6 +899,17 @@ pub async fn run(request: RoleRequest) -> Result<()> {
                 "client error input exceeds 16 KiB"
             );
             crate::service_logs::record_client_error(&runtime_dir, &operation, &input)
+        }
+        RoleRequest::SavedServiceState { runtime_dir } => {
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            crate::service_runtime::admit_required_runtime_fixture(&runtime_dir)?;
+            crate::local_ipc::require_existing_root(&runtime_dir)
+                .context("role_admission_refused: control root is not owner-only")?;
+            // Read-only: no lease, no migration and no new file.
+            let stopped = airk_store::service::registry::ServiceRegistry::open_saved(&runtime_dir)?
+                .service_explicitly_stopped()?;
+            println!("{}", serde_json::json!({"explicitly_stopped": stopped}));
+            Ok(())
         }
         RoleRequest::Setup(request) => crate::setup_role::run(request).await,
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]

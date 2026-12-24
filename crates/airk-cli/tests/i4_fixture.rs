@@ -6,6 +6,352 @@
 mod common;
 
 #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+mod detached_service_job {
+    use super::common::i4_fixture::I4Fixture;
+    use airk_cli::role_admission::starter_job_fixture::{CONTROLLER_ENV, controller_identity};
+    use airk_core::service::{ControlMethod, ControlResponse};
+    use airk_process::user_folders::RUNTIME_FIXTURE_ROOT_ENV;
+    use anyhow::{Context, Result, ensure};
+    use std::{
+        io::{self, Read, Write},
+        os::windows::{
+            io::{AsRawHandle, FromRawHandle, OwnedHandle},
+            process::CommandExt,
+        },
+        path::PathBuf,
+        process::{Command, Stdio},
+    };
+    use windows_sys::Win32::{
+        Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
+        System::{
+            JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
+                JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+                SetInformationJobObject,
+            },
+            Threading::{
+                CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, OpenProcess,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+            },
+        },
+    };
+
+    const DRIVER_ROOT: &str = "AIRK_206_02_JOB_START_FIXTURE";
+    const DRIVER: &str = "detached_service_job::start_inside_job";
+
+    #[test]
+    fn start_inside_job() -> Result<()> {
+        let Some(root) = std::env::var_os(DRIVER_ROOT) else {
+            return Ok(());
+        };
+        let root = PathBuf::from(root);
+        let runtime = PathBuf::from(
+            std::env::var_os(RUNTIME_FIXTURE_ROOT_ENV).context("fixture runtime root")?,
+        );
+        let control = runtime.join("state/control");
+        airk_process::user_folders::checked_runtime_fixture_root(&runtime, &control)?;
+        let mut gate = [0];
+        io::stdin().read_exact(&mut gate)?;
+        ensure!(gate == [1], "fixture launcher was not admitted");
+
+        // Probe the kernel separately from the product's launch policy. This
+        // helper only lists libtest cases and cannot open service state.
+        let explicit = Command::new(std::env::current_exe()?)
+            .arg("--list")
+            .env_remove(DRIVER_ROOT)
+            .creation_flags(CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let native_result = explicit
+            .as_ref()
+            .map(|_| 0)
+            .unwrap_or_else(|e| e.raw_os_error().unwrap_or(-1));
+
+        let mut empty = io::empty();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut streams = airkctl::cli::Io {
+            read_attempt: None,
+            stdin: &mut empty,
+            stdout: &mut out,
+            stderr: &mut err,
+            full_responses: false,
+            window_scope: false,
+        };
+        let code = airkctl::start::with_starter_job_fixture(&control, || {
+            airkctl::install::with_fixture_discovery(I4Fixture::discovery_at(root), || {
+                airkctl::cli::run(
+                    vec![
+                        "airk".into(),
+                        "--service-runtime-dir".into(),
+                        control.as_os_str().into(),
+                        "service".into(),
+                        "start".into(),
+                        "--json".into(),
+                    ],
+                    &mut streams,
+                )
+            })
+        })?;
+        let report = format!(
+            "native breakaway creation={native_result}, CLI exit={code}\n{}\n{}",
+            String::from_utf8_lossy(&out),
+            String::from_utf8_lossy(&err)
+        );
+        airk_ipc::private_record::write_private(
+            &runtime,
+            "job-start-proof.txt",
+            report.as_bytes(),
+            8192,
+            false,
+        )?;
+        ensure!(code == 0, "private service start returned {code}");
+        Ok(())
+    }
+
+    fn starter_job(flags: u32) -> Result<OwnedHandle> {
+        // SAFETY: default attributes and no name create a private noninheritable job.
+        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        ensure!(!raw.is_null(), io::Error::last_os_error());
+        // SAFETY: successful creation transfers ownership exactly once.
+        let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+        // SAFETY: all-zero limits are valid before the selected flags are set.
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limits.BasicLimitInformation.LimitFlags = flags;
+        // SAFETY: live job handle with the class's exact initialized structure.
+        ensure!(
+            unsafe {
+                SetInformationJobObject(
+                    job.as_raw_handle(),
+                    JobObjectExtendedLimitInformation,
+                    (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    std::mem::size_of_val(&limits) as u32,
+                )
+            } != 0,
+            io::Error::last_os_error()
+        );
+        Ok(job)
+    }
+
+    fn open(pid: u32, rights: u32) -> Result<OwnedHandle> {
+        // SAFETY: scalar arguments; the known child is live when opened.
+        let raw = unsafe { OpenProcess(rights, 0, pid) };
+        ensure!(!raw.is_null(), io::Error::last_os_error());
+        // SAFETY: success transferred the new process handle.
+        Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
+    }
+
+    fn assigned(process: HANDLE, job: Option<&OwnedHandle>) -> Result<bool> {
+        let mut member = 0;
+        let job = job.map_or(std::ptr::null_mut(), AsRawHandle::as_raw_handle);
+        // SAFETY: retained handles refer to the process and optional job; member is writable.
+        ensure!(
+            unsafe { IsProcessInJob(process, job, &mut member) } != 0,
+            io::Error::last_os_error()
+        );
+        Ok(member != 0)
+    }
+
+    fn wait(process: HANDLE, milliseconds: u32) -> Result<bool> {
+        // SAFETY: this retained process handle has SYNCHRONIZE and the timeout is bounded.
+        match unsafe { WaitForSingleObject(process, milliseconds) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => Ok(false),
+            _ => Err(io::Error::last_os_error().into()),
+        }
+    }
+
+    fn attempt(label: &str, flags: u32, nested: bool) -> Result<bool> {
+        let parent = tempfile::tempdir()?;
+        let image = std::env::current_exe()?;
+        let fixture = I4Fixture::prepare(parent.path(), &image)?;
+        let control = super::common::runtime_control(parent.path(), "detached-runtime")?;
+        let runtime = control
+            .parent()
+            .and_then(std::path::Path::parent)
+            .context("fixture runtime root")?;
+        let mut controller = Command::new(&image)
+            .args([
+                "--exact",
+                "detached_service_job::own_fixture_until_pipe_closes",
+            ])
+            .env(DRIVER_ROOT, &fixture.root)
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let middle = nested
+            .then(|| starter_job(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE))
+            .transpose()?;
+        let starter = starter_job(flags)?;
+        let mut launcher = Command::new(&image)
+            .args(["--exact", DRIVER])
+            .current_dir(&fixture.root)
+            .env(DRIVER_ROOT, &fixture.root)
+            .env(RUNTIME_FIXTURE_ROOT_ENV, runtime)
+            .env(CONTROLLER_ENV, controller_identity(&controller)?)
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        for job in middle.iter().chain(std::iter::once(&starter)) {
+            // SAFETY: both handles are retained and the starter is gated on stdin.
+            ensure!(
+                unsafe { AssignProcessToJobObject(job.as_raw_handle(), launcher.as_raw_handle()) }
+                    != 0,
+                io::Error::last_os_error()
+            );
+            ensure!(
+                assigned(launcher.as_raw_handle(), Some(job))?,
+                "launcher job assignment lost"
+            );
+        }
+        launcher
+            .stdin
+            .take()
+            .context("fixture gate")?
+            .write_all(&[1])?;
+        ensure!(
+            wait(launcher.as_raw_handle(), 100_000)?,
+            "private client launcher timed out"
+        );
+        let status = launcher.wait()?;
+        let diagnostic =
+            airk_ipc::private_record::read_private(runtime, "job-start-proof.txt", 8192)?
+                .context("missing private client proof")?;
+        let diagnostic = std::str::from_utf8(&diagnostic)?;
+        ensure!(
+            status.success(),
+            "private client launcher failed: {status}\n{diagnostic}"
+        );
+        let raw_result = diagnostic
+            .lines()
+            .next()
+            .context("missing native launch result")?;
+        let allows = flags & JOB_OBJECT_LIMIT_BREAKAWAY_OK != 0;
+        let expected_native = if allows { 0 } else { 5 };
+        assert_eq!(
+            raw_result,
+            format!("native breakaway creation={expected_native}, CLI exit=0")
+        );
+
+        let version = env!("CARGO_PKG_VERSION");
+        let request = |method| {
+            airkctl::service::request(&control, method, version)
+                .map_err(|line| anyhow::anyhow!(line.message))
+        };
+        let ControlResponse::Health { observation } = request(ControlMethod::Health)? else {
+            anyhow::bail!("private service did not answer Health")
+        };
+        ensure!(
+            observation.executable_sha256 == airk_cli::runtime_pair::digest_file(&fixture.airk)?,
+            "Health did not identify the private service image"
+        );
+        assert!(matches!(
+            request(ControlMethod::KeepRunning { change: None })?,
+            ControlResponse::KeepRunning {
+                keep_running: true,
+                ..
+            }
+        ));
+        let service = open(
+            observation.process_id,
+            PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+        )?;
+        let inherited = assigned(service.as_raw_handle(), Some(&starter))?;
+        let in_any_job = assigned(service.as_raw_handle(), None)?;
+        drop(starter);
+        let kills_on_close = flags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE != 0;
+        let survived = !wait(
+            service.as_raw_handle(),
+            if inherited && kills_on_close {
+                10_000
+            } else {
+                0
+            },
+        )?;
+        let advisory = diagnostic.lines().any(|line| line == "airk: warning: A Windows job may stop AIRK when the program that started it closes, even with Keep running on.");
+        eprintln!(
+            "{label}: {raw_result}, member of starter job={inherited}, in any job={in_any_job}, survived={survived}, advisory={advisory}"
+        );
+        assert_eq!(inherited, !allows);
+        assert_eq!(advisory, if allows { in_any_job } else { kills_on_close });
+        if allows
+            && !nested
+            && std::env::var_os("AIRK_TEST_EXPECT_UNRESTRICTED_JOB_BREAKAWAY").is_some()
+        {
+            assert!(
+                !in_any_job,
+                "the service remained in a host job after breakaway"
+            );
+        }
+        if survived {
+            let ControlResponse::Health { observation: after } = request(ControlMethod::Health)?
+            else {
+                anyhow::bail!("surviving service did not answer Health")
+            };
+            assert_eq!(after.instance, observation.instance);
+        }
+        if let Some(middle) = middle {
+            drop(middle);
+            assert!(
+                wait(service.as_raw_handle(), 10_000)?,
+                "restrictive ancestor left its service alive"
+            );
+        }
+
+        // An abrupt exit of the fixture closes the same pipe. The controller's
+        // exit must reap even a service that escaped every job.
+        drop(controller.stdin.take());
+        ensure!(
+            wait(controller.as_raw_handle(), 10_000)?,
+            "fixture controller did not exit"
+        );
+        ensure!(controller.wait()?.success(), "fixture controller failed");
+        assert!(
+            wait(service.as_raw_handle(), 10_000)?,
+            "private fixture did not end its service"
+        );
+        Ok(survived)
+    }
+
+    #[test]
+    fn own_fixture_until_pipe_closes() -> Result<()> {
+        if std::env::var_os(DRIVER_ROOT).is_some() {
+            io::copy(&mut io::stdin(), &mut io::sink())?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn installed_service_obeys_starter_job_lifetime() -> Result<()> {
+        let allows = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        let allowed = attempt("allows breakaway", allows, false)?;
+        let forbidden = attempt(
+            "forbids breakaway",
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            false,
+        )?;
+        let nested = attempt(
+            "allows breakaway below a restrictive ancestor",
+            allows,
+            true,
+        )?;
+        let no_kill = attempt("forbids breakaway without kill-on-close", 0, false)?;
+        assert_eq!(
+            [allowed, forbidden, nested, no_kill],
+            [true, false, true, true]
+        );
+        Ok(())
+    }
+}
+
+#[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
 #[test]
 fn lifecycle_children_refuse_without_the_private_runtime_root() -> anyhow::Result<()> {
     use airk_process::user_folders::RUNTIME_FIXTURE_ROOT_ENV;
@@ -35,28 +381,6 @@ fn lifecycle_children_refuse_without_the_private_runtime_root() -> anyhow::Resul
             "{role}: {stderr}"
         );
         assert!(std::fs::read_dir(&control)?.next().is_none());
-    }
-    Ok(())
-}
-
-/// A feature-minimal build never starts an inference warm-up.
-#[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
-#[test]
-fn scorer_wait_observes_the_service_only_for_inference_builds() -> anyhow::Result<()> {
-    use std::time::Duration;
-
-    let owner = tempfile::tempdir()?;
-    let control = owner.path().join("no-service");
-    let outcome = common::block_on(async {
-        Ok(
-            tokio::time::timeout(Duration::from_millis(300), common::scorer_settled(&control))
-                .await,
-        )
-    })?;
-    if cfg!(feature = "local-inference") {
-        assert!(outcome.is_err());
-    } else {
-        assert!(matches!(outcome, Ok(Ok(()))));
     }
     Ok(())
 }
@@ -184,16 +508,6 @@ fn isolated_i4_uses_the_private_pointer_for_start_recording_and_inventory() -> a
     assert_eq!(plan.files[0].relative, "fixture.bin");
     assert_eq!(plan.digest()?, plan_digest);
     assert!(fixture.pointer.with_file_name("install.lock").is_file());
-    let address =
-        airk_ipc::endpoint::endpoint(&fixture.control, airk_ipc::workbench_recording::ROLE)?;
-    common::block_on(async {
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            airk_ipc::endpoint::connect(&address),
-        )
-        .await??;
-        Ok(())
-    })?;
     let current = fixture.root.join("logs/logs-1.4/current.jsonl");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
@@ -209,304 +523,6 @@ fn isolated_i4_uses_the_private_pointer_for_start_recording_and_inventory() -> a
     assert!(!fixture.control.join("logs-1.4").try_exists()?);
     service.shutdown()?;
     assert!(!owned.try_exists()?);
-    Ok(())
-}
-
-#[cfg(all(
-    debug_assertions,
-    feature = "test-i4-fixture",
-    feature = "gte-model-tests"
-))]
-#[test]
-fn isolated_i4_scores_screen_context_from_the_built_in_cpu_model() -> anyhow::Result<()> {
-    scoring_through_private_installation()
-}
-
-/// Real private service: ten long candidates are
-/// scored on shortened passages in rank order, and a request that reaches the
-/// time limit returns its scored prefix instead of a timeout.
-///
-/// `AIRK_TEST_SCORING_CORPUS` may name a source folder; its first ten
-/// text files of 4 KiB or more then supply the passages, read-only.
-#[cfg(all(
-    debug_assertions,
-    feature = "test-i4-fixture",
-    feature = "gte-model-tests"
-))]
-#[test]
-fn isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit() -> anyhow::Result<()> {
-    use airk_core::{
-        identity::Incarnation,
-        service::{ControlMethod, ControlResponse},
-        workbench_scoring::{ContextCandidate, ContextScoring, Request},
-    };
-    use anyhow::{Context, ensure};
-    use std::{
-        path::{Path, PathBuf},
-        time::{Duration, Instant},
-    };
-
-    fn text_files(root: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
-        let mut entries: Vec<_> = std::fs::read_dir(root)?.collect::<Result<_, _>>()?;
-        entries.sort_by_key(std::fs::DirEntry::file_name);
-        for entry in entries {
-            let (path, kind) = (entry.path(), entry.file_type()?);
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if kind.is_dir() && !name.starts_with('.') && name != "target" && name != "node_modules"
-            {
-                text_files(&path, found)?;
-            } else if kind.is_file()
-                && entry.metadata()?.len() >= 4096
-                && matches!(
-                    path.extension().and_then(|value| value.to_str()),
-                    Some("rs" | "md" | "py" | "ts" | "cs" | "toml")
-                )
-            {
-                found.push(path);
-            }
-            if found.len() >= 10 {
-                break;
-            }
-        }
-        Ok(())
-    }
-
-    let passages: Vec<(String, String)> = match std::env::var_os("AIRK_TEST_SCORING_CORPUS") {
-        Some(root) => {
-            let mut files = Vec::new();
-            text_files(Path::new(&root), &mut files)?;
-            ensure!(files.len() == 10, "the corpus needs ten text files");
-            files
-                .into_iter()
-                .map(|path| {
-                    // A Screen context item is bounded evidence, not a whole
-                    // file: keep the first 8,000 bytes.
-                    let mut text = String::from_utf8_lossy(&std::fs::read(&path)?).into_owned();
-                    let mut end = text.len().min(8000);
-                    while !text.is_char_boundary(end) {
-                        end -= 1;
-                    }
-                    text.truncate(end);
-                    Ok((path.display().to_string(), text))
-                })
-                .collect::<anyhow::Result<_>>()?
-        }
-        None => (0..10)
-            .map(|index| {
-                let line = format!(
-                    "Section {index} explains how the service schedules indexing work and reports each finished job to its owner.\n"
-                );
-                (format!("synthetic-{index}"), line.repeat(60))
-            })
-            .collect(),
-    };
-    for (name, text) in &passages {
-        ensure!(text.len() >= 4000, "{name} is too short to need shortening");
-    }
-
-    let parent = std::env::temp_dir().canonicalize()?;
-    let fixture = common::i4_fixture::I4Fixture::prepare(&parent, &std::env::current_exe()?)?;
-    let service = fixture.start()?;
-    let outcome = (|| {
-        // Wait for the startup warm-up, so the request below is a warm one.
-        let ready = Instant::now() + Duration::from_secs(15);
-        loop {
-            let status = service
-                .request(ControlMethod::WorkbenchScoring {
-                    request: Request::Status,
-                })
-                .context("read scorer status before the long-pair request")?;
-            if matches!(&status, ControlResponse::WorkbenchScoring { scoring }
-                if scoring.availability.is_some())
-            {
-                break;
-            }
-            ensure!(Instant::now() < ready, "the scorer did not warm up");
-            std::thread::yield_now();
-        }
-        let ids: Vec<_> = (0..10)
-            .map(|index| Incarnation::from_bytes([0x90 + index; 16]))
-            .collect();
-        let mut reports = Vec::new();
-        for query in [
-            "How does the service schedule indexing work?",
-            "Where are finished jobs reported?",
-        ] {
-            let started = Instant::now();
-            let response = service
-                .request(ControlMethod::WorkbenchScoring {
-                    request: Request::ScoreScreenContext {
-                        query: query.into(),
-                        ordinary_count: 12,
-                        candidates: ids
-                            .iter()
-                            .zip(&passages)
-                            .map(|(item_id, (_, text))| ContextCandidate {
-                                item_id: *item_id,
-                                text: text.clone(),
-                            })
-                            .collect(),
-                    },
-                })
-                .context("score ten long Screen context candidates")?;
-            let elapsed = started.elapsed();
-            let ControlResponse::WorkbenchContextScoring {
-                scoring:
-                    ContextScoring::Scored {
-                        ranked_item_ids,
-                        ordinary_count,
-                        eligible_count,
-                        truncated,
-                        scored_query_tokens,
-                        ..
-                    },
-            } = response
-            else {
-                anyhow::bail!(
-                    "the long request was not scored: {}",
-                    serde_json::to_string(&response)?
-                );
-            };
-            // Independent expectations. Ten of the twelve candidates were offered; the
-            // scored ones are the leading ones, each once.
-            assert_eq!((ordinary_count, eligible_count), (12, 10));
-            assert!((1..=10).contains(&ranked_item_ids.len()));
-            let mut scored = ranked_item_ids.clone();
-            scored.sort();
-            assert_eq!(scored, ids[..ranked_item_ids.len()]);
-            // Every passage is far over the model input, so every scored
-            // item says it was shortened, to at most 512 - 3 - 1 tokens.
-            assert_eq!(truncated.len(), ranked_item_ids.len());
-            for row in &truncated {
-                assert!(ranked_item_ids.contains(&row.item_id));
-                assert!((253..=508).contains(&row.scored_passage_tokens));
-            }
-            assert_eq!(scored_query_tokens, None);
-            // The long-pair limit is 12 s, followed by the existing handback
-            // allowance and the same local round-trip tolerance.
-            assert!(elapsed < Duration::from_secs(14), "{elapsed:?}");
-            reports.push(serde_json::json!({
-                "query": query,
-                "elapsed_ms": elapsed.as_secs_f64() * 1000.0,
-                "eligible": eligible_count,
-                "scored": ranked_item_ids.len(),
-                "scored_passage_tokens": truncated
-                    .iter()
-                    .map(|row| row.scored_passage_tokens)
-                    .collect::<Vec<_>>(),
-            }));
-        }
-        Ok(reports)
-    })();
-    let shutdown = service.shutdown();
-    let reports = outcome?;
-    shutdown.context("shut down the private long-pair scoring fixture")?;
-    eprintln!(
-        "gte long-passage run: {}",
-        serde_json::json!({
-            "passages": passages.iter().map(|(name, text)| serde_json::json!({"name": name, "bytes": text.len()})).collect::<Vec<_>>(),
-            "requests": reports,
-        })
-    );
-    Ok(())
-}
-
-#[cfg(all(
-    debug_assertions,
-    feature = "test-i4-fixture",
-    feature = "gte-model-tests"
-))]
-fn scoring_through_private_installation() -> anyhow::Result<()> {
-    use airk_core::{
-        identity::Incarnation,
-        service::{ControlMethod, ControlResponse},
-        workbench_scoring::{
-            Availability, ContextCandidate, ContextScoring, Request, Verification,
-        },
-    };
-    use anyhow::ensure;
-    use std::time::{Duration, Instant};
-
-    let parent = std::env::temp_dir().canonicalize()?;
-    let fixture = common::i4_fixture::I4Fixture::prepare(&parent, &std::env::current_exe()?)?;
-    let owned = fixture.root.parent().unwrap().to_path_buf();
-    assert_eq!(
-        fixture.airk,
-        fixture.root.join("program/runtime/airksvc.exe")
-    );
-    assert_eq!(
-        fixture.airkctl,
-        fixture.root.join("program/runtime/airk.exe")
-    );
-    let service = fixture.start()?;
-    // The worker publishes this observation once the startup attempt settles.
-    let startup = (|| {
-        let deadline = Instant::now() + Duration::from_secs(15);
-        loop {
-            let status = service.request(ControlMethod::WorkbenchScoring {
-                request: Request::Status,
-            })?;
-            if matches!(&status, ControlResponse::WorkbenchScoring { scoring }
-                if scoring.availability.is_some())
-            {
-                return Ok::<_, anyhow::Error>(status);
-            }
-            ensure!(
-                Instant::now() < deadline,
-                "startup scorer did not select a route: {}",
-                serde_json::to_string(&status)?
-            );
-            std::thread::yield_now();
-        }
-    })();
-    let ids = [
-        Incarnation::from_bytes([81; 16]),
-        Incarnation::from_bytes([82; 16]),
-    ];
-    let result = service.request(ControlMethod::WorkbenchScoring {
-        request: Request::ScoreScreenContext {
-            query: "Which document describes pairwise ranking?".into(),
-            ordinary_count: 2,
-            candidates: ids
-                .into_iter()
-                .zip([
-                    "The cross-encoder ranks passages against a query.",
-                    "The depot stores fleet inspection receipts.",
-                ])
-                .map(|(item_id, text)| ContextCandidate {
-                    item_id,
-                    text: text.into(),
-                })
-                .collect(),
-        },
-    });
-    let status = service.request(ControlMethod::WorkbenchScoring {
-        request: Request::Status,
-    });
-    service.shutdown()?;
-    assert!(!owned.try_exists()?);
-    startup?;
-
-    let ControlResponse::WorkbenchContextScoring {
-        scoring:
-            ContextScoring::Scored {
-                ranked_item_ids,
-                ordinary_count,
-                ..
-            },
-    } = result?
-    else {
-        anyhow::bail!("fixture did not score its screen context");
-    };
-    assert_eq!(ordinary_count, 2);
-    assert_eq!(ranked_item_ids, ids);
-    let ControlResponse::WorkbenchScoring { scoring } = status? else {
-        anyhow::bail!("fixture did not return the owner scoring status");
-    };
-    assert!(scoring.search_enabled && scoring.screen_context_enabled && scoring.ordinary_retrieval);
-    assert_eq!(scoring.verification, Verification::Verified);
-    assert_eq!(scoring.availability, Some(Availability::Verified));
     Ok(())
 }
 

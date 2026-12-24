@@ -2,13 +2,102 @@
 
 ## Issues in AIRK 1.9.0
 
+### An empty console window stays open after you sign in to Windows
+
+When Windows starts AIRK at sign-in, an empty terminal window can stay open. Its title is the path of an AIRK program. Closing it stops AIRK. Starting AIRK with `airk service start` can show the same window.
+
+**On 1.9.0.** Minimize the window and leave it open. If you closed it, run `airk service start`.
+
+**Status.** Seen with the private 1.9.2 build on 15 December 2026, after a real sign-in. The published 1.9.0 has the same code. Corrected in the source for the next release. A real sign-in with the corrected build is still to be checked.
+
+### Agents in AIRK Workbench need Linux 6.5 or newer
+
+On an older Linux kernel, AIRK Workbench cannot start Claude Code, Codex or GitHub Copilot. AIRK needs a kernel feature from Linux 6.5 to prove which program it exchanges evidence with, and it does not accept a weaker proof. The preview says so before anything is sent, and your draft stays. Search, evidence and records work as usual.
+
+Run `uname -r` to see the version. Ubuntu 24.04 has a new enough kernel, unless it runs in an older WSL. On WSL, run `wsl --update` in Windows from an administrator terminal, then `wsl --shutdown`. That stops everything that runs in WSL. Windows and macOS are not affected. [Decision 153](decisions.md).
+
+### AIRK runs now but will not start at the next Linux login
+
+On Ubuntu 24.04 with systemd 255, the standalone AIRK 1.9.0 installer exits with code 1 and reports `login_startup_failed`. AIRK can still be running, and `airk service status` can say the installation is complete. The login service is disabled. AIRK will not start automatically at the next login.
+
+**On 1.9.0.** There is no verified workaround for automatic startup. Keep the recovery folder and original request named by setup. Leave the installation in place for the upgrade.
+
+If login startup was the only failure, the corrected installer can upgrade AIRK in place. An upgrade preserves your login setting, so a disabled service stays disabled.
+
+**After upgrading.** Run `systemctl --user list-unit-files 'airk-service-*.service'`. Read the **STATE** column. You may see `disabled` under STATE and `enabled` under PRESET on the same line. PRESET is the system default.
+
+If STATE is `disabled`, copy the unit name from the first column. If several units are listed, use `systemctl --user cat UNIT` to find the one that starts AIRK in your installation folder. Run `systemctl --user enable UNIT`, replacing `UNIT` with that name. Repeat the first command and check that STATE now says `enabled`. AIRK will start at your next login.
+
 ### Windows uninstall stops with file in use
 
-Signed Windows installer, uninstall from Installed apps or `unins000.exe`. The uninstall removes the AIRK service, its startup task, PATH entry and install record, then stops with `inno_program_cleanup_incomplete ... being used by another process (os error 32)`. The uninstaller files (`unins000.exe`, `unins000.dat`, `unins000.msg`), `wrapper-handoff.json`, the Start-menu shortcut and the Installed apps entry remain. Indexes and settings are kept. A later install refuses with `kept_program_cleanup_incomplete` until the leftover files are gone. Cause: Inno 6.7.1 holds `unins000.dat` open without sharing during uninstall, and the final native cleanup step (`--finish-inno-removal`, `crates/airk-service/src/setup_role/inno.rs`) opens that file to verify it (`verify_wrapper_pair` → `hold_wrapper_file`, `inno.rs:281` and `:294`); Inno reopens it with no sharing (`Setup.Uninstall.pas:620`) and holds it through `usUninstall`. Seen on 1.8.232, 11 December 2026.
+Signed Windows installer, uninstall from Installed apps or `unins000.exe`. The uninstall removes the AIRK service, its startup task, PATH entry and install record, then stops with `inno_program_cleanup_incomplete ... being used by another process (os error 32)`. The uninstaller files (`unins000.exe`, `unins000.dat`, `unins000.msg`), `wrapper-handoff.json`, the Start-menu shortcut and the Installed apps entry remain. Indexes and settings are kept. A later install refuses with `kept_program_cleanup_incomplete` until the leftover files are gone. Cause: Inno 6.7.1 holds `unins000.dat` open without sharing during uninstall, and the final native cleanup step (`--finish-inno-removal`, `crates/airk-service/src/setup_role/inno.rs`) opened that file to verify it. Inno reopens the DAT without sharing and holds it through `usUninstall`. Seen on 1.8.232 on 11 December 2026 and reproduced with 1.8.234 on 15 December 2026.
+
+The 1.9.1 change for decision 148 verifies the launching Inno image and hashes the exclusive DAT through Inno's matching live handle. It still verifies the installed EXE, DAT identity, ownership, access rights, links and streams before Inno's tracked cleanup starts. An unrelated sharing conflict still preserves recovery and stops removal. The change applies to uninstallers built with the 1.9.1 wrapper and native runtime.
+Decision 157 also lets later Windows Setup clear a settled 1.9.0 EXE and DAT
+that match their sealed handoff, along with the matching Installed apps
+entry. Setup also removes the bounded, private messages file with the name
+derived from that handoff and the Inno messages header. It identifies and
+preserves changed files. If the only remnant is the Installed apps entry,
+setup verifies its saved program folder and missing uninstaller before
+removing the entry.
 
 **Workaround.** Close AIRK. Delete the remaining files in `%LOCALAPPDATA%\AIRK Service`, the AIRK Admin Start-menu shortcut and the registry key `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{1A421FBD-1C33-47AD-9770-AE490F2737CF}_is1` (otherwise setup exits 7), then install again. Indexes and settings are kept.
 
-**Open.** Owner decision, 11 December 2026: shipped in 1.9 as a known issue, not fixed for 1.9. Fix after release: verify the Inno wrapper files without opening the held DAT, or after Inno releases it.
+**Status.** This remains a known issue in 1.9.0 and earlier affected installers. Decision 148 brings the change into 1.9.1. Review and a real removal of a signed build are required before treating 1.9.1 as qualified.
+
+### A refused purge blocked later removal
+
+In 1.9.1 rehearsal, **Remove everything** refused an index stored in a separately chosen folder. The refusal left the removal as setup owner. Later operations were refused, and retrying the original request repeated the same purge refusal. An admitted owner also fenced ordinary service startup.
+
+Decision 149 checks purge scope before admission, releases a refusal when the original installation has not changed, and can archive a failed or expired admitted removal when native evidence proves it never began. A removal that may have changed anything still requires the original request. Use **Indexes and sources** or `airk library retire` to retire the named index, let AIRK finish removing it, then start a new removal.
+
+Run the same setup command or current uninstaller again to continue the
+matching saved operation. CLI removal retains its recovery program beside
+the private installation authority. It resumes the original deletion choice,
+including after the installed pointer is gone. The current Windows
+uninstaller can find the saved removal when the service image is absent.
+For an unfinished 1.9.0 Windows removal, open Windows Setup for the complete
+PowerShell command. Setup verifies the original uninstaller, retained
+request, image and inventory whether the installed service image is present
+or absent. After pasting the command, wait for the silent uninstaller to
+finish, then run Setup again. A partial replacement with an older package can
+still require that exact package until its published files can be verified.
+
+### Setup and removal after ordinary use in 1.9.0
+
+A Windows uninstaller can refuse AIRK's own CLI shortcut and its receipts.
+The old **AIRK Admin** Start menu shortcut can also remain after a Keep
+uninstall and a new installation. The revised Windows wrapper verifies the
+CLI shortcut and removes the old Start shortcut when it still matches this
+installation. A settled Keep uninstall allows fresh setup when both the
+data and state folders are gone. If one remains, Setup points to the
+original folder it needs.
+
+**Remove everything** can refuse after index retirement or when CLI and
+Management indexes use different storage layouts in the same data folder.
+The revised removal deletes verified storage and empty AIRK writer
+advisories. It finishes and lists unproved entries by path. See
+[decision 159](decisions.md).
+
+On macOS 26.5.1, the native login job may appear as a Service Management
+submission. The 1.9.0 setup and removal checks only recognized a job that
+listed its executable and plist paths. The revised checks also recognize
+a submitted job with independent proof from the installed app. They can
+unregister a verified enabled registration that has no loaded job.
+
+If a 1.9.0 Linux or macOS CLI uninstall is interrupted, open the newer
+Setup. When it verifies the original private request, inventory and
+service image, it prints a command to continue with the saved deletion
+choice. Close any open AIRK sessions before running it. Run Setup again
+after the removal finishes successfully.
+
+**Status.** Seen in installed 1.9.6 rehearsal and applicable to the affected
+1.9.0 paths. The source fixes need signed-package validation. A real Mac
+login still needs to verify the resident process and its restart behavior.
+
+The published 1.9.0 Linux installer can refuse with `install_file_malformed`
+after a newer purge removes folders that its retained-setup check still
+expects to find. Installing an older version after a newer one is unsupported.
 
 ### Storage quotas for new plain indexes
 

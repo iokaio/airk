@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 use std::{
     io::Read,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 /// `airk-service-payload/1`: the complete placed payload, written by the
@@ -48,9 +49,13 @@ pub(crate) fn digest_file(path: &Path) -> Result<(Sha256Digest, u64)> {
     let parent = airk_process::directory::OpenedDirectory::open(
         path.parent().context("payload parent missing")?,
     )?;
-    let mut file = parent.open_file(path.file_name().context("payload filename missing")?)?;
+    let file = parent.open_file(path.file_name().context("payload filename missing")?)?;
     #[cfg(windows)]
     airk_process::directory::require_default_stream(path, &file)?;
+    digest_open_file(file)
+}
+
+pub(super) fn digest_open_file(mut file: std::fs::File) -> Result<(Sha256Digest, u64)> {
     let mut hash = Sha256::new();
     let bytes = std::io::copy(&mut file, &mut hash)?;
     Ok((Sha256Digest::from_bytes(hash.finalize().into()), bytes))
@@ -169,6 +174,10 @@ pub(crate) fn pointer_path() -> Result<PathBuf> {
     if let Some(pointer) = super::in_place_journey::pointer() {
         return Ok(pointer);
     }
+    #[cfg(all(test, unix))]
+    if let Some(pointer) = super::unix_removal_journey::pointer() {
+        return Ok(pointer);
+    }
     airk_process::user_folders::install_pointer()
 }
 
@@ -182,13 +191,66 @@ fn pointer_folder() -> Result<PathBuf> {
 /// The installation lock beside the pointer: one setup operation per user
 /// at a time, whatever locations it chose (§5.6 phase 1).
 pub(crate) fn lock() -> Result<PrivateLock> {
+    lock_until(contention_deadline())
+}
+
+/// The one time budget for another setup to finish. A run that needs both the
+/// wrapper lease and the installation lock spends it once.
+const CONTENTION: Duration = Duration::from_secs(5);
+
+pub(super) fn contention_deadline() -> Instant {
+    Instant::now() + CONTENTION
+}
+
+/// The budget of a native step below an outer installer, which began it and
+/// passes its end in Unix milliseconds. After that the step does not wait. A
+/// changed computer clock cannot give more than one whole budget.
+pub(super) fn remaining_deadline(until: Option<u64>, now: u64) -> Instant {
+    let left = until.map_or(CONTENTION, |until| {
+        Duration::from_millis(until.saturating_sub(now)).min(CONTENTION)
+    });
+    Instant::now() + left
+}
+
+pub(super) fn lock_until(deadline: Instant) -> Result<PrivateLock> {
     let folder = pointer_folder()?;
     airk_ipc::endpoint::prepare_root(&folder)?;
-    private_record::lock(
-        &folder,
-        LOCK_FILE,
-        "installation_in_progress: another AIRK Service setup or uninstall is running for this user",
-    )
+    setup_lock(&folder, deadline, std::thread::sleep)
+}
+
+fn setup_lock(
+    folder: &Path,
+    deadline: Instant,
+    pause: impl FnMut(Duration),
+) -> Result<PrivateLock> {
+    wait_for_lock(deadline, pause, || {
+        private_record::lock(
+            folder,
+            LOCK_FILE,
+            "installation_in_progress: another AIRK Service setup or uninstall is running for this user",
+        )
+    })
+}
+
+/// Retry a held lock until `deadline`. Any other failure returns at once.
+pub(super) fn wait_for_lock(
+    deadline: Instant,
+    mut pause: impl FnMut(Duration),
+    mut attempt: impl FnMut() -> Result<PrivateLock>,
+) -> Result<PrivateLock> {
+    loop {
+        match attempt() {
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<std::fs::TryLockError>(),
+                    Some(std::fs::TryLockError::WouldBlock)
+                ) && Instant::now() < deadline =>
+            {
+                pause(Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
 }
 
 /// The installation the pointer names, verified as the `airk` reader
@@ -276,6 +338,25 @@ pub(crate) fn write_replacement_notice(notice: &ReplacementNotice) -> Result<()>
         MAX_REPLACEMENT_NOTICE_BYTES,
         true,
     )
+}
+
+/// Withdraw the exact operation's notice without removing another owner's notice.
+pub(crate) fn withdraw_replacement_notice(
+    operation_id: airk_core::identity::Incarnation,
+) -> Result<()> {
+    let folder = pointer_folder()?;
+    let authority = airk_process::directory::OpenedDirectory::open(&folder)?;
+    if let Some(raw) = private_record::read_private_at(
+        &authority,
+        REPLACEMENT_NOTICE_FILE,
+        MAX_REPLACEMENT_NOTICE_BYTES,
+    )? {
+        let notice: ReplacementNotice = serde_json::from_slice(&raw)?;
+        if notice.operation_id == operation_id {
+            private_record::remove_private_at(&authority, REPLACEMENT_NOTICE_FILE, &raw)?;
+        }
+    }
+    Ok(())
 }
 
 /// Withdraw the notice; `false` when none existed.
@@ -438,58 +519,105 @@ pub(crate) fn existing_ancestor(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// Fresh Unix placement may reuse the directories left by a purge. The
+/// caller checked the root. Treat an incomplete walk like occupied space.
+#[cfg(unix)]
+pub(super) fn reusable_unix_program(folder: &Path, inventory: &PayloadInventory) -> bool {
+    let Ok((files, directories)) = list_program(folder) else {
+        return false;
+    };
+    files.is_empty()
+        && directories.iter().all(|relative| {
+            // A directory at a file destination would change where mv places it.
+            !inventory.files.contains_key(relative)
+                && !matches!(
+                    relative.as_str(),
+                    super::INVENTORY_FILE | RECORD_FILE | "airkctl-link-owner.txt"
+                )
+                && owned_folder(&folder.join(relative)).is_ok()
+        })
+}
+
 /// Every file below `folder`, relative and `/`-separated; links refused.
 pub(crate) fn list_files(folder: &Path) -> Result<Vec<String>> {
     Ok(list_program(folder)?.0)
 }
 
 pub(super) fn list_program(folder: &Path) -> Result<(Vec<String>, Vec<String>)> {
+    let (files, directories, _) = program_entries(folder, false)?;
+    Ok((files, directories))
+}
+
+pub(super) fn program_entries(
+    folder: &Path,
+    report_untrusted: bool,
+) -> Result<(Vec<String>, Vec<String>, Vec<PathBuf>)> {
+    struct Entries {
+        files: Vec<String>,
+        directories: Vec<String>,
+        untrusted: Vec<PathBuf>,
+    }
     fn visit(
         folder: &Path,
         prefix: &str,
-        found: &mut (Vec<String>, Vec<String>),
+        found: &mut Entries,
         budget: &mut usize,
+        report_untrusted: bool,
     ) -> Result<()> {
         for entry in std::fs::read_dir(folder)? {
             let entry = entry?;
             *budget = budget
                 .checked_sub(1)
                 .context("program folder holds too many entries")?;
-            let name = entry
-                .file_name()
-                .into_string()
-                .map_err(|_| anyhow::anyhow!("non-UTF-8 name in {}", folder.display()))?;
+            let path = entry.path();
+            let Ok(name) = entry.file_name().into_string() else {
+                if report_untrusted {
+                    found.untrusted.push(path);
+                    continue;
+                }
+                bail!("non-UTF-8 name in {}", folder.display());
+            };
             let relative = if prefix.is_empty() {
                 name.clone()
             } else {
                 format!("{prefix}/{name}")
             };
-            let metadata = std::fs::symlink_metadata(entry.path())?;
+            let metadata = std::fs::symlink_metadata(&path)?;
             #[cfg(windows)]
-            {
+            let reparse = {
                 use std::os::windows::fs::MetadataExt;
-                ensure!(
-                    metadata.file_attributes() & 0x400 == 0,
-                    "{} is a reparse point",
-                    entry.path().display()
-                );
+                metadata.file_attributes() & 0x400 != 0
+            };
+            #[cfg(not(windows))]
+            let reparse = false;
+            if reparse || metadata.file_type().is_symlink() {
+                if report_untrusted {
+                    found.untrusted.push(path);
+                    continue;
+                }
+                let kind = if reparse { "reparse point" } else { "link" };
+                bail!("{} is a {kind}", path.display());
             }
-            if metadata.file_type().is_symlink() {
-                bail!("{} is a link", entry.path().display());
-            } else if metadata.is_dir() {
-                visit(&entry.path(), &relative, found, budget)?;
-                found.1.push(relative);
+            if metadata.is_dir() {
+                visit(&path, &relative, found, budget, report_untrusted)?;
+                found.directories.push(relative);
+            } else if metadata.is_file() || !report_untrusted {
+                found.files.push(relative);
             } else {
-                found.0.push(relative);
+                found.untrusted.push(path);
             }
         }
         Ok(())
     }
-    let mut found = (Vec::new(), Vec::new());
+    let mut found = Entries {
+        files: Vec::new(),
+        directories: Vec::new(),
+        untrusted: Vec::new(),
+    };
     let mut budget = MAX_LISTED_ENTRIES;
-    visit(folder, "", &mut found, &mut budget)?;
-    found.0.sort();
-    Ok(found)
+    visit(folder, "", &mut found, &mut budget, report_untrusted)?;
+    found.files.sort();
+    Ok((found.files, found.directories, found.untrusted))
 }
 
 /// Whether a non-empty `folder` was evidently made by AIRK for `role`
@@ -590,5 +718,57 @@ pub(crate) fn absent_or_empty(folder: &Path) -> Result<bool> {
         Err(error) => Err(error.into()),
         Ok(metadata) if metadata.is_dir() => Ok(std::fs::read_dir(folder)?.next().is_none()),
         Ok(_) => Ok(false),
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn wrapper_setup_waits_for_a_brief_install_lock() -> Result<()> {
+        let temp = airk_host::test_support::tempdir()?;
+        let root = temp.path().canonicalize()?.join("install-pointer");
+        airk_ipc::endpoint::prepare_root(&root)?;
+        let mut held = Some(private_record::lock(
+            &root,
+            LOCK_FILE,
+            "fixture holds setup",
+        )?);
+        let mut pauses = 0;
+        let lock = setup_lock(&root, contention_deadline(), |_| {
+            pauses += 1;
+            drop(held.take());
+        })?;
+        assert_eq!(pauses, 1);
+        drop(lock);
+        Ok(())
+    }
+
+    #[test]
+    fn a_step_after_the_wrappers_budget_does_not_wait_for_a_held_lock() -> Result<()> {
+        let temp = airk_host::test_support::tempdir()?;
+        let root = temp.path().canonicalize()?.join("install-pointer");
+        airk_ipc::endpoint::prepare_root(&root)?;
+        let held = private_record::lock(&root, LOCK_FILE, "fixture holds setup")?;
+        let refused = setup_lock(&root, remaining_deadline(Some(9_000), 9_000), |_| {
+            panic!("the wrapper has already waited")
+        })
+        .err()
+        .context("a held lock was taken")?;
+        assert!(
+            refused
+                .to_string()
+                .starts_with("installation_in_progress: ")
+        );
+        // Some of the budget is left, so the step waits for that long only.
+        let mut held = Some(held);
+        setup_lock(&root, remaining_deadline(Some(12_000), 9_000), |_| {
+            drop(held.take());
+        })?;
+        let latest = Instant::now() + CONTENTION;
+        assert!(remaining_deadline(Some(12_000), 9_000) < latest);
+        assert!(remaining_deadline(Some(900_000), 9_000) <= Instant::now() + CONTENTION);
+        Ok(())
     }
 }

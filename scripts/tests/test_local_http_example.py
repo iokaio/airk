@@ -19,23 +19,6 @@ BASE = load("local_api_http_fixture", ROOT / "scripts/tests/test_http_fixture.py
 EXAMPLE = load("local_http_example", ROOT / "examples/local_http_client.py")
 
 
-class ScopeArgumentTests(unittest.TestCase):
-    def test_scope_options_merge_into_tool_arguments(self):
-        workspace = str(Path(__file__).resolve().parent)
-        self.assertEqual(EXAMPLE.scoped({"query": "q", "index_ids": ["a"]}, ["a", "b"], ["s"], workspace),
-                         {"query": "q", "index_ids": ["a", "b"], "index_set_ids": ["s"], "workspace": workspace})
-        self.assertEqual(EXAMPLE.scoped({"query": "q"}), {"query": "q"})
-
-    def test_relative_or_conflicting_workspace_is_refused(self):
-        with self.assertRaisesRegex(ValueError, "workspace"):
-            EXAMPLE.scoped({}, workspace="relative/folder")
-        absolute = str(Path(__file__).resolve().parent)
-        with self.assertRaisesRegex(ValueError, "workspace"):
-            EXAMPLE.scoped({"workspace": absolute + "-other"}, workspace=absolute)
-        with self.assertRaisesRegex(ValueError, "index_ids"):
-            EXAMPLE.scoped({"index_ids": "a"}, ["b"])
-
-
 class LocalHttpExampleTests(unittest.TestCase):
     setUpClass = classmethod(BASE.ActualHttpFixtureTests.setUpClass.__func__)
     tearDownClass = classmethod(BASE.ActualHttpFixtureTests.tearDownClass.__func__)
@@ -51,13 +34,14 @@ class LocalHttpExampleTests(unittest.TestCase):
         return str(control)
 
     def test_real_http_returns_complete_tool_result_without_authorization(self):
-        with self.server() as (connection, observed):
-            workspace = str(self.root)
-            arguments = EXAMPLE.scoped({"query": "original fictional evidence"}, ["alpha"], ["team"], workspace)
-            status, result = EXAMPLE.query(self.control(connection["endpoint"]), "search", arguments)
+        scope_headers = []
+        with self.server(scope_headers=scope_headers) as (connection, observed):
+            arguments = {"query": "original fictional evidence"}
+            status, result = EXAMPLE.query(self.control(connection["endpoint"]), "search", arguments, scope="team")
             self.assertEqual(status, 200)
-            self.assertEqual(result, {"content": [], "structuredContent": {"arguments": {"query": "original fictional evidence", "index_ids": ["alpha"], "index_set_ids": ["team"], "workspace": workspace}, "future_field": {"retained": True}}, "isError": False})
+            self.assertEqual(result, {"content": [], "structuredContent": {"arguments": arguments, "future_field": {"retained": True}}, "isError": False})
             self.assertEqual(observed, [(None, None)])
+            self.assertEqual(scope_headers, ["team"])
 
     def test_legacy_https_unready_or_named_host_endpoint_sends_nothing(self):
         with self.server() as (connection, observed):

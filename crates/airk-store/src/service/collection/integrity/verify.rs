@@ -134,6 +134,7 @@ pub struct ProjectionOversized {
 pub struct ProjectionAuditProgress {
     #[serde(default)]
     schema: u32,
+    /// Always false. The saved receipt keeps both names until its next format.
     #[serde(default)]
     preserved_v1_dates: bool,
     #[serde(default)]
@@ -203,63 +204,6 @@ impl ProjectionAuditProgress {
             physical_metadata_bytes: 0,
         }
     }
-    fn upgrade(&mut self) {
-        if self.schema == 4 {
-            return;
-        }
-        let mut next = Self::new(self.artifact_root, self.started_unix_ms);
-        next.preserved_v1_dates = true;
-        next.preserved_v2_dates = self.schema >= 2;
-        if self.schema >= 2 {
-            next.native_edges.first_observed_unix_ms = self.native_edges.first_observed_unix_ms;
-            next.native_edges.through_unix_ms = self.native_edges.through_unix_ms;
-            // The imported component set is unchanged by retained-text ranges.
-            next.imported = self.imported.clone();
-        }
-        if self.schema >= 3 {
-            next.read_ranges.first_observed_unix_ms = self.read_ranges.first_observed_unix_ms;
-            next.read_ranges.through_unix_ms = self.read_ranges.through_unix_ms;
-        }
-        next.first_oversized = self.first_oversized.clone();
-        next.scalars.first_observed_unix_ms = self.scalars.first_observed_unix_ms;
-        next.scalars.through_unix_ms = self.scalars.through_unix_ms;
-        next.native_facts.first_observed_unix_ms = self.native_facts.first_observed_unix_ms;
-        next.native_facts.through_unix_ms = self.native_facts.through_unix_ms;
-        if let Some(pending) = &self.pending {
-            if pending.scalars {
-                next.scalars
-                    .first_observed_unix_ms
-                    .get_or_insert(pending.logical_certified_unix_ms);
-                next.scalars.through_unix_ms = Some(pending.logical_certified_unix_ms);
-            }
-            next.native_facts.first_observed_unix_ms = next
-                .native_facts
-                .first_observed_unix_ms
-                .or(pending.physical_first_unix_ms);
-            next.native_facts.through_unix_ms = pending
-                .physical_through_unix_ms
-                .or(next.native_facts.through_unix_ms);
-        }
-        if self.schema >= 2
-            && let Some(pending) = &self.pending
-        {
-            if let Some(edges) = &pending.native_edges {
-                next.native_edges.first_observed_unix_ms = next
-                    .native_edges
-                    .first_observed_unix_ms
-                    .or(edges.physical_first_unix_ms);
-                next.native_edges.through_unix_ms = edges
-                    .physical_through_unix_ms
-                    .or(next.native_edges.through_unix_ms);
-            } else if pending.native_edges_empty {
-                next.native_edges
-                    .first_observed_unix_ms
-                    .get_or_insert(pending.logical_certified_unix_ms);
-                next.native_edges.through_unix_ms = Some(pending.logical_certified_unix_ms);
-            }
-        }
-        *self = next;
-    }
     fn record(
         &mut self,
         path: &str,
@@ -282,7 +226,7 @@ impl ProjectionAuditProgress {
     }
     fn validate(&self) -> Result<()> {
         ensure!(
-            matches!(self.schema, 0 | 2 | 3 | 4),
+            self.schema == 4,
             "unsupported projection continuation schema"
         );
         ensure!(
@@ -326,71 +270,64 @@ impl ProjectionAuditProgress {
                 edges.validate()?;
             }
         }
-        let mut components = vec![&self.scalars, &self.native_facts];
-        if self.schema >= 2 {
-            components.push(&self.native_edges);
-        }
-        if self.schema >= 3 {
-            components.push(&self.read_ranges);
-        }
-        for (component_index, component) in components.into_iter().enumerate() {
+        for component in [
+            &self.scalars,
+            &self.native_facts,
+            &self.native_edges,
+            &self.read_ranges,
+        ] {
             ensure!(
                 component.checked_files.checked_add(component.missing_files)
                     == Some(self.visited_files)
                     && ((component.checked_files == 0
                         && component.first_observed_unix_ms.is_none()
                         && component.through_unix_ms.is_none())
-                        || ((component.checked_files > 0
-                            || ((self.preserved_v1_dates && component_index < 2)
-                                || (self.preserved_v2_dates && component_index < 4)))
+                        || (component.checked_files > 0
                             && component.first_observed_unix_ms.is_some()
                             && component.through_unix_ms.is_some())),
                 "invalid projection audit coverage counters"
             );
         }
-        if self.schema >= 2 {
-            ensure!(
-                self.imported
-                    .coverage
-                    .checked_files
-                    .checked_add(self.imported.coverage.missing_files)
-                    .is_some_and(|count| count <= 1)
-                    && (!self.imported.evaluated || self.imported.pending.is_none()),
-                "invalid imported audit coverage"
-            );
-            let imported = &self.imported;
-            let records = imported
+        ensure!(
+            self.imported
                 .coverage
                 .checked_files
-                .checked_add(imported.coverage.missing_files)
-                .context("import coverage count overflow")?;
+                .checked_add(self.imported.coverage.missing_files)
+                .is_some_and(|count| count <= 1)
+                && (!self.imported.evaluated || self.imported.pending.is_none()),
+            "invalid imported audit coverage"
+        );
+        let imported = &self.imported;
+        let records = imported
+            .coverage
+            .checked_files
+            .checked_add(imported.coverage.missing_files)
+            .context("import coverage count overflow")?;
+        ensure!(
+            (!imported.evaluated && records == 0)
+                || (imported.evaluated
+                    && records == u64::from(imported.authoritative_digest.is_some())),
+            "imported coverage settled before component completion"
+        );
+        ensure!(
+            imported.authoritative_digest.is_some()
+                == imported.authoritative_first_unix_ms.is_some()
+                && imported.authoritative_digest.is_some()
+                    == imported.authoritative_through_unix_ms.is_some()
+                && (imported.coverage.checked_files == 0
+                    || (imported.coverage.first_observed_unix_ms.is_some()
+                        && imported.coverage.through_unix_ms.is_some()))
+                && (imported.coverage.checked_files > 0
+                    || (imported.coverage.first_observed_unix_ms.is_none()
+                        && imported.coverage.through_unix_ms.is_none())),
+            "invalid imported component dates"
+        );
+        if let Some(pending) = &self.imported.pending {
+            pending.validate()?;
             ensure!(
-                (!imported.evaluated && records == 0)
-                    || (imported.evaluated
-                        && records == u64::from(imported.authoritative_digest.is_some())),
-                "imported coverage settled before component completion"
+                self.exhausted && imported.authoritative_digest.is_some(),
+                "import continuation precedes component admission"
             );
-            ensure!(
-                imported.authoritative_digest.is_some()
-                    == imported.authoritative_first_unix_ms.is_some()
-                    && imported.authoritative_digest.is_some()
-                        == imported.authoritative_through_unix_ms.is_some()
-                    && (imported.coverage.checked_files == 0
-                        || (imported.coverage.first_observed_unix_ms.is_some()
-                            && imported.coverage.through_unix_ms.is_some()))
-                    && (imported.coverage.checked_files > 0
-                        || (imported.coverage.first_observed_unix_ms.is_none()
-                            && imported.coverage.through_unix_ms.is_none())),
-                "invalid imported component dates"
-            );
-            if let Some(pending) = &self.imported.pending {
-                pending.validate()?;
-                ensure!(
-                    (self.exhausted || self.preserved_v2_dates)
-                        && imported.authoritative_digest.is_some(),
-                    "import continuation precedes component admission"
-                );
-            }
         }
         Ok(())
     }
@@ -720,10 +657,7 @@ struct ProjectionReceipt {
 impl ProjectionReceipt {
     fn validate(&self, owner: Sha256Digest) -> Result<()> {
         ensure!(
-            matches!(
-                (self.version, self.progress.schema),
-                (1, 0) | (2, 2) | (3, 3) | (4, 4)
-            ) && self.owner == owner,
+            (self.version, self.progress.schema) == (4, 4) && self.owner == owner,
             "foreign projection audit receipt"
         );
         self.progress.validate()
@@ -754,11 +688,7 @@ impl IntegrityOwner<'_> {
         Ok((receipt.job == job
             && receipt.incarnation == head.scope.incarnation
             && receipt.progress.artifact_root == head.artifact_root)
-            .then_some(receipt.progress)
-            .map(|mut progress| {
-                progress.upgrade();
-                progress
-            }))
+            .then_some(receipt.progress))
     }
 }
 impl RecoveryReceipt {
@@ -1457,6 +1387,22 @@ impl IntegrityOwner<'_> {
             Some(epoch),
         )
     }
+    /// The error of a checkpoint that stopped this audit at a safe point.
+    pub(super) fn with_drain_proof(
+        &self,
+        job: Sha256Digest,
+        error: anyhow::Error,
+    ) -> anyhow::Error {
+        match crate::service::registry::AuditDrainProof::new(
+            self.registry,
+            self.lease,
+            self.bound,
+            job,
+        ) {
+            Ok(proof) => error.context(proof),
+            Err(_) => error,
+        }
+    }
     fn verify_turn_inner(
         &self,
         writer: &mut crate::WriterLock,
@@ -1474,17 +1420,7 @@ impl IntegrityOwner<'_> {
             "invalid off-query verification bounds"
         );
         if let Err(error) = checkpoint() {
-            return Err(
-                match crate::service::registry::AuditDrainProof::new(
-                    self.registry,
-                    self.lease,
-                    self.bound,
-                    job,
-                ) {
-                    Ok(proof) => error.context(proof),
-                    Err(_) => error,
-                },
-            );
+            return Err(self.with_drain_proof(job, error));
         }
         let fence = self.check()?;
         ensure!(
@@ -1505,7 +1441,7 @@ impl IntegrityOwner<'_> {
         let read = selected.store.current_read(&scope)?;
         let head = read.head().clone();
         let mut observation = {
-            let _lock = manifest_lock(&self.collection.directory)?;
+            let _held = self.hold_receipts()?;
             self.load(fence.0)?
         };
         if let Some(epoch) = recovery {
@@ -2124,7 +2060,7 @@ impl IntegrityOwner<'_> {
         };
         drop(read);
         let persistence = (|| -> Result<()> {
-            let _lock = manifest_lock(&self.collection.directory)?;
+            let _held = self.hold_receipts()?;
             ensure!(
                 self.check()? == fence && writer.census_mutation_epoch() == generation,
                 "verification owner changed"
@@ -2226,17 +2162,7 @@ impl IntegrityOwner<'_> {
                 )));
             }
             (Err(primary), Ok(())) if interrupted => {
-                return Err(
-                    match crate::service::registry::AuditDrainProof::new(
-                        self.registry,
-                        self.lease,
-                        self.bound,
-                        job,
-                    ) {
-                        Ok(proof) => primary.context(proof),
-                        Err(_) => primary,
-                    },
-                );
+                return Err(self.with_drain_proof(job, primary));
             }
             (Err(primary), Ok(())) => return Err(primary),
             (Ok(()), Err(persist)) => return Err(persist),

@@ -84,13 +84,15 @@ fn catalog_maintenance_settles_a_saved_terminal_receipt_without_another_request(
     crate::local_ipc::prepare_root(&root)?;
     let instance = Incarnation::from_bytes([1; 16]);
     let mut registry = airk_host::catalog_test_fixture::authority_one(&root, instance)?;
+    let folder = airk_host::catalog_test_fixture::empty_folder(&mut registry, owner.path(), 30)?;
     let id = QueryProjectId::from_identity(Incarnation::from_bytes([2; 16]));
     let create = request(
         &registry,
         10,
-        CatalogOperation::CreateProject {
+        CatalogOperation::CreateGroup {
             id,
             name: "Maintenance receipt fixture".into(),
+            rules: folder.rules(),
         },
     )?;
     let preview = registry.catalog_preview(&create)?.identity()?;
@@ -147,6 +149,7 @@ fn actor_preserves_full_terminal_receipt_while_unrelated_cleanup_keeps_admission
     crate::local_ipc::prepare_root(&root)?;
     let mut registry =
         airk_host::catalog_test_fixture::authority_one(&root, Incarnation::from_bytes([1; 16]))?;
+    let folder = airk_host::catalog_test_fixture::empty_folder(&mut registry, owner.path(), 30)?;
     let projects = [
         QueryProjectId::from_identity(Incarnation::from_bytes([2; 16])),
         QueryProjectId::from_identity(Incarnation::from_bytes([3; 16])),
@@ -155,9 +158,10 @@ fn actor_preserves_full_terminal_receipt_while_unrelated_cleanup_keeps_admission
         let create = request(
             &registry,
             10 + offset as u8,
-            CatalogOperation::CreateProject {
+            CatalogOperation::CreateGroup {
                 id: *id,
                 name: format!("Actor receipt fixture {offset}"),
+                rules: folder.rules(),
             },
         )?;
         let preview = registry.catalog_preview(&create)?.identity()?;

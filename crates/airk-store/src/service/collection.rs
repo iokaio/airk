@@ -6,10 +6,7 @@ use crate::{
     current::{CurrentToken, gate::Gate},
     quota::Quota,
 };
-use airk_core::{
-    graph_storage::GraphRecordReader,
-    identity::{Incarnation, Sha256Digest, framed_digest},
-};
+use airk_core::identity::{Incarnation, Sha256Digest, framed_digest};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -29,6 +26,9 @@ pub(crate) use setup::initial_metadata as initial_setup_metadata;
 mod cleanup;
 pub mod integrity;
 mod purge;
+#[cfg(test)]
+pub(crate) use purge::held::STEPS as REMOVAL_STEPS;
+pub(crate) use purge::held::reached as removal_step;
 
 mod settings_capture;
 pub use settings_capture::CapturedCollectionSettings;
@@ -47,6 +47,25 @@ impl std::error::Error for SelectionContention {}
 
 fn manifest_lock(directory: &Path) -> Result<super::OwnershipFile> {
     retry_manifest_lock(|| acquire_file(directory, "manifest.lock"))
+}
+
+/// For work that only needs the selection to stay as it is. Reads go on.
+fn shared_manifest_lock(directory: &Path) -> Result<super::OwnershipFile> {
+    retry_manifest_lock(|| super::acquire_shared_file(directory, "manifest.lock"))
+}
+
+/// Whether this error of a read says only that a lock or a database is busy,
+/// so that the same step can succeed a moment later.
+pub fn only_busy(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref(),
+        Some(std::fs::TryLockError::WouldBlock)
+    ) || matches!(
+        error
+            .downcast_ref::<rusqlite::Error>()
+            .and_then(rusqlite::Error::sqlite_error_code),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
 }
 
 fn retry_manifest_lock(
@@ -169,81 +188,6 @@ fn owner_digest(owner: &Owner) -> Result<Sha256Digest> {
     digest(&identity)
 }
 
-pub(crate) fn relocated_owner(
-    data: &Path,
-    destination: &Path,
-    root: &str,
-    collection: &str,
-) -> Result<(Vec<u8>, Vec<u8>)> {
-    let existing = Collection::existing(data, root, collection)?;
-    existing.manifest()?;
-    let before = serde_json::to_vec(&existing.owner)?;
-    let mut owner = existing.owner;
-    if owner.identity_data_root.is_none() {
-        owner.identity_data_root = Some(owner.data_root.clone());
-    }
-    owner.data_root = destination
-        .to_str()
-        .context("non-UTF-8 relocated data root")?
-        .into();
-    ensure!(
-        owner_digest(&owner)? == existing.binding,
-        "relocation changed collection identity"
-    );
-    Ok((before, serde_json::to_vec(&owner)?))
-}
-
-type RelocatedOwner = (PathBuf, Vec<u8>, Vec<u8>);
-pub(crate) fn relocation_owners(data: &Path, destination: &Path) -> Result<Vec<RelocatedOwner>> {
-    let namespace = data.join("collections-1.4");
-    if !namespace.try_exists()? {
-        return Ok(Vec::new());
-    }
-    ensure!(
-        plain(&namespace)?.is_dir(),
-        "invalid collection namespace during relocation"
-    );
-    let entries = fs::read_dir(&namespace)?
-        .take(1028)
-        .collect::<std::io::Result<Vec<_>>>()?;
-    ensure!(
-        entries.len() <= 1027,
-        "index migration collection allowance exceeded"
-    );
-    let mut owners = Vec::new();
-    for entry in entries {
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| anyhow::anyhow!("non-UTF-8 collection name"))?;
-        if matches!(
-            name.as_str(),
-            ".writer-locks" | ".reader-locks" | ".current-gates"
-        ) {
-            ensure!(
-                plain(&entry.path())?.is_dir(),
-                "invalid shared lock namespace"
-            );
-            continue;
-        }
-        crate::validate_collection(&name)?;
-        let path = entry.path().join("service-owner.json");
-        let owner: Owner = json(&path)?;
-        let (before, after) = relocated_owner(data, destination, &owner.root, &name)?;
-        owners.push((
-            PathBuf::from("collections-1.4")
-                .join(name)
-                .join("service-owner.json"),
-            before,
-            after,
-        ));
-    }
-    ensure!(
-        owners.len() <= 1024,
-        "index migration collection allowance exceeded"
-    );
-    Ok(owners)
-}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Retired {
@@ -312,6 +256,15 @@ pub struct RetirementReport {
 }
 
 fn retirement_inventory(directory: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    retirement_inventory_of(directory, |_, _| Ok(()))
+}
+
+/// `seen` gets each directory before its entries are read, and each file, with
+/// whether it is a directory.
+fn retirement_inventory_of(
+    directory: &Path,
+    mut seen: impl FnMut(&Path, bool) -> Result<()>,
+) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     let mut pending = vec![(directory.to_path_buf(), 0usize)];
     let mut files = Vec::new();
     let mut directories = Vec::new();
@@ -319,6 +272,7 @@ fn retirement_inventory(directory: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>)
     while let Some((path, depth)) = pending.pop() {
         ensure!(depth <= 4, "retirement directory depth exceeded");
         ensure!(plain(&path)?.is_dir(), "invalid retirement directory");
+        seen(&path, true)?;
         directories.push(path.clone());
         for entry in fs::read_dir(&path)? {
             visited += 1;
@@ -379,6 +333,7 @@ fn retirement_inventory(directory: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>)
             if metadata.is_dir() {
                 pending.push((path, depth + 1));
             } else {
+                seen(&path, false)?;
                 files.push(path);
                 if files.len() > 4096 {
                     // The retired receipt and exclusion already prove this
@@ -618,14 +573,15 @@ impl Collection {
     }
     fn retire_locked(&self) -> Result<RetirementReport> {
         let snapshot = {
-            let _lock = manifest_lock(&self.directory)?;
+            let _lock = shared_manifest_lock(&self.directory)?;
             self.manifest()?
         };
+        let disposable = self.disposable_retired_slots(&snapshot)?;
         let mut report = RetirementReport {
-            pending: snapshot.retired.len(),
+            pending: disposable.len(),
             ..Default::default()
         };
-        for retired in snapshot.retired.iter().take(1) {
+        for retired in disposable.into_iter().take(1) {
             let directory = self.slot(retired.slot);
             // Recreate only a receipt-bound empty slot when a crash separated
             // deletion from allowance retirement; never initialize a database.
@@ -691,7 +647,7 @@ impl Collection {
             manifest.retired.retain(|entry| entry.slot != retired.slot);
             write(self, "active.json", &manifest)?;
             report.removed_directories += 1;
-            report.pending = manifest.retired.len();
+            report.pending = self.disposable_retired_slots(&manifest)?.len();
         }
         Ok(report)
     }
@@ -824,9 +780,8 @@ impl Collection {
     }
     /// Inspect an already registered publication before admitting background work.
     /// Registrations with no collection yet keep the normal initial setup path.
-    pub fn check_registered_vector_engine(
+    pub fn check_registered_index_format(
         project: &airk_core::service::ProjectRegistration,
-        runtime: &Path,
     ) -> Result<()> {
         crate::validate_collection(&project.collection)?;
         let data = Path::new(&project.data_root);
@@ -841,11 +796,7 @@ impl Collection {
         let selection = collection.select_existing_locked()?;
         selection
             .store
-            .check_vector_publication(&project.root, &project.collection, Some(runtime))
-    }
-
-    pub(crate) fn validate_metadata(&self) -> Result<()> {
-        self.manifest().map(|_| ())
+            .check_index_format(&project.root, &project.collection)
     }
 
     fn slot(&self, slot: Incarnation) -> PathBuf {
@@ -877,24 +828,104 @@ impl Collection {
     /// Keep it through the whole request, not in an idle kernel/session cache.
     pub fn select(&self) -> Result<Selection> {
         // Concurrent readers only exclude manifest replacement, not each other.
+        let _lock = shared_manifest_lock(&self.directory)?;
+        self.select_locked()
+    }
+    /// [`Self::select`] without a wait, for a caller with a limit of its own.
+    pub fn try_select(&self) -> Result<Selection> {
         let _lock =
-            retry_manifest_lock(|| super::acquire_shared_file(&self.directory, "manifest.lock"))?;
+            super::acquire_shared_file(&self.directory, "manifest.lock").map_err(|error| {
+                if only_busy(&error) {
+                    error.context(SelectionContention)
+                } else {
+                    error
+                }
+            })?;
+        self.select_locked()
+    }
+    /// The caller holds the manifest lock, shared.
+    fn select_locked(&self) -> Result<Selection> {
         let manifest = self.manifest()?;
         let store = self.context_store(self.slot(manifest.active))?;
         let gate = Gate::shared(&store)?;
         Ok(Selection { store, _gate: gate })
     }
+    /// The publication that a new request would read now, or `None` when a
+    /// replacement switched the slot during this look. `between` runs after the
+    /// slot was read and before its token is.
+    ///
+    /// This looks once and never waits. Each reading of the slot takes the
+    /// manifest lock once, shared, and lets it go; nothing is held while the
+    /// token is read except the slot's own object lease, which only defers its
+    /// removal. A lock or a database that is busy is an error ([`only_busy`]),
+    /// after which the caller may look again.
+    pub fn look_at_selected(&self, between: impl FnOnce()) -> Result<Option<CurrentToken>> {
+        self.look_with(
+            || super::acquire_shared_file(&self.directory, "manifest.lock"),
+            between,
+        )
+    }
+
+    fn look_with(
+        &self,
+        mut acquire: impl FnMut() -> Result<super::OwnershipFile>,
+        between: impl FnOnce(),
+    ) -> Result<Option<CurrentToken>> {
+        let mut active = || {
+            let _lock = acquire()?;
+            Ok::<_, anyhow::Error>(self.manifest()?.active)
+        };
+        let slot = active()?;
+        between();
+        let token = (|| {
+            let store = self.context_store(self.slot(slot))?;
+            let _gate = Gate::shared_existing(&store)?;
+            store.plain_token_nowait(&self.owner.root, &self.owner.collection)
+        })();
+        // A slot that was replaced says nothing, whatever its token was.
+        if active()? != slot {
+            return Ok(None);
+        }
+        token.map(Some)
+    }
+
     pub(crate) fn select_existing_locked(&self) -> Result<ExistingSelection> {
+        self.select_existing(false)?
+            .context("existing publication selection missing")
+    }
+
+    /// Setup can inspect a verified empty slot without opening an object gate
+    /// that is created only when the index is first opened.
+    pub(crate) fn select_existing_for_setup(&self) -> Result<Option<ExistingSelection>> {
+        self.select_existing(true)
+    }
+
+    fn select_existing(&self, allow_empty: bool) -> Result<Option<ExistingSelection>> {
         let lock =
             retry_manifest_lock(|| super::acquire_existing_file(&self.directory, "manifest.lock"))?;
         let manifest = self.manifest()?;
         let store = self.context_store(self.slot(manifest.active))?;
+        if allow_empty
+            && std::fs::symlink_metadata(store.directory().join(crate::index::DATABASE_FILE))
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        {
+            match std::fs::symlink_metadata(store.directory().join("current.sqlite3")) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Ok(metadata) if metadata.is_file() => {
+                    return Err(anyhow::Error::new(crate::index::IncompatibleIndex)
+                        .context("storage uses an obsolete publication format"));
+                }
+                _ => anyhow::bail!("storage uses an unreadable publication format"),
+            }
+            store.ensure_index_ready()?;
+            return Ok(None);
+        }
         let gate = Gate::shared_existing(&store)?;
-        Ok(ExistingSelection {
+        Ok(Some(ExistingSelection {
             store,
             _gate: gate,
             _manifest: lock,
-        })
+        }))
     }
     pub fn selected_store(&self) -> Result<FileStore> {
         Ok(self.select()?.store)
@@ -908,9 +939,7 @@ impl Collection {
                 && owner_registration(&owner)? == owner_registration(&self.owner)?,
             "diagnostic collection ownership changed"
         );
-        let _lock = retry_manifest_lock(|| {
-            crate::store_fs::acquire_shared_file(&self.directory, "manifest.lock")
-        })?;
+        let _lock = shared_manifest_lock(&self.directory)?;
         Ok(FileStore::new(self.slot(self.manifest()?.active)))
     }
     /// Pin the exact active slot with replacement ownership and its writer.
@@ -941,14 +970,14 @@ impl Collection {
         })
     }
     pub fn completed_rebuild(&self, job: Sha256Digest) -> Result<bool> {
-        let _lock = manifest_lock(&self.directory)?;
+        let _lock = shared_manifest_lock(&self.directory)?;
         Ok(self
             .manifest()?
             .last_rebuild
             .is_some_and(|receipt| receipt.job == job))
     }
     pub fn last_rebuild_receipt(&self) -> Result<Option<RebuildReceipt>> {
-        let _lock = manifest_lock(&self.directory)?;
+        let _lock = shared_manifest_lock(&self.directory)?;
         Ok(self.manifest()?.last_rebuild)
     }
     pub fn begin_replacement(&self, slot: Incarnation, job: Sha256Digest) -> Result<Replacement> {
@@ -987,8 +1016,29 @@ impl Collection {
     /// An available replacement lock proves the old build owner no longer runs.
     /// Selection remains usable even when classification/cleanup needs a retry.
     pub fn pending_retirements(&self) -> Result<usize> {
-        let _lock = manifest_lock(&self.directory)?;
-        Ok(self.manifest()?.retired.len())
+        let _lock = shared_manifest_lock(&self.directory)?;
+        Ok(self.disposable_retired_slots(&self.manifest()?)?.len())
+    }
+
+    fn disposable_retired_slots<'a>(&self, manifest: &'a Manifest) -> Result<Vec<&'a Retired>> {
+        let mut slots = Vec::with_capacity(manifest.retired.len());
+        for retired in &manifest.retired {
+            if crate::reset::retired_vector_assets(&self.slot(retired.slot))?.is_empty() {
+                slots.push(retired);
+            }
+        }
+        Ok(slots)
+    }
+
+    pub fn retained_retired_vector_assets(&self) -> Result<Vec<&'static str>> {
+        let _lock = shared_manifest_lock(&self.directory)?;
+        let mut assets = std::collections::BTreeSet::new();
+        for retired in &self.manifest()?.retired {
+            assets.extend(crate::reset::retired_vector_assets(
+                &self.slot(retired.slot),
+            )?);
+        }
+        Ok(assets.into_iter().collect())
     }
     pub fn recover_abandoned_replacement(&self) -> Result<()> {
         let _lease = acquire_file(&self.directory, "replacement.lock")?;
@@ -1075,10 +1125,18 @@ impl Replacement {
         let old = self
             .collection
             .context_store(self.collection.slot(manifest.active))?;
-        let old_scope = old.current_scope(
+        let old_scope = match old.current_scope(
             &self.collection.owner.root,
             &self.collection.owner.collection,
-        )?;
+        ) {
+            Ok(scope) => scope,
+            Err(error)
+                if expected_head.is_none() && error.is::<crate::index::IncompatibleIndex>() =>
+            {
+                None
+            }
+            Err(error) => return Err(error),
+        };
         if let Some(expected) = expected_head {
             let scope = old_scope.as_ref().context("replacement base disappeared")?;
             let base = selected.unwrap_or(&old);
@@ -1086,18 +1144,7 @@ impl Replacement {
                 base.directory() == old.directory(),
                 "replacement selection differs from reviewed base"
             );
-            let token = match base.current_read(scope).and_then(|read| read.token()) {
-                Ok(token) => token,
-                Err(error) => {
-                    let refusal =
-                        error.downcast::<airk_core::readiness::VectorEngineReindexRequired>()?;
-                    CurrentToken {
-                        incarnation: refusal.indexed_revision.incarnation,
-                        sequence: refusal.indexed_revision.generation,
-                        digest: refusal.indexed_revision.revision,
-                    }
-                }
-            };
+            let token = base.current_read(scope)?.token()?;
             ensure!(token == expected, "replacement publication base changed");
         }
         ensure!(
@@ -1128,21 +1175,6 @@ impl Replacement {
             "replacement publication is incomplete"
         );
         read.verify_lexical_integrity()?;
-        let counts = read.counts()?;
-        ensure!(
-            counts.allocated_count <= 1_000_000,
-            "replacement graph validation count exceeded"
-        );
-        let mut bytes = 0u64;
-        for id in 0..counts.allocated_count {
-            bytes = bytes
-                .checked_add(read.read(u32::try_from(id)?)?.bytes.len() as u64)
-                .context("replacement graph validation overflow")?;
-            ensure!(
-                bytes <= 1 << 30,
-                "replacement graph validation byte budget exceeded"
-            );
-        }
         // The plain index has no keyed map: SQLite's own checks of the
         // replacement database stand in for the map traversal.
         crate::index::IndexWriter::open(store.directory())?.verify()?;
@@ -1195,22 +1227,9 @@ pub fn validate_location(path: &Path, data_root: &Path, collection: &str) -> Res
     );
     Ok(())
 }
-pub(crate) fn validate_usage_directory(directory: &Path) -> Result<()> {
-    let store = FileStore::new(directory);
-    let managed = store.managed_path()?;
-    ensure!(
-        managed.namespace == "collections-1.4" && managed.slot.is_none(),
-        "invalid service usage owner"
-    );
-    let owner: Owner = json(&directory.join("service-owner.json"))?;
-    Collection::existing(managed.root, &owner.root, managed.collection)?.manifest()?;
-    Ok(())
-}
-
-const SETTINGS: [&str; 5] = [
+const SETTINGS: [&str; 4] = [
     "roots.json",
     "extraction-policy.json",
-    "vector-policy.json",
     "compression-policy.json",
     "scan-limits.json",
 ];
@@ -1237,18 +1256,14 @@ fn settings(source: &FileStore, root: &str) -> Result<Vec<(&'static str, Vec<u8>
             "saved configuration budget exceeded"
         );
         let value: serde_json::Value = serde_json::from_slice(&bytes)?;
-        if name == "usage-policy.json" {
-            crate::usage::policy(source.directory())?;
-        } else {
-            ensure!(
-                value
-                    .get("owner_root")
-                    .or_else(|| value.get("root"))
-                    .and_then(serde_json::Value::as_str)
-                    == Some(root),
-                "foreign saved service configuration"
-            );
-        }
+        ensure!(
+            value
+                .get("owner_root")
+                .or_else(|| value.get("root"))
+                .and_then(serde_json::Value::as_str)
+                == Some(root),
+            "foreign saved service configuration"
+        );
         if let Some(collection) = value.get("collection") {
             ensure!(
                 collection.as_str() == Some(source.collection_id()?),
@@ -1265,7 +1280,7 @@ fn settings_id(settings: &[(&str, Vec<u8>)]) -> Sha256Digest {
         parts.push(name.as_bytes());
         parts.push(bytes.as_slice());
     }
-    framed_digest(b"service-saved-configuration/1.4", &parts)
+    framed_digest(b"service-saved-configuration/1.10", &parts)
 }
 /// Read-only native review uses the already existing writer advisory without
 /// creating or rewriting a writer marker.

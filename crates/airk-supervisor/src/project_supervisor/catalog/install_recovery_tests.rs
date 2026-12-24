@@ -25,7 +25,7 @@ fn authority(worker: WorkerIdentity, seed: u8) -> SelectionReadAuthority {
     let project_id = QueryProjectId::from_identity(Incarnation::from_bytes([seed + 1; 16]));
     let source = SourceRootId::from_identity(Incarnation::from_bytes([seed + 2; 16]));
     SelectionReadAuthority {
-        schema: 1,
+        schema: 2,
         backing: worker.project,
         index_id,
         project_ids: vec![project_id],
@@ -36,14 +36,18 @@ fn authority(worker: WorkerIdentity, seed: u8) -> SelectionReadAuthority {
             scope_identity: Sha256Digest::from_bytes([seed + 4; 32]),
             catalog_revision: CatalogRevision::INITIAL,
         },
-        atoms: vec![(
+        arms: vec![(
             project_id,
-            ScopeAtom {
+            airk_core::scoped_reads::ReadArm::below(airk_core::location_selection::Location {
+                index_id,
                 source_root_id: source,
-                kind: PathScope::Subtree,
                 path: String::new(),
-            },
+            }),
         )],
+        exclude: Vec::new(),
+        withheld: Vec::new(),
+        availability_revision: None,
+        scope: airk_core::identity::Sha256Digest::from_bytes([13; 32]),
         sources: vec![SourceDescriptor {
             source_root_id: source,
             original_root: airk_host::test_support::temp_base()
@@ -284,12 +288,16 @@ fn selection_uncertain_renewal_fence_settles_both_actual_private_acks() -> Resul
             catalog_revision: CatalogRevision::INITIAL,
         };
         let selected = SelectionReadAuthority {
-            schema: 1,
+            schema: 2,
             backing: worker.project,
             index_id: catalog.index_id,
             project_ids: catalog.project_ids.clone(),
             selection,
-            atoms: catalog.atoms.clone(),
+            arms: catalog.arms.clone(),
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+            availability_revision: None,
+            scope: catalog.scope,
             sources: vec![SourceDescriptor {
                 source_root_id: catalog.sources[0].source_root_id,
                 original_root: root.clone(),

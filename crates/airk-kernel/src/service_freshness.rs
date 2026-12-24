@@ -2,63 +2,50 @@
 //! Fenced cached source metadata; no registry I/O on the evidence path.
 use crate::Kernel;
 use airk_core::{
-    changes::{FreshnessObservation, FreshnessState},
+    index_freshness::SourceObservation,
     service::{ProjectRegistration, WorkerIdentity},
+    service_watch::WatchReading,
 };
 use anyhow::{Result, ensure};
 use std::{
     sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 const MAX_AGE: Duration = Duration::from_secs(5);
+/// The watcher's report about this kernel's folder at the moment of the call,
+/// from memory shared with the service. `None` if no watcher speaks for it.
+pub type WatchNow = Arc<dyn Fn() -> Option<WatchReading> + Send + Sync>;
 pub(crate) struct Cache {
     identity: WorkerIdentity,
-    sample: Mutex<Option<(Instant, FreshnessObservation)>>,
-}
-pub(crate) fn unavailable(code: &str) -> FreshnessObservation {
-    FreshnessObservation {
-        source_job: None,
-        observed_unix_ms: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |time| time.as_millis().min(u64::MAX as u128) as u64),
-        state: FreshnessState::Unavailable,
-        requested_watermark: None,
-        completed_watermark: None,
-        running_watermark: None,
-        last_success_unix_ms: None,
-        error: Some(code.into()),
-        live_source_verified: false,
-        last_inventory_unix_ms: None,
-        last_index: None,
-    }
+    watch_now: WatchNow,
+    sample: Mutex<Option<(Instant, SourceObservation)>>,
+    #[cfg(test)]
+    fixed_test_time: Option<Instant>,
 }
 impl Cache {
-    pub(crate) fn read(&self, now: Instant) -> FreshnessObservation {
-        let Ok(sample) = self.sample.lock() else {
-            return unavailable("service_freshness_cache_unavailable");
-        };
-        let Some((observed, value)) = sample.as_ref() else {
-            return unavailable("service_freshness_observation_unavailable");
-        };
-        if now.saturating_duration_since(*observed) >= MAX_AGE {
-            let mut stale = value.clone();
-            stale.state = FreshnessState::Unavailable;
-            let mut code = stale.error.take().unwrap_or_default();
-            code.truncate(code.floor_char_boundary(384));
-            if !code.is_empty() {
-                code.push(';');
-            }
-            code.push_str("service_freshness_observation_expired");
-            stale.error = Some(code);
-            return stale;
+    pub(crate) fn now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(now) = self.fixed_test_time {
+            return now;
         }
-        value.clone()
+        Instant::now()
+    }
+    /// What still holds of the latest sample, and whether it is recent enough to
+    /// speak for now. What the watcher reports is compared on every call, so a
+    /// withdrawal takes effect at once, whenever the next sample arrives.
+    pub(crate) fn read(&self, now: Instant) -> Option<(SourceObservation, bool)> {
+        let sample = self.sample.lock().ok()?;
+        let (observed, value) = sample.as_ref()?;
+        let live = now.saturating_duration_since(*observed) < MAX_AGE;
+        let value = value.clone();
+        drop(sample);
+        Some((value.confirmed_by((self.watch_now)().as_ref()), live))
     }
     fn update(
         &self,
         identity: WorkerIdentity,
-        value: Option<FreshnessObservation>,
+        value: Option<SourceObservation>,
         now: Instant,
     ) -> Result<()> {
         ensure!(
@@ -66,23 +53,7 @@ impl Cache {
             "foreign service freshness generation"
         );
         if let Some(value) = &value {
-            ensure!(
-                !value.live_source_verified
-                    && value.error.as_ref().is_none_or(|code| code.len() <= 512)
-                    && serde_json::to_vec(value)?.len() <= 4096,
-                "invalid service freshness sample"
-            );
-            if let (Some(requested), Some(completed)) =
-                (value.requested_watermark, value.completed_watermark)
-            {
-                ensure!(
-                    completed <= requested
-                        && value
-                            .running_watermark
-                            .is_none_or(|running| running <= requested),
-                    "invalid service source watermarks"
-                );
-            }
+            value.validate()?;
         }
         *self
             .sample
@@ -93,7 +64,11 @@ impl Cache {
     }
 }
 impl Kernel {
-    pub fn with_service_freshness(mut self, identity: WorkerIdentity) -> Result<Self> {
+    pub fn with_service_freshness(
+        mut self,
+        identity: WorkerIdentity,
+        watch_now: WatchNow,
+    ) -> Result<Self> {
         ensure!(
             self.service_collection.is_some()
                 && self.service_freshness.is_none()
@@ -118,31 +93,80 @@ impl Kernel {
         );
         self.service_freshness = Some(Arc::new(Cache {
             identity,
+            watch_now,
             sample: Mutex::new(None),
+            #[cfg(test)]
+            fixed_test_time: None,
         }));
         Ok(self)
     }
+    #[cfg(test)]
+    pub(crate) fn freeze_service_freshness_clock(&mut self, now: Instant) {
+        let cache = self
+            .service_freshness
+            .as_mut()
+            .expect("service freshness installed");
+        Arc::get_mut(cache)
+            .expect("test owns the cache")
+            .fixed_test_time = Some(now);
+    }
+
     pub fn observe_service_freshness(
         &self,
         identity: WorkerIdentity,
-        sample: Option<FreshnessObservation>,
+        sample: Option<SourceObservation>,
     ) -> Result<()> {
-        self.service_freshness
+        let cache = self
+            .service_freshness
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("service freshness not installed"))?
-            .update(identity, sample, Instant::now())
+            .ok_or_else(|| anyhow::anyhow!("service freshness not installed"))?;
+        cache.update(identity, sample, cache.now())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use airk_core::{
+        identity::{Incarnation, Sha256Digest},
+        index_freshness::{AttemptOutcome, FailureCode, RefreshJob, SourceAttempt, WatchEvidence},
+        service_watch::{WatchMark, WatchReading},
+    };
+
+    fn reading() -> WatchReading {
+        WatchReading {
+            report: 1,
+            mark: WatchMark {
+                watcher: Incarnation::from_bytes([7; 16]),
+                configuration_epoch: 1,
+                gap_epoch: Some(2),
+                changes: 3,
+            },
+            pending: false,
+            roots: None,
+            closed: None,
+        }
+    }
+
+    fn sample() -> SourceObservation {
+        SourceObservation {
+            observed_unix_ms: 1_000,
+            watch: WatchEvidence::Native,
+            configuration_epoch: 1,
+            reading: Some(reading()),
+            pending: false,
+            paused: false,
+            active: Some(RefreshJob {
+                job_id: Sha256Digest::from_bytes([5; 32]),
+                processed: 1,
+                total: Some(2),
+            }),
+            attempt: None,
+        }
+    }
+
     #[test]
-    fn cached_observation_is_fenced_expirable_and_never_live_source_proof() -> Result<()> {
-        use airk_core::{
-            changes::FreshnessState,
-            identity::{Incarnation, Sha256Digest},
-        };
+    fn a_cached_sample_is_fenced_and_stops_being_live_when_it_expires() -> Result<()> {
         let identity = WorkerIdentity {
             service: Incarnation::from_bytes([1; 16]),
             worker: Incarnation::from_bytes([2; 16]),
@@ -151,38 +175,33 @@ mod tests {
         };
         let cache = Cache {
             identity,
+            watch_now: Arc::new(|| Some(reading())),
             sample: Mutex::new(None),
+            fixed_test_time: None,
         };
         let now = Instant::now();
-        let mut value = unavailable("fixture");
-        value.state = FreshnessState::Idle;
-        value.error = None;
-        value.requested_watermark = Some(9);
-        value.completed_watermark = Some(8);
-        cache.update(identity, Some(value.clone()), now)?;
-        assert_eq!(cache.read(now).state, FreshnessState::Idle);
-        let stale = cache.read(now + MAX_AGE);
-        assert_eq!(stale.state, FreshnessState::Unavailable);
-        assert_eq!(stale.completed_watermark, Some(8));
+        assert_eq!(cache.read(now), None);
+        cache.update(identity, Some(sample()), now)?;
+        assert_eq!(cache.read(now), Some((sample(), true)));
+        let last_moment = now + MAX_AGE - Duration::from_nanos(1);
+        assert_eq!(cache.read(last_moment), Some((sample(), true)));
+        assert_eq!(cache.read(now + MAX_AGE), Some((sample(), false)));
         let foreign = WorkerIdentity {
             fencing_generation: 5,
             ..identity
         };
         assert!(cache.update(foreign, None, now).is_err());
-        assert_eq!(cache.read(now).state, FreshnessState::Idle);
-        value.live_source_verified = true;
-        assert!(cache.update(identity, Some(value.clone()), now).is_err());
-        value.live_source_verified = false;
-        value.completed_watermark = Some(10);
-        assert!(cache.update(identity, Some(value), now).is_err());
+        let mut invalid = sample();
+        invalid.active.as_mut().unwrap().processed = 3;
+        assert!(cache.update(identity, Some(invalid), now).is_err());
+        assert_eq!(cache.read(now), Some((sample(), true)));
         cache.update(identity, None, now)?;
-        assert_eq!(cache.read(now).state, FreshnessState::Unavailable);
+        assert_eq!(cache.read(now), None);
         Ok(())
     }
 
     #[test]
     fn cache_binding_rejects_another_collection_and_is_shared_by_kernel_clones() -> Result<()> {
-        use airk_core::{identity::Incarnation, service::ProjectRegistration};
         let directory = tempfile::tempdir()?;
         let root = directory.path().join("source");
         let data = directory.path().join("data");
@@ -212,20 +231,29 @@ mod tests {
         assert!(
             kernel
                 .clone()
-                .with_service_freshness(WorkerIdentity {
-                    project: other,
-                    ..identity
-                })
+                .with_service_freshness(
+                    WorkerIdentity {
+                        project: other,
+                        ..identity
+                    },
+                    Arc::new(|| None),
+                )
                 .is_err()
         );
-        let kernel = kernel.with_service_freshness(identity)?;
-        let mut value = unavailable("fixture");
-        value.state = FreshnessState::Failed;
-        value.error = Some("source_unavailable".into());
+        let kernel = kernel.with_service_freshness(identity, Arc::new(|| None))?;
+        let mut value = sample();
+        value.active = None;
+        value.attempt = Some(SourceAttempt {
+            job: Some(Sha256Digest::from_bytes([6; 32])),
+            attempt: Some(1),
+            outcome: AttemptOutcome::Failed,
+            publication: None,
+            failure: Some(FailureCode::SourceUnavailable),
+        });
         kernel.observe_service_freshness(identity, Some(value))?;
         assert_eq!(
-            kernel.clone().changes_freshness().state,
-            FreshnessState::Failed
+            kernel.clone().index_freshness().failure,
+            Some(FailureCode::SourceUnavailable)
         );
         assert!(
             kernel
@@ -239,8 +267,8 @@ mod tests {
                 .is_err()
         );
         assert_eq!(
-            kernel.changes_freshness().error.as_deref(),
-            Some("source_unavailable")
+            kernel.index_freshness().failure,
+            Some(FailureCode::SourceUnavailable)
         );
         Ok(())
     }

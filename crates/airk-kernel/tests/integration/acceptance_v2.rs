@@ -176,7 +176,7 @@ fn actual_case_only_rename_preserves_exact_observed_identity() -> Result<()> {
 }
 
 #[test]
-fn active_requests_pin_evidence_and_exclude_relocation_and_removal() -> Result<()> {
+fn active_requests_pin_evidence_across_index_updates() -> Result<()> {
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     fs::write(root.path().join("original.rs"), SOURCE)?;
@@ -201,25 +201,17 @@ fn active_requests_pin_evidence_and_exclude_relocation_and_removal() -> Result<(
         .artifact("original.rs")?
         .context("published artifact missing")?;
     assert_ne!(old.content_hash, new.content_hash);
-    let destination_parent = tempfile::tempdir()?;
-    let destination = destination_parent.path().join("relocated");
-    assert!(airk_store::relocation::relocate(data.path(), &destination).is_err());
-    assert!(kernel.remove_collection("default").is_err());
     drop(first);
-    assert!(kernel.remove_collection("default").is_err());
     assert_eq!(second.token()?, before);
     drop(second);
     assert_ne!(store.current_read(&scope)?.token()?, before);
-    airk_store::relocation::relocate(data.path(), &destination)?;
-    let reopened = Kernel::open(root.path(), Some(destination))?;
     assert!(
-        reopened
+        kernel
             .read_file("original.rs", 1, 4, 8192)?
             .hits
             .iter()
             .any(|h| h.text.contains("29"))
     );
-    reopened.remove_collection("default")?;
     assert!(root.path().join("original.rs").exists());
     Ok(())
 }

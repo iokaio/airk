@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pure bounded advice over an already authorized metadata snapshot. No I/O.
-use super::{QuerySelection, ResolvedSelection, canonical_scope_union};
+use super::{GrantedArms, QuerySelection, ResolvedSelection};
 use crate::index_catalog::{IndexDefinition, QueryProject, encoded_size};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -52,17 +52,12 @@ pub fn select(
     for member in &mut selected.members {
         member
             .memberships
-            .retain(|item| selected.project_ids.contains(&item.membership.project_id));
+            .retain(|item| selected.project_ids.contains(&item.project_id));
         ensure!(
             !member.memberships.is_empty(),
             "advice index outside selected Project union"
         );
-        member.scope = canonical_scope_union(
-            member
-                .memberships
-                .iter()
-                .flat_map(|item| item.membership.scope.iter().cloned()),
-        )?;
+        member.scope = GrantedArms::union(member.index_id, &member.memberships)?;
     }
     ensure!(
         selected.members.len() == indexes.len(),

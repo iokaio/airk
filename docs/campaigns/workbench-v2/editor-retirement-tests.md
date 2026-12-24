@@ -483,7 +483,7 @@ The editor no longer imports Explorer plan files. These cases exercised the reti
 
 ## packages/vscode/src/test/explorerStrategies.test.ts
 
-Workbench workflow guides and Management recipes use the native read and record owners. [Management recipe tests](../../../packages/vscode/src/test/workbenchRecipeScope.test.ts)
+Workbench workflow guides and Management recipes use the native read and record owners. [Management recipe tests](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/test/workbenchRecipeScope.test.ts)
 
 - “the core pack has 25 versioned templates in 6 categories; exactly three are runnable and every other one says why” counted and validated the removed template pack.
 - “validation refuses unknown fields and operators, forward edges, cycles, bad bindings, paths and budgets” checked the retired strategy language validator.
@@ -494,7 +494,7 @@ Workbench workflow guides and Management recipes use the native read and record 
 
 ## packages/vscode/src/test/explorerStrategyRunner.test.ts
 
-The editor dispatcher and the browser Strategy pages no longer call the pure runner. Current browser Review checks publication identity and retains native replies through its own adapter. Native recipe and explicit saved-source checks have their own tests. [Browser Review reads](../../../packages/admin/test/reviewRead.test.mjs), [Management recipes](../../../packages/vscode/src/test/workbenchRecipeScope.test.ts), [saved-source checks](../../../packages/vscode/src/test/sourceVerification.test.ts)
+The editor dispatcher and the browser Strategy pages no longer call the pure runner. Current browser Review checks publication identity and retains native replies through its own adapter. Native recipe and explicit saved-source checks have their own tests. [Browser Review reads](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/test/reviewRead.test.mjs), [Management recipes](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/test/workbenchRecipeScope.test.ts), [saved-source checks](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/test/sourceVerification.test.ts)
 
 - JSON message fields accept bounded plain objects only
 - “a runnable template pins one publication and is a verified snapshot only when every cited file matches” checked the retired template snapshot path.

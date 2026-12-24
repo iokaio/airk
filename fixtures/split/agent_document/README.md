@@ -9,6 +9,4 @@ partial worksheet range selects C18 and excludes the adjacent D18.
 locators and error codes. The kernel test
 `crates/airk-kernel/tests/read_document.rs` copies the documents into an
 isolated source directory and builds a vector-free index. It also
-constructs deterministic Markdown for UTF-8 pagination. The disposable I4
-transport test indexes the PDF through the executable that owns the
-isolated PDF parser dispatch and then reads it through MCP.
+constructs deterministic Markdown for UTF-8 pagination. The disposable I4 transport test reads the Word document and verifies the PDF refusal through MCP. The kernel test verifies that indexing reports the PDF as unsupported.

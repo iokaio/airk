@@ -5,7 +5,18 @@ use airk_core::identity::Incarnation;
 
 pub(super) const BASELINE: &str = "1.8.16";
 pub const CONTRACT: &str = "airk-state/1";
+/// The storage generation managed installations use. A build whose storage an
+/// earlier build cannot share raises this number and nothing else: setup then
+/// replaces every verified managed record naming another generation and gives it
+/// fresh folders named after this one.
+pub const MANAGED_I4_CONTRACT: &str = "airk-state/3";
 const MARKER: &str = "airk-state-contract.json";
+
+/// The folder of the current managed generation below an installation's own
+/// namespace (`airk-state/3` → `state-3`).
+pub fn managed_generation_folder() -> String {
+    MANAGED_I4_CONTRACT["airk-".len()..].replace('/', "-")
+}
 
 #[cfg(test)]
 mod managed_tests;

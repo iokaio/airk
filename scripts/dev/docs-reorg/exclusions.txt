@@ -10,7 +10,6 @@ no-edit fixtures/*.json
 no-edit fixtures/*.py
 no-edit crates/*/tests/fixtures/*
 no-edit crates/*.json
-no-edit crates/airk-cli/tests/bearing/cases.toml
 # The sealed Admin bundle is built output with a content hash in its name.
 no-edit crates/airk-cli/admin-assets/*
 no-edit packages/ui/generated/*

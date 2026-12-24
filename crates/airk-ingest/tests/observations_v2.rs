@@ -60,7 +60,11 @@ fn complete_scan_records_deletion_exclusion_oversize_and_extraction_causes() -> 
     ] {
         fs::write(root.path().join(name), "original bounded fixture\n")?;
     }
-    // An old PDF artifact can legitimately have existed before a malformed edit.
+    fs::write(
+        root.path().join("broken.docx"),
+        include_bytes!("../../../fixtures/split/agent_document/export.docx"),
+    )?;
+    // Simulate a PDF artifact indexed before PDF support was retired.
     let (mut previous, _, _) = run(
         root.path(),
         data.path(),
@@ -68,6 +72,7 @@ fn complete_scan_records_deletion_exclusion_oversize_and_extraction_causes() -> 
         &BTreeMap::new(),
         ScanLimits::default(),
     )?;
+    assert_eq!(previous.artifacts["broken.docx"].language, "docx");
     let mut old_pdf = previous.artifacts["gone.txt"].clone();
     old_pdf.path = "broken.pdf".into();
     previous.artifacts.insert("broken.pdf".into(), old_pdf);
@@ -75,6 +80,7 @@ fn complete_scan_records_deletion_exclusion_oversize_and_extraction_causes() -> 
     fs::write(root.path().join(".airkignore"), "ignored.txt\n")?;
     fs::write(root.path().join("oversized.txt"), vec![b'x'; 65])?;
     fs::write(root.path().join("binary.txt"), [0, 255])?;
+    fs::write(root.path().join("broken.docx"), b"not a ZIP archive")?;
     fs::remove_file(root.path().join("directory.txt"))?;
     fs::create_dir(root.path().join("directory.txt"))?;
     let (_, report, observed) = run(
@@ -94,12 +100,13 @@ fn complete_scan_records_deletion_exclusion_oversize_and_extraction_causes() -> 
         ("ignored.txt", Cause::ExcludedFromDiscovery),
         ("oversized.txt", Cause::Oversized),
         ("binary.txt", Cause::Unsupported),
-        ("broken.pdf", Cause::ExtractionFailed),
+        ("broken.pdf", Cause::Unsupported),
+        ("broken.docx", Cause::ExtractionFailed),
         ("directory.txt", Cause::NonRegular),
     ] {
         assert_eq!(observed.disappeared.get(path), Some(&cause), "{path}");
     }
-    assert_eq!(report.removed, 6);
+    assert_eq!(report.removed, 7);
     assert!(observed.usage.metadata_probes >= 5);
     Ok(())
 }

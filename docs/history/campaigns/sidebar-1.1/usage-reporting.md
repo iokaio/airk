@@ -34,7 +34,7 @@ npm run compile --prefix packages/vscode
 node scripts/render-usage.cjs
 ```
 
-The [rendering script](../../../../scripts/render-usage.cjs) calls the compiled product renderers directly, supplies theme variables and a mock VS Code message bridge, and captures the local pages through Chromium's screenshot API. It adds a demo explanation through the report's existing explanation field. It does not change the product layout or replace its labels. The optional developer section is opened before its capture.
+The [rendering script](https://github.com/iokaio/airk/blob/v1.9.0/scripts/render-usage.cjs) calls the compiled product renderers directly, supplies theme variables and a mock VS Code message bridge, and captures the local pages through Chromium's screenshot API. It adds a demo explanation through the report's existing explanation field. It does not change the product layout or replace its labels. The optional developer section is opened before its capture.
 
 Set `AIRK_BROWSER` to a local Chromium, Chrome or Edge executable if Edge is not installed in its standard Windows location. Node.js 24 is the repository development baseline. The browser runs hidden with its own profile and fixture HTML under ignored `artifacts/`; only the PNGs in this directory are documentation assets. Rendering uses no external pages or analytics data.
 

@@ -50,7 +50,7 @@ This design folds three illustrative names from the mocks into one operation. `r
 
 ## How the existing tools change
 
-The Rust model-facing catalog currently allows **`find_code`, `related_code`, and `airk_help`**. The broader native and Workbench catalogs also contain search, scope, and planning operations. Their presence in a CLI, a screen, or an older retrieval skill does not establish that a configured model can call them. The proposal adds the fixed-scope help read to ordinary and Workbench connections. Only the latter advertises the two private work reads when bound to a permitted turn. Inspect the actual catalog when a CLI attaches. [Core tool allowlist](../../../../../../crates/airk-core/src/tool_names.rs) · [Agent catalog construction](../../../../../../crates/airk-mcp/src/open.rs) · [Current MCP scope documentation](../../../../../product/interfaces/mcp.md)
+The Rust model-facing catalog currently allows **`find_code`, `related_code`, and `airk_help`**. The broader native and Workbench catalogs also contain search, scope, and planning operations. Their presence in a CLI, a screen, or an older retrieval skill does not establish that a configured model can call them. The proposal adds the fixed-scope help read to ordinary and Workbench connections. Only the latter advertises the two private work reads when bound to a permitted turn. Inspect the actual catalog when a CLI attaches. [Core tool allowlist](../../../../../../crates/airk-core/src/tool_names.rs) · Agent catalog construction (`git show 816ca8cba:crates/airk-mcp/src/open.rs`) · [Current MCP scope documentation](../../../../../product/interfaces/mcp.md)
 
 | Existing tool | Workbench adaptation | Compatibility |
 | --- | --- | --- |

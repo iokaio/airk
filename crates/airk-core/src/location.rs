@@ -9,7 +9,7 @@ pub const MAX_REGIONS: usize = 256;
 pub const MAX_MAP_SEGMENTS: usize = 100_000;
 
 /// Half-open UTF-8 byte span. Empty spans are valid boundaries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ByteSpan {
     pub start: usize,
     pub end: usize,
@@ -55,7 +55,7 @@ pub struct SourceMap {
 
 /// Additional location metadata for a host artifact. This does not alter the
 /// legacy DocumentLocation wire format before the storage migration gate.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RegionLocation {
     Embedded {

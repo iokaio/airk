@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Inert session authority; normal Kernel construction retains legacy reads.
 use crate::Kernel;
+use airk_core::group_rules::contains;
 use airk_core::{
-    identity::{Incarnation, Sha256Digest, framed_digest},
+    agent_availability::withholds,
+    identity::{Sha256Digest, framed_digest},
     index_catalog::{
-        CatalogRevision, IndexId, MAX_SELECTION, MAX_SOURCE_ROOTS, QueryProjectId, ScopeAtom,
+        CatalogRevision, IndexId, MAX_SELECTION, MAX_SOURCE_ROOTS, QueryProjectId, SourceRootId,
         unique_bounded,
     },
+    location_selection::Location,
+    repository_boundaries::SourceBoundaries,
     scoped_reads::{
-        CompiledPathAtom, CompiledReadScope, CompiledSourceAtom, ScopeReadRefused,
-        SelectionOwnerKind, SelectionScopeRef, SourceDescriptor,
+        CompiledReadScope, MemberSelection, ReadArm, ScopeReadRefused, SelectionOwnerKind,
+        SelectionScopeRef, SourceDescriptor,
     },
 };
 use airk_store::current::{CurrentRead, CurrentToken};
@@ -29,8 +33,6 @@ pub const MAX_SCOPED_AUTHORITY_BYTES: usize = 48 * 1024;
 #[derive(Clone, Copy)]
 pub enum ScopedIndexMetadataView {
     ExtractionPolicy,
-    VectorSelection,
-    VectorStatus,
     Roots,
     ScanLimits,
 }
@@ -52,78 +54,38 @@ fn full_index_metadata_allowed(
         && scope.covers_sources(primary, aliases)
 }
 
-/// One compiler for every authority source: the same atoms give the same
-/// path, source and alias predicates; only the fingerprint differs.
-fn compile_atoms<'a>(
+/// One compiler for every authority source: the same member gives the same
+/// path, source and alias predicates; only the fingerprint differs. A
+/// repository arm needs the roster of the publication being read; without one
+/// it reaches nothing.
+fn compile_member(
     fingerprint: Sha256Digest,
+    member: &MemberSelection,
     sources: &[SourceDescriptor],
-    selected: impl Iterator<Item = &'a ScopeAtom>,
+    boundaries: &BTreeMap<SourceRootId, SourceBoundaries>,
     primary: &str,
     aliases: &BTreeMap<String, String>,
 ) -> Result<CompiledReadScope> {
-    let mut roots = BTreeMap::new();
+    Ok(member
+        .compile(fingerprint, sources, boundaries, primary, aliases)?
+        .0)
+}
+
+fn validate_sources(sources: &[SourceDescriptor], used: &BTreeSet<SourceRootId>) -> Result<()> {
+    ensure!(sources.len() <= MAX_SOURCE_ROOTS, ScopeReadRefused);
+    let mut ids = BTreeSet::new();
+    let mut roots = BTreeSet::new();
     for source in sources {
-        let prefix = if source.original_root == primary {
-            String::new()
-        } else {
-            let mut matching = aliases
-                .iter()
-                .filter(|(_, root)| **root == source.original_root);
-            let (alias, _) = matching.next().ok_or(ScopeReadRefused)?;
-            ensure!(matching.next().is_none(), ScopeReadRefused);
-            format!("@{alias}")
-        };
-        roots.insert(source.source_root_id, prefix);
+        ensure!(
+            ids.insert(source.source_root_id)
+                && roots.insert(&source.original_root)
+                && source.original_root.len() <= 4096
+                && std::path::Path::new(&source.original_root).is_absolute(),
+            ScopeReadRefused
+        );
     }
-    let mut atoms = BTreeSet::new();
-    let mut source_atoms = BTreeSet::new();
-    for atom in selected {
-        let prefix = roots.get(&atom.source_root_id).ok_or(ScopeReadRefused)?;
-        // A primary-root atom cannot acquire an external source merely
-        // because its relative spelling matches a published alias.
-        if prefix.is_empty() {
-            ensure!(
-                !aliases.keys().any(|alias| {
-                    atom.path.strip_prefix('@').is_some_and(|path| {
-                        path == alias
-                            || path
-                                .strip_prefix(alias.as_str())
-                                .is_some_and(|tail| tail.starts_with('/'))
-                    })
-                }),
-                ScopeReadRefused
-            );
-        }
-        let path = match (prefix.is_empty(), atom.path.is_empty()) {
-            (true, _) => atom.path.clone(),
-            (false, true) => prefix.clone(),
-            (false, false) => format!("{prefix}/{}", atom.path),
-        };
-        atoms.insert((atom.kind, path));
-        let original = sources
-            .iter()
-            .find(|source| source.source_root_id == atom.source_root_id)
-            .ok_or(ScopeReadRefused)?;
-        source_atoms.insert((original.original_root.clone(), atom.kind, atom.path.clone()));
-    }
-    let result = CompiledReadScope {
-        fingerprint,
-        atoms: atoms
-            .into_iter()
-            .map(|(kind, path)| CompiledPathAtom { kind, path })
-            .collect(),
-        source_atoms: source_atoms
-            .into_iter()
-            .map(|(original_root, kind, path)| CompiledSourceAtom {
-                original_root,
-                kind,
-                path,
-            })
-            .collect(),
-        external_aliases: aliases.keys().cloned().collect(),
-    };
-    result.validate()?;
-    Ok(result)
+    ensure!(ids == *used, ScopeReadRefused);
+    Ok(())
 }
 
 /// Read authority from an in-memory W4/A2 selection grant (selection
@@ -139,8 +101,20 @@ pub struct SelectionReadAuthority {
     /// The selected projects that have a membership of `index_id`; never empty.
     pub project_ids: Vec<QueryProjectId>,
     pub selection: SelectionScopeRef,
-    /// Current `Membership.scope` atoms of those projects for `index_id`.
-    pub atoms: Vec<(QueryProjectId, ScopeAtom)>,
+    /// The arms of those projects' rules for `index_id`.
+    pub arms: Vec<(QueryProjectId, ReadArm)>,
+    /// The saved exclusions of every selected project, sorted. They end the
+    /// whole member.
+    pub exclude: Vec<Location>,
+    /// The shared denials of an agent-owned selection, sorted, which cover
+    /// every spelling of the directories they name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub withheld: Vec<Location>,
+    /// The service-wide availability fence the denials were observed at.
+    /// Present exactly for an agent-owned selection.
+    pub availability_revision: Option<u64>,
+    /// `airk/read-scope/1` of this member's effective scope.
+    pub scope: Sha256Digest,
     pub sources: Vec<SourceDescriptor>,
     pub membership_revisions: Vec<(QueryProjectId, CatalogRevision)>,
     pub source_revision: CatalogRevision,
@@ -148,13 +122,18 @@ pub struct SelectionReadAuthority {
     pub policy_digest: Option<Sha256Digest>,
 }
 impl SelectionReadAuthority {
+    pub const SCHEMA: u32 = 2;
+
     pub fn validate(&self) -> Result<()> {
-        ensure!(self.schema == 1, ScopeReadRefused);
-        unique_bounded(&self.project_ids, MAX_SELECTION)?;
         ensure!(
-            !self.project_ids.is_empty() && self.sources.len() <= MAX_SOURCE_ROOTS,
+            self.schema == Self::SCHEMA
+                && (self.selection.owner == SelectionOwnerKind::Agent)
+                    == self.availability_revision.is_some()
+                && (self.withheld.is_empty() || self.availability_revision.is_some()),
             ScopeReadRefused
         );
+        unique_bounded(&self.project_ids, MAX_SELECTION)?;
+        ensure!(!self.project_ids.is_empty(), ScopeReadRefused);
         // Exactly one membership revision per read project, no extras.
         let revisions = self
             .membership_revisions
@@ -167,41 +146,22 @@ impl SelectionReadAuthority {
                 == self.project_ids.iter().collect::<BTreeSet<_>>(),
             ScopeReadRefused
         );
-        // Every atom belongs to a read project; every read project has atoms,
-        // validated as one membership scope.
+        // Every arm belongs to a read project and is named once for it, and
+        // every read project has one.
         ensure!(
-            self.atoms
-                .iter()
-                .all(|(project, _)| self.project_ids.contains(project)),
+            self.arms.iter().collect::<BTreeSet<_>>().len() == self.arms.len()
+                && self
+                    .arms
+                    .iter()
+                    .all(|(project, _)| self.project_ids.contains(project))
+                && self
+                    .project_ids
+                    .iter()
+                    .all(|project| self.arms.iter().any(|(owner, _)| owner == project)),
             ScopeReadRefused
         );
-        for project in &self.project_ids {
-            let scope = self
-                .atoms
-                .iter()
-                .filter(|(owner, _)| owner == project)
-                .map(|(_, atom)| atom.clone())
-                .collect::<Vec<_>>();
-            ensure!(!scope.is_empty(), ScopeReadRefused);
-            airk_core::index_catalog::atoms(&scope)?;
-        }
-        let mut ids = BTreeSet::new();
-        let mut roots = BTreeSet::new();
-        for source in &self.sources {
-            ensure!(
-                ids.insert(source.source_root_id)
-                    && roots.insert(&source.original_root)
-                    && source.original_root.len() <= 4096
-                    && std::path::Path::new(&source.original_root).is_absolute(),
-                ScopeReadRefused
-            );
-        }
-        let used = self
-            .atoms
-            .iter()
-            .map(|(_, atom)| atom.source_root_id)
-            .collect::<BTreeSet<_>>();
-        ensure!(ids == used, ScopeReadRefused);
+        let member = self.member()?;
+        validate_sources(&self.sources, &member.roots())?;
         ensure!(
             (self.policy_epoch == 0) == self.policy_digest.is_none(),
             ScopeReadRefused
@@ -220,41 +180,46 @@ impl SelectionReadAuthority {
         airk_core::index_catalog::encoded_size(self, MAX_SCOPED_AUTHORITY_BYTES)?;
         Ok(())
     }
+
+    /// The union of the projects' arms less the member-wide exclusions and
+    /// denials.
+    pub fn member(&self) -> Result<MemberSelection> {
+        let mut arms: Vec<ReadArm> = self.arms.iter().map(|(_, arm)| arm.clone()).collect();
+        arms.sort();
+        arms.dedup();
+        let member = MemberSelection {
+            index_id: self.index_id,
+            arms,
+            exclude: self.exclude.clone(),
+            withheld: self.withheld.clone(),
+        };
+        member.validate()?;
+        Ok(member)
+    }
+
     pub fn fingerprint(&self) -> Result<Sha256Digest> {
         self.validate()?;
         self.digest()
     }
-    /// Cursor-only digest for HTTP reads across independently admitted grants.
-    /// The current reader and its observations still use the full fingerprint.
-    pub fn http_cursor_fingerprint(&self) -> Result<Option<Sha256Digest>> {
-        if self.selection.owner != SelectionOwnerKind::Admin {
-            return Ok(None);
-        }
-        let mut scope = self.clone();
-        scope.selection.grant_nonce = Incarnation::from_bytes([0; 16]);
-        Ok(Some(framed_digest(
-            b"airk/scoped-cursor/admin-selection/1",
-            &[&serde_json::to_vec(&scope)?],
-        )))
-    }
-
     /// Its own domain: never equal to an open read's fingerprint.
     fn digest(&self) -> Result<Sha256Digest> {
         Ok(framed_digest(
-            b"airk/scoped-read-authority/selection/1",
+            b"airk/scoped-read-authority/selection/2",
             &[&serde_json::to_vec(self)?],
         ))
     }
     fn compile(
         &self,
+        boundaries: &BTreeMap<SourceRootId, SourceBoundaries>,
         primary: &str,
         aliases: &BTreeMap<String, String>,
     ) -> Result<CompiledReadScope> {
         let fingerprint = self.fingerprint()?;
-        compile_atoms(
+        compile_member(
             fingerprint,
+            &self.member()?,
             &self.sources,
-            self.atoms.iter().map(|(_, atom)| atom),
+            boundaries,
             primary,
             aliases,
         )
@@ -300,11 +265,12 @@ impl SelectionReadAuthority {
     }
 }
 
-/// Read authority of a U105 open agent read (U106(d)): one named index read
-/// whole, one Subtree `""` atom per enabled source. Validated by the native
-/// host against the live catalog at exactly `selection.catalog_revision`
-/// before admission; this frozen payload alone grants nothing. Contract
-/// step: the host carrier exists, the worker refuses installation.
+/// Read authority of one folder read through the agent plane's lease: an open
+/// agent read (U106(d)) or one member of an `EvidenceRead`. `member` is what
+/// the read may reach: every enabled root whole for an open read, or exactly
+/// what the executor resolved. Validated by the native host against the live
+/// catalog at exactly `selection.catalog_revision` before admission; this
+/// frozen payload alone grants nothing.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenReadAuthority {
@@ -313,35 +279,31 @@ pub struct OpenReadAuthority {
     pub index_id: IndexId,
     /// Always owned by `SelectionOwnerKind::Agent`.
     pub selection: SelectionScopeRef,
-    /// Every enabled source of the index; never empty.
+    pub member: MemberSelection,
+    /// `airk/read-scope/1` of the read this member belongs to.
+    pub scope: Sha256Digest,
+    /// Every enabled source the member names; never empty.
     pub sources: Vec<SourceDescriptor>,
     pub source_revision: CatalogRevision,
     pub policy_epoch: u64,
     pub policy_digest: Option<Sha256Digest>,
 }
 impl OpenReadAuthority {
+    pub const SCHEMA: u32 = 2;
+
     pub fn validate(&self) -> Result<()> {
         ensure!(
-            self.schema == 1
+            self.schema == Self::SCHEMA
                 && self.selection.owner == airk_core::scoped_reads::SelectionOwnerKind::Agent
+                && self.member.index_id == self.index_id
                 && !self.sources.is_empty()
-                && self.sources.len() <= MAX_SOURCE_ROOTS
                 && (self.policy_epoch == 0) == self.policy_digest.is_none()
                 && self.policy_epoch <= i64::MAX as u64
                 && self.source_revision <= self.selection.catalog_revision,
             ScopeReadRefused
         );
-        let mut ids = BTreeSet::new();
-        let mut roots = BTreeSet::new();
-        for source in &self.sources {
-            ensure!(
-                ids.insert(source.source_root_id)
-                    && roots.insert(&source.original_root)
-                    && source.original_root.len() <= 4096
-                    && std::path::Path::new(&source.original_root).is_absolute(),
-                ScopeReadRefused
-            );
-        }
+        self.member.validate()?;
+        validate_sources(&self.sources, &self.member.roots())?;
         airk_core::index_catalog::encoded_size(self, MAX_SCOPED_AUTHORITY_BYTES)?;
         Ok(())
     }
@@ -352,28 +314,25 @@ impl OpenReadAuthority {
     /// Its own domain: never equal to a selection fingerprint.
     fn digest(&self) -> Result<Sha256Digest> {
         Ok(framed_digest(
-            b"airk/scoped-read-authority/open/1",
+            b"airk/scoped-read-authority/open/2",
             &[&serde_json::to_vec(self)?],
         ))
     }
-    fn atoms(&self) -> Vec<ScopeAtom> {
-        self.sources
-            .iter()
-            .map(|source| ScopeAtom {
-                source_root_id: source.source_root_id,
-                kind: airk_core::index_catalog::PathScope::Subtree,
-                path: String::new(),
-            })
-            .collect()
-    }
     fn compile(
         &self,
+        boundaries: &BTreeMap<SourceRootId, SourceBoundaries>,
         primary: &str,
         aliases: &BTreeMap<String, String>,
     ) -> Result<CompiledReadScope> {
         let fingerprint = self.fingerprint()?;
-        let atoms = self.atoms();
-        compile_atoms(fingerprint, &self.sources, atoms.iter(), primary, aliases)
+        compile_member(
+            fingerprint,
+            &self.member,
+            &self.sources,
+            boundaries,
+            primary,
+            aliases,
+        )
     }
     fn observation(
         &self,
@@ -404,7 +363,6 @@ impl OpenReadAuthority {
         Ok(observation)
     }
 }
-
 /// The installed authority source. Every reader goes through these accessors,
 /// so path, source and alias checks, fences and annotation are shared code.
 enum Authority {
@@ -436,12 +394,6 @@ impl Authority {
             Self::Open(authority) => authority.fingerprint(),
         }
     }
-    fn cursor_fingerprint(&self) -> Result<Option<Sha256Digest>> {
-        match self {
-            Self::Selection(authority) => authority.http_cursor_fingerprint(),
-            Self::Open(_) => Ok(None),
-        }
-    }
 
     fn observation(
         &self,
@@ -452,14 +404,32 @@ impl Authority {
             Self::Open(authority) => authority.observation(fingerprint),
         }
     }
+    fn member(&self) -> Result<MemberSelection> {
+        match self {
+            Self::Selection(authority) => authority.member(),
+            Self::Open(authority) => Ok(authority.member.clone()),
+        }
+    }
+    /// Compile against one publication's repository roster. `read` is absent
+    /// before any publication exists; a repository arm then reaches nothing.
     fn compile(
         &self,
+        read: Option<&CurrentRead>,
         primary: &str,
         aliases: &BTreeMap<String, String>,
     ) -> Result<CompiledReadScope> {
+        let repositories = self
+            .member()?
+            .arms
+            .iter()
+            .any(|arm| arm.include.repository.is_some());
+        let boundaries = match read {
+            Some(read) if repositories => read.source_boundaries()?,
+            _ => BTreeMap::new(),
+        };
         match self {
-            Self::Selection(authority) => authority.compile(primary, aliases),
-            Self::Open(authority) => authority.compile(primary, aliases),
+            Self::Selection(authority) => authority.compile(&boundaries, primary, aliases),
+            Self::Open(authority) => authority.compile(&boundaries, primary, aliases),
         }
     }
     /// Every selected membership is bound to exactly this source policy.
@@ -480,14 +450,26 @@ impl Authority {
         path: &str,
     ) -> Vec<QueryProjectId> {
         let mut projects = match self {
-            Self::Selection(authority) => authority
-                .atoms
-                .iter()
-                .filter(|(_, atom)| atom.matches_canonical(source, path))
-                .map(|(project, _)| *project)
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect(),
+            Self::Selection(authority) => {
+                let at = Location {
+                    index_id: authority.index_id,
+                    source_root_id: source,
+                    path: path.into(),
+                };
+                if authority.exclude.iter().any(|gone| contains(gone, &at))
+                    || authority.withheld.iter().any(|gone| withholds(gone, &at))
+                {
+                    return Vec::new();
+                }
+                authority
+                    .arms
+                    .iter()
+                    .filter(|(_, arm)| contains(&arm.include.at, &at))
+                    .map(|(project, _)| *project)
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect()
+            }
             // U106(d): an open read reads its index whole and attributes no
             // project; `scoped_source_attribution` admits it by source alone.
             Self::Open(_) => Vec::new(),
@@ -532,7 +514,6 @@ enum Coverage {
 pub(crate) struct SessionScope {
     authority: Arc<Authority>,
     fingerprint: Sha256Digest,
-    cursor_fingerprint: Option<Sha256Digest>,
     observation: airk_core::scoped_reads::ScopeObservation,
     observation_value: serde_json::Value,
     revoked: Arc<AtomicBool>,
@@ -560,7 +541,7 @@ impl SessionScope {
         full_index: bool,
     ) -> Result<()> {
         self.live()?;
-        let compiled = self.authority.compile(primary, roots)?;
+        let compiled = self.authority.compile(None, primary, roots)?;
         ensure!(
             !full_index || compiled.covers_sources(primary, roots),
             ScopeReadRefused
@@ -579,7 +560,7 @@ impl SessionScope {
     ) -> Result<()> {
         self.live()?;
         self.authority
-            .compile(&read.head().scope.root, configured)?;
+            .compile(Some(read), &read.head().scope.root, configured)?;
         self.live()
     }
     /// The published roots refused this authority. The typed retryable
@@ -603,7 +584,7 @@ impl SessionScope {
             && configured != published
             && self
                 .authority
-                .compile(primary, configured)
+                .compile(Some(read), primary, configured)
                 .is_ok_and(|scope| match coverage {
                     Coverage::Authority => true,
                     Coverage::FullIndex => scope.covers_sources(primary, configured),
@@ -632,9 +613,11 @@ impl SessionScope {
             scope.clone()
         } else {
             let state = read.collection_state()?.ok_or(ScopeReadRefused)?;
-            let compiled = self
-                .authority
-                .compile(&read.head().scope.root, &state.configuration.roots);
+            let compiled = self.authority.compile(
+                Some(read),
+                &read.head().scope.root,
+                &state.configuration.roots,
+            );
             let scope = Arc::new(match compiled {
                 Ok(scope) => scope,
                 Err(error) if error.is::<ScopeReadRefused>() => {
@@ -652,7 +635,7 @@ impl SessionScope {
             *cache = Some((token, scope.clone(), full_index));
             scope
         };
-        read.attach_read_scope_fence(scope, self.revoked.clone(), self.cursor_fingerprint)?;
+        read.attach_read_scope_fence(scope, self.revoked.clone())?;
         self.live()
     }
     fn require_index_metadata(
@@ -728,7 +711,7 @@ impl Kernel {
         self.require_scoped_policy_binding(Some(policy)).is_ok()
             && session
                 .authority
-                .compile(&self.root_id(), &aliases)
+                .compile(None, &self.root_id(), &aliases)
                 .is_ok_and(|scope| scope.covers_sources(&self.root_id(), &aliases))
     }
     /// Read only the selected authority's source-name projection from the exact
@@ -845,14 +828,6 @@ impl Kernel {
         }
         let value = match view {
             ScopedIndexMetadataView::Roots => serde_json::to_value(self.roots()?)?,
-            // Canonical bodies keep the installed scope attached. Their status
-            // projection deliberately never probes mutable source availability.
-            ScopedIndexMetadataView::VectorStatus => {
-                serde_json::to_value(self.index_vector_status()?)?
-            }
-            ScopedIndexMetadataView::VectorSelection => {
-                serde_json::to_value(self.index_vector_selection_status()?)?
-            }
             ScopedIndexMetadataView::ExtractionPolicy => {
                 serde_json::to_value(self.rebuild_extraction_policy()?)?
             }
@@ -918,14 +893,12 @@ impl Kernel {
         )?
         .binding;
         ensure!(authority.backing() == binding, ScopeReadRefused);
-        let cursor_fingerprint = authority.cursor_fingerprint()?;
         let observation = authority.observation(fingerprint)?;
         let observation_value = serde_json::to_value(&observation)?;
         let mut session = self.clone();
         session.read_scope = Some(Arc::new(SessionScope {
             authority: Arc::new(authority),
             fingerprint,
-            cursor_fingerprint,
             observation,
             observation_value,
             revoked: Arc::new(AtomicBool::new(false)),
@@ -972,6 +945,63 @@ impl Kernel {
         }
         Ok(())
     }
+    /// The source roots that this session's authority names.
+    pub(crate) fn scoped_sources(&self) -> Option<&[SourceDescriptor]> {
+        self.read_scope
+            .as_ref()
+            .map(|scope| scope.authority.sources())
+    }
+    /// Compile what one read selects inside this session's authorized base,
+    /// against the same publication. The selection may only narrow the base:
+    /// each arm lies inside a base arm of the same root and keeps its
+    /// repository condition, every base exclusion still holds, and the shared
+    /// denials are exactly the base's. Its gaps
+    /// are projected after the selection, stops and exclusions.
+    pub(crate) fn scoped_narrowing(
+        &self,
+        read: &CurrentRead,
+        selection: &airk_core::scoped_reads::MemberSelection,
+    ) -> Result<(
+        CompiledReadScope,
+        Vec<airk_core::evidence_report::CoverageGap>,
+    )> {
+        let scope = self.read_scope.as_ref().ok_or(ScopeReadRefused)?;
+        scope.live()?;
+        let base = scope.authority.member()?;
+        selection.validate()?;
+        ensure!(
+            selection.index_id == base.index_id
+                && base
+                    .exclude
+                    .iter()
+                    .all(|gone| selection.exclude.contains(gone))
+                && base.withheld == selection.withheld
+                && selection.arms.iter().all(|arm| {
+                    base.arms.iter().any(|outer| {
+                        contains(&outer.include.at, &arm.include.at)
+                            && outer.include.repository.as_ref().is_none_or(|repository| {
+                                arm.include.repository.as_ref() == Some(repository)
+                            })
+                    })
+                }),
+            ScopeReadRefused
+        );
+        let state = read.collection_state()?.ok_or(ScopeReadRefused)?;
+        let boundaries = read.source_boundaries()?;
+        selection.compile(
+            scope.fingerprint,
+            scope.authority.sources(),
+            &boundaries,
+            &read.head().scope.root,
+            &state.configuration.roots,
+        )
+    }
+    /// The catalog identity of the folder this scoped session reads.
+    pub(crate) fn scoped_index_id(&self) -> Option<IndexId> {
+        self.read_scope
+            .as_ref()
+            .map(|scope| scope.authority.index_id())
+    }
     pub fn scoped_read_fingerprint(&self) -> Result<Option<Sha256Digest>> {
         self.read_scope
             .as_ref()
@@ -998,7 +1028,7 @@ impl Kernel {
         let primary = &read.head().scope.root;
         let state = read.collection_state()?.ok_or(ScopeReadRefused)?;
         let roots = &state.configuration.roots;
-        let atom = match &node.exact_path {
+        let (id, kind, path) = match &node.exact_path {
             Some(path) => {
                 read.require_path(path)?;
                 let source = airk_store::roots::source_location(primary, roots, path)?;
@@ -1010,25 +1040,55 @@ impl Kernel {
                     ScopeReadRefused
                 );
                 ensure!(read.artifact(path)?.is_some(), ScopeReadRefused);
-                ScopeAtom {
-                    source_root_id: id,
-                    kind: PathScope::Exact,
-                    path: source.relative_path,
-                }
+                (id, PathScope::Exact, source.relative_path)
             }
-            None => ScopeAtom {
-                source_root_id: node.source_root_id.ok_or(ScopeReadRefused)?,
-                kind: PathScope::Subtree,
-                path: String::new(),
-            },
+            None => (
+                node.source_root_id.ok_or(ScopeReadRefused)?,
+                PathScope::Subtree,
+                String::new(),
+            ),
         };
-        let compiled = compile_atoms(
-            scope.fingerprint,
-            scope.authority.sources(),
-            std::iter::once(&atom),
-            primary,
-            roots,
-        )?;
+        let source = scope
+            .authority
+            .sources()
+            .iter()
+            .find(|source| source.source_root_id == id)
+            .ok_or(ScopeReadRefused)?;
+        let prefix = if source.original_root == *primary {
+            String::new()
+        } else {
+            let mut matching = roots
+                .iter()
+                .filter(|(_, root)| **root == source.original_root);
+            let (alias, _) = matching.next().ok_or(ScopeReadRefused)?;
+            ensure!(matching.next().is_none(), ScopeReadRefused);
+            format!("@{alias}")
+        };
+        let spelled = match (prefix.is_empty(), path.is_empty()) {
+            (true, _) => path.clone(),
+            (false, true) => prefix,
+            (false, false) => format!("{prefix}/{path}"),
+        };
+        let compiled = CompiledReadScope {
+            fingerprint: scope.fingerprint,
+            atoms: vec![airk_core::scoped_reads::CompiledPathAtom {
+                kind,
+                path: spelled,
+                stops: Vec::new(),
+            }],
+            source_atoms: vec![airk_core::scoped_reads::CompiledSourceAtom {
+                original_root: source.original_root.clone(),
+                kind,
+                path,
+                stops: Vec::new(),
+            }],
+            external_aliases: roots.keys().cloned().collect(),
+            exclude: Vec::new(),
+            source_exclude: Vec::new(),
+            withheld: Vec::new(),
+            source_withheld: Vec::new(),
+        };
+        compiled.validate()?;
         scope.live()?;
         Ok(Some(compiled))
     }
@@ -1059,10 +1119,16 @@ impl Kernel {
         let projects = scope
             .authority
             .attributed_projects(source.source_root_id, path);
-        // Every source of an open read is one whole Subtree "" atom, so a
-        // resolved source of it is in scope with no project attribution.
+        // An open read attributes no project; its member decides by position.
         ensure!(
-            !projects.is_empty() || matches!(*scope.authority, Authority::Open(_)),
+            match &*scope.authority {
+                Authority::Selection(_) => !projects.is_empty(),
+                Authority::Open(authority) => authority.member.covers(&Location {
+                    index_id: authority.index_id,
+                    source_root_id: source.source_root_id,
+                    path: path.into(),
+                }),
+            },
             ScopeReadRefused
         );
         scope.live()?;
@@ -1162,100 +1228,19 @@ impl Kernel {
             return Ok(original.to_owned());
         };
         scope.live()?;
-        let fingerprint = scope.cursor_fingerprint.unwrap_or(scope.fingerprint);
         Ok(framed_digest(
             b"airk/scoped-cursor/1",
-            &[original.as_bytes(), fingerprint.as_bytes()],
+            &[original.as_bytes(), scope.fingerprint.as_bytes()],
         )
         .to_string())
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use airk_core::scoped_reads::{CompiledPathAtom, CompiledSourceAtom};
     use airk_core::{identity::Incarnation, index_catalog::*};
-
-    #[test]
-    fn cached_session_map_respects_the_active_read_scope() -> Result<()> {
-        use airk_core::agent_assist::map::MapFocus;
-
-        let directory = tempfile::tempdir()?;
-        let source = directory.path().join("source");
-        for folder in ["public_api", "private_module"] {
-            std::fs::create_dir_all(source.join(folder))?;
-            std::fs::write(source.join(folder).join("entry.rs"), "pub fn entry() {}\n")?;
-        }
-        let native = Kernel::open(&source, Some(directory.path().join("state")))?;
-        native.configure_vectors(false)?;
-        native.index()?;
-        let whole = native.session_map(MapFocus::Full)?;
-        assert_eq!(whole.files, 2);
-
-        let mut authority = fixture(&native.root_id());
-        authority.backing = airk_core::service::ProjectRegistration::new(
-            native.root_id(),
-            native.data_root.to_string_lossy().into(),
-            native.collection.clone(),
-        )?
-        .binding;
-        authority.atoms[0].1.path = "public_api".into();
-        let narrowed = native.with_selection_reads(authority)?;
-        let partial = narrowed.session_map(MapFocus::Full)?;
-        assert_eq!(partial.files, 1);
-        assert!(!partial.text.contains("private_module"));
-        assert_eq!(native.session_map(MapFocus::Full)?.files, 2);
-        Ok(())
-    }
-
-    #[test]
-    fn related_symbol_resolution_keeps_explicit_paths_inside_the_selected_subtree() -> Result<()> {
-        use airk_core::agent_assist::tools::{Outcome, RelatedRequest};
-        let directory = tempfile::tempdir()?;
-        let source = directory.path().join("source");
-        for folder in ["api", "private"] {
-            std::fs::create_dir_all(source.join(folder))?;
-        }
-        std::fs::write(
-            source.join("api/probe.rs"),
-            "pub fn wb_probe() -> i32 { 1 }\n",
-        )?;
-        std::fs::write(
-            source.join("private/probe.rs"),
-            "pub fn private_probe() -> i32 { 2 }\n",
-        )?;
-        let native = Kernel::open(&source, Some(directory.path().join("state")))?;
-        native.configure_vectors(false)?;
-        native.index()?;
-        let mut authority = fixture(&native.root_id());
-        authority.backing = airk_core::service::ProjectRegistration::new(
-            native.root_id(),
-            native.data_root.to_string_lossy().into(),
-            native.collection.clone(),
-        )?
-        .binding;
-        authority.atoms[0].1.path = "api".into();
-        let scoped = native.with_selection_reads(authority)?;
-        assert!(!scoped.current_reader()?.accepts_path("wb_probe"));
-        let request = |target: &str| RelatedRequest {
-            target: Some(target.into()),
-            change: None,
-            purpose: None,
-            deadline_ms: None,
-            detail: false,
-        };
-        let reply = scoped.related_code(&request("wb_probe"))?;
-        assert_eq!(reply.outcome, Outcome::Found);
-        assert_eq!(
-            reply.target.expect("admitted definition").path,
-            "api/probe.rs"
-        );
-        let refusal = scoped
-            .related_code(&request("private/probe.rs"))
-            .expect_err("sibling source is excluded");
-        assert!(refusal.is::<ScopeReadRefused>(), "{refusal:#}");
-        Ok(())
-    }
 
     #[test]
     fn canonical_scope_observation_is_cached_compact_and_budgeted_without_reading() -> Result<()> {
@@ -1384,19 +1369,26 @@ mod tests {
     #[test]
     fn full_index_metadata_requires_every_frozen_source_and_matching_configuration() {
         let mut scope = CompiledReadScope {
+            exclude: Vec::new(),
+            source_exclude: Vec::new(),
+            withheld: Vec::new(),
+            source_withheld: Vec::new(),
             fingerprint: Sha256Digest::from_bytes([1; 32]),
             atoms: vec![
                 CompiledPathAtom {
+                    stops: Vec::new(),
                     kind: PathScope::Subtree,
                     path: String::new(),
                 },
                 CompiledPathAtom {
+                    stops: Vec::new(),
                     kind: PathScope::Subtree,
                     path: "@docs".into(),
                 },
             ],
             external_aliases: vec!["docs".into()],
             source_atoms: vec![CompiledSourceAtom {
+                stops: Vec::new(),
                 original_root: "primary".into(),
                 kind: PathScope::Subtree,
                 path: String::new(),
@@ -1407,6 +1399,7 @@ mod tests {
             &scope, "primary", &aliases, None
         ));
         scope.source_atoms.push(CompiledSourceAtom {
+            stops: Vec::new(),
             original_root: "external".into(),
             kind: PathScope::Subtree,
             path: String::new(),
@@ -1493,14 +1486,14 @@ mod tests {
         );
         assert_eq!(result.publication.as_ref().unwrap().token, token);
         assert!(
-            result.semantic_readiness.is_some() && result.discovery_readiness.is_some(),
+            result.discovery_readiness.is_some(),
             "full search carries exact-reader metadata, so rendering needs no observation reader"
         );
-        authority.atoms[0].1.path = "public".into();
+        authority.arms[0].1.include.at.path = "public".into();
         let subset = admin.with_selection_reads(authority)?;
         assert!(subset.current_reader()?.restricts_paths());
         let result = subset.search(&query)?;
-        assert!(result.semantic_readiness.is_none() && result.discovery_readiness.is_none());
+        assert!(result.discovery_readiness.is_none());
         let before = subset
             .read_scope
             .as_ref()
@@ -1637,7 +1630,7 @@ mod tests {
             max_bytes: 4096,
         };
         let result = full.search(&query)?;
-        assert!(result.semantic_readiness.is_some() && result.discovery_readiness.is_some());
+        assert!(result.discovery_readiness.is_some());
         assert!(
             !full
                 .list_files("", 16, 8192)?
@@ -1646,7 +1639,7 @@ mod tests {
                 .any(|path| path.starts_with("private/"))
         );
         let mut subset_authority = authority.clone();
-        subset_authority.atoms[0].1.path = "public".into();
+        subset_authority.arms[0].1.include.at.path = "public".into();
         let subset = bound.with_selection_reads(subset_authority)?;
         assert!(subset.current_reader()?.selected_scope_restricts_paths());
         assert!(
@@ -1657,7 +1650,7 @@ mod tests {
         );
         assert!(subset.roots().unwrap_err().is::<ScopeReadRefused>());
         let result = subset.search(&query)?;
-        assert!(result.semantic_readiness.is_none() && result.discovery_readiness.is_none());
+        assert!(result.discovery_readiness.is_none());
         assert!(subset.readiness_observation(token)?.is_none());
         let mut stale = authority;
         stale.policy_epoch = 0;
@@ -1707,14 +1700,9 @@ mod tests {
             source_root_id: source,
             original_root: original_roots["old"].clone(),
         });
-        authority.atoms.push((
-            authority.project_ids[0],
-            ScopeAtom {
-                source_root_id: source,
-                kind: PathScope::Exact,
-                path: "allowed.rs".into(),
-            },
-        ));
+        authority
+            .arms
+            .push((authority.project_ids[0], test_arm(source, "allowed.rs")));
         let scoped = admin.with_selection_reads(authority)?;
         let token = crate::current::runtime::revision(admin.current_reader()?.token()?);
         let initial = scoped.scoped_source_projection(backing, token)?;
@@ -1768,13 +1756,26 @@ mod tests {
         );
         Ok(())
     }
+    /// A subtree arm of the fixture's index at `path` under `source`.
+    pub(crate) fn test_arm(source: SourceRootId, path: impl Into<String>) -> ReadArm {
+        ReadArm {
+            include: airk_core::read_scope::EffectiveArm {
+                at: airk_core::location_selection::Location {
+                    index_id: IndexId::from_identity(Incarnation::from_bytes([2; 16])),
+                    source_root_id: source,
+                    path: path.into(),
+                },
+                repository: None,
+            },
+        }
+    }
     /// A window selection of one project over the whole of one source.
-    fn fixture(root: &str) -> SelectionReadAuthority {
+    pub(crate) fn fixture(root: &str) -> SelectionReadAuthority {
         let project = QueryProjectId::from_identity(Incarnation::from_bytes([1; 16]));
         let index = IndexId::from_identity(Incarnation::from_bytes([2; 16]));
         let source = SourceRootId::from_identity(Incarnation::from_bytes([3; 16]));
         SelectionReadAuthority {
-            schema: 1,
+            schema: SelectionReadAuthority::SCHEMA,
             backing: Sha256Digest::from_bytes([6; 32]),
             index_id: index,
             project_ids: vec![project],
@@ -1785,14 +1786,11 @@ mod tests {
                 scope_identity: Sha256Digest::from_bytes([12; 32]),
                 catalog_revision: CatalogRevision::try_from(5_u64).unwrap(),
             },
-            atoms: vec![(
-                project,
-                ScopeAtom {
-                    source_root_id: source,
-                    kind: PathScope::Subtree,
-                    path: String::new(),
-                },
-            )],
+            arms: vec![(project, test_arm(source, ""))],
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+            availability_revision: None,
+            scope: Sha256Digest::from_bytes([13; 32]),
             sources: vec![SourceDescriptor {
                 source_root_id: source,
                 original_root: root.into(),
@@ -1806,7 +1804,7 @@ mod tests {
     #[test]
     fn project_search_filters_nodes_before_ranking_and_refuses_foreign_nodes() -> Result<()> {
         use crate::current::CurrentSearchMode;
-        use airk_core::{SearchFilters, SearchNodeFilter, SearchQuery};
+        use airk_core::{SearchNodeFilter, SearchQuery, result_page::ResultFilters};
 
         let temp = tempfile::tempdir()?;
         let root = temp.path().join("primary");
@@ -1839,21 +1837,16 @@ mod tests {
         .binding;
         let primary = authority.sources[0].source_root_id;
         let external = SourceRootId::from_identity(Incarnation::from_bytes([42; 16]));
-        authority.atoms[0].1.path = "public".into();
+        authority.arms[0].1.include.at.path = "public".into();
         authority.sources.push(SourceDescriptor {
             source_root_id: external,
             original_root: extra.canonicalize()?.to_string_lossy().into(),
         });
-        authority.atoms.push((
-            authority.project_ids[0],
-            ScopeAtom {
-                source_root_id: external,
-                kind: PathScope::Subtree,
-                path: String::new(),
-            },
-        ));
+        authority
+            .arms
+            .push((authority.project_ids[0], test_arm(external, "")));
         let kernel = owner.with_selection_reads(authority)?;
-        let filters = SearchFilters::default();
+        let filters = ResultFilters::default();
         let mode = CurrentSearchMode::Lexical;
         let query = SearchQuery {
             text: "needle".into(),
@@ -1862,7 +1855,7 @@ mod tests {
             max_bytes: 4096,
         };
         let search = |query: &SearchQuery, node: &SearchNodeFilter| {
-            kernel.search_response_in_node(query, mode, None, &filters, false, node)
+            kernel.search_response_in_node(query, mode, None, &filters, node)
         };
         let original = kernel.search_response_with_navigation(&query, mode, None, &filters)?;
         let none = SearchNodeFilter::default();
@@ -1939,32 +1932,38 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let original = dir.path().to_str().unwrap();
         let mut authority = fixture(original);
-        let compiled = authority.compile(original, &BTreeMap::new())?;
+        let compiled = authority.compile(&BTreeMap::new(), original, &BTreeMap::new())?;
         assert!(compiled.allows_path("lib.rs"));
         assert!(compiled.allows_path("@notes.md"));
         assert!(compiled.allows_path("@types/file.ts"));
         assert!(compiled.allows_source(original, "lib.rs"));
         assert!(!compiled.allows_source("different-root", "lib.rs"));
         let published = BTreeMap::from([("external".into(), "other-root".into())]);
-        let primary = authority.compile(original, &published)?;
+        let primary = authority.compile(&BTreeMap::new(), original, &published)?;
         assert!(!primary.allows_path("@external/private.rs"));
-        authority.atoms[0].1.path = "@external/private.rs".into();
-        assert!(authority.compile(original, &published).is_err());
-        authority.atoms[0].1.path.clear();
+        authority.arms[0].1.include.at.path = "@external/private.rs".into();
+        assert!(
+            authority
+                .compile(&BTreeMap::new(), original, &published)
+                .is_err()
+        );
+        authority.arms[0].1.include.at.path.clear();
         let aliases = BTreeMap::from([("docs".into(), original.into())]);
-        let aliased = authority.compile("different-primary", &aliases)?;
+        let aliased = authority.compile(&BTreeMap::new(), "different-primary", &aliases)?;
         assert!(aliased.allows_path("@docs/lib.rs"));
         assert!(!aliased.allows_path("lib.rs"));
         assert!(
             authority
-                .compile("different-primary", &BTreeMap::new())
+                .compile(&BTreeMap::new(), "different-primary", &BTreeMap::new())
                 .is_err()
         );
-        authority.atoms[0].1.kind = PathScope::Exact;
-        authority.atoms[0].1.path = "one.rs".into();
-        let exact = authority.compile(original, &BTreeMap::new())?;
+
+        authority.arms[0].1.include.at.path = "one.rs".into();
+        let exact = authority.compile(&BTreeMap::new(), original, &BTreeMap::new())?;
         assert!(exact.allows_path("one.rs"));
-        assert!(!exact.allows_path("one.rs/child"));
+        // An arm covers its place and what lies below it, never a neighbor.
+        assert!(!exact.allows_path("one.rs2"));
+        assert!(!exact.allows_path("on"));
         let before = authority.fingerprint()?;
         authority.selection.catalog_revision = CatalogRevision::try_from(6_u64)?;
         assert_ne!(before, authority.fingerprint()?);
@@ -1979,9 +1978,13 @@ mod tests {
         authority.policy_digest = Some(Sha256Digest::from_bytes([7; 32]));
         assert_ne!(before, authority.fingerprint()?);
         // A read project without atoms is never a selection read.
-        authority.atoms.clear();
+        authority.arms.clear();
         authority.sources.clear();
-        assert!(authority.compile(original, &BTreeMap::new()).is_err());
+        assert!(
+            authority
+                .compile(&BTreeMap::new(), original, &BTreeMap::new())
+                .is_err()
+        );
         Ok(())
     }
     #[test]
@@ -1990,15 +1993,11 @@ mod tests {
         let mut authority = fixture(dir.path().to_str().unwrap());
         let source = authority.sources[0].source_root_id;
         let project = authority.project_ids[0];
-        authority.atoms = (0..32)
+        authority.arms = (0..32)
             .map(|index| {
                 (
                     project,
-                    ScopeAtom {
-                        source_root_id: source,
-                        kind: PathScope::Exact,
-                        path: format!("{index}/{}", "x".repeat(2000)),
-                    },
+                    test_arm(source, format!("{index}/{}", "x".repeat(2000))),
                 )
             })
             .collect();
@@ -2060,12 +2059,12 @@ mod tests {
         let unused = SourceRootId::from_identity(Incarnation::from_bytes([21; 16]));
         let six = CatalogRevision::try_from(6_u64)?;
         let cases: Vec<(&str, Change)> = vec![
-            ("schema", change(|a| a.schema = 2)),
+            ("schema", change(|a| a.schema = 1)),
             (
                 "no project",
                 change(|a| {
                     a.project_ids.clear();
-                    a.atoms.clear();
+                    a.arms.clear();
                     a.membership_revisions.clear();
                     a.sources.clear();
                 }),
@@ -2085,8 +2084,8 @@ mod tests {
             (
                 "atom outside the read projects",
                 change(move |a| {
-                    let atom = a.atoms[0].1.clone();
-                    a.atoms.push((other, atom));
+                    let atom = a.arms[0].1.clone();
+                    a.arms.push((other, atom));
                 }),
             ),
             (
@@ -2121,13 +2120,13 @@ mod tests {
             (
                 "duplicate atom",
                 change(|a| {
-                    let atom = a.atoms[0].clone();
-                    a.atoms.push(atom);
+                    let atom = a.arms[0].clone();
+                    a.arms.push(atom);
                 }),
             ),
             (
                 "invalid atom path",
-                change(|a| a.atoms[0].1.path = "../outside".into()),
+                change(|a| a.arms[0].1.include.at.path = "../outside".into()),
             ),
             (
                 "relative source root",
@@ -2152,12 +2151,12 @@ mod tests {
             (
                 "more than MAX_SELECTION projects",
                 change(|a| {
-                    let atom = a.atoms[0].1.clone();
+                    let atom = a.arms[0].1.clone();
                     for n in 0..MAX_SELECTION as u8 {
                         let id =
                             QueryProjectId::from_identity(Incarnation::from_bytes([100 + n; 16]));
                         a.project_ids.push(id);
-                        a.atoms.push((id, atom.clone()));
+                        a.arms.push((id, atom.clone()));
                         a.membership_revisions.push((id, CatalogRevision::INITIAL));
                     }
                 }),
@@ -2165,16 +2164,13 @@ mod tests {
             (
                 "over 48 KiB",
                 change(|a| {
-                    let (project, source) = (a.project_ids[0], a.atoms[0].1.source_root_id);
-                    a.atoms = (0..32)
+                    let (project, source) =
+                        (a.project_ids[0], a.arms[0].1.include.at.source_root_id);
+                    a.arms = (0..32)
                         .map(|index| {
                             (
                                 project,
-                                ScopeAtom {
-                                    source_root_id: source,
-                                    kind: PathScope::Exact,
-                                    path: format!("{index}/{}", "x".repeat(2000)),
-                                },
+                                test_arm(source, format!("{index}/{}", "x".repeat(2000))),
                             )
                         })
                         .collect();
@@ -2188,9 +2184,9 @@ mod tests {
             assert!(refused.fingerprint().is_err(), "{name}");
         }
         let mut two = valid.clone();
-        let atom = two.atoms[0].1.clone();
+        let atom = two.arms[0].1.clone();
         two.project_ids.push(other);
-        two.atoms.push((other, atom));
+        two.arms.push((other, atom));
         two.membership_revisions
             .push((other, CatalogRevision::INITIAL));
         two.validate()?;
@@ -2202,7 +2198,7 @@ mod tests {
             "../../../fixtures/split/i1/selection_authority.json"
         ))?;
         let case = &fixture["selection_fingerprint"];
-        assert_eq!(case["domain"], "airk/scoped-read-authority/selection/1");
+        assert_eq!(case["domain"], "airk/scoped-read-authority/selection/2");
         let bytes = case["authority"].as_str().unwrap();
         let authority: SelectionReadAuthority = serde_json::from_str(bytes)?;
         assert_eq!(serde_json::to_string(&authority)?, bytes);
@@ -2221,6 +2217,41 @@ mod tests {
         assert_eq!(live.fingerprint()?, live.digest()?);
         Ok(())
     }
+    /// The reviewed authorities with an agent's denial of `private`. The
+    /// digests come from `scripts/dev/read_vectors.py`.
+    #[test]
+    fn a_fingerprint_binds_the_denials_of_an_agent() -> Result<()> {
+        let written = |fixture: &str, case: &str| -> Result<String> {
+            let fixture: serde_json::Value = serde_json::from_str(fixture)?;
+            Ok(fixture[case]["authority"].as_str().unwrap().to_owned())
+        };
+        let mut selected: SelectionReadAuthority = serde_json::from_str(&written(
+            include_str!("../../../fixtures/split/i1/selection_authority.json"),
+            "selection_fingerprint",
+        )?)?;
+        let denied = Location {
+            index_id: selected.index_id,
+            source_root_id: selected.sources[0].source_root_id,
+            path: "private".into(),
+        };
+        selected.selection.owner = SelectionOwnerKind::Agent;
+        selected.availability_revision = Some(41);
+        selected.withheld = vec![denied.clone()];
+        assert_eq!(
+            selected.digest()?.to_string(),
+            "3f553a341a877302b6a34ce3bcc0968c812095947f2858faa19917a087d210fc"
+        );
+        let mut open: OpenReadAuthority = serde_json::from_str(&written(
+            include_str!("../../../fixtures/split/agents/open_access.json"),
+            "open_authority",
+        )?)?;
+        open.member.withheld = vec![denied];
+        assert_eq!(
+            open.digest()?.to_string(),
+            "6b8e041cc4c491153ef666832bce54d215e9a49ef231d5a8ae9812165672f58c"
+        );
+        Ok(())
+    }
     /// A selection and an open read over the same whole-source atoms compile
     /// to the same predicates; only the fingerprint differs.
     #[test]
@@ -2229,13 +2260,15 @@ mod tests {
         let original = dir.path().to_str().unwrap();
         let selection = fixture(original);
         let open = OpenReadAuthority {
-            schema: 1,
+            schema: OpenReadAuthority::SCHEMA,
             backing: selection.backing,
             index_id: selection.index_id,
             selection: SelectionScopeRef {
                 owner: airk_core::scoped_reads::SelectionOwnerKind::Agent,
                 ..selection.selection
             },
+            member: selection.member()?,
+            scope: selection.scope,
             sources: selection.sources.clone(),
             source_revision: selection.source_revision,
             policy_epoch: selection.policy_epoch,
@@ -2243,8 +2276,8 @@ mod tests {
         };
         let aliased = BTreeMap::from([("docs".to_string(), original.to_string())]);
         for (primary, aliases) in [(original, BTreeMap::new()), ("different-primary", aliased)] {
-            let from_open = open.compile(primary, &aliases)?;
-            let from_selection = selection.compile(primary, &aliases)?;
+            let from_open = open.compile(&BTreeMap::new(), primary, &aliases)?;
+            let from_selection = selection.compile(&BTreeMap::new(), primary, &aliases)?;
             assert_eq!(from_selection.atoms, from_open.atoms);
             assert_eq!(from_selection.source_atoms, from_open.source_atoms);
             assert_eq!(from_selection.external_aliases, from_open.external_aliases);
@@ -2254,7 +2287,7 @@ mod tests {
         }
         assert!(
             selection
-                .compile("different-primary", &BTreeMap::new())
+                .compile(&BTreeMap::new(), "different-primary", &BTreeMap::new())
                 .is_err()
         );
         Ok(())
@@ -2344,10 +2377,12 @@ mod tests {
         let mut scope = selection.selection;
         scope.owner = airk_core::scoped_reads::SelectionOwnerKind::Agent;
         OpenReadAuthority {
-            schema: 1,
+            schema: OpenReadAuthority::SCHEMA,
             backing: selection.backing,
             index_id: selection.index_id,
             selection: scope,
+            member: selection.member().expect("a valid selection member"),
+            scope: selection.scope,
             sources: selection.sources.clone(),
             source_revision: selection.source_revision,
             policy_epoch: selection.policy_epoch,
@@ -2361,7 +2396,7 @@ mod tests {
             "../../../fixtures/split/agents/open_access.json"
         ))?;
         let case = &fixture["open_authority"];
-        assert_eq!(case["domain"], "airk/scoped-read-authority/open/1");
+        assert_eq!(case["domain"], "airk/scoped-read-authority/open/2");
         let bytes = case["authority"].as_str().unwrap();
         let authority: OpenReadAuthority = serde_json::from_str(bytes)?;
         assert_eq!(serde_json::to_string(&authority)?, bytes);
@@ -2371,7 +2406,7 @@ mod tests {
             case["selection_domain_digest"].as_str().unwrap().parse()?;
         assert_eq!(
             framed_digest(
-                b"airk/scoped-read-authority/selection/1",
+                b"airk/scoped-read-authority/selection/2",
                 &[bytes.as_bytes()]
             ),
             selection_domain
@@ -2395,7 +2430,7 @@ mod tests {
         authority.validate()?;
         type Change = fn(&mut OpenReadAuthority);
         let cases: [(&str, Change); 5] = [
-            ("schema", |a| a.schema = 2),
+            ("schema", |a| a.schema = 3),
             ("window owner", |a| {
                 a.selection.owner = airk_core::scoped_reads::SelectionOwnerKind::Window
             }),
@@ -2411,7 +2446,7 @@ mod tests {
             assert!(refused.fingerprint().is_err(), "{name}");
             assert!(admin.with_open_reads(refused).is_err(), "{name}");
         }
-        let compiled = authority.compile(&admin.root_id(), &BTreeMap::new())?;
+        let compiled = authority.compile(&BTreeMap::new(), &admin.root_id(), &BTreeMap::new())?;
         assert_eq!(compiled.atoms.len(), 1);
         assert!(compiled.atoms[0].path.is_empty());
         let session = admin.with_open_reads(authority.clone())?;
@@ -2456,7 +2491,7 @@ mod tests {
         assert!(admin.current_scope()?.is_none());
         let template = fixture(&admin.root_id());
         let authority = OpenReadAuthority {
-            schema: 1,
+            schema: OpenReadAuthority::SCHEMA,
             backing: airk_core::service::ProjectRegistration::new(
                 admin.root_id(),
                 admin.data_root.to_str().unwrap().into(),
@@ -2471,6 +2506,8 @@ mod tests {
                 scope_identity: Sha256Digest::from_bytes([16; 32]),
                 catalog_revision: CatalogRevision::INITIAL,
             },
+            member: template.member()?,
+            scope: template.scope,
             sources: template.sources,
             source_revision: CatalogRevision::INITIAL,
             policy_epoch: 0,
@@ -2532,7 +2569,7 @@ mod tests {
             admin.collection.clone(),
         )?
         .binding;
-        partial.atoms[0].1.path = "partial".into();
+        partial.arms[0].1.include.at.path = "partial".into();
         let error = admin
             .with_selection_reads(partial)?
             .status_summary()
@@ -2581,14 +2618,9 @@ mod tests {
             source_root_id: source,
             original_root,
         });
-        authority.atoms.push((
-            authority.project_ids[0],
-            ScopeAtom {
-                source_root_id: source,
-                kind: PathScope::Exact,
-                path: "allowed.rs".into(),
-            },
-        ));
+        authority
+            .arms
+            .push((authority.project_ids[0], test_arm(source, "allowed.rs")));
         Ok(authority)
     }
     /// The whole primary and the whole root at `original_root`.
@@ -2597,9 +2629,8 @@ mod tests {
         original_root: String,
     ) -> Result<SelectionReadAuthority> {
         let mut authority = with_external(admin, original_root)?;
-        let (_, atom) = authority.atoms.last_mut().expect("the external atom");
-        atom.kind = PathScope::Subtree;
-        atom.path = String::new();
+        let (_, arm) = authority.arms.last_mut().expect("the external arm");
+        arm.include.at.path = String::new();
         Ok(authority)
     }
     fn hint_code(error: &anyhow::Error) -> Option<&'static str> {
@@ -2661,7 +2692,7 @@ mod tests {
         let whole = admin.with_selection_reads(with_whole_external(admin, configured)?)?;
         let backing = whole.read_scope.as_ref().unwrap().authority.backing();
         for view in [
-            ScopedIndexMetadataView::VectorStatus,
+            ScopedIndexMetadataView::ScanLimits,
             ScopedIndexMetadataView::Roots,
         ] {
             let error = whole.scoped_index_metadata(backing, view).err().unwrap();
@@ -2670,7 +2701,7 @@ mod tests {
         }
         // The reconciling publication answers the same request.
         admin.index()?;
-        whole.scoped_index_metadata(backing, ScopedIndexMetadataView::VectorStatus)?;
+        whole.scoped_index_metadata(backing, ScopedIndexMetadataView::ScanLimits)?;
         Ok(())
     }
 
@@ -2690,14 +2721,14 @@ mod tests {
         .binding;
         let backing = authority.backing;
         let scoped = admin.with_selection_reads(authority)?;
-        scoped.scoped_index_metadata(backing, ScopedIndexMetadataView::VectorStatus)?;
+        scoped.scoped_index_metadata(backing, ScopedIndexMetadataView::ScanLimits)?;
         admin.add_root("docs", &roots.external)?;
         for published in [false, true] {
             if published {
                 admin.index()?;
             }
             let error = scoped
-                .scoped_index_metadata(backing, ScopedIndexMetadataView::VectorStatus)
+                .scoped_index_metadata(backing, ScopedIndexMetadataView::ScanLimits)
                 .err()
                 .unwrap();
             assert!(error.is::<ScopeReadRefused>(), "{error:#}");

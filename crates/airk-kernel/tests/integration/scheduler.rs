@@ -56,9 +56,6 @@ fn different_project_publishes_while_another_process_is_scanning() -> anyhow::Re
             queue.status("a", &a_root)?.unwrap().running_revision,
             before.running_revision
         );
-        // Deleting B must not require stopping A's worker.
-        airk_store::remove_collection(state.path(), "b")?;
-        assert!(queue.status("a", &a_root)?.unwrap().running_revision > 0);
         Ok(())
     })();
     fs::write(signal.path().join("release"), "release")?;

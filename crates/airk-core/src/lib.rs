@@ -4,8 +4,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub mod agent_assist;
+pub mod agent_availability;
+pub mod agent_clients;
 pub mod agent_manual;
 pub mod agent_scope;
+pub mod agent_tools;
+pub mod agent_usage;
 pub mod agent_workspace;
 pub mod binding;
 pub mod catalog_fences;
@@ -16,6 +20,7 @@ pub mod catalog_policy;
 pub mod catalog_setup;
 pub mod catalog_source_change;
 pub mod catalog_source_draft;
+pub mod change_map;
 pub mod changes;
 pub mod code;
 pub mod combined_reads;
@@ -24,32 +29,49 @@ pub mod continuity;
 pub mod discovery;
 pub mod embedding;
 pub mod evidence;
+pub mod evidence_read;
+pub mod evidence_reference;
+pub mod evidence_report;
 pub mod execution;
 pub mod extraction;
 pub mod graph_storage;
+pub mod group_review;
+pub mod group_rules;
+pub mod help_search;
 pub mod identity;
 pub mod index_catalog;
+pub mod index_freshness;
+pub mod index_omissions;
 pub mod legacy_adoption;
 pub mod lexical;
 pub mod location;
+pub mod location_selection;
+pub mod location_tree;
 pub mod mapped_binding;
 pub mod model_objects;
 pub mod native_admin;
 pub mod native_reads;
+pub mod omitted_files;
+pub mod personal_skills;
 pub mod profile_families;
+pub mod project_profile;
 pub mod publication;
 pub mod read_arguments;
 pub mod read_attempt;
+pub mod read_continuation;
 mod read_limits;
+pub mod read_scope;
 pub mod readiness;
 pub mod references;
 pub mod reply;
+pub mod repository_boundaries;
+pub mod result_page;
 pub mod retention;
 pub mod runtime_metadata;
 mod scope_records;
 pub mod scoped_reads;
 pub mod search_execution;
-pub mod search_filters;
+pub mod search_expression;
 pub mod service;
 pub mod service_checkpoint;
 pub mod service_cleanup;
@@ -65,6 +87,7 @@ pub mod service_progress;
 mod service_records;
 pub mod service_resources;
 pub mod service_watch;
+pub mod skill_catalog;
 pub mod source_control;
 pub mod source_observations;
 pub mod source_policy;
@@ -75,16 +98,12 @@ pub mod vector_evidence;
 pub mod vector_selection;
 pub mod verification;
 pub mod workbench;
-pub mod workbench_admission;
 pub mod workbench_owner;
-pub mod workbench_packet;
-pub mod workbench_scoring;
-pub mod workbench_skills;
 pub use code::*;
-pub use search_filters::{EvidenceKind, SearchFilters, SearchNodeFilter};
+pub use read_arguments::SearchNodeFilter;
 
 pub const SCHEMA_VERSION: u32 = 3;
-pub const EXTRACTOR_VERSION: &str = "native-facts/10";
+pub const EXTRACTOR_VERSION: &str = "native-facts/11";
 pub const MAX_RESPONSE_BYTES: usize = 65_536;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -244,8 +263,6 @@ pub struct SearchResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publication: Option<evidence::RevisionEnvelope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub semantic_readiness: Option<readiness::SemanticReadiness>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discovery_readiness: Option<readiness::DiscoveryReadiness>,
     pub generation: u64,
     pub collection: String,
@@ -293,8 +310,8 @@ pub struct Symbol {
     pub citation: Citation,
 }
 
-/// PDF/DOCX adapters use native page/block locations, not invented source lines.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+/// Document adapters use native block, slide and row locations, not invented source lines.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub enum DocumentLocation {
     /// Original host coordinates with explicitly region-local code spans.
     Mapped {
@@ -303,9 +320,6 @@ pub enum DocumentLocation {
     Lines {
         start: usize,
         end: usize,
-    },
-    Page {
-        number: usize,
     },
     Block {
         number: usize,
@@ -360,6 +374,15 @@ pub struct TableEvidence {
     pub table: Option<usize>,
     pub sheet: Option<String>,
     pub row: usize,
+    /// A1 range of the worksheet table or cell block that owns this row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<String>,
+    /// Worksheet row that labels the columns of `range`. Absent when no row does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_row: Option<usize>,
+    /// First and last original DOCX paragraph ordinals inside this row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocks: Option<[usize; 2]>,
     pub header_basis: String,
     /// True only for an explicitly declared header row, never an inferred candidate.
     #[serde(default)]
@@ -371,7 +394,116 @@ pub struct TableEvidence {
     pub cells: Vec<TableCellEvidence>,
 }
 
+impl TableEvidence {
+    /// A row fact keeps this many cells, in column order.
+    pub const MAX_CELLS: usize = 32;
+    /// Cell values and formulas keep at most this many bytes.
+    pub const MAX_VALUE_BYTES: usize = 256;
+    /// Propagated header labels keep at most this many bytes.
+    pub const MAX_HEADER_BYTES: usize = 160;
+    /// The fact kind that names the hidden columns holding stored cells, for a run
+    /// of indexed worksheet lines. Every detail level keeps it.
+    pub const HIDDEN_FACT: &'static str = "hidden_cells";
+    /// The fact kind that names columns whose cells the index cannot call hidden or
+    /// shown, spelled and kept like a hidden-cells fact.
+    pub const UNKNOWN_FACT: &'static str = "unknown_cells";
+    /// One of these facts spells at most this many bytes of columns.
+    pub const MAX_HIDDEN_BYTES: usize = 1024;
+    /// One line has at most this many hidden-cells facts that name exact columns.
+    pub const MAX_HIDDEN_FACTS: usize = 8;
+
+    /// The kind and name of each fact that records one line's hidden columns, given
+    /// in order. Hidden-cells facts combine, and each names exact spans, as in
+    /// `B:C,F`. Columns that do not fit end in one span of unknown visibility.
+    pub fn hidden_columns(columns: impl IntoIterator<Item = usize>) -> Vec<(&'static str, String)> {
+        let mut spans: Vec<(usize, usize)> = Vec::new();
+        for column in columns {
+            match spans.last_mut() {
+                Some(span) if column <= span.1 + 1 => span.1 = span.1.max(column),
+                _ => spans.push((column, column)),
+            }
+        }
+        let mut facts: Vec<(&'static str, String)> = Vec::new();
+        for span in &spans {
+            let text = spell_columns(*span);
+            let room = facts.len() < Self::MAX_HIDDEN_FACTS;
+            match facts.last_mut() {
+                Some((_, name)) if name.len() + 1 + text.len() <= Self::MAX_HIDDEN_BYTES => {
+                    name.push(',');
+                    name.push_str(&text);
+                }
+                _ if room => {
+                    facts.push((Self::HIDDEN_FACT, text));
+                }
+                _ => {
+                    let last = spans.last().map_or(span.1, |span| span.1);
+                    facts.push(Self::unknown_columns((span.0, last)));
+                    break;
+                }
+            }
+        }
+        facts
+    }
+
+    /// The kind and name of the fact for a span of unknown visibility.
+    pub fn unknown_columns(span: (usize, usize)) -> (&'static str, String) {
+        (Self::UNKNOWN_FACT, spell_columns(span))
+    }
+}
+
+fn spell_columns((first, last): (usize, usize)) -> String {
+    use agent_assist::document::column_letters;
+    if first == last {
+        column_letters(first)
+    } else {
+        format!("{}:{}", column_letters(first), column_letters(last))
+    }
+}
+
+/// The columns that one hidden-cells or unknown-cells fact names.
+#[derive(Debug, PartialEq, Eq)]
+pub struct HiddenColumns {
+    /// Inclusive column spans in order.
+    pub spans: Vec<(usize, usize)>,
+    /// The workbook hides a stored cell in each of these columns. Otherwise nothing
+    /// is known about the visibility of the cells in the spans.
+    pub exact: bool,
+}
+
+impl HiddenColumns {
+    /// `None` when a fact of this kind says nothing about visibility.
+    pub fn parse(kind: &str, name: &str) -> Option<Self> {
+        use agent_assist::document::CellRange;
+        let exact = kind == TableEvidence::HIDDEN_FACT;
+        if !exact && kind != TableEvidence::UNKNOWN_FACT {
+            return None;
+        }
+        let spans: Option<Vec<_>> = name
+            .split(',')
+            .map(|span| {
+                let (first, last) = span.split_once(':').unwrap_or((span, span));
+                let range = CellRange::parse(&format!("{first}1:{last}1"))?;
+                Some((range.start().1, range.end().1))
+            })
+            .collect();
+        Some(match spans {
+            Some(spans) => Self { spans, exact },
+            // A name this reader cannot parse settles no column.
+            None => Self {
+                spans: vec![(1, usize::MAX)],
+                exact: false,
+            },
+        })
+    }
+
+    pub fn meets(&self, (first, last): (usize, usize)) -> bool {
+        let at = self.spans.partition_point(|span| span.1 < first);
+        self.spans.get(at).is_some_and(|span| span.0 <= last)
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct TableCellEvidence {
     pub column: usize,
     pub address: Option<String>,
@@ -379,12 +511,36 @@ pub struct TableCellEvidence {
     pub value: String,
     pub value_type: String,
     pub formula: Option<String>,
+    /// The formula repeats the text of a hidden header, or could not be checked for
+    /// one, so `formula` is left empty.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub formula_withheld: bool,
     pub cached_value: bool,
     pub merged_range: Option<String>,
     pub column_span: usize,
     pub vertical_merge: Option<String>,
     pub number_format: Option<String>,
     pub normalized_value: Option<String>,
+    /// The worksheet hides this column. A hidden row or sheet is marked on the table.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
+}
+
+impl Serialize for TableCellEvidence {
+    fn serialize<S: serde::Serializer>(&self, writer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, writer)
+    }
+}
+
+/// A cell that keeps the formula it says is withheld does not decode.
+impl<'de> Deserialize<'de> for TableCellEvidence {
+    fn deserialize<D: serde::Deserializer<'de>>(reader: D) -> Result<Self, D::Error> {
+        let cell = Self::deserialize(reader)?;
+        if cell.formula_withheld && cell.formula.as_ref().is_some_and(|text| !text.is_empty()) {
+            return Err(serde::de::Error::custom("withheld formula has text"));
+        }
+        Ok(cell)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -458,6 +614,7 @@ pub trait EmbeddingProvider: Send + Sync {
 pub mod folder_browse;
 pub mod service_console;
 pub mod service_lifecycle;
+pub mod startup_settings;
 pub mod storage_admin;
 pub mod storage_format;
 
@@ -465,8 +622,6 @@ pub mod inference_provider;
 pub mod install_record;
 pub mod rebuild;
 pub mod usage_page;
-pub mod workbench_export;
-pub mod workbench_records;
 
 #[cfg(test)]
 mod wire_fixture_tests;

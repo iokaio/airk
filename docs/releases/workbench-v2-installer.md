@@ -18,7 +18,7 @@ In the signed Windows installer, Keep can stop with “file in use” (`os error
 
 Portable v3 transfers individual records or selected classes that cite several indexes. Each admitted citation keeps its source index and saved revision. If any citation falls outside the export scope, the bundle reports a typed omission and withholds the affected record body. AIRK accepts `airk.workbench.transfer/3`. A v1 file returns `unsupported_bundle_version`.
 
-New private archives use `airk.workbench.import-store/4` and retain the sender envelope for each item. AIRK refuses earlier archives with `unsupported_archive_version` and preserves their bytes. [Core transfer contract](../../crates/airk-core/src/workbench_records/transfer/CONTRACT.md) · [Store transfer contract](../../crates/airk-store/src/service/workbench_records/transfer/CONTRACT.md)
+New private archives use `airk.workbench.import-store/4` and retain the sender envelope for each item. AIRK refuses earlier archives with `unsupported_archive_version` and preserves their bytes. [Core transfer contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/transfer/CONTRACT.md) · [Store transfer contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-store/src/service/workbench_records/transfer/CONTRACT.md)
 
 ## Known issue
 

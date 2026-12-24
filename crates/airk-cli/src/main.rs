@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The 1.4 CLI is a native service client. Source/store ownership stays in workers.
-#[cfg(feature = "local-inference")]
-mod candle_startup;
 use airk_cli::cli_io::CliIo;
 
 use airk_cli::standalone_setup::SetupPrompt;
@@ -19,7 +17,7 @@ mod parser_training;
     name = "airksvc",
     version,
     about = "Artifact Indexing and Retrieval Kernel — native service client",
-    long_about = "Artifact Indexing and Retrieval Kernel: local, read-only code and document retrieval through a native service. Run `airk --help` (not -h) for the full guide.",
+    long_about = "Artifact Indexing and Retrieval Kernel: local, read-only code and document retrieval through a native service. Run `airksvc --help` (not -h) for the full guide.",
     after_long_help = include_str!("help_guide.txt")
 )]
 struct Cli {
@@ -67,7 +65,7 @@ enum Command {
     },
     /// Installed-runtime lifecycle: location, inspect, ensure, start, login, uninstall, inventory, purge and repair.
     ///
-    /// The VS Code extension uses these; headless experiments can instead run `airk serve` from a local build.
+    /// For headless development, see Running AIRK headless (docs/headless-cli.md in the repository).
     Runtime {
         #[command(subcommand)]
         action: airk_cli::runtime_install::RuntimeCommand,
@@ -76,10 +74,8 @@ enum Command {
     ProjectWorker,
     #[command(hide = true)]
     DerivedWorker,
-    #[command(hide = true)]
-    SourceWorker,
     /// Standalone installation of a reviewed native payload. Agents connect with
-    /// `airk agents connect` (the endpoint URL only; no enrollment).
+    /// `airk mcp connect` (the endpoint URL only; no enrollment).
     Setup {
         #[command(flatten)]
         standalone: StandaloneSetupArgs,
@@ -143,11 +139,6 @@ fn on_cli_stack<T: Send + 'static>(test: impl FnOnce() -> T + Send + 'static) ->
 }
 
 fn main() -> std::process::ExitCode {
-    #[cfg(feature = "local-inference")]
-    // SAFETY: this is the first operation in main, before run_cli starts native or Tokio threads.
-    if let Err(error) = unsafe { candle_startup::configure() } {
-        return finish_cli(Err(error), &CliIo::process());
-    }
     finish_cli(run_cli(), &CliIo::process())
 }
 
@@ -167,100 +158,6 @@ fn finish_cli(result: Result<()>, io: &CliIo) -> std::process::ExitCode {
 }
 
 fn run_cli() -> Result<()> {
-    #[cfg(feature = "local-inference")]
-    if std::env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new("--verify-workbench-scoring-runtime"))
-    {
-        let mut timing = false;
-        for value in std::env::args_os().skip(2) {
-            match value.to_str() {
-                Some("--timing") if !timing => timing = true,
-                _ => {
-                    anyhow::bail!("expected --verify-workbench-scoring-runtime [--timing]")
-                }
-            }
-        }
-        println!(
-            "{}",
-            airk_service::scoring_qualification::verify_runtime(timing)?
-        );
-        return Ok(());
-    }
-    #[cfg(feature = "local-inference")]
-    if std::env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new("--verify-workbench-scoring-threads"))
-    {
-        // Diagnostic-only thread policy options follow the flag.
-        let options = std::env::args().skip(2).collect::<Vec<_>>();
-        println!(
-            "{}",
-            airk_service::scoring_qualification::verify_threads(&options)?
-        );
-        return Ok(());
-    }
-    if std::env::args_os()
-        .skip(1)
-        .eq([std::ffi::OsStr::new("--verify-model-smoke")])
-    {
-        #[cfg(all(feature = "local-inference", feature = "bundled-model"))]
-        {
-            let mut report = airk_cli::bundled_assets::verify_model_smoke()?;
-            let scorer = airk_service::scoring_qualification::verify_runtime(false)?;
-            report["scorer"] = serde_json::json!({
-                "model": scorer["model"],
-                "revision": scorer["revision"],
-                "catalog_sha256": scorer["catalog_sha256"],
-                "profile_sha256": scorer["profile_sha256"],
-                "logit": scorer["logit"],
-            });
-            println!("{report}");
-            return Ok(());
-        }
-        #[cfg(not(all(feature = "local-inference", feature = "bundled-model")))]
-        anyhow::bail!("this build does not include bundled inference model verification");
-    }
-    if std::env::args_os()
-        .skip(1)
-        .eq([std::ffi::OsStr::new("--verify-bundled-models")])
-    {
-        #[cfg(feature = "local-inference")]
-        {
-            println!("{}", airk_cli::bundled_assets::verify_inventory()?);
-            return Ok(());
-        }
-        #[cfg(not(feature = "local-inference"))]
-        anyhow::bail!("this build does not include bundled inference models");
-    }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "shared-process-guardian")
-    {
-        ensure!(
-            std::env::args_os().count() == 2,
-            "invalid shared guardian invocation"
-        );
-        airk_cli::runtime_pair::require_legacy_inference_process(&std::env::current_exe()?)?;
-        #[cfg(unix)]
-        return airk_cli::unix_guardian::serve_shared();
-        #[cfg(not(unix))]
-        anyhow::bail!("shared provider guardians require Unix");
-    }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "process-guardian")
-    {
-        ensure!(
-            std::env::args_os().count() == 2,
-            "invalid guardian invocation"
-        );
-        #[cfg(unix)]
-        return airk_cli::unix_guardian::serve();
-        #[cfg(not(unix))]
-        anyhow::bail!("provider guardians require Unix");
-    }
-    if airk_kernel::dispatch_pdf_worker()? {
-        return Ok(());
-    }
     let result = std::thread::Builder::new()
         .name("airk-cli".into())
         .stack_size(CLI_STACK_BYTES)
@@ -344,7 +241,6 @@ async fn dispatch(cli: Cli, io: &CliIo) -> Result<()> {
         }
         Command::ProjectWorker => airk_cli::run_project_worker().await,
         Command::DerivedWorker => airk_cli::derived_worker::run(),
-        Command::SourceWorker => airk_cli::source_worker::run(),
         Command::Host => {
             airk_cli::runtime_commands::run(
                 &airk_cli::runtime_install::RuntimeCommand::Foreground {
@@ -406,7 +302,7 @@ async fn run_setup(cli: &Cli, options: &StandaloneSetupArgs, io: &CliIo) -> Resu
         io,
         &json!({"native_installed":installed_cli.is_some(),"client_enrolled":false,"install_dir":install,
         "cli_executable":installed_cli,"commands":{"setup":["setup"],"uninstall":["uninstall"]},
-        "next":"Connect a coding agent with airk agents connect --client claude (or codex or vscode): it writes the local endpoint URL, and agents name their scope per call or use a workspace default (airk scope default). The executable directory is not added to PATH automatically.",
+        "next":"Connect a coding agent with airk mcp connect claude --in <folder or group> (or codex or vscode): it writes the local endpoint URL and the scope the agent reads. The executable directory is not added to PATH automatically.",
         "replaced_installation":replaced_installation,"reconnect":reconnect}),
     )
 }

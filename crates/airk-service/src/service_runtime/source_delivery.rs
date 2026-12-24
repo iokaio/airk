@@ -4,12 +4,12 @@ use super::*;
 use airk_catalog_control::catalog_admission::{IssueTicket, NativeCatalogAdmission};
 use airk_core::{
     identity::{Sha256Digest, framed_digest},
-    scoped_reads::SelectionScopeRef,
+    scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
 };
 use airk_mcp::read_attempt::{ReadAttemptContext, ReadSourceDeliveryGuard, ReadSourceGuardKind};
 use std::task::Poll;
 
-struct SourceDelivery {
+pub(super) struct SourceDelivery {
     gate: NativeCatalogAdmission,
     issue: IssueTicket,
     selection: Option<SelectionScopeRef>,
@@ -27,7 +27,13 @@ impl ReadSourceDeliveryGuard for SourceDelivery {
         self.identity
     }
     fn check(&self) -> std::io::Result<()> {
-        self.gate.check_issue(self.issue).map_err(|_| {
+        let issue = match &self.selection {
+            Some(selection) if selection.owner == SelectionOwnerKind::Admin => {
+                self.gate.check_owner_issue(self.issue)
+            }
+            _ => self.gate.check_issue(self.issue),
+        };
+        issue.map_err(|_| {
             std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
                 "native original source issue revoked",
@@ -38,7 +44,11 @@ impl ReadSourceDeliveryGuard for SourceDelivery {
         &self,
         effect: &mut dyn FnMut() -> Poll<std::io::Result<usize>>,
     ) -> Poll<std::io::Result<usize>> {
+        // The owner's custody survives an edit of agent availability alone.
         let result = match &self.selection {
+            Some(selection) if selection.owner == SelectionOwnerKind::Admin => self
+                .gate
+                .with_owner_selection(self.issue, selection, effect),
             Some(selection) => self.gate.with_live_selection(self.issue, selection, effect),
             None => self.gate.with_issue(self.issue, effect),
         };

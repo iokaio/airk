@@ -25,6 +25,15 @@ phase details outside the reply. After the full HTTP or native reply flushes,
 the transport submits the trace to the bounded diagnostic writer without
 waiting. A full or unavailable queue drops the trace.
 
+## Failed protected evidence member exchange
+
+When the protected owner pipe enables member exchange-loss reporting, a closed
+failed channel immediately reports member failure to the read composer. The
+native exchange owner keeps the context and its custody while the supervisor
+settles accepted work by exact worker reap. The failed channel is unusable and
+its query is never resubmitted. The original deadline and delivery fences
+govern the answer.
+
 ## D06 accepted read and connection admission are separate clocks
 
 The existing55-second client reuse cutoff and60-second native broker/worker
@@ -156,7 +165,8 @@ three seconds. Cold setup allows ten seconds. The window measures service
 uptime. The status leaves index readiness and model warm-up unobserved.
 
 CLI text and JSON, MCP and the Admin native call all return this one
-body. The VS Code headline shows `starting…`. It takes precedence over retained or separately sampled work, job, route and freshness presentation; only the connection states and an empty project list come first. Combined (multi-index)
+body. The Admin pages, in the browser and in VS Code, say that AIRK is
+starting and that the state of the index follows. Combined (multi-index)
 status keeps `combined_status_timeout`.
 
 The independent cases are in `fixtures/wire/service_starting_status.py`
@@ -164,7 +174,7 @@ and the JSON it writes. Rust test:
 `status_deadlines_during_service_warm_up_report_starting_and_never_an_index`.
 After warm-up and refusal test:
 `status_after_warm_up_is_the_native_status_and_real_refusals_still_refuse`.
-TypeScript test: `explorerStatus.test.ts`. The installed suite's G1
+The installed suite's G1
 step `10-after-index` first polls this status every 5 s before one
 absolute `-StartupDeadlineSeconds` deadline (300 by default). Each
 probe's wall limit is the time left, and a probe finishing after the

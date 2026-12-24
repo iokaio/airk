@@ -364,8 +364,7 @@ impl ServiceRegistry {
                  a.next_ms,
                  a.job IS NOT NULL OR a.manual<>0
                     OR EXISTS(SELECT 1 FROM service_jobs j WHERE j.project=a.project AND j.state IN('pending','running'))
-                    OR EXISTS(SELECT 1 FROM service_background b WHERE b.project=a.project AND (b.source_pending=1 OR b.semantic_pending=1))
-                    OR EXISTS(SELECT 1 FROM service_setup_pending s WHERE s.project=a.project),
+                    OR EXISTS(SELECT 1 FROM service_background b WHERE b.project=a.project AND b.source_pending=1),
                  a.blocked IS NULL AND p.registered=1,
                  p.paused
              FROM service_background_audit a JOIN projects p ON p.binding=a.project
@@ -420,7 +419,7 @@ impl ServiceRegistry {
         limit: usize,
     ) -> Result<Vec<(ProjectBinding, u64)>> {
         ensure!((1..=32).contains(&limit), "invalid automatic audit page");
-        let mut s=self.connection.prepare("SELECT a.project,a.revision FROM service_background_audit a JOIN projects p ON p.binding=a.project WHERE a.intent IS NOT NULL AND a.blocked IS NULL AND a.job IS NULL AND a.next_ms<=?1 AND p.registered=1 AND p.paused=0 AND NOT EXISTS(SELECT 1 FROM service_jobs j WHERE j.project=a.project AND j.state IN('pending','running')) AND NOT EXISTS(SELECT 1 FROM service_background b WHERE b.project=a.project AND (b.source_pending=1 OR b.semantic_pending=1)) AND NOT EXISTS(SELECT 1 FROM service_setup_pending s WHERE s.project=a.project) ORDER BY a.next_ms,a.project LIMIT ?2")?;
+        let mut s=self.connection.prepare("SELECT a.project,a.revision FROM service_background_audit a JOIN projects p ON p.binding=a.project WHERE a.intent IS NOT NULL AND a.blocked IS NULL AND a.job IS NULL AND a.next_ms<=?1 AND p.registered=1 AND p.paused=0 AND NOT EXISTS(SELECT 1 FROM service_jobs j WHERE j.project=a.project AND j.state IN('pending','running')) AND NOT EXISTS(SELECT 1 FROM service_background b WHERE b.project=a.project AND b.source_pending=1) ORDER BY a.next_ms,a.project LIMIT ?2")?;
         s.query_map(params![i64::try_from(now_ms)?, limit as i64], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
         })?
@@ -1061,7 +1060,7 @@ mod tests {
     }
 
     #[test]
-    fn unrelated_waiting_helper_does_not_starve_a_runnable_audit() -> Result<()> {
+    fn unrelated_source_recovery_does_not_starve_a_runnable_audit() -> Result<()> {
         let (_temp, mut registry, lease, _bound) = fixture()?;
         let job = enqueue(&mut registry, &lease)?;
         let other = ProjectRegistration::new(
@@ -1072,20 +1071,20 @@ mod tests {
         registry.register(&other)?;
         let mut other_lease = ProjectLease::acquire(&registry.root, other.binding)?;
         registry.admit_worker(&mut other_lease)?;
-        let helper = registry.enqueue_internal(
+        let waiting = registry.enqueue_internal(
             other.binding,
             Incarnation::from_bytes([99; 16]),
-            JobKind::ModelSetup,
+            JobKind::Index,
             Incarnation::from_bytes([100; 16]),
         )?;
         registry
-            .claim_job_id(&other_lease, helper.id)?
-            .expect("helper work");
+            .claim_job_id(&other_lease, waiting.id)?
+            .expect("index job");
         assert!(registry.defer_job_failure(
             &other_lease,
-            helper.id,
-            "helper_unavailable",
-            &crate::service::registry::RecoveryCondition::Helper,
+            waiting.id,
+            "source_unavailable",
+            &crate::service::registry::RecoveryCondition::Source,
             0
         )?);
         assert!(registry.next_pending_job(other.binding)?.is_none());

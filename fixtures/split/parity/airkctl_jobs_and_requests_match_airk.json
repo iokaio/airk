@@ -1,17 +1,5 @@
 {
   "cases": {
-    "index": {
-      "code": 0,
-      "stderr": "Saved CLI request <H1>; use 'airk service requests --runtime-dir <control> list/retry' for uncertain outcomes.\n",
-      "stdout": "{\"status\":\"job\",\"job\":{\"id\":\"<H1>\",\"project\":\"<BINDING>\",\"kind\":\"index\",\"state\":\"pending\",\"fencing_generation\":0,\"attempts\":0,\"outcome\":null}}\n",
-      "success": true
-    },
-    "inspect": {
-      "code": 0,
-      "stderr": "Saved CLI request <H1>; use 'airk service requests --runtime-dir <control> list/retry' for uncertain outcomes.\n",
-      "stdout": "{\"status\":\"job\",\"job\":{\"id\":\"<H1>\",\"project\":\"<BINDING>\",\"kind\":\"inspect\",\"state\":\"pending\",\"fencing_generation\":0,\"attempts\":0,\"outcome\":null}}\n",
-      "success": true
-    },
     "requests list": {
       "code": 0,
       "stderr": "",

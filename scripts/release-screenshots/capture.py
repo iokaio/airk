@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Capture the four product screenshots from an installed AIRK. See README.md.
+"""Capture the three product screenshots from an installed AIRK. See README.md.
 
-The run creates a disposable index of the fictional payout fixture from the
-integrated suite, captures Workbench in the browser, VS Code and the console,
-then retires the fixture. The installed Admin project Records view shows the
-same fictional project. Each capture checks visible text before writing.
+The run indexes one folder with a fictional payout export, captures the
+Workbench in the browser and VS Code, and Admin in the browser, then removes the folder and
+its stored index. Each capture checks its visible text before writing.
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -15,64 +15,124 @@ import shutil
 import subprocess
 import sys
 import time
-from types import SimpleNamespace
-from uuid import uuid4
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path.insert(0, str(ROOT / "scripts" / "integrated-suite"))
-import agent_turn_suite  # noqa: E402
-
-# Published names; they match site/screenshots, the downloads page and the release assets.
-SHOTS = ("airk-admin-web.png", "airk-workbench-web.png", "airk-workbench-vscode.png", "airk-workbench-console.png")
-QUERY = "negative amounts"
-PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-MAX_BYTES = 2_097_152
 
 
-class Fixture(agent_turn_suite.Suite):
-    """The integrated suite's fictional payout fixture, under a presentable name."""
-
-    def __init__(self, directory, airk):
-        super().__init__(SimpleNamespace(directory=directory, airk=airk))
-        self.fixture_name = "payout-demo-" + uuid4().hex[:6]
-
-
-def rows(document, kind):
-    return agent_turn_suite.rows_of(document, kind)
+def release_module(name):
+    path = HERE.parent / (name + ".py")
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-def forbidden_text(fixture, airk):
-    """Visible strings that would disclose the user's other indexes, projects or profile."""
-    catalog = fixture.native("screenshot-catalog", "library", "list", "--all")
-    projects = fixture.native("screenshot-projects", "library", "list", "--kind", "projects", "--all")
-    values = set()
-    for row in rows(catalog, "index"):
-        if row["id"] == fixture.fixture_entry["id"] or row.get("tombstone"):
-            continue
-        values.update(value for value in (row.get("name"), (row.get("backing") or {}).get("root")) if value)
-    for row in rows(projects, "project"):
-        if row.get("id") != fixture.fixture_project and row.get("name"):
-            values.add(row["name"])
-    for name in ("USERNAME", "USERPROFILE"):
-        if os.environ.get(name):
-            values.add(os.environ[name])
-    return sorted(value for value in values if len(value) >= 3)
+publication = release_module("publication-contract")
+media = release_module("release-media")
+SHOTS = tuple(publication.SCREENSHOTS)
+INDEXING_SECONDS = 300
+FIXTURE = json.loads((HERE / "payout-fixture.json").read_text(encoding="utf-8"))
 
+
+def installed(airk):
+    """The commands of the installed AIRK. Each call returns the native document of the reply."""
+    def command(*words):
+        reply = subprocess.run([str(airk), *words, "--json"], capture_output=True, encoding="utf-8",
+                               errors="replace", timeout=120)
+        try:
+            document = json.loads(reply.stdout)
+        except ValueError:
+            raise RuntimeError(f"airk {' '.join(words[:2])} gave no JSON reply (exit {reply.returncode})") from None
+        if reply.returncode or document.get("ok") is not True:
+            code = (document.get("error") or {}).get("code")
+            raise RuntimeError(f"airk {' '.join(words[:2])} failed: {code} (exit {reply.returncode})")
+        return document["data"]
+    return command
+
+
+def reviewed(command, *words, confirm=None):
+    """Preview a change, then apply exactly the previewed request."""
+    preview = command(*words, "--preview")
+    confirmation = confirm or preview.get("confirm")
+    return command(*words, "--apply", preview["request_id"], *(("--confirm", confirmation) if confirmation else ()))
+
+
+class Folder:
+    """One fictional folder, its index and its source files."""
+
+    def __init__(self, command, directory, fixture):
+        self.command = command
+        self.root = directory / fixture["directory"]
+        self.name, self.files, self.share = fixture["name"], fixture["files"], fixture["share"]
+        self.id = None
+        self.created = []
+        self.owns_root = False
+
+    def add(self):
+        self.root.mkdir()
+        self.owns_root = True
+        for name, source in self.files.items():
+            file = self.root / name
+            with file.open("x", encoding="utf-8", newline="\n") as stream:
+                self.created.append(file)
+                stream.write(source)
+        applied = reviewed(self.command, "folder", "add", str(self.root), "--name", self.name, "--watch", "on")
+        self.id = applied["receipt"]["index_id"]
+        if self.share:
+            reviewed(self.command, "folder", "edit", self.name, "--mcp", "on")
+
+    def current(self, clock=time.monotonic, rest=time.sleep):
+        until = clock() + INDEXING_SECONDS
+        while True:
+            rows = self.command("index", "status", "--in", self.id)["folders"]
+            status = (rows[0].get("index_status") if rows else None) or {}
+            freshness = status.get("freshness") or {}
+            if status.get("index_state") == "available" and freshness.get("state") == "current":
+                return
+            if clock() >= until:
+                raise RuntimeError(f"{self.name} had no current index within {INDEXING_SECONDS} seconds: {freshness}")
+            rest(1)
+
+    def remove(self):
+        """Remove only this capture's index and source files."""
+        rows = self.command("folder", "list")["folders"]
+        own = next((row["index"] for row in rows if row["index"]["id"] == self.id or (
+            row["index"]["name"] == self.name and Path((row["index"].get("backing") or {}).get("root", "")) == self.root)), None)
+        if own is not None:
+            reviewed(self.command, "folder", "remove", own["id"], confirm=self.name)
+            reviewed(self.command, "index", "purge", "--in", own["id"], confirm=self.name)
+        for file in self.created:
+            file.unlink()
+        if self.owns_root:
+            self.root.rmdir()
+
+
+def forbidden_text(command, folders):
+    """Visible strings that would disclose another folder, another group or the profile."""
+    values, ids = set(), {folder.id for folder in folders}
+    for row in command("folder", "list")["folders"]:
+        if row["index"]["id"] not in ids:
+            values.update((row["index"]["name"], (row["index"].get("backing") or {}).get("root")))
+    names = {FIXTURE["scope"], *(folder.name for folder in folders)}
+    values.update(row["group"]["name"] for row in command("group", "list")["groups"] if row["group"]["name"] not in names)
+    values.update(os.environ.get(name) for name in ("USERNAME", "USERPROFILE"))
+    return sorted(value for value in values if value and len(value) >= 3)
 
 def check_png(path):
-    data = path.read_bytes()
-    if path.is_symlink() or not 0 < len(data) <= MAX_BYTES or data[:8] != PNG_SIGNATURE:
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= media.SCREENSHOT_BYTES:
         raise ValueError(f"{path.name} is not a bounded PNG")
+    data = path.read_bytes()
+    media.png_size(data)
     return hashlib.sha256(data).hexdigest()
 
 
-def run(command, label, directory, timeout):
+def run(words, label, directory, timeout):
     started = time.monotonic()
-    process = subprocess.run(command, cwd=directory, capture_output=True, encoding="utf-8",
+    process = subprocess.run(words, cwd=directory, capture_output=True, encoding="utf-8",
                              errors="replace", timeout=timeout)
     (directory / f"{label}.log").write_text(
-        json.dumps({"command": command, "exit": process.returncode, "elapsed_seconds": time.monotonic() - started,
+        json.dumps({"command": words, "exit": process.returncode, "elapsed_seconds": time.monotonic() - started,
                     "stdout": process.stdout[-20000:], "stderr": process.stderr[-20000:]}, indent=2), encoding="utf-8")
     if process.returncode:
         raise RuntimeError(f"{label} failed; see {label}.log")
@@ -83,73 +143,99 @@ def main():
     parser.add_argument("--airk", type=Path, required=True, help="The installed airk.exe")
     parser.add_argument("--disposable-install-id", required=True, help="The private seed setup receipt ID")
     parser.add_argument("--sign-in-airk", type=Path, required=True,
-                        help="The matching test-support debug client used by the browser suite (-SignInAirk)")
+                        help="The matching test-support debug client, which gives the private browser its sign-in address")
+    parser.add_argument("--version", required=True, help="Expected installed CLI and candidate VSIX version")
     parser.add_argument("--vsix", type=Path, required=True)
     parser.add_argument("--vsix-sha256", required=True)
     parser.add_argument("--editor", type=Path, required=True, help="Code.exe of the VS Code installation to drive")
     parser.add_argument("--directory", type=Path, required=True,
-                        help="A new run folder outside your user profile; it holds the fixture and receipts")
+                        help="A new run folder outside your user profile; it holds the screenshots and receipts")
+    parser.add_argument("--fixture-directory", type=Path, required=True, help="New short fictional folder outside the user profile")
     parser.add_argument("--output", type=Path, default=ROOT / "site" / "screenshots")
     parser.add_argument("--replace", action="store_true", help="Replace screenshots already in --output")
+    parser.add_argument("--vscode-only", action="store_true", help="Capture only the Workbench in the private VS Code window")
     parser.add_argument("--what-if", action="store_true", help="Print the plan and change nothing")
     args = parser.parse_args()
     if sys.platform != "win32":
         parser.error("The capture harnesses run on Windows")
+    if tuple(map(int, args.version.split("."))) < publication.CURRENT_SCREENSHOT_VERSION:
+        parser.error("This capture path is for AIRK 1.10.0 and later")
+    publication.listing_screens(args.version)
     directory = args.directory.resolve()
+    demo = args.fixture_directory.resolve()
     profile = os.environ.get("USERPROFILE", "")
-    if profile and str(directory).casefold().startswith(str(Path(profile).resolve()).casefold()):
+    if profile and any(path.is_relative_to(Path(profile).resolve()) for path in (directory, demo)):
         parser.error("--directory must be outside your user profile so no private path appears on screen")
-    existing = [name for name in SHOTS if (args.output / name).exists()]
+    if directory.exists() or demo.exists() or demo.is_relative_to(directory) or directory.is_relative_to(demo):
+        parser.error("--directory and --fixture-directory must name separate new directories")
+    shots = ("airk-workbench-vscode.png",) if args.vscode_only else SHOTS
+    existing = [name for name in shots if (args.output / name).exists()]
     if existing and not args.replace:
         parser.error("Screenshots already exist in --output; pass --replace to recapture them")
-    plan = {"directory": str(directory), "output": str(args.output.resolve()), "shots": SHOTS,
-            "fixture": sorted(agent_turn_suite.FIXTURE), "query": QUERY}
+    browser = os.environ.get("AIRK_BROWSER", "")
+    plan = {"directory": str(directory), "output": str(args.output.resolve()), "shots": shots, "browser": browser,
+            "fixture_directory": str(demo), "folders": [item["name"] for item in FIXTURE["folders"]],
+            "query": FIXTURE["query"], "version": args.version}
     if args.what_if:
         print(json.dumps(plan, indent=2))
         return 0
+    if not Path(browser).is_absolute() or not Path(browser).is_file():
+        parser.error("Set AIRK_BROWSER to the absolute path of Playwright Chromium")
     subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File",
                     str(HERE.parent / "integrated-suite/SuiteBinding.ps1"), "-Airk", str(args.airk),
                     "-DisposableInstallId", args.disposable_install_id], check=True, timeout=30)
-    directory.mkdir(parents=True, exist_ok=False)
+    command = installed(args.airk.resolve(strict=True))
+    observation = command("version")
+    if observation["version"] != args.version or observation["installation"]["install_id"] != args.disposable_install_id:
+        parser.error("The bound CLI did not report the requested release and disposable installation")
+    if command("folder", "list")["folders"] or command("group", "list")["groups"]:
+        parser.error("Capture requires a fresh disposable installation with an empty library")
+    state = (command("doctor").get("location") or {}).get("state")
+    if not isinstance(state, str) or not Path(state).is_absolute() or not Path(state).is_dir():
+        parser.error("The bound CLI did not report an absolute service state directory")
+    directory.mkdir(exist_ok=False)
     staging = directory / "shots"
     staging.mkdir()
-    fixture = Fixture(directory, args.airk.resolve(strict=True))
+    demo.mkdir(exist_ok=False)
+    folders = [Folder(command, demo, fixture) for fixture in FIXTURE["folders"]]
+    scope = FIXTURE["scope"]
+    editor_file = folders[0].root / FIXTURE["file"]
     summary = {"plan": plan, "captured": {}, "errors": []}
     try:
-        index = fixture.setup_fixture()
-        project = fixture.fixture_project
+        for folder in folders:
+            folder.add()
+        for folder in folders:
+            folder.current()
+        reviewed(command, "group", "create", scope, *(word for folder in folders for word in ("--member", folder.name)))
         forbidden = directory / "forbidden-text.json"
-        forbidden.write_text(json.dumps(forbidden_text(fixture, args.airk)), encoding="utf-8")
-        common = {"airk": str(args.airk.resolve()), "fixtureRoot": str(fixture.fixture), "index": index,
-                  "project": project, "query": QUERY, "forbidden": str(forbidden), "staging": str(staging)}
-        web = directory / "web-input.json"
-        web.write_text(json.dumps({**common, "projectName": fixture.fixture_name,
-                                   "signInAirk": str(args.sign_in_airk.resolve(strict=True)),
-                                   "profile": str(directory / "edge-profile")}), encoding="utf-8")
-        (directory / "edge-profile").mkdir()
-        steps = [
-            (["node", str(HERE / "capture-web.mjs"), str(web)], "web", 300),
-            (["node", str(HERE / "capture-vscode.cjs"), str(directory / "vscode-input.json")], "vscode", 420),
-            ([sys.executable, "-B", str(HERE / "capture-console.py"), str(args.airk.resolve()), str(fixture.fixture),
-              str(directory / "console"), project, index, QUERY, str(forbidden), str(staging)], "console", 240),
-        ]
-        (directory / "vscode-input.json").write_text(json.dumps({
-            **common, "run": str(directory / "vscode"), "editor": str(args.editor.resolve(strict=True)),
-            "vsix": str(args.vsix.resolve(strict=True)), "vsixSha256": args.vsix_sha256}), encoding="utf-8")
+        forbidden.write_text(json.dumps(forbidden_text(command, folders)), encoding="utf-8")
+        common = {"folders": [{"name": folder.name, "share": folder.share} for folder in folders],
+                  "fixtureRoots": [str(folder.root) for folder in folders], "scope": scope, "query": FIXTURE["query"],
+                  "file": FIXTURE["file"], "forbidden": str(forbidden), "staging": str(staging), "fullPage": True}
+        inputs = {
+            "web": {**common, "previewResult": True, "signInAirk": str(args.sign_in_airk.resolve(strict=True)),
+                    "serviceState": state},
+            "vscode": {**common, "workspace": str(folders[0].root), "editorFile": str(editor_file),
+                       "run": str(directory / "vscode"), "editor": str(args.editor.resolve(strict=True)),
+                       "vsix": str(args.vsix.resolve(strict=True)), "vsixSha256": args.vsix_sha256, "version": args.version},
+        }
+        if args.vscode_only:
+            del inputs["web"]
         (directory / "vscode").mkdir()
-        (directory / "console").mkdir()
-        for command, label, timeout in steps:
+        for label, values in inputs.items():
+            file = directory / f"{label}-input.json"
+            file.write_text(json.dumps(values), encoding="utf-8")
             try:
-                run(command, label, directory, timeout)
+                run(["node", str(HERE / f"capture-{label}.mjs"), str(file)], label, directory, 420)
             except Exception as error:  # Keep going so every surface reports its own result.
                 summary["errors"].append(f"{label}: {error}")
-        for name in SHOTS:
+        for name in shots:
             if (staging / name).is_file():
                 summary["captured"][name] = check_png(staging / name)
-        if summary["errors"] or set(summary["captured"]) != set(SHOTS):
+        if summary["errors"] or set(summary["captured"]) != set(shots):
             raise RuntimeError("Not every screenshot was captured; nothing was copied to --output")
         args.output.mkdir(parents=True, exist_ok=True)
-        for name in SHOTS:
+        for name in shots:
             shutil.copyfile(staging / name, args.output / name)
             if check_png(args.output / name) != summary["captured"][name]:
                 raise RuntimeError(f"{name} changed while copying")
@@ -157,10 +243,19 @@ def main():
         summary["errors"].append(f"{type(error).__name__}: {error}")
     finally:
         try:
-            fixture.retire_fixture()
-            summary["retired_fixture"] = fixture.state.get("retired_fixture")
+            if any(row["group"]["name"] == scope for row in command("group", "list")["groups"]):
+                reviewed(command, "group", "remove", scope)
         except Exception as error:
-            summary["errors"].append(f"Fixture retirement: {error}")
+            summary["errors"].append(f"Group removal: {error}")
+        for folder in folders:
+            try:
+                folder.remove()
+            except Exception as error:
+                summary["errors"].append(f"Folder removal ({folder.name}): {error}")
+        try:
+            demo.rmdir()
+        except OSError as error:
+            summary["errors"].append(f"Fixture directory cleanup: {error}")
         (directory / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))
     return int(bool(summary["errors"]))

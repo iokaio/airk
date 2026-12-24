@@ -4,9 +4,9 @@ use airk_core::{
     identity::{Incarnation, Sha256Digest},
     service::{JobKind, ProjectBinding, WorkerIdentity},
     service_resources::{
-        ResourceConfiguration, ResourcePreset, ResourceSnapshot, WaitReason, WorkAllowance,
+        MAX_INFERENCE_THREADS, ResourceConfiguration, ResourcePreset, ResourceSnapshot,
+        ResourceSnapshotSchema, WaitReason, WorkAllowance,
     },
-    workbench_scoring::{GTE_EXTRA_LANE_BYTES, GTE_FIRST_LANE_BYTES, GTE_SECOND_LANE_MIN_CPUS},
 };
 use anyhow::{Result, ensure};
 use std::{
@@ -18,14 +18,8 @@ use std::{
 // Resident/query headroom estimate, not an OS hard limit. Per-request byte bounds
 // and the configured worker broker allowance remain independently enforced.
 const RESIDENT_BYTES: u64 = 512 << 20;
-/// Reserve the shared encoder and simultaneous inference workspaces.
-fn model_bytes(inference_threads: u16) -> u64 {
-    airk_retrieval::embedding_batch::pooled_model_bytes(usize::from(inference_threads))
-}
-fn query_reserve_slots(limit: u64, model_threads: u16, service_bytes: u64) -> usize {
-    ((limit.saturating_sub(model_bytes(model_threads) + service_bytes + WORK_BYTES))
-        / RESIDENT_BYTES)
-        .clamp(1, 32) as usize
+fn query_reserve_slots(limit: u64, service_bytes: u64) -> usize {
+    (limit.saturating_sub(service_bytes + WORK_BYTES) / RESIDENT_BYTES).clamp(1, 32) as usize
 }
 mod resident_counts {
     /// Decision 98 guarantees two slots. Each worker still needs memory admission.
@@ -72,32 +66,17 @@ fn resident_slots(
     };
     ResidentSlots::new(query_reserve_slots.min(cap))
 }
-/// Embedding sessions in the shared inference owner. The default is a share of
-/// the processors that grows with the preset; an override is used as given.
-/// Both are clamped to the processors and to what the memory limit admits
-/// beside the service, one job's working space and one resident worker.
-fn inference_threads(
-    configuration: &ResourceConfiguration,
-    cpus: usize,
-    limit: u64,
-    service_bytes: u64,
-) -> u16 {
+fn inference_threads(configuration: &ResourceConfiguration, cpus: usize) -> u16 {
     let default = match configuration.preset {
         ResourcePreset::Responsive => 1,
         ResourcePreset::Balanced => cpus / 4,
         ResourcePreset::Throughput => cpus / 2,
     };
-    let requested = configuration
+    configuration
         .inference_threads
         .map_or(default, usize::from)
-        .min(cpus);
-    let mut threads = requested.clamp(1, airk_retrieval::embedding_batch::MAX_INFERENCE_WORKERS);
-    while threads > 1
-        && model_bytes(threads as u16) + service_bytes + WORK_BYTES + RESIDENT_BYTES > limit
-    {
-        threads -= 1;
-    }
-    threads as u16
+        .min(cpus)
+        .clamp(1, usize::from(MAX_INFERENCE_THREADS)) as u16
 }
 // Main service baseline plus the bounded, independently killable source watcher.
 const WORK_BYTES: u64 = 768 << 20;
@@ -118,13 +97,9 @@ pub struct Resources {
     cpus: usize,
     memory: Option<u64>,
     limit: u64,
-    background_limit_without_optional: u64,
     service_bytes: u64,
     source_threads: u16,
     inference_threads: u16,
-    /// The most inference threads granted since start; the model is charged
-    /// for this many sessions.
-    model_threads: u16,
     /// The ordinary budget's query reserve. It does not grant resident slots.
     query_reserve_slots: usize,
     resident_slots: ResidentSlots,
@@ -138,8 +113,6 @@ pub struct Resources {
     complete: bool,
     low_available_memory: bool,
     blocked: bool,
-    pending_provider_drains: usize,
-    provider_drain_error: bool,
     optional: Arc<Mutex<BTreeMap<Incarnation, u64>>>,
     optional_policy: Arc<std::sync::atomic::AtomicU64>,
 }
@@ -312,7 +285,7 @@ impl Resources {
             ResourcePreset::Balanced => (4, 32 << 30),
             ResourcePreset::Throughput => (2, 64 << 30),
         };
-        let ordinary_limit = configuration
+        let limit = configuration
             .memory_bytes
             .unwrap_or((memory.unwrap_or(2 << 30) / divisor).clamp(2 << 30, ceiling))
             .min(memory.filter(|bytes| *bytes > 0).unwrap_or(u64::MAX));
@@ -326,48 +299,17 @@ impl Resources {
             .unwrap_or(source_default.min(16) as u16)
             .min(cpus as u16);
         let service_bytes = (32 << 20) + airk_core::service_watch::watcher_memory_bytes(memory);
-        let inference_threads =
-            inference_threads(&configuration, cpus, ordinary_limit, service_bytes);
-        let query_reserve_slots =
-            query_reserve_slots(ordinary_limit, inference_threads, service_bytes);
-        let first_lane = service_bytes
-            + model_bytes(inference_threads)
-            + query_reserve_slots.min(4) as u64 * RESIDENT_BYTES
-            + GTE_FIRST_LANE_BYTES;
-        let scorer_floor = first_lane
-            + WORK_BYTES
-            + u64::from(cpus >= GTE_SECOND_LANE_MIN_CPUS) * GTE_EXTRA_LANE_BYTES;
-        // A warm scorer must fit alongside one minimum job and the ordinary
-        // query reserve. The scorer fitting by itself does not guarantee that.
-        let limit = if cfg!(feature = "local-inference")
-            && configuration.memory_bytes.is_none()
-            && configuration.preset == ResourcePreset::Balanced
-            && scorer_floor > ordinary_limit
-            && memory.is_some_and(|total| scorer_floor <= total / 2)
-        {
-            scorer_floor
-        } else {
-            ordinary_limit
-        };
-        // Where the ordinary budget already admitted scoring, reserve the
-        // added capacity for coexistence with optional compute. Without its
-        // charge, background grants use the ordinary budget as before.
-        let background_limit_without_optional = if first_lane <= ordinary_limit {
-            ordinary_limit
-        } else {
-            limit
-        };
+        let inference_threads = inference_threads(&configuration, cpus);
+        let query_reserve_slots = query_reserve_slots(limit, service_bytes);
         let resident_slots = resident_slots(&configuration, memory, query_reserve_slots);
         Ok(Self {
             configuration,
             cpus,
             memory,
             limit,
-            background_limit_without_optional,
             service_bytes,
             source_threads,
             inference_threads,
-            model_threads: inference_threads,
             query_reserve_slots,
             resident_slots,
             residents: BTreeMap::new(),
@@ -380,8 +322,6 @@ impl Resources {
             complete: false,
             low_available_memory: false,
             blocked: false,
-            pending_provider_drains: 0,
-            provider_drain_error: false,
             optional: Arc::new(Mutex::new(BTreeMap::new())),
             optional_policy: Arc::new(std::sync::atomic::AtomicU64::new(1)),
         })
@@ -393,19 +333,10 @@ impl Resources {
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         self.configuration = proposed.configuration;
         self.limit = proposed.limit;
-        self.background_limit_without_optional = proposed.background_limit_without_optional;
         self.source_threads = proposed.source_threads;
         self.inference_threads = proposed.inference_threads;
-        // Sessions already created stay charged: the shared owner releases idle
-        // sessions only at its next batch, which this policy cannot observe.
-        self.model_threads = self.model_threads.max(proposed.inference_threads);
-        self.query_reserve_slots = query_reserve_slots(
-            self.background_limit_without_optional,
-            self.model_threads,
-            self.service_bytes,
-        );
-        self.resident_slots =
-            resident_slots(&self.configuration, self.memory, self.query_reserve_slots);
+        self.query_reserve_slots = proposed.query_reserve_slots;
+        self.resident_slots = proposed.resident_slots;
         Ok(())
     }
     fn optional_reserved(&self) -> u64 {
@@ -419,8 +350,7 @@ impl Resources {
         self.reserved_without_optional() + self.optional_reserved()
     }
     fn reserved_without_optional(&self) -> u64 {
-        model_bytes(self.model_threads)
-            + self.service_bytes
+        self.service_bytes
             + self.residents.len() as u64 * RESIDENT_BYTES
             + self
                 .running
@@ -523,16 +453,14 @@ impl Resources {
         })
     }
     fn headroom(&self, additional: u64) -> bool {
-        self.headroom_under(self.reserved(), additional, self.limit)
-    }
-    fn headroom_under(&self, reserved: u64, additional: u64, limit: u64) -> bool {
         !self.blocked
             && !self.low_available_memory
             && self.rss.is_none_or(|rss| rss < self.limit)
-            && reserved
+            && self
+                .reserved()
                 .max(self.rss.unwrap_or(0))
                 .saturating_add(additional)
-                <= limit
+                <= self.limit
     }
     // Background extraction must leave room for four query workers where the
     // configured budget can support them plus one minimum background grant.
@@ -542,17 +470,6 @@ impl Resources {
     }
     fn work_headroom(&self, additional: u64) -> bool {
         self.headroom(additional.saturating_add(self.query_headroom()))
-    }
-    fn background_headroom(&self, additional: u64) -> bool {
-        let optional = self.optional_reserved();
-        let limit = self
-            .limit
-            .min(self.background_limit_without_optional + optional);
-        self.headroom_under(
-            self.reserved_without_optional() + optional,
-            additional.saturating_add(self.query_headroom()),
-            limit,
-        )
     }
     fn io_reserved(&self) -> u64 {
         self.running
@@ -628,7 +545,7 @@ impl Resources {
         {
             return Some(WaitReason::ExtractionCapacity);
         }
-        if !self.background_headroom(WORK_BYTES) {
+        if !self.work_headroom(WORK_BYTES) {
             return Some(WaitReason::MemoryBudget);
         }
         if IO_BYTES_PER_SECOND.saturating_sub(self.io_reserved()) < 1 << 20 {
@@ -700,9 +617,7 @@ impl Resources {
             .map(|grant| grant.extraction_threads)
             .sum::<u16>();
         let io_available = IO_BYTES_PER_SECOND.saturating_sub(self.io_reserved());
-        if used >= self.source_threads
-            || !self.background_headroom(WORK_BYTES)
-            || io_available < 1 << 20
+        if used >= self.source_threads || !self.work_headroom(WORK_BYTES) || io_available < 1 << 20
         {
             return Ok(None);
         }
@@ -725,7 +640,6 @@ impl Resources {
                         | JobKind::Repair
                         | JobKind::Configure => 1,
                         JobKind::Reconcile => 2,
-                        JobKind::Vectors | JobKind::ModelSetup => 3,
                         JobKind::Inspect | JobKind::PlanInspect | JobKind::Verify => 4,
                         JobKind::Maintain => 5,
                     }
@@ -744,8 +658,7 @@ impl Resources {
             / (self.waiting.len().min(u16::MAX as usize) as u16 + 1))
             .clamp(1, 4);
         while threads > 1
-            && !self
-                .background_headroom(WORK_BYTES + u64::from(threads - 1) * EXTRA_EXTRACTOR_BYTES)
+            && !self.work_headroom(WORK_BYTES + u64::from(threads - 1) * EXTRA_EXTRACTOR_BYTES)
         {
             threads -= 1;
         }
@@ -785,13 +698,13 @@ impl Resources {
     }
     pub fn snapshot(&self) -> ResourceSnapshot {
         ResourceSnapshot {
+            schema: ResourceSnapshotSchema::V3,
             configuration: self.configuration.clone(),
             logical_cpus: self.cpus,
             detected_memory_bytes: self.memory,
             resident_limit: self.resident_slots.get(),
             resident_workers: self.residents.len(),
             extraction_threads_limit: self.source_threads,
-            inference_threads_limit: self.inference_threads,
             extraction_threads_reserved: self
                 .running
                 .values()
@@ -805,16 +718,10 @@ impl Resources {
             observed_rss_bytes: self.rss,
             available_memory_bytes: self.available,
             telemetry_complete: self.complete,
-            pending_provider_drains: self.pending_provider_drains,
-            provider_drain_error: self.provider_drain_error,
             pressure: self.pressure(),
             running_jobs: self.running.len(),
             waiting_projects: self.waiting.len(),
         }
-    }
-    pub fn observe_provider_drains(&mut self, pending: usize, error: bool) {
-        self.pending_provider_drains = pending;
-        self.provider_drain_error = error;
     }
 }
 
@@ -877,68 +784,6 @@ mod tests {
             renewed.validate(&resident).is_err(),
             "low-available-memory pressure also closes admission"
         );
-        Ok(())
-    }
-    #[test]
-    fn inference_threads_follow_preset_processors_and_memory() -> Result<()> {
-        let threads = |preset, inference_threads, cpus, memory: u64| -> Result<u16> {
-            let configuration = ResourceConfiguration {
-                preset,
-                inference_threads,
-                ..Default::default()
-            };
-            Ok(Resources::new(configuration, cpus, Some(memory))?
-                .snapshot()
-                .inference_threads_limit)
-        };
-        let gib = 1u64 << 30;
-        use ResourcePreset::{Balanced, Responsive, Throughput};
-        assert_eq!(threads(Responsive, None, 64, 128 * gib)?, 1);
-        assert_eq!(threads(Balanced, None, 64, 128 * gib)?, 16);
-        assert_eq!(threads(Throughput, None, 64, 128 * gib)?, 32);
-        assert_eq!(threads(Throughput, None, 256, 128 * gib)?, 32, "capped");
-        assert_eq!(threads(Balanced, None, 2, 128 * gib)?, 1, "at least one");
-        assert_eq!(threads(Balanced, Some(32), 8, 128 * gib)?, 8, "CPU clamp");
-        assert_eq!(threads(Responsive, Some(12), 64, 128 * gib)?, 12);
-        // Memory: Balanced on 16 GiB has a 4 GiB limit. Beside the service,
-        // one job and one resident (288 + 768 + 512 MiB), the model may take
-        // 2,528 MiB: the encoder and up to 22 additional lanes.
-        assert_eq!(threads(Balanced, None, 64, 16 * gib)?, 16);
-        assert_eq!(threads(Balanced, Some(32), 64, 16 * gib)?, 23);
-        // At 2 GiB the service can admit three compute lanes.
-        assert_eq!(threads(Throughput, None, 64, 2 * gib)?, 3);
-        // The first lane includes the shared encoder.
-        let one = Resources::new(
-            ResourceConfiguration {
-                inference_threads: Some(1),
-                ..Default::default()
-            },
-            64,
-            Some(128 * gib),
-        )?;
-        let model = |resources: &Resources| resources.reserved() - resources.service_bytes;
-        assert_eq!(model(&one), 384 << 20);
-        let sixteen = Resources::new(ResourceConfiguration::default(), 64, Some(128 * gib))?;
-        assert_eq!(model(&sixteen), (384 + 15 * 96) << 20);
-        assert_eq!(
-            sixteen.snapshot().memory_reserved_bytes,
-            sixteen.reserved(),
-            "the snapshot discloses the session charge"
-        );
-        // Lowering the setting grants fewer threads at once but keeps the
-        // charge for sessions that may already exist.
-        let mut lowered = sixteen;
-        lowered.reconfigure(ResourceConfiguration {
-            inference_threads: Some(2),
-            ..Default::default()
-        })?;
-        assert_eq!(lowered.snapshot().inference_threads_limit, 2);
-        assert_eq!(model(&lowered), (384 + 15 * 96) << 20);
-        lowered.reconfigure(ResourceConfiguration {
-            inference_threads: Some(20),
-            ..Default::default()
-        })?;
-        assert_eq!(model(&lowered), (384 + 19 * 96) << 20);
         Ok(())
     }
     #[test]
@@ -1088,8 +933,12 @@ mod tests {
                         Some(WaitReason::ResidentCapacity)
                     );
                 }
-                let policy = Resources::new(configuration, cpus, Some(1 << 30))?;
+                let mut policy = Resources::new(configuration, cpus, Some(1 << 30))?;
                 assert_eq!(policy.snapshot().resident_limit, 2);
+                // 160 MiB service + 512 MiB resident fits. A second resident needs 1,184 MiB.
+                assert_eq!(policy.resident_wait_reason(), None);
+                policy.resident_started(identity(2))?;
+                assert_eq!(policy.snapshot().memory_reserved_bytes, 672 << 20);
                 assert_eq!(
                     policy.resident_wait_reason(),
                     Some(WaitReason::MemoryBudget)
@@ -1103,14 +952,14 @@ mod tests {
     fn memory_override_raises_the_slot_count_without_raising_the_byte_limit() -> Result<()> {
         let mut policy = Resources::new(
             ResourceConfiguration {
-                memory_bytes: Some(1536 << 20),
+                memory_bytes: Some(1 << 30),
                 ..Default::default()
             },
             2,
             Some(8 << 30),
         )?;
         assert_eq!(policy.snapshot().resident_limit, 2);
-        assert_eq!(policy.snapshot().memory_limit_bytes, 1536 << 20);
+        assert_eq!(policy.snapshot().memory_limit_bytes, 1 << 30);
         let first = identity(2);
         let second = identity(3);
         policy.resident_started(first)?;
@@ -1147,6 +996,9 @@ mod tests {
         assert_eq!(policy.snapshot().resident_limit, 4);
         let first = identity(2);
         policy.resident_started(first)?;
+        let now = Instant::now();
+        policy.pending(first.project, first.project, JobKind::Index, now)?;
+        policy.next(now)?.expect("grant before shrinking");
         let reserved = policy.snapshot().memory_reserved_bytes;
         policy.reconfigure(ResourceConfiguration {
             memory_bytes: Some(1 << 30),
@@ -1160,10 +1012,7 @@ mod tests {
             Some(WaitReason::MemoryPressure)
         );
         policy.process_exited(first)?;
-        assert_eq!(
-            policy.resident_wait_reason(),
-            Some(WaitReason::MemoryBudget)
-        );
+        assert_eq!(policy.resident_wait_reason(), None);
         Ok(())
     }
 
@@ -1185,10 +1034,7 @@ mod tests {
         assert_eq!(snapshot.running_jobs, 4);
         assert_eq!(snapshot.extraction_threads_reserved, 16);
         assert_eq!(snapshot.background_io_reserved_bytes_per_second, 256 << 20);
-        // The 64-processor default grants 16 embedding sessions; apart from
-        // their added model charge the reservation is what it was with one.
-        assert_eq!(snapshot.inference_threads_limit, 16);
-        assert!(snapshot.memory_reserved_bytes - (model_bytes(16) - model_bytes(1)) < 16 << 30);
+        assert!(snapshot.memory_reserved_bytes < 16 << 30);
         // With a smaller override, reduce extraction parallelism before using
         // capacity reserved for the remaining query workers.
         let mut small = Resources::new(
@@ -1208,69 +1054,73 @@ mod tests {
         }
         Ok(())
     }
-    #[cfg(feature = "local-inference")]
     #[test]
-    fn small_balanced_host_can_admit_scorer_and_keep_ordinary_headroom() -> Result<()> {
-        let available = Some(4 << 30);
-        let id = Incarnation::from_bytes([33; 16]);
-        let mut default = Resources::new(ResourceConfiguration::default(), 3, Some(7 << 30))?;
-        let snapshot = default.snapshot();
-        assert_eq!(snapshot.memory_limit_bytes, 3104 << 20);
-        assert_eq!(snapshot.memory_reserved_bytes, 544 << 20);
-        assert_eq!(snapshot.resident_limit, 2);
-        assert_eq!(snapshot.query_headroom_bytes, 512 << 20);
-        assert!(default.reserve_optional(id, 1280 << 20, None).is_err());
-        assert!(
-            default
-                .reserve_optional(id, 1280 << 20, Some((1536 << 20) - 1))
-                .is_err()
-        );
-        let scorer = default.reserve_optional(id, 1280 << 20, available)?;
-        assert!(default.may_start_resident());
-        assert!(default.work_headroom(768 << 20));
-        default.reconfigure(ResourceConfiguration {
-            memory_bytes: Some(2 << 30),
-            ..Default::default()
-        })?;
-        assert_eq!(default.snapshot().memory_limit_bytes, 2 << 30);
-        drop(scorer);
-        assert!(default.reserve_optional(id, 1280 << 20, available).is_err());
-
-        let larger_pool = Resources::new(ResourceConfiguration::default(), 8, Some(7 << 30))?;
-        assert_eq!(larger_pool.snapshot().memory_limit_bytes, 3456 << 20);
-        let _two_lanes = larger_pool.reserve_optional(id, 1536 << 20, available)?;
-        assert!(larger_pool.work_headroom(768 << 20));
-
-        let smaller = Resources::new(ResourceConfiguration::default(), 3, Some(6 << 30))?;
-        assert_eq!(smaller.snapshot().memory_limit_bytes, 2 << 30);
+    fn small_balanced_hosts_keep_the_ordinary_limit() -> Result<()> {
+        for (cpus, memory) in [(3, 7 << 30), (8, 7 << 30), (3, 6 << 30)] {
+            let resources = Resources::new(ResourceConfiguration::default(), cpus, Some(memory))?;
+            let snapshot = resources.snapshot();
+            assert_eq!(snapshot.memory_limit_bytes, 2 << 30);
+            assert_eq!(snapshot.resident_limit, 2);
+            assert_eq!(snapshot.query_headroom_bytes, 1024 << 20);
+            assert_eq!(resources.optional_reserved(), 0);
+            assert!(resources.work_headroom(768 << 20));
+        }
         Ok(())
     }
 
-    #[cfg(feature = "local-inference")]
     #[test]
-    fn hosted_linux_balanced_budget_grants_background_work_with_warm_scorer() -> Result<()> {
-        // Hosted job 150103992423 reported 16,760,320,000 bytes. At four
-        // CPUs, the old 4,190,080,000-byte ceiling fit the scorer and query
-        // reserve with only 2,331,456 bytes to spare.
+    fn balanced_host_recovers_work_headroom_after_an_optional_reservation() -> Result<()> {
+        let mut resources = Resources::new(ResourceConfiguration::default(), 6, Some(8 << 30))?;
+        let first = identity(1);
+        resources.resident_started(first)?;
+        resources.resident_started(identity(2))?;
+        let now = Instant::now();
+        resources.pending(first.project, first.project, JobKind::Index, now)?;
+        let snapshot = resources.snapshot();
+        assert_eq!(snapshot.resident_limit, 2);
+        assert_eq!(snapshot.resident_workers, 2);
+        assert_eq!(snapshot.query_headroom_bytes, 0);
+        assert_eq!(snapshot.memory_limit_bytes, 2048 << 20);
+        // 160 MiB for the service and watcher, plus two 512 MiB residents.
+        assert_eq!(snapshot.memory_reserved_bytes, 1184 << 20);
+        let charge = resources.reserve_optional(
+            Incarnation::from_bytes([7; 16]),
+            128 << 20,
+            Some(4 << 30),
+        )?;
+        assert_eq!(resources.snapshot().memory_reserved_bytes, 1312 << 20);
+        assert!(resources.next(now)?.is_none());
+        drop(charge);
+        assert_eq!(resources.snapshot().memory_reserved_bytes, 1184 << 20);
+
+        let grant = resources
+            .next(now)?
+            .expect("768 MiB fits within the restored 864 MiB");
+        assert_eq!(grant.identity, first);
+        assert_eq!(grant.job, first.project);
+        assert_eq!(grant.working_memory_bytes, 768 << 20);
+        resources.finished(first, grant.id)?;
+        assert_eq!(resources.snapshot().memory_reserved_bytes, 1184 << 20);
+        assert!(resources.next(now)?.is_none());
+        Ok(())
+    }
+    #[test]
+    fn hosted_linux_balanced_budget_grants_background_work_at_the_ordinary_limit() -> Result<()> {
         let mut resources =
             Resources::new(ResourceConfiguration::default(), 4, Some(16_760_320_000))?;
         let now = Instant::now();
         let worker = identity(2);
         resources.resident_started(worker)?;
-        let _scorer = resources.reserve_optional(
-            Incarnation::from_bytes([33; 16]),
-            1280 << 20,
-            Some(4 << 30),
-        )?;
         resources.pending(worker.project, worker.project, JobKind::Index, now)?;
         let grant = resources
             .next(now)?
-            .expect("an admitted scorer must leave room for the indexing grant");
+            .expect("the ordinary budget leaves room for the indexing grant");
         assert_eq!(grant.identity, worker);
-        assert_eq!(grant.working_memory_bytes, 768 << 20);
-        assert_eq!(grant.extraction_threads, 1);
+        // Two extraction threads cost 768 + (2 * 256 + 4 + 64) MiB.
+        assert_eq!(grant.working_memory_bytes, 1348 << 20);
+        assert_eq!(grant.extraction_threads, 2);
         assert_eq!(resources.snapshot().query_headroom_bytes, 1536 << 20);
-        assert_eq!(resources.snapshot().memory_limit_bytes, 4_993_054_912);
+        assert_eq!(resources.snapshot().memory_limit_bytes, 4_190_080_000);
         Ok(())
     }
 
@@ -1358,6 +1208,7 @@ mod tests {
             2,
             Some(8 << 30),
         )?;
+        small.resident_started(a)?;
         assert_eq!(small.resident_wait_reason(), Some(WaitReason::MemoryBudget));
         assert!(!small.may_start_resident());
         small.block_admission(true);
@@ -1571,7 +1422,7 @@ mod warm_phase_tests {
     /// Hand-worked cases for eight processors: limit = memory / 4 (2–32 GiB)
     /// Balanced, / 8 (2–8 GiB) Responsive, / 2 (2–64 GiB) Throughput, or the
     /// override. Service reserves 32 MiB plus memory / 64 (128–768 MiB).
-    /// The model reserves 384 MiB plus 96 MiB per additional thread. After
+    /// After
     /// accounting for a 768 MiB job, each 512 MiB fits one query reserve, with
     /// a range of 1–32 reserves. The reported resident limit applies the
     /// preset cap and the two-slot minimum. Query headroom uses up to four
@@ -1595,25 +1446,25 @@ mod warm_phase_tests {
         };
         // (configuration, memory GiB, computed residents, reported limit)
         let cases: [(ResourceConfiguration, u64, u64, usize); 20] = [
-            (balanced(), 8, 1, 2),
+            (balanced(), 8, 2, 2),
             (balanced(), 16, 5, 2),
-            (balanced(), 32, 12, 4),
+            (balanced(), 32, 13, 4),
             (balanced(), 64, 28, 8),
             (balanced(), 128, 32, 8),
-            (responsive(), 8, 1, 2),
+            (responsive(), 8, 2, 2),
             (responsive(), 16, 1, 2),
-            (responsive(), 32, 4, 4),
+            (responsive(), 32, 5, 4),
             (responsive(), 64, 12, 8),
             (responsive(), 128, 12, 8),
-            (throughput(), 8, 4, 2),
-            (throughput(), 16, 12, 4),
-            (throughput(), 32, 28, 8),
+            (throughput(), 8, 6, 2),
+            (throughput(), 16, 13, 4),
+            (throughput(), 32, 29, 8),
             (throughput(), 64, 32, 16),
             (throughput(), 128, 32, 16),
             // An 8 GiB override is uncapped.
-            (overridden(), 8, 13, 13),
+            (overridden(), 8, 14, 14),
             (overridden(), 16, 13, 13),
-            (overridden(), 32, 12, 12),
+            (overridden(), 32, 13, 13),
             (overridden(), 64, 12, 12),
             (overridden(), 128, 12, 12),
         ];
@@ -1630,7 +1481,7 @@ mod warm_phase_tests {
         Ok(())
     }
     /// Each memory-class threshold applies at the first byte of that class.
-    /// Responsive at 15 GiB budgets one query reserve and exposes two slots.
+    /// Responsive at 15 GiB budgets two query reserves and exposes two slots.
     #[test]
     fn resident_cap_threshold_edges() -> Result<()> {
         let gib = 1u64 << 30;
@@ -1665,11 +1516,9 @@ mod warm_phase_tests {
         Ok(())
     }
     /// 16 GiB Balanced computes five residents and is capped at two. Job
-    /// admission still keeps headroom for four: with one resident the
-    /// reservation is 288 + 480 + 512 = 1,280 MiB and query headroom
-    /// 3 x 512 MiB. A second extraction thread (768 + 580 MiB) would need
-    /// 4,164 MiB of the 4,096 MiB limit, so the job gets one thread and
-    /// 768 MiB, as before the cap. At the cap, two slots of headroom remain.
+    /// admission keeps headroom for four. One resident plus service and watcher
+    /// reserve 800 MiB, and the three query slots reserve 1,536 MiB. A
+    /// two-thread grant reserves another 1,348 MiB within the 4,096 MiB limit.
     #[test]
     fn capped_16_gib_keeps_uncapped_query_headroom_and_job_admission() -> Result<()> {
         let mib = 1u64 << 20;
@@ -1684,8 +1533,8 @@ mod warm_phase_tests {
             now,
         )?;
         let grant = policy.next(now)?.unwrap();
-        assert_eq!(grant.extraction_threads, 1);
-        assert_eq!(grant.working_memory_bytes, 768 * mib);
+        assert_eq!(grant.extraction_threads, 2);
+        assert_eq!(grant.working_memory_bytes, 1348 * mib);
         policy.resident_started(identity(3))?;
         assert_eq!(policy.snapshot().query_headroom_bytes, 1024 * mib);
         assert_eq!(policy.snapshot().resident_limit, 2);

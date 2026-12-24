@@ -4,19 +4,11 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
-pub(super) const USER_VERSION: i64 = 2;
+pub(super) const USER_VERSION: i64 = 5;
 /// "AIRX" as a big-endian integer. The old store never sets an application id.
 pub(super) const APPLICATION_ID: i64 = 0x4149_5258;
 
-/// The folder holds a database this version cannot read. The caller rebuilds.
-#[derive(Clone, Copy, Debug)]
-pub struct IncompatibleIndex;
-impl std::fmt::Display for IncompatibleIndex {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("index database has an incompatible format; rebuild the index")
-    }
-}
-impl std::error::Error for IncompatibleIndex {}
+pub use airk_core::readiness::IncompatibleIndex;
 
 const TABLES: &str = "
 CREATE TABLE meta(key TEXT PRIMARY KEY, value NOT NULL) WITHOUT ROWID;
@@ -30,12 +22,12 @@ CREATE TABLE files(
   payload BLOB NOT NULL CHECK(length(payload)=32),
   stat_size INTEGER,
   stat_modified_ns INTEGER,
+  stat_changed_ns INTEGER,
   stat_file_id BLOB,
-  vector_state INTEGER NOT NULL CHECK(vector_state BETWEEN 0 AND 3),
+  stat_rules BLOB,
   changed_sequence INTEGER NOT NULL);
 CREATE INDEX files_language ON files(language, path);
 CREATE INDEX files_payload ON files(payload);
-CREATE INDEX files_pending ON files(path) WHERE vector_state=1;
 CREATE TABLE payloads(
   digest BLOB PRIMARY KEY CHECK(length(digest)=32),
   raw_bytes INTEGER NOT NULL,
@@ -62,18 +54,16 @@ CREATE TABLE handles(
   file_id INTEGER NOT NULL,
   PRIMARY KEY(kind, value)) WITHOUT ROWID;
 CREATE INDEX handles_file ON handles(file_id);
-CREATE TABLE units(
-  id INTEGER PRIMARY KEY,
-  file_id INTEGER NOT NULL,
-  ordinal INTEGER NOT NULL,
-  embedding_key BLOB NOT NULL CHECK(length(embedding_key)=32),
-  members BLOB NOT NULL,
-  UNIQUE(file_id, ordinal));
-CREATE INDEX units_key ON units(embedding_key);
-CREATE TABLE vector_rows(
-  embedding_key BLOB PRIMARY KEY CHECK(length(embedding_key)=32),
-  row INTEGER NOT NULL UNIQUE) WITHOUT ROWID;
 CREATE TABLE resources(key TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID;
+CREATE TABLE refusals(
+  path TEXT PRIMARY KEY,
+  cause TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  stat_size INTEGER NOT NULL,
+  stat_modified_ns INTEGER NOT NULL,
+  stat_changed_ns INTEGER NOT NULL,
+  stat_file_id BLOB NOT NULL,
+  stat_rules BLOB NOT NULL) WITHOUT ROWID;
 ";
 
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -115,6 +105,14 @@ fn check_format(connection: &Connection) -> Result<()> {
     if application != APPLICATION_ID || version != USER_VERSION {
         return Err(anyhow::Error::new(IncompatibleIndex));
     }
+    let current: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM meta WHERE key='format' AND value=?1)",
+        [super::FORMAT],
+        |row| row.get(0),
+    )?;
+    if !current {
+        return Err(IncompatibleIndex.into());
+    }
     Ok(())
 }
 
@@ -154,6 +152,44 @@ pub(crate) fn is_legacy_database(path: &Path) -> Result<bool> {
         APPLICATION_ID => Ok(false),
         _ => Err(IncompatibleIndex.into()),
     }
+}
+
+/// Plain indexes written before source measurements were retired.
+const PREVIOUS_USER_VERSIONS: [i64; 2] = [3, 4];
+
+/// Whether the database is an AIRX plain index of the previous schema version
+/// with this build's format marker. Anything else, a future version or another
+/// program's database included, is not recognized.
+pub(crate) fn is_previous_version(path: &Path) -> Result<bool> {
+    let connection = open_read_only(path)?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if application_id(&connection)? != APPLICATION_ID || !PREVIOUS_USER_VERSIONS.contains(&version)
+    {
+        return Ok(false);
+    }
+    let marked: Option<bool> = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM meta WHERE key='format' AND value=?1)",
+            [super::FORMAT],
+            |row| row.get(0),
+        )
+        .ok();
+    Ok(marked == Some(true))
+}
+
+/// One `meta` value of a plain index of the previous schema version, stored
+/// as bytes and at most `limit` bytes long (`require_meta_blob`). An error if
+/// the database is no such index, or the value is missing, of another type or
+/// larger.
+pub(crate) fn previous_version_meta(path: &Path, key: &str, limit: usize) -> Result<Vec<u8>> {
+    ensure!(
+        is_previous_version(path)?,
+        "not a plain index of the previous schema version"
+    );
+    let connection = open_read_only(path)?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    require_meta_blob(&connection, key, limit)
 }
 
 pub(super) fn open_reader(path: &Path) -> Result<Connection> {
@@ -209,6 +245,7 @@ pub(super) fn meta_integer(connection: &Connection, key: &str) -> Result<Option<
         .optional()?)
 }
 
+#[cfg(test)]
 pub(super) fn meta_blob(connection: &Connection, key: &str) -> Result<Option<Vec<u8>>> {
     use rusqlite::OptionalExtension;
     Ok(connection

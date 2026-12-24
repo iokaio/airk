@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Content-free desired source revisions and watcher observations; never live-source proof.
+use crate::identity::{Incarnation, Sha256Digest};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +37,70 @@ pub enum WatchFailure {
     PathLengthLimit,
     EventOverflow,
     MetadataUnavailable,
+}
+
+/// Whether native watching can show that it missed nothing. macOS has one event
+/// stream for every folder. The `notify` crate restarts it for each directory
+/// added or removed and does not report a failed start, so watching there only
+/// prompts scans. Such a folder relies on a dated completed check.
+pub const NATIVE_WATCH_PROVES_CONTINUITY: bool = !cfg!(target_os = "macos");
+
+/// What the running watcher reports about one folder. Every value is ordered
+/// within that watcher; none depends on a clock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchContinuity {
+    /// Names one unbroken watch over every configured root. A known or
+    /// possible gap ends it, and the next unbroken watch has another number.
+    pub gap_epoch: Option<u64>,
+    /// How many file change notices this watcher has taken up for the folder.
+    pub changes: u64,
+    /// A notice or a new directory is not yet covered by a recorded request.
+    pub pending: bool,
+    /// Identity of the root directories the unbroken watch is attached to.
+    pub roots: Option<Sha256Digest>,
+    /// The last finished job after whose end the watcher has emptied its queue.
+    /// It supports nothing while notices wait in that queue again.
+    pub closed: Option<Sha256Digest>,
+}
+
+/// A point in one watcher's ordered reports about one folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchMark {
+    pub watcher: Incarnation,
+    /// The registered watch configuration that the watcher had installed.
+    pub configuration_epoch: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_epoch: Option<u64>,
+    pub changes: u64,
+}
+
+impl WatchMark {
+    /// Both points come from one watcher with one configuration. Only then can
+    /// their change counts be compared.
+    pub fn comparable(&self, other: &Self) -> bool {
+        self.watcher == other.watcher && self.configuration_epoch == other.configuration_epoch
+    }
+    /// No known or possible gap lies between the two points.
+    pub fn unbroken(&self, other: &Self) -> bool {
+        self.comparable(other) && self.gap_epoch.is_some() && self.gap_epoch == other.gap_epoch
+    }
+}
+
+/// One folder as the running watcher last reported it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchReading {
+    /// Numbers the service's taking up of this report. Another number means
+    /// that the watcher has reported, or was lost, since.
+    pub report: u64,
+    pub mark: WatchMark,
+    pub pending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roots: Option<Sha256Digest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<Sha256Digest>,
 }
 
 /// Bounded metadata only. A failed root walk stops at its first error, so this

@@ -1,0 +1,62 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The shared pages in VS Code: closer spacing, the menus of the title bar and
+   the colours of a high contrast theme. */
+@import '../../../admin/src/browser.css';
+
+body { padding: 0; font-size: 13px; line-height: 1.45; }
+/* Inline code uses the surrounding AIRK text, including links and selected rows. */
+body code { background: transparent; padding: 0; border-radius: 0; color: inherit; }
+h1 { font-size: 20px; }
+h2 { font-size: 16px; }
+h3 { font-size: 14px; }
+h4 { font-size: 13px; }
+.button { min-height: 28px; padding-block: 3px; }
+.button.icon { width: 28px; padding: 3px; }
+input[type='text'], select { min-height: 28px; padding-block: 3px; }
+.stopped { padding: 8px 12px; }
+.service-step > :where(p, .notice) { margin: 0; }
+.service-step .button { align-self: flex-start; }
+
+.menu [role='menuitemradio'], .menu [role='menuitem'] { min-height: 28px; }
+.menu [role='menuitem'] { display: flex; align-items: center; width: 100%; padding: 4px 8px; border: 0; border-radius: 5px; background: none; cursor: pointer; text-align: start; }
+.menu [role='menuitem']:is(:hover, :focus) { background: var(--selected); }
+/* The title bar of the view has the button, so the menu opens below its corner. */
+.appearance.corner { position: static; }
+
+.check { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; }
+.check > input { flex: none; margin-top: 2px; }
+.summary-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+fieldset { min-width: 0; margin: 0; border-width: 0; }
+fieldset > legend { float: inline-start; width: 100%; padding: 0; font-weight: 650; }
+fieldset > legend + * { clear: both; }
+.setup .section-head h2 { display: flex; align-items: center; gap: 9px; }
+[hidden] { display: none !important; }
+
+/* A high contrast theme of the editor. Borders, not tints, show each state. */
+:root[data-contrast] {
+  --canvas: var(--vscode-editor-background); --card: var(--vscode-editor-background); --well: var(--vscode-editor-background);
+  --selected: var(--vscode-editor-background); --warn-bg: var(--vscode-editor-background); --bad-bg: var(--vscode-editor-background);
+  --ink: var(--vscode-foreground); --muted: var(--vscode-foreground); --warn: var(--vscode-foreground); --bad: var(--vscode-errorForeground);
+  --edge: var(--vscode-contrastBorder); --control: var(--vscode-contrastBorder); --accent: var(--vscode-textLink-foreground); --on-accent: var(--vscode-editor-background);
+  --bar: var(--vscode-editor-background); --bar-ink: var(--vscode-foreground); --bar-accent: var(--vscode-textLink-foreground);
+}
+:root[data-contrast] .ev {
+  --ev-canvas: var(--vscode-editor-background); --ev-card: var(--vscode-editor-background); --ev-well: var(--vscode-editor-background);
+  --ev-selected: var(--vscode-editor-background); --ev-warn-bg: var(--vscode-editor-background);
+  --ev-ink: var(--vscode-foreground); --ev-muted: var(--vscode-foreground); --ev-warn: var(--vscode-foreground);
+  --ev-document: var(--vscode-foreground); --ev-test: var(--vscode-foreground);
+  --ev-edge: var(--vscode-contrastBorder); --ev-control: var(--vscode-contrastBorder);
+  --ev-accent: var(--vscode-textLink-foreground); --ev-on-accent: var(--vscode-editor-background);
+}
+:root[data-contrast] :is(:focus-visible, .ev-query:focus-within, .search-box:focus-within) { outline: 2px solid var(--vscode-focusBorder); }
+:root[data-contrast] :is(.pill, .notice, .tile, .chips li, .command, .bar, .ev-pill, .ev-chip, .ev-tabs, .ev-notice) { border: 1px solid var(--vscode-contrastBorder); }
+:root[data-contrast] :is(.notice, .pill.wait, .pill.bad, .ev-notice, .ev-place-exclude) { border-style: dashed; }
+:root[data-contrast] :is(.row[aria-current], .choices li.chosen, .help-nav a[aria-current], .menu [role^='menuitem']:focus,
+  .ev-tabs button[aria-selected='true'], .ev-row-current, .ev-place-repository, .ev-place-subtree, .ev-sheet td.ev-cited) {
+  outline: 2px solid var(--vscode-contrastActiveBorder); outline-offset: -2px;
+}
+:root[data-contrast] :is(.button, .ev-button):hover:not(:disabled) { outline: 1px dashed var(--vscode-contrastActiveBorder); outline-offset: 1px; }
+:root[data-contrast] .ev-code .ev-cited > td { text-decoration: underline; text-underline-offset: .3em; }
+:root[data-contrast] .ev-excerpt.ev-cited { border-inline-start-width: 6px; }
+:root[data-contrast] .switch[aria-checked='false'] .switch-track { background: none; border-color: var(--vscode-contrastBorder); }
+:root[data-contrast] .switch[aria-checked='false'] .switch-track i { background: var(--vscode-foreground); }

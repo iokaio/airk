@@ -14,10 +14,10 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub mod agent_setup;
 pub mod local;
 mod schema;
 pub use schema::document as schema_document;
-pub mod workbench_events;
 
 /// The I3 contract version this build implements (path version `v1`).
 pub const I3_CONTRACT: u32 = 1;
@@ -27,22 +27,16 @@ pub const ENVELOPE_SCHEMA: &str = "airk-admin/1";
 const LEGACY_COOKIE_NAME: &str = "airk_admin";
 pub const MAX_SESSIONS: usize = 16;
 pub const MAX_REQUEST_BODY_BYTES: u64 = 64 * 1024;
+/// One opening name: 32 hexadecimal characters in a closed object.
+pub const MAX_OPENING_BODY_BYTES: u64 = 128;
 pub const MAX_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
-pub const MAX_STREAMS_PER_SESSION: usize = 2;
-pub const MAX_STREAMS: usize = 16;
-pub const STREAM_BUFFER_EVENTS: usize = 256;
-pub const STREAM_BUFFER_BYTES: usize = 1024 * 1024;
-pub const STREAM_SECONDS: u64 = 120;
-pub const EVENT_POLL_MS: u64 = 1_000;
-pub const NATIVE_EVENT_PAGE_LIMIT: usize = 32;
 pub const MAX_ADMIN_REQUESTS: usize = MAX_SESSIONS;
 pub const MAX_ASSET_NAME_BYTES: usize = 128;
 pub const MAX_OPERATION_BYTES: usize = 64;
 /// U98: the typed confirmation text of a destructive call.
 pub const MAX_CONFIRM_TEXT_BYTES: usize = 256;
-/// Review custody per session. Ordinary preview tokens retain their existing
-/// eviction policy; reserved receipt-only recovery custody (§4.4.1) must not
-/// be evicted to admit a mutation. The capacity is unchanged.
+/// Review custody per session. An ordinary preview token may be evicted for a
+/// newer one. A pending or prepared mutation may not.
 pub const MAX_REVIEWS_PER_SESSION: usize = 32;
 
 pub const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
@@ -88,8 +82,13 @@ fn is_snake_code(value: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
-/// `segment(.segment)+`, each segment `[a-z][a-z0-9_]*`, at most 64 bytes.
+/// A dotted operation ID, or the versioned search expression operation.
 pub fn is_operation_id(value: &str) -> bool {
+    value == local::SEARCH_EXPRESSION_OPERATION || is_dotted_operation_id(value)
+}
+
+/// `segment(.segment)+`, each segment `[a-z][a-z0-9_]*`, at most 64 bytes.
+fn is_dotted_operation_id(value: &str) -> bool {
     value.len() <= MAX_OPERATION_BYTES
         && value.split('.').count() >= 2
         && value.split('.').all(|segment| {
@@ -197,8 +196,7 @@ pub enum AdminCode {
     /// not hold (another session, logout, restart, eviction). Run the review
     /// again (U98).
     AdminReviewUnknown,
-    /// Receipt-only recovery custody could not be reserved before dispatch.
-    /// Nothing was sent; the existing review capacity is not enlarged.
+    /// Custody could not be reserved before dispatch. Nothing was sent.
     AdminReviewCapacity,
     /// A destructive call's typed text does not equal the target's current
     /// display name, or its digest does not match the review (U98).
@@ -336,9 +334,6 @@ pub struct ReviewedCall {
 pub struct MutationPreparation {
     #[schemars(schema_with = "schema::incarnation")]
     pub preparation: String,
-    /// The exact native receipt read available after uncertainty. Absence is
-    /// honest lack of a canonical receipt, never permission to replay.
-    pub receipt_operation: Option<String>,
 }
 
 /// Explicit dispatch after the client has retained the preparation handle.
@@ -387,26 +382,15 @@ pub struct FailureEnvelope {
     #[schemars(schema_with = "schema::constant_false")]
     pub ok: bool,
     pub error: ErrorBody,
-    /// Receipt-only recovery handle for an unknown generated mutation
-    /// (§4.4.1). It holds the original identity in this admin session and
-    /// never authorizes another mutation or a different receipt operation.
+    /// The handle of a prepared mutation whose outcome is unknown (§4.4.1).
+    /// It never authorizes another mutation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "schema::incarnation_option")]
     pub review: Option<String>,
 }
 
-/// The initial, reviewed generated-mutation recovery applicability (§4.4.1).
-/// A handle may restore its identity only into this matching read operation;
-/// ordinary U98 review tokens retain their existing applicability.
-pub fn recovery_receipt(operation: &str) -> Option<&'static str> {
-    match operation {
-        "catalog.policy_resume" => Some("catalog.policy_resume_receipt"),
-        _ => None,
-    }
-}
-
 /// Existing unknown-outcome codes whose failure envelope is unavailable,
-/// nonretryable and may carry a receipt-only handle when applicable. This is
+/// nonretryable and may carry the handle of a prepared mutation. This is
 /// envelope validation, not classification of a native control response.
 pub fn is_unknown_outcome_code(code: &str) -> bool {
     matches!(
@@ -416,7 +400,6 @@ pub fn is_unknown_outcome_code(code: &str) -> bool {
             | "catalog_apply_outcome_unknown"
             | "catalog_index_setup_outcome_unknown"
             | "catalog_metadata_saved_outcome_unknown"
-            | "source_change_resolution_outcome_unknown"
     )
 }
 
@@ -519,39 +502,6 @@ impl FailureEnvelope {
     }
 }
 
-/// One NDJSON line of `/admin/api/v1/events`. Cursors are opaque and scoped
-/// to the service instance and the session.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum StreamLine {
-    Event {
-        cursor: String,
-        event: serde_json::Value,
-    },
-    /// Re-read current state; a gap is never reported as history.
-    Resync { reason: StreamResync },
-    /// The server ends the stream (after `STREAM_SECONDS`); reconnect with the
-    /// last cursor. A struct variant, so an unknown field is refused.
-    Closing {},
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum StreamResync {
-    Overflow,
-    NativeGap,
-    ServiceRestarted,
-    SessionExpired,
-    SessionEnded,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EventStreamRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-}
-
 fn admin_cookies(headers: &[String]) -> impl Iterator<Item = &str> {
     headers
         .iter()
@@ -619,26 +569,55 @@ pub fn peer_proof(observation: &PeerObservation) -> PeerProof {
     }
 }
 
-/// An admin route (§4.2).
+/// The browser pages. Each address serves the same shell document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Page {
+    /// `/admin` and `/admin/`. The page reads the folder list and moves on.
+    Landing,
+    Workbench,
+    Folders,
+    Groups,
+    Diagnostics,
+    Agents,
+    Usage,
+    /// `/admin/help`, or a bundled topic below it.
+    Help,
+}
+
+/// An admin route (§4.2). An address never carries a query, a folder, a path
+/// or a selection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Route {
-    /// `/admin` → 308 `/admin/`.
-    Redirect,
-    /// `/admin/`: the one shell document.
-    Shell,
+    Page {
+        page: Page,
+    },
+    /// An address of an earlier release: 303 to `/admin/`, with nothing of it
+    /// carried over. Browsers may still remember a permanent redirect to one.
+    Retired,
     Asset {
         name: String,
     },
     Call {
         operation: String,
     },
-    Events,
+    /// Take the scope and query the CLI handed over, once.
+    Opening,
+    Logout,
 }
 
 impl Route {
     pub fn is_api(&self) -> bool {
-        matches!(self, Self::Call { .. } | Self::Events)
+        matches!(self, Self::Call { .. } | Self::Opening | Self::Logout)
+    }
+
+    pub fn body_limit(&self) -> u64 {
+        match self {
+            Self::Logout => 0,
+            Self::Opening => MAX_OPENING_BODY_BYTES,
+            _ => MAX_REQUEST_BODY_BYTES,
+        }
     }
 }
 
@@ -657,22 +636,42 @@ pub enum PathMatch {
 /// Allowlist match on the raw request-target bytes (L1). Every target that
 /// starts with `/admin` belongs to the admin plane; only `[A-Za-z0-9/._-]`
 /// can match, so encodings, queries, parameters, backslashes, NUL and
-/// non-ASCII bytes are never routed.
+/// non-ASCII bytes are never routed. Only a retired address may carry a query.
 pub fn route(target: &[u8]) -> PathMatch {
     if !target.starts_with(b"/admin") {
         return PathMatch::NotAdmin;
     }
     let allowed = |byte: &u8| byte.is_ascii_alphanumeric() || b"/._-".contains(byte);
+    // A bookmark of an earlier release may carry a query. Nothing reads it.
+    let path = target
+        .split(|byte| *byte == b'?')
+        .next()
+        .unwrap_or_default();
+    if path.iter().all(allowed)
+        && path
+            .strip_prefix(local::RETIRED_PAGES.as_bytes())
+            .is_some_and(|below| below.is_empty() || below.starts_with(b"/"))
+    {
+        return PathMatch::Route {
+            route: Route::Retired,
+        };
+    }
     let path = match std::str::from_utf8(target) {
         Ok(path) if target.iter().all(allowed) => path,
         _ => return PathMatch::NotFound,
     };
     let route = match path {
-        "/admin" => Some(Route::Redirect),
-        "/admin/" => Some(Route::Shell),
-        "/admin/api/v1/events" => Some(Route::Events),
+        "/admin" | "/admin/" => Some(Route::Page {
+            page: Page::Landing,
+        }),
+        local::SESSION_OPENING => Some(Route::Opening),
+        local::SESSION_LOGOUT => Some(Route::Logout),
         _ => {
-            if let Some(name) = path.strip_prefix("/admin/assets/") {
+            if let Some(row) = local::BROWSER_PAGES.iter().find(|row| row.path == path) {
+                Some(Route::Page { page: row.page })
+            } else if let Some(topic) = path.strip_prefix("/admin/help/") {
+                local::is_help_topic(topic).then_some(Route::Page { page: Page::Help })
+            } else if let Some(name) = path.strip_prefix("/admin/assets/") {
                 is_asset_name(name).then(|| Route::Asset {
                     name: name.to_owned(),
                 })
@@ -695,7 +694,6 @@ pub fn route(target: &[u8]) -> PathMatch {
 #[serde(rename_all = "snake_case")]
 pub enum ResponseKind {
     Api,
-    Events,
     /// The shell document.
     Shell,
     Asset,
@@ -724,7 +722,6 @@ pub fn response_headers(kind: ResponseKind) -> Vec<(&'static str, &'static str)>
     ));
     match kind {
         ResponseKind::Api => headers.push(("content-type", "application/json")),
-        ResponseKind::Events => headers.push(("content-type", "application/x-ndjson")),
         ResponseKind::Shell => headers.push(("content-type", "text/html; charset=utf-8")),
         ResponseKind::Redirect => headers.push(("location", "/admin/")),
         ResponseKind::Asset => {}
@@ -960,11 +957,7 @@ pub fn validate_table(rows: &[OperationRow], never: &[NeverOverHttp]) -> Result<
         if surface(Surface::Admin) != (local || local_read) || (local && local_read) {
             return Err("authorization_admin");
         }
-        if local_read
-            && (row.effect != Effect::Read
-                || row.plane != Plane::Management
-                || row.request_key.is_some())
-        {
+        if local_read && (row.effect != Effect::Read || row.request_key.is_some()) {
             return Err("authorization_admin_local_read");
         }
         if (surface(Surface::Pipe) || surface(Surface::Airkctl) || surface(Surface::Session))

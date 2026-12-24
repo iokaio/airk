@@ -78,7 +78,7 @@ For cases with multiple findings, the class identifies the primary reason the re
 | 15.3, 15.4-silent, 15.5, 15.6, 15.7, 15.8, 15.9, 15.10-inno, 15.10-portable | f | All nine were behind the default-keep seed-release gate. Expected reachable with corrected removal, clean fixture registration and the reviewed candidate inputs. |
 
 ## Follow-up
-- **3.4 and 4.3 · combined reads and native qualification owners.** These are known comparability hazards when another fixture writes catalog state. The combined frontend explicitly refuses expired scope, and 4.3's raw replies differ in catalog revision and scope identity. Neither observation proves that a stable scoped read is defective. The 1.8.232 run should retain equivalent-input receipts from the stable lane and use 4.9 for concurrent traffic. [Native refusal](../../../crates/airk-frontend/src/combined_frontend/invocation.rs#L199)
+- **3.4 and 4.3 · combined reads and native qualification owners.** These are known comparability hazards when another fixture writes catalog state. The combined frontend explicitly refuses expired scope, and 4.3's raw replies differ in catalog revision and scope identity. Neither observation proves that a stable scoped read is defective. The 1.8.232 run should retain equivalent-input receipts from the stable lane and use 4.9 for concurrent traffic. Native refusal (`git show 816ca8cba:crates/airk-frontend/src/combined_frontend/invocation.rs`)
 
 ## Offline evidence
 

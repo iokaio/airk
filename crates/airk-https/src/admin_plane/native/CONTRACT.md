@@ -1,9 +1,15 @@
 # Native Admin entry
 
 The owner pipe alone calls `AdminPlane::native_*`. These methods share the
-existing Admin session owner, operation table, confirmation, native-key custody,
-A2 grants and complete I3 result projection. They create no HTTP peer or Origin
+existing Admin session owner, operation table, confirmation, native-key custody
+and complete I3 result projection. They create no HTTP peer or Origin
 proof. Browser HTTP admission remains in `admin_contract`.
+
+The native session serves operations whose rows have the Admin surface.
+`indexes.status` gives the same reply as in the browser, from the same handler.
+`evidence.read`, `evidence.locations` and `airk.search-expression/1` are served to the page only and
+answer `admin_malformed_request` here. A native client uses the owner pipe's
+own `EvidenceRead`.
 
 The Core `native_admin` contract owns secrets, chunks and size/deadline limits.
 Only the Rust native client receives cookie/CSRF secrets. Neither an I2 frame nor
@@ -13,8 +19,6 @@ Reads, queueing and retries do not renew it. The injected canonical dispatch
 runs in process, avoiding recursive owner-pipe admission.
 The direct dispatcher receives `NativeDispatchCheck` and calls it again after
 canonical checkpoint admission, immediately before entering the operation.
-The pure live-service callback also fences direct grant publication while its
-session lock is held; it never reacquires that lock.
 Session permits carry revocation and the original idle/absolute expiry. The
 effect check and each buffered delivery recheck them without acquiring the
 session lock. Expiry during dispatch or between chunks suppresses delivery
@@ -26,7 +30,7 @@ At most two pending or buffered responses occupy these slots, each bounded by
 the existing 32 MiB public response limit. Responses stream in 64 KiB chunks;
 status, total and exact increasing offset remain fixed. A read after the final
 chunk, a duplicate call, or an incorrect offset refuses. Completed and cancelled
-request IDs remain tombstones until the original deadline; at most 128 IDs are
+request IDs remain tombstones until the original deadline; at most 1,024 IDs are
 retained. Capacity exhaustion refuses before dispatch.
 An RAII reservation is shared by the actual producer and buffered reply.
 Cancel, expiry and session close cannot release the producer's capacity before
@@ -37,7 +41,7 @@ prevents entry; after dispatch it suppresses delivery and preserves native
 mutation recovery under its original identity. It never claims rollback or
 replays a mutation under another key. A cancellation that arrives before its
 call retains a tombstone for the full I2 deadline ceiling. Session close revokes
-only that session and its A2 grants, cancels its pending calls and frees its
+only that session, cancels its pending calls and frees its
 buffers. Service end cancels all calls and ends every session. Cookie expiry,
 restart, or abrupt native-client loss does not imply persistent recovery.
 

@@ -3,15 +3,13 @@
 use std::{
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
 
-pub(crate) mod lexical_repair;
 mod member;
-pub use lexical_repair::LexicalRepairOrigin;
 pub use member::MemberReadCapture;
 
 const SELECTION_WAIT: Duration = Duration::from_millis(50);
@@ -72,6 +70,16 @@ impl std::fmt::Display for ReadAttemptClosed {
 }
 impl std::error::Error for ReadAttemptClosed {}
 
+/// What the owner of an agent's client configured it to read. A transport takes
+/// it from the connection, never from what an agent sends.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentSelection {
+    /// A folder or group. It is used or refused, never replaced.
+    pub scope: Option<String>,
+    /// The working folders, whose saved default applies without a scope.
+    pub workspaces: Vec<String>,
+}
+
 #[derive(Clone)]
 pub struct ReadAttemptContext {
     tool_settings: Arc<OnceLock<Arc<airk_core::agent_assist::settings::AssistSettings>>>,
@@ -92,16 +100,27 @@ pub struct ReadAttemptContext {
     source_custody: Arc<SourceCustody>,
     worker_reap_observer: Option<WorkerReapObserver>,
     worker_settlement_requester: Option<WorkerSettlementRequester>,
-    native_unsettled: Arc<AtomicBool>,
+    report_worker_exchange_loss: bool,
+    native_unsettled: Arc<AtomicUsize>,
     read_ceiling: Duration,
     member_capture: Option<Arc<MemberReadCapture>>,
     status_observer: Option<StatusPhaseObserver>,
-    standalone_lexical_repair: Option<Arc<lexical_repair::StandaloneLexicalRepair>>,
-    lexical_repair_selection: Option<(
-        airk_core::scoped_reads::SelectionScopeRef,
-        airk_core::index_catalog::IndexId,
-    )>,
-    claimed_lexical_repair: Option<Arc<lexical_repair::ClaimedLexicalRepair>>,
+    agent_selection: AgentSelection,
+}
+
+/// The time limit of the evidence operation that the named tool runs, or none
+/// for a tool that runs no evidence operation.
+pub fn evidence_limit(tool: &str) -> Option<Duration> {
+    use airk_core::{agent_tools, evidence_read, tool_names};
+    match tool_names::operation(tool) {
+        "find_code" => Some(evidence_read::SEARCH_TIME_MS),
+        agent_tools::SEARCH if tool == agent_tools::SEARCH => Some(evidence_read::SEARCH_TIME_MS),
+        agent_tools::MAP_CHANGE | agent_tools::RELATED_CODE => Some(evidence_read::MAP_TIME_MS),
+        "overview" | agent_tools::PROJECT_OVERVIEW => Some(evidence_read::OVERVIEW_TIME_MS),
+        tool_names::READ_DOCUMENT | agent_tools::READ_SOURCE => Some(evidence_read::READ_TIME_MS),
+        _ => None,
+    }
+    .map(Duration::from_millis)
 }
 
 impl ReadAttemptContext {
@@ -125,13 +144,12 @@ impl ReadAttemptContext {
             source_custody: Arc::new(SourceCustody::default()),
             worker_reap_observer: None,
             worker_settlement_requester: None,
-            native_unsettled: Arc::new(AtomicBool::new(false)),
+            report_worker_exchange_loss: false,
+            native_unsettled: Arc::new(AtomicUsize::new(0)),
             read_ceiling: airk_core::read_attempt::MAX_READ_BUDGET,
             member_capture: None,
             status_observer: None,
-            standalone_lexical_repair: None,
-            lexical_repair_selection: None,
-            claimed_lexical_repair: None,
+            agent_selection: AgentSelection::default(),
         }
     }
 
@@ -143,20 +161,6 @@ impl ReadAttemptContext {
             read_ceiling: ceiling,
             ..Self::new(Instant::now() + ceiling, canceled)
         }
-    }
-
-    /// Available only to native M3 when an original parent wasn't supplied.
-    /// Capture arrival and the default allowance from the same minting sample.
-    pub fn for_standalone_tools_call(tool: &str, canceled: CancellationToken) -> Self {
-        let arrival = Instant::now();
-        let allowance = airk_core::read_attempt::read_budget_for_tool(tool);
-        let mut context = Self::new(arrival + allowance, canceled).with_read_ceiling(allowance);
-        if airk_core::tool_names::operation(tool) == "search" {
-            context.standalone_lexical_repair = Some(Arc::new(
-                lexical_repair::StandaloneLexicalRepair::new(arrival, allowance),
-            ));
-        }
-        context
     }
 
     /// Retain at most one best-effort diagnostic until the transport flushes the
@@ -182,6 +186,15 @@ impl ReadAttemptContext {
         }
     }
 
+    pub fn with_agent_selection(mut self, selection: AgentSelection) -> Self {
+        self.agent_selection = selection;
+        self
+    }
+
+    pub fn agent_selection(&self) -> &AgentSelection {
+        &self.agent_selection
+    }
+
     pub fn with_status_observer(mut self, observer: StatusPhaseObserver) -> Self {
         self.status_observer = Some(observer);
         self
@@ -198,79 +211,6 @@ impl ReadAttemptContext {
 
     pub fn member_capture(&self) -> Option<&Arc<MemberReadCapture>> {
         self.member_capture.as_ref()
-    }
-
-    pub fn can_bind_standalone_lexical_repair(&self) -> bool {
-        self.standalone_lexical_repair.is_some()
-            && self.lexical_repair_selection.is_none()
-            && self.wire_attempt.is_none()
-    }
-
-    /// The service calls this once after singleton selection, before sending
-    /// the existing native attempt. The actual redeemed scope is checked later.
-    pub fn bind_standalone_lexical_repair(
-        self,
-        request_id: airk_core::identity::Incarnation,
-        selection: airk_core::scoped_reads::SelectionScopeRef,
-        index: airk_core::index_catalog::IndexId,
-    ) -> anyhow::Result<Self> {
-        anyhow::ensure!(
-            self.can_bind_standalone_lexical_repair(),
-            "standalone lexical repair requires a fresh singleton origin"
-        );
-        let mut context = self.with_request_id(request_id)?;
-        context.lexical_repair_selection = Some((selection, index));
-        Ok(context)
-    }
-
-    /// The selected frontend offers this at most once, using the scope of the
-    /// exact worker connection and the ID already present on its emitted frame.
-    pub fn take_lexical_repair_origin(
-        &self,
-        request_id: airk_core::identity::Incarnation,
-        scope: airk_core::service::ScopedReadRef,
-    ) -> Option<LexicalRepairOrigin> {
-        if self.request_id != Some(request_id)
-            || self.lexical_repair_selection != Some((scope.selection, scope.index_id))
-            || self.wire_attempt.is_some()
-            || self.canceled.is_cancelled()
-        {
-            return None;
-        }
-        self.standalone_lexical_repair
-            .as_ref()?
-            .offer(request_id, self.deadline, &self.canceled)
-    }
-
-    /// Accept private provenance only after native worker admission matches
-    /// the exact frame and scope. Ordinary read cancellation is left intact.
-    pub fn with_claimed_lexical_repair(mut self, origin: LexicalRepairOrigin) -> Self {
-        if self.claimed_lexical_repair.is_none()
-            && self.wire_attempt.is_some()
-            && self.request_id == Some(origin.request_id())
-            && self.is_live()
-        {
-            self.claimed_lexical_repair = origin.claim(self.deadline).map(Arc::new);
-        }
-        self
-    }
-
-    pub(crate) fn take_lexical_repair_admission(
-        &self,
-    ) -> Option<lexical_repair::LexicalRepairAdmission> {
-        if !self.is_live() {
-            return None;
-        }
-        self.claimed_lexical_repair
-            .as_ref()?
-            .take()?
-            .narrow_to(self.deadline)
-    }
-
-    pub(crate) fn lexical_repair_cancellation(&self) -> Option<&CancellationToken> {
-        self.claimed_lexical_repair
-            .as_ref()
-            .map(|claim| claim.cancellation())
     }
 
     /// A transport context minted before its body names the tool.
@@ -292,11 +232,6 @@ impl ReadAttemptContext {
             .clone()
     }
 
-    /// Return the canonical refusal for a disabled explicit tool operation.
-    pub fn tool_availability_refusal(&self, tool: &str) -> Option<rmcp::model::CallToolResult> {
-        crate::tool_catalog::tool_availability_refusal(tool, || self.tool_settings())
-    }
-
     /// Narrow this original attempt to the named tool's ceiling.
     pub fn for_call(self, tool: &str) -> Self {
         let ceiling = airk_core::read_attempt::read_budget_for_tool(tool);
@@ -309,6 +244,18 @@ impl ReadAttemptContext {
         Self {
             read_ceiling: context.read_ceiling.min(ceiling),
             ..context
+        }
+    }
+
+    /// Narrow this attempt to the time limit of the evidence operation that
+    /// the named tool runs. Find and Read cannot change it, and it covers the
+    /// whole call: each entry takes it once, before its first step, and every
+    /// later step up to the last written byte shares the result. Any other tool
+    /// keeps its attempt.
+    pub fn within_operation(self, tool: &str) -> Self {
+        match evidence_limit(tool) {
+            Some(limit) => self.narrowed(Instant::now() + limit),
+            None => self,
         }
     }
 
@@ -573,7 +520,7 @@ impl ReadAttemptContext {
     }
 
     pub fn native_completion_unsettled(&self) -> bool {
-        self.native_unsettled.load(Ordering::Acquire)
+        self.native_unsettled.load(Ordering::Acquire) != 0
     }
 
     pub fn with_worker_settlement_requester(
@@ -584,15 +531,29 @@ impl ReadAttemptContext {
         self
     }
 
+    /// Let an aggregating transport observe a failed channel while its native
+    /// owner keeps custody and waits for exact reap.
+    pub fn with_worker_exchange_loss_report(mut self) -> Self {
+        self.report_worker_exchange_loss = true;
+        self
+    }
+
+    pub fn reports_worker_exchange_loss(&self) -> bool {
+        self.report_worker_exchange_loss
+            && self.worker_reap_observer.is_some()
+            && self.worker_settlement_requester.is_some()
+    }
+
     /// Unknown outcomes retain bounded accepted capacity until the supervisor
     /// confirms this exact worker's reap. Cancellation cannot return credits.
     pub async fn wait_for_worker_reap(&self, identity: airk_core::service::WorkerIdentity) -> bool {
-        self.native_unsettled.store(true, Ordering::Release);
+        // Several failed members can retain custody after reporting channel loss.
+        self.native_unsettled.fetch_add(1, Ordering::AcqRel);
         let mut requested = false;
         loop {
             if let Some(observer) = &self.worker_reap_observer {
                 if observer(identity).unwrap_or(false) {
-                    self.native_unsettled.store(false, Ordering::Release);
+                    self.native_unsettled.fetch_sub(1, Ordering::AcqRel);
                     return true;
                 }
             } else if self.lifetime_guard().is_none() {
@@ -650,6 +611,22 @@ impl ReadAttemptContext {
     }
     pub(crate) fn is_live(&self) -> bool {
         !self.canceled.is_cancelled() && Instant::now() < self.deadline
+    }
+    /// Whether the caller of this read still waits for it at a given time. It
+    /// is not the context itself, which owns the lifetime guards of the read.
+    fn waits(&self) -> impl Fn(Instant) -> bool + Send + Sync + 'static {
+        let (canceled, deadline) = (self.canceled.clone(), self.deadline);
+        move |at| !canceled.is_cancelled() && at < deadline
+    }
+    /// `kernel` for one read, whose short waits for a busy index end with it.
+    pub(crate) fn waiting(
+        context: Option<&Self>,
+        kernel: &airk_kernel::Kernel,
+    ) -> airk_kernel::Kernel {
+        match context {
+            Some(context) => kernel.clone().with_read_wait(context.waits()),
+            None => kernel.clone(),
+        }
     }
     pub(crate) fn require_live(&self) -> anyhow::Result<()> {
         if self.is_live() {

@@ -42,7 +42,7 @@ import re
 import sys
 import time
 
-import agent_cost_batch
+import common
 import evidence
 import gather_context_call_replay as replay_check
 import gather_context_dose
@@ -498,7 +498,7 @@ def census_spans(brief: dict) -> list[str]:
 
 def replay(args) -> int:
     recorded = json.loads(args.calls.read_text(encoding="utf-8"))["calls"]
-    rows = {row["id"]: row for row in agent_cost_batch.working_set(args.campaign)}
+    rows = {row["id"]: row for row in common.working_set(args.campaign)}
     args.output.mkdir(parents=True)
     repositories: dict[str, Repository] = {}
     total = {stage: 0 for stage in replay_check.STAGES}

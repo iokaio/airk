@@ -25,36 +25,23 @@ pub(super) struct Owner {
 }
 type StartedOwner = (Arc<Owner>, tokio::task::JoinHandle<Result<()>>);
 
-/// U105 (§7): the local agent session's hook: the service's open-read path
-/// (the one M3 `ToolSelection::Open` reaches).
-fn open_hooks(state: Weak<State>) -> airk_https::http_backend::OpenHooks {
-    airk_https::http_backend::OpenHooks {
-        reader: Arc::new(move |read: airk_https::http_backend::OpenRead| {
-            let state = state.clone();
-            Box::pin(async move {
-                let Some(state) = state.upgrade() else {
-                    return airk_core::service::ControlResponse::Failure {
-                        code: "service_draining".into(),
-                    };
-                };
-                super::open_reads::response_loopback(
-                    &state,
-                    super::open_reads::OpenCall {
-                        index_names: read.index_names,
-                        set_names: read.set_names,
-                        workspace: read.workspace,
-                        configured_scope: read.configured_scope,
-                        tool: read.tool,
-                        arguments: read.arguments,
-                        mode: airk_core::service::ToolResponseMode::Terse,
-                        client: read.client,
-                    },
-                    read.context,
-                )
-                .await
-            })
-        }),
-    }
+/// Every agent call over HTTP, through the service's one entry.
+fn agent_reader(state: Weak<State>) -> airk_https::http_backend::AgentReader {
+    Arc::new(move |read: airk_https::http_backend::AgentRead| {
+        let state = state.clone();
+        Box::pin(async move {
+            let state = state
+                .upgrade()
+                .ok_or_else(|| anyhow::anyhow!("service stopped"))?;
+            let call = evidence_read::agent::AgentCall {
+                tool: read.tool,
+                arguments: read.arguments,
+                selection: read.context.agent_selection().clone(),
+                client: read.client,
+            };
+            Ok(evidence_read::agent::answer(&state, call, read.context).await)
+        })
+    })
 }
 
 impl Owner {
@@ -106,14 +93,14 @@ impl Owner {
         };
         let control = state.control_root.clone();
         let weak: Weak<State> = Arc::downgrade(state);
-        let open_hooks = open_hooks(weak.clone());
+        let reader = agent_reader(weak.clone());
         // U110: every request is the built-in local agent session, an open
         // session of this endpoint's namespace.
         let namespace = descriptor.namespace;
         let validate: airk_https::http_gateway::ValidateRequest = Arc::new(move |context| {
             let control = control.clone();
             let weak = weak.clone();
-            let open_hooks = open_hooks.clone();
+            let reader = reader.clone();
             Box::pin(async move {
                 let state = weak
                     .upgrade()
@@ -127,7 +114,7 @@ impl Owner {
                 // U105: an open session needs only a ready catalog in its
                 // namespace; each call reads through the open path.
                 airk_https::http_backend::validate_open(&control, namespace, &context).await?;
-                let factory = airk_https::http_backend::open_factory(open_hooks);
+                let factory = airk_https::http_backend::agent_factory(reader);
                 Ok(airk_https::http_backend::with_query_capacity(
                     factory,
                     state.supervisor.query_capacity_reader(),
@@ -139,6 +126,9 @@ impl Owner {
         let checkpoint = state.checkpoint.clone();
         let admit: airk_https::http_gateway::AdmitRequest =
             Arc::new(move || Ok(Arc::new(checkpoint.admit()?)));
+        let checkpoint = state.checkpoint.clone();
+        let connect: airk_https::http_gateway::AdmitRequest =
+            Arc::new(move || Ok(Arc::new(checkpoint.connect()?)));
         let gateway = airk_https::http_gateway::Gateway::new(
             &descriptor,
             validate,
@@ -146,6 +136,7 @@ impl Owner {
                 closed,
                 gate,
                 admit,
+                connect,
                 settle: state.supervisor.read_settlement_requester(),
                 delivery_guard_factory: super::read_delivery::factory(state),
             },

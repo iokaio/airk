@@ -5,7 +5,7 @@
 //! rules (U39, U50). No filesystem, process or clock access. Tested against
 //! `fixtures/split/i4/interruptions.json`.
 use airk_core::{
-    identity::Sha256Digest,
+    identity::{Incarnation, Sha256Digest, framed_digest},
     install_record::{
         IndexDeletion, Locations, OperationKind, SetupOperation, SetupOptions, SetupPhase,
         SetupReceipt,
@@ -21,8 +21,8 @@ use std::{
 /// beside the operation file).
 pub(crate) const INVENTORY_FILE: &str = "payload-inventory.json";
 /// The Windows installer's ownership receipt of its user `PATH` entry.
-#[cfg(test)]
-const PATH_RECEIPT: &str = "user-path-owner.txt";
+#[cfg(any(test, windows))]
+pub(super) const PATH_RECEIPT: &str = "user-path-owner.txt";
 /// The macOS and Linux installers' ownership receipt of the `airk` link in
 /// `~/.local/bin` (§9.5), written beside the record after setup completes:
 /// `airk-airkctl-link/1`, the link path and its target, one per line.
@@ -309,6 +309,83 @@ pub(crate) fn recognizably_airk(role: &str, top: &[String], airk_child: &[String
 }
 
 /// A path as compared for nesting: case-folded on Windows.
+pub(super) const STORAGE_SUFFIXES: [(&str, &str); 4] = [
+    ("data", "indexes"),
+    ("state", "service"),
+    ("cache", "service"),
+    ("logs", "service"),
+];
+
+pub(super) fn fresh_install_id(operation_id: Incarnation) -> Incarnation {
+    let digest = framed_digest(b"airk/install-id/1", &[operation_id.as_bytes()]);
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest.as_bytes()[..16]);
+    Incarnation::from_bytes(bytes)
+}
+
+pub(super) fn managed_bases(host: Host, account: &Path, xdg: [Option<PathBuf>; 3]) -> [PathBuf; 4] {
+    match host {
+        Host::Windows => std::array::from_fn(|_| account.join("AIRK Service")),
+        Host::Macos => [
+            account.join("Library/Application Support/AIRK"),
+            account.join("Library/Application Support/AIRK"),
+            account.join("Library/Caches/AIRK"),
+            account.join("Library/Logs/AIRK"),
+        ],
+        Host::Linux => {
+            let [data, state, cache] = xdg;
+            let base = |value: Option<PathBuf>, fallback: &str| {
+                value
+                    .filter(|path| path.is_absolute())
+                    .unwrap_or_else(|| account.join(fallback))
+                    .join("airk")
+            };
+            let state = base(state, ".local/state");
+            [
+                base(data, ".local/share"),
+                state.clone(),
+                base(cache, ".cache"),
+                state,
+            ]
+        }
+    }
+}
+
+/// One role's folder below its base: the installation, then the storage
+/// generation, so a replacement never shares a folder with the generation
+/// before it.
+pub(super) fn managed_storage_suffix(install_id: Incarnation, role: usize) -> PathBuf {
+    let (parent, leaf) = STORAGE_SUFFIXES[role];
+    PathBuf::from("trim")
+        .join(install_id.to_string())
+        .join(airk_installer::runtime_install::state_contract::managed_generation_folder())
+        .join(parent)
+        .join(leaf)
+}
+
+/// The base folders and the install ID of storage in this build's layout. The
+/// ID belongs to the installation that created the storage.
+pub(super) fn managed_storage(
+    locations: &airk_core::install_record::Locations,
+) -> Option<([PathBuf; 4], Incarnation)> {
+    let paths = locations.retained_paths().map(Path::new);
+    let id: Incarnation = paths[0]
+        .ancestors()
+        .nth(3)
+        .and_then(|folder| folder.file_name()?.to_str()?.parse().ok())?;
+    let mut bases = [(); 4].map(|()| PathBuf::new());
+    for (role, (path, base)) in paths.into_iter().zip(&mut bases).enumerate() {
+        let suffix = managed_storage_suffix(id, role);
+        let parts = suffix.components().count();
+        let root = path.ancestors().nth(parts)?;
+        if folded(path.strip_prefix(root).ok()?, true) != folded(&suffix, true) {
+            return None;
+        }
+        *base = root.to_owned();
+    }
+    Some((bases, id))
+}
+
 fn folded(path: &Path, fold_case: bool) -> PathBuf {
     if fold_case {
         PathBuf::from(path.to_string_lossy().to_lowercase())
@@ -346,15 +423,15 @@ pub(crate) fn location_conflicts(
         {
             problems.push(format!(
                 "{role} location {} must be an absolute folder below a top-level folder",
-                path.display()
+                super::display_path(path)
             ));
         }
         for root in pre_split {
             if related(path, root, fold_case) {
                 problems.push(format!(
                     "{role} location {} overlaps the earlier AIRK location {}",
-                    path.display(),
-                    root.display()
+                    super::display_path(path),
+                    super::display_path(root)
                 ));
             }
         }
@@ -364,8 +441,8 @@ pub(crate) fn location_conflicts(
             if related(path, other_path, fold_case) {
                 problems.push(format!(
                     "{role} location {} and {other} location {} overlap",
-                    path.display(),
-                    other_path.display()
+                    super::display_path(path),
+                    super::display_path(other_path)
                 ));
             }
         }
@@ -523,7 +600,6 @@ pub(crate) fn program_removal(listed: &BTreeSet<String>, own: &str) -> Vec<Strin
 
 /// The folders holding `files` (program-relative), deepest first; each is
 /// removed only when it is empty.
-#[cfg(any(windows, test))]
 pub(crate) fn program_folders(files: &[String]) -> Vec<String> {
     let mut folders = BTreeSet::new();
     for file in files {

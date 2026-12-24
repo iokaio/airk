@@ -5,32 +5,21 @@ use super::{ServiceRegistry, operations::index_record};
 use airk_core::{
     catalog_management::{CatalogOperation, CatalogRequest},
     catalog_policy::{PolicyImpact, PolicySnapshot, SourcePolicyApplyReport},
+    catalog_setup::{IndexSetupReceipt, setup_policy_configuration},
     catalog_source_change::SourceChangeBusy,
     identity::{Incarnation, Sha256Digest},
-    index_catalog::{IndexId, MAX_SOURCE_ROOTS, encoded_size},
-    service::{JobKind, JobOutcome, JobState, RequestKey},
+    index_catalog::{CatalogRevision, IndexId, MAX_SOURCE_ROOTS, encoded_size},
+    scoped_reads::SourceDescriptor,
+    service::{JobKind, JobOutcome, JobState, ProjectBinding, RequestKey},
     service_configuration::{ConfigurationWork, ProjectConfiguration},
     source_policy::{MAX_POLICY_BYTES, PolicyChange, SourcePolicy, SourceRoot},
 };
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
-/// Native scheduler selector, chosen before preparing SQL so legacy policy-0
-/// registries never reference a policy-1 table. Pending source/vector jobs remain
-/// queued without consuming attempts while the exact retained-removal job runs.
-pub(in crate::service::registry) fn job_eligibility(db: &Connection) -> Result<&'static str> {
-    let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    ensure!(
-        matches!(version, 11..=13),
-        "unsupported source policy scheduler format"
-    );
-    if version == 11 || super::state(db)?.policy_contract == 0 {
-        return Ok("1");
-    }
-    Ok(
-        "NOT EXISTS(SELECT 1 FROM index_definitions policy_index JOIN index_source_policies policy_state ON policy_state.index_id=policy_index.id WHERE policy_index.active_registration=j.project AND json_extract(policy_state.payload,'$.application') IS NULL AND json_extract(policy_state.payload,'$.job')<>j.id)",
-    )
-}
+/// Native scheduler selector. Pending source jobs remain queued without
+/// consuming attempts while the exact retained-removal job runs.
+pub(in crate::service::registry) const JOB_ELIGIBILITY: &str = "NOT EXISTS(SELECT 1 FROM index_definitions policy_index JOIN index_source_policies policy_state ON policy_state.index_id=policy_index.id WHERE policy_index.active_registration=j.project AND json_extract(policy_state.payload,'$.application') IS NULL AND json_extract(policy_state.payload,'$.job')<>j.id)";
 
 pub(super) fn impact(db: &Connection, request: &CatalogRequest) -> Result<Option<PolicyImpact>> {
     let CatalogOperation::ChangeIndexPolicy { id, change, .. } = &request.operation else {
@@ -53,7 +42,7 @@ pub(super) fn impact(db: &Connection, request: &CatalogRequest) -> Result<Option
         .find(|root| root.id == selector.source_root_id)
         .context("policy selector root unavailable")?;
     let target = std::path::Path::new(&root.canonical_path).join(&selector.path);
-    let mut projects=db.prepare("SELECT project_id FROM project_index_memberships WHERE index_id=?1 ORDER BY project_id LIMIT 33")?;
+    let mut projects=db.prepare("SELECT DISTINCT project_id FROM group_rules WHERE index_id=?1 ORDER BY project_id LIMIT 33")?;
     let projects = projects
         .query_map([id.to_string()], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -285,25 +274,53 @@ pub(super) fn mutate(db: &Connection, request: &CatalogRequest) -> Result<()> {
         policy.as_ref() == &after && *work_operation == operation_id,
         "source policy job differs from reviewed canonical transition"
     );
-    super::apply_policy_v1_layout(db)?;
-    super::super::jobs::require_request_capacity(db)?;
-    let work = ConfigurationWork {
-        engine: *engine_identity,
-        request: configuration.as_ref().clone(),
+    admit(
+        db,
+        &ConfigurationWork {
+            engine: *engine_identity,
+            request: configuration.as_ref().clone(),
+        },
+        (request.caller, &request.key),
+        *expected_source_revision,
+        *expected_policy_epoch,
+    )?;
+    super::super::watch::ensure_row(db, index.backing.binding)?;
+    ensure!(db.execute("UPDATE service_watch SET configuration_epoch=configuration_epoch+1,roots_observed=0,native_roots=0,backend=CASE WHEN enabled=1 THEN 'periodic_fallback' ELSE 'disabled' END,failure='metadata_unavailable' WHERE project=?1 AND configuration_epoch<9223372036854775807",[index.backing.binding.to_string()])? == 1,
+        "source policy watcher revision exhausted");
+    Ok(())
+}
+
+/// Store the accepted policy, its fence and its one job. An index job of this
+/// index waits until that job is done.
+fn admit(
+    db: &Connection,
+    work: &ConfigurationWork,
+    (caller, key): (Incarnation, &RequestKey),
+    source_revision: CatalogRevision,
+    previous_epoch: u64,
+) -> Result<Sha256Digest> {
+    let ProjectConfiguration::ApplySourcePolicy {
+        policy,
+        operation_id,
+    } = &work.request.configuration
+    else {
+        anyhow::bail!("source policy configuration missing");
     };
+    super::record_policy_contract(db)?;
+    super::super::jobs::require_request_capacity(db)?;
     let job = super::super::jobs::insert_new_job(
         db,
-        index.backing.binding,
-        request.caller,
-        &request.key,
+        policy.owner_binding,
+        caller,
+        key,
         JobKind::Configure,
-        Some(&work),
+        Some(work),
     )?;
-    super::super::jobs::insert_request_receipt(db, request.caller, &request.key, job)?;
+    super::super::jobs::insert_request_receipt(db, caller, key, job)?;
     let value = PolicySnapshot {
         schema: 1,
-        operation_id,
-        policy: after,
+        operation_id: *operation_id,
+        policy: policy.as_ref().clone(),
         job,
         application: None,
         application_job: None,
@@ -312,11 +329,47 @@ pub(super) fn mutate(db: &Connection, request: &CatalogRequest) -> Result<()> {
     let digest = value.policy.identity()?;
     write_snapshot(db, &value)?;
     ensure!(db.execute("UPDATE index_definitions SET policy_epoch=?1,policy_digest=?2 WHERE id=?3 AND source_revision=?4 AND policy_epoch=?5",
-        params![i64::try_from(value.policy.epoch.get())?,digest.to_string(),id.to_string(),i64::try_from(expected_source_revision.get())?,i64::try_from(*expected_policy_epoch)?])? == 1,
+        params![i64::try_from(value.policy.epoch.get())?,digest.to_string(),value.policy.index_id.to_string(),i64::try_from(source_revision.get())?,i64::try_from(previous_epoch)?])? == 1,
         "source policy review changed");
-    super::super::watch::ensure_row(db, index.backing.binding)?;
-    ensure!(db.execute("UPDATE service_watch SET configuration_epoch=configuration_epoch+1,roots_observed=0,native_roots=0,backend=CASE WHEN enabled=1 THEN 'periodic_fallback' ELSE 'disabled' END,failure='metadata_unavailable' WHERE project=?1 AND configuration_epoch<9223372036854775807",[index.backing.binding.to_string()])? == 1,
-        "source policy watcher revision exhausted");
+    Ok(job)
+}
+
+/// The first policy of a folder that was added with exclusions. The caller's
+/// transaction also makes the folder ready, so there is no moment in which an
+/// index job could read an excluded file.
+pub(super) fn admit_setup(
+    db: &Connection,
+    receipt: &IndexSetupReceipt,
+    work: Option<&ConfigurationWork>,
+) -> Result<()> {
+    let admission = receipt
+        .completion
+        .as_ref()
+        .and_then(|completion| completion.exclusions.as_ref());
+    let (admission, work) = match (admission, work) {
+        (None, None) => return Ok(()),
+        (Some(admission), Some(work)) => (admission, work),
+        _ => anyhow::bail!("index setup exclusions lack their policy job"),
+    };
+    ensure!(
+        setup_policy_configuration(
+            &receipt.request,
+            &receipt.source_ids,
+            work.request.incarnation,
+            work.request.settings,
+        )?
+        .as_ref()
+            == Some(&work.request),
+        "source policy job differs from the reviewed setup"
+    );
+    let job = admit(
+        db,
+        work,
+        (receipt.request.caller, &receipt.request.key),
+        receipt.source_revision,
+        0,
+    )?;
+    ensure!(job == admission.job, "index setup names another policy job");
     Ok(())
 }
 
@@ -349,6 +402,21 @@ pub(in crate::service::registry) fn require_claim(
             && current.policy == **policy,
         "source policy job differs from exact admitted operation"
     );
+    if let Some(receipt) = super::setup::completed(db, *operation_id)? {
+        ensure!(
+            receipt.index_id == policy.index_id
+                && setup_policy_configuration(
+                    &receipt.request,
+                    &receipt.source_ids,
+                    work.request.incarnation,
+                    work.request.settings,
+                )?
+                .as_ref()
+                    == Some(&work.request),
+            "source policy job differs from the setup that admitted it"
+        );
+        return Ok(true);
+    }
     let parent:Option<(String,Vec<u8>)> = db.query_row("SELECT stage,substr(payload,1,16385) FROM index_operation_receipts WHERE id=?1 AND kind='catalog_management_fenced'", [operation_id.to_string()], |row|Ok((row.get(0)?,row.get(1)?))).optional()?;
     let (stage, bytes) = parent.context("source policy native fence unavailable")?;
     ensure!(
@@ -404,19 +472,15 @@ pub(in crate::service::registry) fn validate_result(
     Ok(())
 }
 
-/// Selected retired backing only; no library scan and no legacy policy table.
+/// Selected retired backing only; no library scan.
 pub(in crate::service::registry) fn retired_for_binding(
     db: &Connection,
     binding: airk_core::service::ProjectBinding,
 ) -> Result<Option<PolicySnapshot>> {
-    let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version == 11 {
+    if !super::admitted(db)? {
         return Ok(None);
     }
     super::validate_existing(db)?;
-    if super::state(db)?.policy_contract == 0 {
-        return Ok(None);
-    }
     let id: Option<String> = db.query_row(
         "SELECT id FROM index_definitions WHERE legacy_binding=?1 AND active_registration=?1 AND tombstone=1",
         [binding.to_string()], |row| row.get(0),
@@ -502,16 +566,10 @@ impl ServiceRegistry {
             (1..=64).contains(&limit),
             "invalid policy completion reconciliation limit"
         );
-        let version: u32 = self
-            .connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version == 11 {
+        if !super::admitted(&self.connection)? {
             return Ok(Vec::new());
         }
         super::validate_existing(&self.connection)?;
-        if super::state(&self.connection)?.policy_contract == 0 {
-            return Ok(Vec::new());
-        }
         let mut statement=self.connection.prepare("SELECT p.index_id,json_extract(p.payload,'$.operation_id') FROM index_source_policies p JOIN service_jobs j ON j.id=json_extract(p.payload,'$.job') WHERE j.state='succeeded' AND EXISTS(SELECT 1 FROM service_configuration c WHERE c.job=j.id AND json_extract(c.payload,'$.request.configuration.operation')='apply_source_policy') AND (json_extract(p.payload,'$.application_job') IS NULL OR json_extract(p.payload,'$.application_job')<>json_extract(p.payload,'$.job')) ORDER BY p.index_id LIMIT ?1")?;
         let selected = statement
             .query_map([i64::try_from(limit)?], |row| {
@@ -551,6 +609,33 @@ impl ServiceRegistry {
         Ok(self
             .catalog_policy_status(id)?
             .map(|snapshot| snapshot.policy))
+    }
+    /// The source roots of the index behind this registration, from one read.
+    /// Empty without a catalog index, and while its folders are being changed.
+    pub fn catalog_index_sources(&self, binding: ProjectBinding) -> Result<Vec<SourceDescriptor>> {
+        let read = self.read_transaction()?;
+        super::validate_existing(&read)?;
+        let sources = {
+            let mut statement = read.prepare("SELECT s.id,s.canonical_path FROM index_sources s JOIN index_definitions i ON i.id=s.index_id WHERE i.legacy_binding=?1 AND i.active_registration=?1 AND i.tombstone=0 AND s.enabled=1 ORDER BY s.id LIMIT 18")?;
+            statement
+                .query_map([binding.to_string()], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get(1)?))
+                })?
+                .map(|row| {
+                    let (id, original_root) = row?;
+                    Ok(SourceDescriptor {
+                        source_root_id: id.parse()?,
+                        original_root,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?
+        };
+        ensure!(
+            sources.len() <= MAX_SOURCE_ROOTS,
+            "index source roots exceed capacity"
+        );
+        read.commit()?;
+        Ok(sources)
     }
     /// Reconcile only the exact already accepted job. The caller does not supply
     /// a purported effect; native lease-checked result storage remains its owner.

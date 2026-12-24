@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Compare retained CLI reads and construct the disposable future-format registry."""
 
+from contextlib import closing
 import json
 from itertools import islice
 from pathlib import Path
@@ -10,36 +11,58 @@ import sys
 from importlib import import_module
 
 reads = import_module("compare-reads")
+# `airk_core::index_catalog::REGISTRY_SCHEMA`, the only version this AIRK reads.
+CURRENT_VERSION = 15
 FUTURE_VERSION = 777077
 
 
 def compare_controls(path):
+    """The complete replies to the same searches before and after, with nothing normalized."""
     controls = reads.load(path)
-    for before, after in zip(controls["searches"][::2], controls["searches"][1::2], strict=True):
-        left, right = (reads.cli_comparison_copy(reads.body(reads.load(item))) for item in (before, after))
-        differences = list(islice(reads.difference_paths(left, right), 12))
+    if not controls["before"]:
+        raise ValueError("The controls contain no search.")
+    for before, after in zip(controls["before"], controls["after"], strict=True):
+        # Two equal empty or failed replies prove nothing about kept data.
+        for side in (before, after):
+            results = (side.get("data") or {}).get("results")
+            if not side.get("query") or not results or not all(row.get("citation") for row in results):
+                raise ValueError("A control is not a search with cited results.")
+        differences = list(islice(reads.difference_paths(before, after), 12))
         if differences:
             raise ValueError("Search result changed at " + ", ".join(differences))
-    before = reads.cli_comparison_copy(reads.body(controls["before_settings"]))
-    after = reads.cli_comparison_copy(reads.body(controls["after_settings"]))
-    if before != after:
-        raise ValueError("Settings changed across the keep-data transition.")
 
 
 def future_registry(path):
     """Edit one stopped, harness-owned registry through SQLite's format API."""
-    if path.name != "service-1.4.sqlite3" or not path.is_file():
-        raise ValueError("Expected the disposable service registry.")
-    if any(path.with_name(path.name + suffix).exists() for suffix in ("-journal", "-wal", "-shm")):
-        raise ValueError("The disposable registry still has SQLite sidecars.")
-    with sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True) as db:
+    check_stopped_registry(path)
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)) as db, db:
         original = db.execute("PRAGMA user_version").fetchone()[0]
-        if not 2 <= original <= 13:
-            raise ValueError(f"Fixture did not begin with a supported registry version: {original}.")
+        if original != CURRENT_VERSION:
+            raise ValueError(f"Fixture did not begin with the current registry version: {original}.")
         db.execute(f"PRAGMA user_version = {FUTURE_VERSION}")
         if db.execute("PRAGMA user_version").fetchone()[0] != FUTURE_VERSION:
             raise ValueError("Could not set the fixture's future registry format.")
     return {"original_user_version": original, "fixture_user_version": FUTURE_VERSION}
+
+
+def check_stopped_registry(path):
+    if path.name != "service-1.4.sqlite3" or not path.is_file():
+        raise ValueError("Expected the disposable service registry.")
+    if any(path.with_name(path.name + suffix).exists() for suffix in ("-journal", "-wal", "-shm")):
+        raise ValueError("The disposable registry still has SQLite sidecars.")
+
+
+def index_requests(path):
+    """Read durable index requests without opening a writer or creating sidecars."""
+    check_stopped_registry(path)
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        if db.execute("PRAGMA user_version").fetchone()[0] != CURRENT_VERSION:
+            raise ValueError("The stopped fixture registry has an unexpected format.")
+        rows = db.execute(
+            "SELECT seq, id, kind, project FROM service_jobs "
+            "WHERE kind IN ('index', 'rebuild') ORDER BY seq"
+        ).fetchall()
+    return {"jobs": rows}
 
 
 def main():
@@ -50,6 +73,8 @@ def main():
         observation = {"equal": True}
     elif mode == "future-registry":
         observation = future_registry(path)
+    elif mode == "index-requests":
+        observation = index_requests(path)
     else:
         raise ValueError(f"Unknown operation {mode!r}.")
     print(json.dumps(observation))

@@ -22,13 +22,13 @@ The source follow-up normalizes Claude Code's extra empty line at EOF. An
 explicit glossary request can now receive a verified citation from the returned
 lines when a comparison is unavailable. The study keeps its original results.
 This follow-up has no corresponding installed package. See the
-[hook contract](../../crates/airk-core/src/agent_assist/CONTRACT.md#decision-a27-where-a-specification-term-is-defined-bearing-n19)
+[hook contract](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-core/src/agent_assist/CONTRACT.md#decision-a27-where-a-specification-term-is-defined-bearing-n19)
 and the [1.8.210 record](release-1.8.210.md) for the earlier candidate.
 
 The source also provides shared developer intent recognition and bounded session
 evidence verification for Bearing case authors. The installed study above
 retains its original identity and results.
-See the [shared activation contract](../../crates/airk-core/src/agent_assist/CONTRACT.md#shared-bearing-activation).
+See the [shared activation contract](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-core/src/agent_assist/CONTRACT.md#shared-bearing-activation).
 
 The current source adds opt-in `dotnet test` and pytest receipts for the
 Windows Claude Code Bash hook. The readers record failed names when a reported
@@ -36,10 +36,10 @@ exit and terminal summary agree. An interrupted or cut-off run remains
 incomplete. Pytest also requires the final outcomes to account for the selected
 run and leaves ambiguous parameter IDs unreported. Installed delivery
 qualification for these readers is pending.
-See the [console receipt contract](../../crates/airk-core/src/agent_assist/CONTRACT.md#console-failure-lists).
+See the [console receipt contract](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-core/src/agent_assist/CONTRACT.md#console-failure-lists).
 
 The phase 3 source adds a failure link for a witnessed Cargo library test
 failure after an edit and a rebuild of the selected target. The switch
 defaults off. Shadow mode records the proof and admission decision while
 ordinary hook delivery continues. The 60-fact manual audit is pending.
-[Failure-link decision](../../crates/airk-core/src/agent_assist/CONTRACT.md#decision-a73-prove-a-failure-link-from-a-reported-test-to-a-session-edit)
+[Failure-link decision](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-core/src/agent_assist/CONTRACT.md#decision-a73-prove-a-failure-link-from-a-reported-test-to-a-session-edit)

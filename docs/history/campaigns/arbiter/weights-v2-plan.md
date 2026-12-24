@@ -24,7 +24,7 @@ The review read [training.md](training.md), the relevant [implementation plan](.
 | `db26edae`: U110 token-free loopback MCP, per-call scope, workspace defaults, `list_scopes`, scope annotations, client/harness changes | Rebase both baseline and treatment onto this transport. Use explicit index/set IDs for reproducibility and retain `read_scope` or receipt-bound `selection.scope_identity`. Test workspace resolution separately. |
 | Candidate version/asset commits, training paper, installer records and UI issue records; then `9771df28` | Packaging/documentation progress does not qualify weights. Preserve all historical results under their original source/artifact identities. |
 
-U110's lack of a bearer-token requirement does not remove scope resolution, local ingress checks, source identity, stage enrollment or budget enforcement. See the [current split contracts](../../../split/contracts.md), [open-read owner](../../../../crates/airk-service/src/service_runtime/open_reads.rs) and [graph regeneration check](../../../../crates/airk-kernel/src/current/enrichment.rs).
+U110's lack of a bearer-token requirement does not remove scope resolution, local ingress checks, source identity, stage enrollment or budget enforcement. See the [current split contracts](../../../split/contracts.md), [open-read owner](../../../../crates/airk-service/src/service_runtime/open_reads.rs) and `graph regeneration check`.
 
 ### MiniLM: real training, inadequate evidence for promotion
 

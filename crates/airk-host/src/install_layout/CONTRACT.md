@@ -35,7 +35,7 @@ compatibility re-export.
 
 | Item | Contract |
 |---|---|
-| `validate_control_root(control)` | Validates the control binding, then a managed origin's settled genesis, then a settled data relocation. Never creates state. |
+| `validate_control_root(control)` | Validates the control binding and then a managed origin's settled genesis. Never creates state. |
 | `validate_control(control)` | Control binding validation only. Must run before any directory creation. |
 | `record_control_root(lease)`, `record_control(lease)` | Under the singleton lease, records the control receipt and begins the registry pin. Idempotent; resumes only an owned prefix. |
 | `record_registry_root(lease, namespace)`, `record_registry(..)` | Completes the registry pin with the opened namespace. |

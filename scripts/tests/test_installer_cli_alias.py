@@ -19,8 +19,10 @@ def function(text, name):
 
 
 def shell(script, arguments=()):
-    return subprocess.run([SHELL, '--noprofile', '--norc', '-c', script, 'case', *arguments],
-                          capture_output=True, text=True, encoding='utf-8', timeout=15)
+    # Standard input carries a whole wrapper unchanged; a Windows command line does not.
+    result = subprocess.run([SHELL, '--noprofile', '--norc', '-s', '--', *arguments],
+                            input=script.encode(), capture_output=True, timeout=15)
+    return subprocess.CompletedProcess(result.args, result.returncode, result.stdout.decode(), result.stderr.decode())
 
 
 @unittest.skipUnless(SHELL, 'Bash unavailable')
@@ -33,10 +35,15 @@ class InstallerAlias(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertLess(text.index('invoking_path=${PATH-}'), text.index('PATH=/usr/bin:'))
             self.assertIn('cat "$program/airkctl-aliases.txt"', text)
-            self.assertIn("printf 'Canonical CLI: %s\\n'", text)
+            self.assertIn('airk_finish "$version" "$airkctl" "$linked_cli" "$invoking_path" "$start"', text)
             self.assertNotIn('Use rk (', text)
             self.assertNotIn('case :$invoking_path: in', text)
-            self.assertIn('If these commands are not found, add ~/.local/bin to PATH', text)
+            self.assertNotIn('If these commands are not found, add ~/.local/bin to PATH', text)
+        finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
+        self.assertIn('finish_found=$(PATH="$finish_path" command -v airk)', finish)
+        self.assertIn('finish_quoted=$(airk_shell_quote "$finish_cli")', finish)
+        self.assertIn(r"  %s open\n", finish)
+        self.assertIn(r"  %s open workbench\n", finish)
 
     def select(self, name, mode, interactive, statuses, reply='', native_exit=0):
         text = (ROOT / name).read_text(encoding='utf-8')
@@ -104,11 +111,11 @@ native() {
                 for fresh in (True, False):
                     script = r'''
 set -eu
-work=$1 image=native unattended=true alias_mode=$2 alias_name=custom
+work=$1 image=native unattended=true alias_mode=$2 alias_name=custom result_path=
 invoking_path='/original path:/bin' package_dir='/package' installer_dir='/package'
 fail() { exit 81; }
 native() { printf false; }
-exec() { printf '%s\n' "$@"; exit 0; }
+hand_over() { printf '%s\n' "$@"; exit 0; }
 '''
                     script += function(text, 'lease_wrapper') + '\nlease_wrapper "/original operation"' + (' fresh' if fresh else '')
                     r = shell(script, [Path(work).as_posix(), mode])
@@ -118,7 +125,7 @@ exec() { printf '%s\n' "$@"; exit 0; }
                         expected += flags
                     expected += ['--wrapper-silent']
                     self.assertEqual((r.returncode, r.stdout.splitlines()), (0, expected), r.stderr)
-            self.assertIn('lease_wrapper "$operation" fresh', text)
+            self.assertIn('lease_wrapper "$operation" initial', text)
             self.assertIn('lease_wrapper "$resume"', text)
 
 

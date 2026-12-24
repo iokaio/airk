@@ -1,653 +1,419 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Composition root of the split extension (plan §8, §10.3). The extension
-//! reaches the AIRK Service only through the verified `airk` (I2) found by
-//! the install pointer (I4). It ships no native runtime. An explicit user choice may acquire and run
-//! the verified official installer; management lives in the admin
-//! pages (`airk open`).
-import * as vscode from 'vscode';
+//! AIRK in one VS Code window. It finds and verifies the installed `airk`, shows
+//! the folder list, Admin and the Workbench, and offers the setup that this
+//! package contains. The service does the work. Nothing here starts it, installs
+//! it or changes an agent without a choice of the user.
+import * as fs from 'node:fs';
 import * as path from 'node:path';
-import * as os from 'node:os';
-import { retireLegacyShim } from './legacyShim';
-import { InstallerBootstrap, nativeCompletionMatches, type BootstrapChoice, type BootstrapOutcome, type SetupFailure } from './airkctl/bootstrap/controller';
-import { SystemInstaller } from './airkctl/bootstrap/system';
-import { targetOf } from './airkctl/bootstrap/release';
-// Name index modules explicitly: the isolated update loader resolves only `x`, `x.js` and
-// `x.json` (extensionUpdateLoader.ts), and the packager applies the same rule.
-import { Airkctl, AirkctlCommandError, DOWNLOAD_URL, errorOf, type AirkctlState } from './airkctl/index';
+import * as vscode from 'vscode';
+import type { AdminUiObservation } from './adminUiContract';
+import { AdminUiHost } from './adminUiHost';
+import { AgentSetupHost } from './agentSetupHost';
+import { currentAppearance, saveAppearance } from './appearance';
+// The update loader resolves only `x`, `x.js` and `x.json`, so an index module is named.
+import { Airkctl, errorOf, type AirkctlState } from './airkctl/index';
+import { executablePath } from './airkctl/install';
+import { describe, readyServiceInstance } from './airkctl/states';
 import { systemVerifyHost } from './airkctl/verify';
-import { AirkctlExplorerHost, projectRows } from './airkctl/features/explorerHost';
-import { AdminOpener, type AdminTarget } from './airkctl/features/adminOpener';
-import { ADMIN_PAGES, type AdminPage } from './explorerContracts';
-import { ACTION_LABELS, guidance } from './airkctl/status/guidance';
-import {
-    agentEndpoint, connectAgent, connectionUrl, listAgents, repairAgents,
-    agentEntries, agentActionErrors, sameAgentEntry, removeAgentEntries, requireEntryRemoval,
-    retiredStdioWithoutIndex, sweepWithoutService, type Client, type RemovedEntry,
-} from './airkctl/agents/index';
+import { relayRead, type RelayReply } from './evidence';
+import { retireLegacyShim } from './legacyShim';
+import { McpProvider } from './mcpProvider';
 import { nativeExecutionAllowed, nativeExecutionFromInspection, setNativeExecutionGate } from './nativeGate';
-import { registerWorkbenchVscode, registerWorkbenchLauncher } from './workbench/index';
-import { registerManagementVscode } from './management/index';
-import { HostResultPanel } from './management/impact/resultPanel';
-import type { ResultSummary } from './management/impact/resultData';
-import { presentError } from './errorCatalog';
+import { readBundle } from './setup/bundle';
+import { needsSetup, offerFor, SetupController } from './setup/controller';
+import { BundledInstaller } from './setup/installer';
+import type { SetupView } from './setup/view';
+import { openOriginal, type Opened } from './original';
+import { activeFile, sourceSelection } from './source';
+import { record } from './views/allowed';
+import type { PageHost } from './views/page';
+import { SETUP_PATH, withdraws, type Action, type ActiveFile, type Ask, type OriginalAsk, type ServiceView, type ViewName, type ViewState } from './views/protocol';
+import { openViewsOf, Surfaces } from './views/surfaces';
 
-/** User scope only: a workspace cannot turn native execution back on. */
-function nativeExecutionSetting(): boolean {
-    return nativeExecutionFromInspection(vscode.workspace.getConfiguration('airk').inspect<boolean>('runtime.nativeExecution'));
-}
-const REMOVED_ENTRIES_KEY = 'airk.agents.removedWithoutService';
-const INSTALL_DEFERRED_KEY = 'airk.installation.deferred';
-const INSTALL_PENDING_KEY = 'airk.installation.pending';
-/** (U110) Whether this workspace asked the extension to provide AIRK to VS Code (opt-in, as the earlier per-connection choice was). */
-const VSCODE_PROVIDE_KEY = 'airk.vscodeMcp.provide';
-const guidanceLabels = { ...ACTION_LABELS, 'airk.management2.agents': 'Open Agents',
-    'airk.reviewSetupAttempt': 'Review setup attempt' } as const;
-type HostAction = keyof typeof guidanceLabels;
-const serviceActions = ['airk.management2.service', 'airk.checkAgain'] as const;
-const agentActions = ['airk.management2.agents'] as const;
-const setupRecovery = ['airk.reviewSetupAttempt', 'airk.installationInstructions'] as const;
-const setupFailureMessage: Readonly<Record<SetupFailure, string>> = {
-    'installer-stopped': 'The installer stopped before it could confirm completion.',
-    'completion-unconfirmed': 'The installer exited, but AIRK could not verify that this installation completed.',
-    'health-unconfirmed': 'Setup completed. AIRK could not confirm that the installed service is ready.',
-    interrupted: 'Setup was interrupted. The installation outcome could not be confirmed.',
-};
-const agentLabels: Readonly<Record<string, string>> = {
-    claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot', gemini: 'Gemini',
-    antigravity: 'Antigravity', cursor: 'Cursor', roo: 'Roo Code', junie: 'Junie',
-};
+/** The Workbench choices of VS Code. The browser keeps its own. */
+const PREFERENCES = 'airk.workbench.preferences';
+/** The setup offer that the user put off, so another window does not ask again. */
+const LATER = 'airk.setup.later';
+export const FOLDERS = '/admin/manage/folders', ADD_FOLDER = `${FOLDERS}#add`, AGENTS = '/admin/manage/agents', HELP = '/admin/help';
+/** Admin calls after which the other views read their lists again. */
+const CHANGES: ReadonlySet<string> = new Set(['catalog.apply', 'catalog.index_setup_apply', 'jobs.enqueue', 'jobs.cancel', 'indexes.pause', 'indexes.watch', 'recovery.plan_execute', 'storage.purge']);
+/** One epoch per window: a new service process is a new Admin session. */
+const EPOCH = 1;
 
-function stateMessage(state: AirkctlState): string {
+/** User settings only: a workspace cannot turn native execution back on. */
+const nativeExecutionSetting = (): boolean => nativeExecutionFromInspection(vscode.workspace.getConfiguration('airk').inspect<boolean>('runtime.nativeExecution'));
+
+/** What the status bar and one notification say about a state, and the step that they offer.
+ * Nothing promises a setup that this package cannot do here, or that it did not find yet. */
+export function advice(state: AirkctlState, starting: boolean, { bundle, unavailable }: Pick<SetupView, 'bundle' | 'unavailable'>): { icon: string; text: string; command: string; step?: string; notify?: 'info' | 'warning' } {
+    if (needsSetup(state) && unavailable === undefined && bundle !== 'present') { return { icon: 'sync~spin', text: 'AIRK', command: 'airk.showOutput' }; }
+    if (unavailable !== undefined && needsSetup(state)) {
+        return { icon: 'warning', text: state.kind === 'not_installed' ? 'AIRK: not installed' : state.kind === 'unverified' ? 'AIRK: damaged' : 'AIRK: old version', command: 'airk.openHelp', step: 'Help', notify: 'warning' };
+    }
     switch (state.kind) {
-        case 'unverified': return 'AIRK Service could not be verified. Review the installation.';
-        case 'incompatible': return `AIRK Service ${state.airkctlVersion} and extension ${state.extensionVersion} are incompatible. Review the installed versions.`;
-        case 'refused': return presentError(state.error, { action: 'check AIRK Service', dispatch: 'read' }).message;
-        case 'not_installed': return 'AIRK Service is not installed.';
-        case 'gated': return state.reason === 'workspace_untrusted'
-            ? 'Trust this workspace to use AIRK Service.'
-            : 'Enable native execution in your user settings to use AIRK Service.';
-        default: return guidance(state).message;
+        case 'ready': return { icon: 'search', text: 'AIRK', command: 'airk.openWorkbench' };
+        case 'checking': return { icon: 'sync~spin', text: 'AIRK', command: 'airk.showOutput' };
+        case 'updating': return { icon: 'sync~spin', text: 'AIRK: updating', command: 'airk.showOutput' };
+        case 'stopped': return starting ? { icon: 'sync~spin', text: 'AIRK: starting', command: 'airk.showOutput' }
+            : { icon: 'debug-start', text: 'AIRK: stopped', command: 'airk.startService' };
+        case 'gated': return { icon: 'circle-slash', text: 'AIRK: off', command: state.reason === 'workspace_untrusted' ? 'airk.manageWorkspaceTrust' : 'airk.enableNativeExecution' };
+        case 'not_installed': return { icon: 'cloud-download', text: 'AIRK: set up', command: 'airk.setup', step: 'Set up AIRK', notify: 'info' };
+        case 'unverified': case 'incompatible': return offerFor(state) === 'update_extension' ? { icon: 'warning', text: 'AIRK: update extension', command: 'airk.updateExtension', step: 'Update extension', notify: 'warning' }
+            : state.kind === 'unverified' ? { icon: 'warning', text: 'AIRK: repair', command: 'airk.setup', step: 'Review repair', notify: 'warning' }
+            : { icon: 'warning', text: 'AIRK: upgrade', command: 'airk.setup', step: 'Review upgrade', notify: 'warning' };
+        case 'refused': return { icon: 'warning', text: 'AIRK: check', command: 'airk.checkAgain', step: 'Check again', notify: 'warning' };
     }
 }
 
-export class SplitExtension implements vscode.Disposable {
+export function serviceView(state: AirkctlState, starting: boolean): ServiceView {
+    const instance = readyServiceInstance(state);
+    return { kind: state.kind, sentence: starting ? 'The AIRK service is starting.' : describe(state), starting,
+        ...(state.kind === 'gated' ? { gate: state.reason } : {}), ...(instance === undefined ? {} : { instance }) };
+}
+
+/** The icon of the Admin tab. VS Code draws a tab icon as an image, which has no colour of its own to follow. */
+function tabIcon(file: string): { light: vscode.Uri; dark: vscode.Uri } {
+    const drawing = fs.readFileSync(file, 'utf8'), inked = (ink: string) => vscode.Uri.parse(`data:image/svg+xml;base64,${Buffer.from(drawing.replaceAll('currentColor', ink)).toString('base64')}`);
+    return { light: inked('#3b3b3b'), dark: inked('#cccccc') };
+}
+
+export class AirkWindow implements vscode.Disposable, PageHost {
     readonly output = vscode.window.createOutputChannel('AIRK');
-    readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
     readonly airkctl: Airkctl;
-    readonly host: AirkctlExplorerHost;
-    readonly admin: AdminOpener;
-    readonly bootstrap: InstallerBootstrap;
-    readonly definitions = new vscode.EventEmitter<void>();
-    private lastNotified?: string;
-    private setupFailure?: SetupFailure;
-    private disposed = false;
-    private bootstrapProgress?: vscode.Progress<{message?:string}>;
+    readonly mcp: McpProvider;
+    readonly surfaces: Surfaces;
+    private readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
+    private readonly admins: AdminUiHost;
+    private readonly agentSetup = new AgentSetupHost();
+    private readonly setup: SetupController;
     private readonly subscriptions: vscode.Disposable[] = [];
+    private starting = false;
+    private lastFile = 'null';
+    private notified?: string;
+    /** The process that answered last. A page's access to it ends with it, and with the consent of the user. */
+    private instance?: string;
+    private access = new AbortController();
+    private disposed = false;
 
     constructor(private readonly context: vscode.ExtensionContext) {
-        const version = String(context.extension?.packageJSON?.version ?? '0.0.0');
-        const development = context.extensionMode !== vscode.ExtensionMode.Production;
-        const verifyHost = systemVerifyHost(development);
-        // Test seam (plan §8.2): a test host injects a fixture installation by
-        // naming its home folder. Honored only in Test mode, never in production.
+        const version = String(context.extension.packageJSON?.version ?? '0.0.0');
+        const verifyHost = systemVerifyHost(context.extensionMode !== vscode.ExtensionMode.Production);
+        // A test host names the home folder of a fixture installation. Production ignores it.
         const fixtureHome = context.extensionMode === vscode.ExtensionMode.Test ? process.env.AIRK_TEST_INSTALL_HOME : undefined;
         this.airkctl = new Airkctl({
             clientVersion: version,
             verifyHost: fixtureHome && path.isAbsolute(fixtureHome) ? { ...verifyHost, home: fixtureHome } : verifyHost,
             gate: () => !vscode.workspace.isTrusted ? 'workspace_untrusted' : !nativeExecutionAllowed() ? 'native_execution_disabled' : undefined,
             session: { label: (vscode.workspace.name ?? 'VS Code window').slice(0, 128) },
-            log: line => this.output.appendLine(line),
+            log: line => this.log(line),
         });
-        const target = targetOf(process.platform,process.arch);
-        const installer = new SystemInstaller(version,target ?? 'unsupported',line => {if(!this.disposed){this.output.appendLine(line);}},message=>this.bootstrapProgress?.report({message}));
-        this.bootstrap = new InstallerBootstrap({
-            admission: async () => {
-                await this.airkctl.check();
-                const state = this.airkctl.state;
-                return { discovery: state.kind === 'not_installed' ? 'absent' : state.kind === 'ready' || state.kind === 'stopped' ? 'installed' : 'unknown',
-                    supported: Boolean(target) && !vscode.env.remoteName,
-                    trusted: vscode.workspace.isTrusted, nativeAllowed: nativeExecutionAllowed(), setupActive: state.kind === 'updating' || this.context.globalState.get<boolean>(INSTALL_PENDING_KEY,false) };
+        this.admins = new AdminUiHost(this.airkctl.session);
+        this.setup = new SetupController({
+            platform: process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'Linux',
+            state: () => this.airkctl.state,
+            installed: () => {
+                const record = this.airkctl.installation?.record, at = (which: 'airk' | 'airkctl') => executablePath(record!, which, verifyHost.platform);
+                // The record names the service `airk` and the command line `airkctl`.
+                return record && { version: record.version, program: record.locations.program, service: at('airk'), cli: at('airkctl') };
             },
-            manual: async () => { await vscode.env.openExternal(vscode.Uri.parse(DOWNLOAD_URL)); },
-            discover: signal => installer.discover(signal),
-            review: async offer => {
-                const home = os.userInfo().homedir;
-                const defaults = process.platform === 'win32' ? `${process.env.LOCALAPPDATA ?? path.join(home,'AppData','Local')}\\AIRK Service (program, data/indexes, state/service, cache/service, logs/service)`
-                    : process.platform === 'darwin' ? `${home}/Library/Application Support/AIRK (program, data/indexes, state/service); ${home}/Library/Caches/AIRK/service; ${home}/Library/Logs/AIRK/service`
-                    : `${home}/.local/lib/airk-service; ${process.env.XDG_DATA_HOME ?? home+'/.local/share'}/airk/indexes; ${process.env.XDG_STATE_HOME ?? home+'/.local/state'}/airk/service; ${process.env.XDG_CACHE_HOME ?? home+'/.cache'}/airk/service; ${process.env.XDG_STATE_HOME ?? home+'/.local/state'}/airk/service-logs`;
-                return await vscode.window.showWarningMessage(`Install AIRK Service ${offer.version} for ${offer.target}?`,{modal:true,
-                    detail:`Target machine: ${os.hostname()} (${process.platform}/${process.arch}). Download: ${(offer.bytes/(1024*1024)).toFixed(1)} MiB. Official iokaio/airk GitHub release with verified build provenance. ${offer.signature === 'unsigned_digest' ? 'Linux has no OS signature; integrity uses the official release digest.' : 'The platform publisher signature will be verified.'}\nDefault locations: ${defaults}\nCertificate trust is skipped. ${offer.target.endsWith('apple-darwin')?'Login startup is skipped on macOS; AIRK starts once.':'User-level login startup and service start use the installer defaults.'} Any predecessor reset requiring acknowledgement refuses this automatic attempt. Choose manual installation to select other locations.`},'Download and install') === 'Download and install';
+            refusal: () => vscode.env.remoteName ? 'This window works on another computer. Open a local VS Code window to set up AIRK here.'
+                : !vscode.workspace.isTrusted ? 'Trust this workspace first. AIRK setup runs a program.'
+                : !nativeExecutionAllowed() ? 'The setting AIRK: Runtime: Native Execution is off, so AIRK setup cannot run.' : undefined,
+            bundle: () => readBundle(context.extensionPath, version),
+            installer: bundle => new BundledInstaller(bundle, line => this.log(line)),
+            check: () => this.airkctl.check(),
+            receipt: async () => {
+                const installed = this.airkctl.installation?.record;
+                return installed && { observation: await this.airkctl.setupReceipt(), operationId: installed.installed_by.operation_id, installId: installed.install_id };
             },
-            downloadAndVerify: (offer,signal) => installer.downloadAndVerify(offer,signal),
-            execute: (image,signal) => installer.execute(image,signal,()=>Promise.resolve(this.context.globalState.update(INSTALL_PENDING_KEY,true))),
-            confirmNativeSuccess: async (installer,_signal) => {
-                if(this.disposed){return false;}
-                await this.airkctl.check();
-                const installed=this.airkctl.installation?.record;
-                if (!installed || installed.version!==installer.offer.version || installed.target!==installer.offer.target ||
-                    installed.executables.airk.sha256!==installer.images.serviceSha256 || installed.executables.airkctl.sha256!==installer.images.cliSha256) {return false;}
-                const observation=await this.airkctl.oneShotJson(['service','setup-receipt']);
-                return nativeCompletionMatches(observation,{operationId:installed.installed_by.operation_id,installId:installed.install_id});
-            },
-            rediscoverAndHealth: async () => {
-                if(this.disposed){return false;}
-                await this.airkctl.check(); await this.host.refresh(false);
-                const ready=this.airkctl.state.kind === 'ready';
-                if (ready) {await this.context.globalState.update(INSTALL_PENDING_KEY,false);}
-                return ready;
-            },
-            stage:message=>this.bootstrapProgress?.report({message}),
-            result: outcome => this.setupResult(outcome),
+            start: () => this.startInstalled(),
+            changed: () => this.changed(),
         });
-        this.admin = new AdminOpener({
-            open: async args => { await this.airkctl.check(); return this.airkctl.openAdmin(args); },
-            // Never receives the sign-in URL: the opener logs page and outcome only.
-            log: line => this.output.appendLine(line),
-        });
-        this.host = new AirkctlExplorerHost(context, this.airkctl, this.output);
-        this.status.command = 'airk.workbench2.open';
+        this.mcp = new McpProvider(this.airkctl, context.workspaceState, line => this.log(line));
+        this.surfaces = new Surfaces(this, openViewsOf(context), tabIcon(vscode.Uri.joinPath(context.extensionUri, 'images', 'airk.svg').fsPath));
+        this.subscriptions.push(this.output, this.status, this.mcp, this.surfaces, this.airkctl.onDidChangeState(state => this.stateChanged(state)),
+            this.airkctl.session.onEvent(event => { if (event.kind === 'resync' && event.reason === 'service_restarted') { this.restarted(); } }));
+        this.updateStatus();
         this.status.show();
-        this.subscriptions.push(this.output, this.status, this.definitions, this.host,
-            this.airkctl.onDidChangeState(state => this.stateChanged(state)));
     }
 
-    private setupResult(outcome: BootstrapOutcome): void {
-        if (this.disposed) return;
-        if (outcome.kind === 'failed' || outcome.kind === 'refused') {
-            this.output.appendLine('AIRK installation: ' + outcome.detail);
-            if (outcome.kind === 'failed' && (outcome.receipt || this.context.globalState.get<boolean>(INSTALL_PENDING_KEY, false))) {
-                this.setupFailure = outcome.failure;
-                this.notify('error', 'AIRK Service installation could not be confirmed. Review the last setup attempt.', setupRecovery);
-            } else {
-                this.notify('error', 'AIRK Service installation could not start. Review your installation options.',
-                    ['airk.management2.service', 'airk.installationInstructions']);
+    // ---- What the pages see ----
+    state(): ViewState { return { appearance: currentAppearance(), service: serviceView(this.airkctl.state, this.starting), setup: this.setup.view() }; }
+    preferences(): unknown { return this.context.globalState.get<unknown>(PREFERENCES) ?? null; }
+    activeFile(): ActiveFile | null { return activeFile(vscode.window.activeTextEditor); }
+    /** Tells the Workbench which file the editor shows, when that changed. */
+    editorChanged(): void {
+        const file = this.activeFile(), key = JSON.stringify(file);
+        if (key === this.lastFile) { return; }
+        this.lastFile = key;
+        this.surfaces.postTo('workbench', { type: 'active', file });
+    }
+    log(line: string): void { if (!this.disposed) { this.output.appendLine(line); } }
+    /** The state, the setup step or a setting changed. */
+    changed(): void {
+        if (this.disposed) { return; }
+        this.updateStatus();
+        this.surfaces.post({ type: 'state', state: this.state() });
+    }
+
+    private readonly adminContext = () => ({ epoch: EPOCH, ready: this.airkctl.state.kind === 'ready', trusted: vscode.workspace.isTrusted, nativeEnabled: nativeExecutionAllowed(),
+        serviceInstance: readyServiceInstance(this.airkctl.state) });
+    async admin(request: unknown, from: ViewName): Promise<unknown> {
+        // A refusal of the current session ends it. The next check of the service opens another one.
+        const reply = await this.admins.request(request, this.adminContext, status => { if (status === 401) { this.airkctl.noteReadInterruption(); } });
+        const operation = String((request as { operation?: unknown }).operation);
+        if (CHANGES.has(operation)) { this.surfaces.post({ type: 'changed' }, from); }
+        // A stop, a restart or a lost reply changes the service state sooner than the next check would see.
+        if (operation === 'service.stop' || operation === 'service.restart' || (reply as { reply?: { transport?: unknown } }).reply?.transport === true) { this.airkctl.noteReadInterruption(); }
+        return reply;
+    }
+    async ask(ask: Ask, signal: AbortSignal): Promise<unknown> {
+        switch (ask.kind) {
+            case 'evidence': case 'tree': case 'expression': return this.read(ask.kind, ask.request, signal);
+            case 'open-original': return this.original(ask, signal);
+            case 'agent-setup': {
+                const access = this.access;
+                return this.agentSetup.call(ask.operation, ask.body,
+                    (argv, timeout, read) => this.airkctl.command(argv, timeout, read),
+                    () => this.access === access && !this.disposed && this.airkctl.state.kind === 'ready'
+                        && vscode.workspace.isTrusted && nativeExecutionAllowed(),
+                    AbortSignal.any([signal, access.signal]));
             }
-        } else if (outcome.kind === 'ready') {
-            this.setupFailure = undefined;
-            const location = this.airkctl.installation?.pointer.program;
-            this.notify('info', location ? 'AIRK Service is ready in ' + location + '.' : 'AIRK Service is installed and ready.',
-                ['airk.management2.service']);
-        }
-    }
-
-    reviewSetupAttempt(): void {
-        if (this.disposed) return;
-        const title = 'Last AIRK setup attempt';
-        const pending = 'Opening setup outcome…';
-        const panel = new HostResultPanel(title, pending, () => !this.disposed, { surface: 'management', page: 'service' });
-        const status = this.setupFailure ? setupFailureMessage[this.setupFailure]
-            : 'The setup outcome is unavailable in this window.';
-        panel.show({ phase: 'success', title, pending, summary: { status, facts: [{
-            label: 'Next step', value: 'Check the current installation in Service and recovery before trying setup again.',
-        }] } });
-    }
-
-    private stateChanged(state: AirkctlState): void {
-        const advice = guidance(state);
-        const setupPending = this.context.globalState.get<boolean>(INSTALL_PENDING_KEY, false);
-        this.status.text = advice.status; this.status.tooltip = stateMessage(state);
-        void vscode.commands.executeCommand('setContext', 'airk.nativeCommandsAvailable', state.kind === 'ready');
-        void vscode.commands.executeCommand('setContext', 'airk.serviceState', state.kind);
-        void vscode.commands.executeCommand('setContext', 'airk.freshSetupAvailable', state.kind === 'not_installed' && !setupPending);
-        this.definitions.fire();
-        if (state.kind === 'not_installed') { void this.sweep(); }
-        if (state.kind === 'ready') { void this.retireStdioEntries(); }
-        // Notify once per distinct state; the site opens only on a user action.
-        const key = JSON.stringify([state.kind, 'code' in state ? state.code : undefined, 'reason' in state ? state.reason : undefined]);
-        if (advice.severity === 'none' || key === this.lastNotified) { return; }
-        this.lastNotified = key;
-        if (state.kind === 'not_installed' && setupPending) {
-            this.notify('warning', 'Review the previous AIRK setup attempt before trying again.', setupRecovery);
-        } else if (state.kind === 'not_installed' && this.context.globalState.get<boolean>(INSTALL_DEFERRED_KEY, false)) { return; }
-        else if (state.kind === 'not_installed' && targetOf(process.platform, process.arch) && !vscode.env.remoteName) {
-            void vscode.window.showInformationMessage('AIRK Service is not installed. Choose how to install it.',
-                'Download and install automatically','Install manually','Not now').then(choice => {
-                if (choice) { return this.installService(choice === 'Download and install automatically' ? 'automatic' : choice === 'Install manually' ? 'manual' : 'defer'); }
-            }).then(undefined,error=>this.output.appendLine(String(error)));
-        } else { this.notify(advice.severity, stateMessage(state), advice.actions.filter(action => action !== 'airk.showExtensionOutput')); }
-    }
-    notify(severity: 'info' | 'warning' | 'error', message: string, actions: readonly HostAction[]): void {
-        const show = severity === 'error' ? vscode.window.showErrorMessage : severity === 'warning' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
-        void Promise.resolve(show(`AIRK: ${message}`, ...actions.map(action => guidanceLabels[action]))).then(choice => {
-            const action = actions.find(item => guidanceLabels[item] === choice);
-            if (action) { return vscode.commands.executeCommand(action); }
-        }).then(undefined, error => this.output.appendLine(String(error)));
-    }
-
-    async installService(selected?: BootstrapChoice): Promise<void> {
-        const state = await this.airkctl.check();
-        const setupPending = this.context.globalState.get<boolean>(INSTALL_PENDING_KEY, false);
-        if (state.kind !== 'not_installed' || setupPending) {
-            this.notify('warning', setupPending ? 'Review the previous AIRK setup attempt before trying again.' : stateMessage(state),
-                setupPending ? setupRecovery : serviceActions);
-            return;
-        }
-        const automatic = Boolean(targetOf(process.platform, process.arch)) && !vscode.env.remoteName && vscode.workspace.isTrusted && nativeExecutionAllowed();
-        const choice = selected ? {value:selected} : await vscode.window.showQuickPick([
-            ...(automatic ? [{label:'Download and install automatically',value:'automatic' as BootstrapChoice}] : []),
-            {label:'Install manually',value:'manual' as BootstrapChoice},
-            {label:'Not now',value:'defer' as BootstrapChoice},
-        ],{title:`AIRK Service installation on ${os.hostname()}`,placeHolder:automatic?'Choose how to install AIRK. Nothing downloads until you choose automatic installation.':'Automatic installation is unavailable on this host or a previous attempt needs recovery. Use manual instructions or defer.'});
-        if (choice?.value==='defer') {await this.context.globalState.update(INSTALL_DEFERRED_KEY,true);}
-        if (choice?.value === 'automatic') {
-            await this.context.globalState.update(INSTALL_DEFERRED_KEY,false);
-            await vscode.window.withProgress({location:vscode.ProgressLocation.Notification,title:'AIRK: Installing service',cancellable:true},async (_progress,token) => {
-                this.bootstrapProgress=_progress;
-                const subscription=token.onCancellationRequested(()=>{this.bootstrap.cancel();this.bootstrapProgress?.report({message:'Cancellation requested. Setup already running may continue; check status before retrying.'});});
-                try { await this.bootstrap.choose('automatic'); } finally { subscription.dispose();this.bootstrapProgress=undefined; }
-            });
-        } else if (choice) { await this.bootstrap.choose(choice.value); }
-    }
-
-    async start(): Promise<void> {
-        await this.airkctl.check();
-        if (process.platform === 'win32' && !vscode.env.remoteName && vscode.workspace.isTrusted
-            && nativeExecutionAllowed() && this.airkctl.installation) {
-            const storage = this.context.globalStorageUri.fsPath;
-            try {
-                if (await retireLegacyShim(storage)) {
-                    const collection = this.context.environmentVariableCollection;
-                    const entry = collection.get('PATH');
-                    const bin = path.join(storage, 'service-cli', 'bin');
-                    if (entry?.type === vscode.EnvironmentVariableMutatorType.Prepend && entry.value.toLowerCase() === (bin + ';').toLowerCase()) {
-                        collection.delete('PATH');
-                    }
-                }
-            } catch (error) {
-                this.output.appendLine('AIRK terminal command: ' + String(error));
-                this.notify('warning', 'VS Code could not remove the old AIRK terminal command. Integrated terminals may still use it. '
-                    + 'Review the current installation in Service and recovery before using AIRK in a terminal.', ['airk.management2.service']);
+            case 'copy': if (signal.aborted) { return false; } await vscode.env.clipboard.writeText(String(ask.text)); return true;
+            case 'save': {
+                const folder = vscode.workspace.workspaceFolders?.[0]?.uri, name = path.basename(String(ask.name));
+                const target = await vscode.window.showSaveDialog(folder ? { defaultUri: vscode.Uri.joinPath(folder, name) } : { title: name });
+                if (!target) { return false; }
+                await vscode.workspace.fs.writeFile(target, Buffer.from(String(ask.text), 'utf8'));
+                return true;
             }
+            default: return null;
         }
-        await this.host.refresh(false);
     }
-    folders(): string[] {
-        return (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath);
+    private async read(kind: 'evidence' | 'tree' | 'expression', request: unknown, page: AbortSignal): Promise<RelayReply> {
+        const { access } = this, signal = AbortSignal.any([page, access.signal]);
+        const reply = await relayRead(this.airkctl.session, kind, request, signal, kind === 'expression' ? undefined : code => this.log(`AIRK ${kind}: ${code}`));
+        // Another reply ended the access while this read waited.
+        if (reply.kind === 'cancelled' && !page.aborted && access.signal.aborted) { return { kind: 'signed_out' }; }
+        if (reply.kind === 'restarted') { this.restarted(access); }
+        if (withdraws(reply)) { this.withdrawn(access); }
+        if (reply.kind === 'cut_off' || reply.kind === 'unreachable') { this.airkctl.noteReadInterruption(); }
+        return reply;
     }
-
-    private agentReport(severity: 'info' | 'warning', title: string, summary: ResultSummary, result: unknown): void {
-        const show = severity === 'info' ? vscode.window.showInformationMessage : vscode.window.showWarningMessage;
-        const snapshot = this.folders().join('\0');
-        const current = () => !this.disposed && vscode.workspace.isTrusted && this.folders().join('\0') === snapshot;
-        void Promise.resolve(show('AIRK: ' + summary.status, 'Open Agents', 'Review details')).then(choice => {
-            if (choice === 'Open Agents') return vscode.commands.executeCommand('airk.management2.agents');
-            if (choice === 'Review details' && current()) {
-                const pending = 'Opening the connection report…';
-                const panel = new HostResultPanel(title, pending, current, { surface: 'management', page: 'agents' });
-                panel.show({ phase: 'success', title, pending, summary, technical: { value: result, filename: 'airk-agents.json' } });
-            }
-        }).then(undefined, error => this.output.appendLine(String(error)));
-    }
-
-    private sweptAgentEntries(removed: RemovedEntry[], skipped: { file: string; reason: string }[]): void {
-        if (!removed.length && !skipped.length) return;
-        const total = removed.length;
-        const status = [
-            total ? `Removed ${total} retired AIRK agent ${total === 1 ? 'connection' : 'connections'}.` : '',
-            skipped.length ? `Could not check ${skipped.length} agent configuration ${skipped.length === 1 ? 'file' : 'files'}.` : '',
-        ].filter(Boolean).join(' ');
-        this.agentReport(skipped.length ? 'warning' : 'info', 'Agent configuration check', {
-            status,
-            tables: [{ label: 'Affected configuration files', columns: ['Client', 'File', 'Outcome'], rows: [
-                ...removed.map(entry => [agentLabels[entry.agent] ?? 'Agent', entry.file, 'Retired connection removed']),
-                ...skipped.map(entry => ['Agent unavailable', entry.file, 'Could not check file']),
-            ] }],
-        }, { removed, skipped });
-    }
-
-    /** U12 / §8.4 "Service not found": remove recognized AIRK entries and record them. */
-    private sweeping?: Promise<void>;
-    sweep(): Promise<void> {
-        if (!vscode.workspace.isTrusted || !vscode.workspace.getConfiguration('airk').get<boolean>('mcp.registrationEnabled', true)) { return Promise.resolve(); }
-        this.sweeping ??= (async () => {
-            const { removed, skipped } = await sweepWithoutService(this.folders());
-            if (removed.length) {
-                const previous = this.context.workspaceState.get<RemovedEntry[]>(REMOVED_ENTRIES_KEY, []);
-                await this.context.workspaceState.update(REMOVED_ENTRIES_KEY, [...previous, ...removed].slice(-256));
-            }
-            this.sweptAgentEntries(removed, skipped);
-        })().finally(() => { this.sweeping = undefined; });
-        return this.sweeping;
-    }
-
-    /** §8.4 "Service found", U28: once per window, remove this window's
-     * pre-split stdio AIRK entries (for example `airk-launcher.exe … mcp`)
-     * whose folder has no index in the service, and record them. They can never
-     * be served: the service is HTTP only. HTTP entries are left to
-     * `airk agents`. */
-    private stdioRetired?: Promise<void>;
-    retireStdioEntries(): Promise<void> {
-        if (!vscode.workspace.isTrusted || !vscode.workspace.getConfiguration('airk').get<boolean>('mcp.registrationEnabled', true)) { return Promise.resolve(); }
-        this.stdioRetired ??= (async () => {
-            const roots = projectRows(await this.airkctl.session.json(['projects'])).map(row => row.root);
-            const { removed, skipped } = await sweepWithoutService(this.folders(), undefined, undefined, retiredStdioWithoutIndex(roots));
-            if (removed.length) {
-                const previous = this.context.workspaceState.get<RemovedEntry[]>(REMOVED_ENTRIES_KEY, []);
-                await this.context.workspaceState.update(REMOVED_ENTRIES_KEY, [...previous, ...removed].slice(-256));
-            }
-            this.sweptAgentEntries(removed, skipped);
-        })().catch(error => {
-            // A failed attempt (service not answering yet) may run again on the next ready state.
-            this.stdioRetired = undefined;
-            this.notify('warning', 'AIRK could not check older agent connections.', agentActions);
-            this.output.appendLine(`AIRK: retired agent entries were not checked: ${error instanceof Error ? error.message : String(error)}`);
-        });
-        return this.stdioRetired;
-    }
-
-    /** "Reconnect Coding Agents…" (U28): confirm repairs and retirement of stale entries separately. */
-    async reconnectAgents(): Promise<void> {
-        await this.requireReady();
-        const projects = this.folders();
-        const report = await listAgents(this.airkctl, projects, false) as Record<string, unknown>;
-
-        let before;
-        try { before = agentEntries(report); }
-        catch (error) {
-            this.agentReport('warning', 'Agent configuration check', {
-                status: 'AIRK could not read the agent configuration inventory.',
-            }, report);
-            throw Object.assign(error instanceof Error ? error : new Error(String(error)), { alreadyNotified: true });
-        }
-        const retired = (entry: typeof before[number]) => entry.status === 'stdio_retired' || entry.status === 'stdio_missing_command';
-        const reviewed = before.filter(retired);
-        const findings = Array.isArray(report.findings) ? report.findings as Record<string, unknown>[] : [];
-        if (!findings.length && !before.some(entry => entry.status === null) && !(report.blockers as unknown[]).length) {
-            void vscode.window.showInformationMessage('AIRK: every recognized agent entry is current.'); return;
-        }
-        const affected = before.filter(entry => entry.status && entry.status !== 'ok');
-        const repairable = affected.filter(entry => ['claude', 'codex', 'copilot'].includes(entry.agent)
-            && ['https_endpoint_mismatch', 'https_unknown_connection', 'https_helper_missing'].some(status => status === entry.status));
-        const describe = (entry: typeof before[number]) => `${agentLabels[entry.agent] ?? 'Agent'} · ${entry.serverKey} · ${entry.file}`;
-        let repaired: unknown;
-        if (repairable.length) {
-            const choice = await vscode.window.showWarningMessage(
-                'Repair agent connections?',
-                { modal: true, detail: [`Connections to repair: ${repairable.length}`, ...repairable.map(describe),
-                    ...(before.some(entry => entry.agent === 'codex' && entry.status === 'ok')
-                        ? ['AIRK also updates short Codex timeouts in this workspace.'] : [])].join('\n') },
-                'Repair connections',
-            );
-            if (choice !== 'Repair connections') return;
-            repaired = await repairAgents(this.airkctl, projects);
-        }
-
-        const followups: string[][] = [];
-        const nextStep = 'Open Agents to review this configuration, then reconnect if needed.';
-        const followup = (target: string, file: string, outcome: string, guidance = nextStep) => {
-            const row = [target, file, outcome, guidance];
-            if (!followups.some(existing => existing.every((value, index) => value === row[index]))) followups.push(row);
-        };
-        const actionErrors = (receipt: unknown, operation: 'Repair' | 'Removal') => {
-            const failures = agentActionErrors(receipt);
-            const result = receipt as { actions: { file: string; serverKey: string; error: string | null }[];
-                blockers: { file?: string }[] };
-            for (const action of result.actions) {
-                if (action.error !== null) followup(action.serverKey, action.file, operation + ' could not be completed');
-            }
-            for (const blocker of result.blockers) {
-                followup('Agent configuration', blocker?.file ?? 'File unavailable', operation + ' was blocked');
-            }
-            return failures;
-        };
-        const errors = repaired === undefined ? [] : actionErrors(repaired, 'Repair');
-        const after = repaired === undefined ? report : await listAgents(this.airkctl, projects, false) as Record<string, unknown>;
-
-        let remaining;
-        try { remaining = agentEntries(after); }
-        catch (error) {
-            this.agentReport('warning', 'Agent connection repair', {
-                status: 'AIRK could not verify the repaired connections. Review the Agents list before trying again.',
-            }, { before: report, repaired, after });
-            throw Object.assign(error instanceof Error ? error : new Error(String(error)), { alreadyNotified: true });
-        }
-        if ((after.blockers as unknown[]).length || remaining.some(entry => entry.status === null)) {
-            errors.push('AIRK could not check all agent configuration files.');
-            for (const blocker of after.blockers as { file?: string }[]) {
-                followup('Agent configuration', blocker?.file ?? 'File unavailable', 'File check could not be completed');
-            }
-            for (const entry of remaining.filter(entry => entry.status === null)) {
-                followup(entry.serverKey, entry.file, 'Connection status could not be confirmed');
-            }
-        }
-        const selected = reviewed.filter(entry => remaining.some(current => retired(current) && sameAgentEntry(entry, current)));
-        for (const entry of reviewed.filter(entry => !selected.includes(entry))) {
-            errors.push('A reviewed removal target changed or disappeared.');
-            followup(entry.serverKey, entry.file, 'Entry changed or disappeared during review');
-        }
-        for (const entry of remaining.filter(entry => entry.status !== null && entry.status !== 'ok'
-            && !selected.some(selectedEntry => sameAgentEntry(entry, selectedEntry)))) {
-            errors.push(`${entry.file} / ${entry.serverKey} remains ${entry.status}; review it again.`);
-            followup(entry.serverKey, entry.file, 'Connection still needs attention');
-        }
-        let removed: unknown, removalCheck: unknown, removalError = '';
-        const kept = { title: 'Keep entries', isCloseAffordance: true };
-        const remove = { title: 'Remove entries' };
-        if (selected.length) {
-            const choice = await vscode.window.showWarningMessage(
-                'Remove retired agent connections?',
-                { modal: true, detail: [`Connections to remove if unchanged: ${selected.length}`, ...selected.map(describe)].join('\n') },
-                remove, kept,
-            );
-            if (choice === remove) {
+    private async original(ask: OriginalAsk, page: AbortSignal): Promise<Opened> {
+        const { access } = this, opened = await openOriginal(ask, AbortSignal.any([page, access.signal]), {
+            read: request => this.read('evidence', request, page),
+            catalog: async request => {
                 try {
-                    requireEntryRemoval(this.airkctl);
-                } catch {
-                    removalError = 'Update AIRK Service to remove reviewed connections.';
-                    errors.push(removalError);
-                    for (const entry of selected) followup(entry.serverKey, entry.file, 'Removal is unavailable', removalError);
-                }
-                if (!removalError) {
-                    try {
-                        removalCheck = await listAgents(this.airkctl, projects, false);
-                        const fresh = agentEntries(removalCheck);
-                        const stable = selected.filter(entry => fresh.some(current => retired(current) && sameAgentEntry(entry, current)));
-                        for (const entry of selected.filter(entry => !stable.includes(entry))) {
-                            errors.push('A removal target changed while awaiting confirmation.');
-                            followup(entry.serverKey, entry.file, 'Entry changed before removal');
-                        }
-                        if (stable.length) {
-                            removed = await removeAgentEntries(this.airkctl, projects, stable);
-                            errors.push(...actionErrors(removed, 'Removal'));
-                        }
-                    } catch (error) {
-                        errors.push(error instanceof Error ? error.message : String(error));
-                        removalError = 'AIRK could not confirm removal. Review the current agent connections.';
-                        for (const entry of selected) followup(entry.serverKey, entry.file, 'Removal could not be confirmed');
-                    }
-                }
-            } else if (repaired === undefined && !errors.length) {
+                    const { current, reply } = await this.admins.request({ v: 1, type: 'admin.call', requestId: 'window', epoch: EPOCH, operation: 'catalog.page', payload: { body: { catalog_page: { request } } } }, this.adminContext) as AdminUiObservation;
+                    const envelope = current && 'body' in reply ? record(JSON.parse(reply.body)) : null;
+                    return envelope?.ok === true ? record(record(envelope.result)?.page) : null;
+                } catch (error) { this.log(`AIRK folder list: ${errorOf(error).message}`); return null; }
+            },
+        });
+        // Its folder left the list, which only this side has read.
+        if (!opened.opened && opened.access === 'withdrawn') { this.withdrawn(access); }
+        return opened;
+    }
+    /** The service took the access back. What waits here ends before the page hears of it. */
+    private withdrawn(from: AbortController): void { if (from === this.access) { this.endAccess(); } }
+    /** Another process answers now. The Workbench ends its evidence before discovery finds the process. */
+    private restarted(from = this.access): void {
+        // A late reply. This window already knows the process that followed.
+        if (from !== this.access) { return; }
+        this.endAccess();
+        this.surfaces.postTo('workbench', { type: 'restarted' });
+        // The page opens again with the state that follows, whether it changed or not.
+        void this.airkctl.check().catch(error => this.log(`AIRK discovery: ${errorOf(error).code}`)).then(() => this.changed());
+    }
+    private endAccess(): void { this.agentSetup.endAccess(); this.access.abort(); this.access = new AbortController(); }
+    async act(action: Action): Promise<void> {
+        switch (action.kind) {
+            case 'appearance': await saveAppearance(action.value); return;
+            case 'preferences': await this.context.globalState.update(PREFERENCES, action.value); return;
+            case 'admin': this.surfaces.openAdmin(String(action.path)); return;
+            case 'workbench': await this.surfaces.openWorkbench(action.opening === null ? undefined : { kind: 'opening', opening: action.opening }); return;
+            case 'check': await this.setup.check(); return;
+            case 'start': await this.setup.start(); return;
+            case 'trust': await vscode.commands.executeCommand('workbench.trust.manage'); return;
+            case 'enable-native': await this.enableNativeExecution(); return;
+            case 'update-extension': await vscode.commands.executeCommand('airk.updateExtension'); return;
+            case 'setup-later': await this.later(); this.surfaces.closeAdmin(); return;
+            case 'setup-open': await this.setup.open(); return;
+            case 'setup-review': await this.setup.review(); return;
+            case 'setup-approve': await this.setup.approve(action.review, action.action, { acknowledged: action.acknowledged, ...(action.shortcut ? { shortcut: action.shortcut } : {}) }); return;
+            case 'setup-guide': {
+                const guide = await this.setup.guide();
+                if (guide) { await vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.file(guide)); } else { this.surfaces.openAdmin(HELP + '/getting-started'); }
                 return;
             }
+            case 'setup-log': this.output.show(false); return;
         }
-        const nowCurrent = (entry: typeof before[number]) => remaining.some(row => row.agent === entry.agent
-            && row.file === entry.file && row.serverKey === entry.serverKey && row.status === 'ok'
-            && row.containerPath.join('\0') === entry.containerPath.join('\0'));
-        const repairedRows = repairable.filter(nowCurrent);
-        const clients = [...new Set(repairedRows.map(entry => agentLabels[entry.agent] ?? 'Agent'))].join(', ');
-        const removedActions = removed && typeof removed === 'object' && 'actions' in removed && Array.isArray(removed.actions)
-            ? removed.actions.filter(action => action?.changed === true && action.error === null) : [];
-        const isRemoved = (entry: typeof before[number]) => removedActions.some(action => action.file === entry.file && action.serverKey === entry.serverKey);
-        const status = [
-            repairedRows.length ? `Repaired ${repairedRows.length} agent ${repairedRows.length === 1 ? 'connection' : 'connections'} (${clients}).` : '',
-            removedActions.length ? `Removed ${removedActions.length} retired ${removedActions.length === 1 ? 'connection' : 'connections'}.` : '',
-            selected.length && removedActions.length < selected.length ? 'Some retired connections are still in place.' : '',
-            repairedRows.length ? 'Restart running agents to reconnect.' : '',
-            removalError || (!findings.length && errors.length ? 'AIRK could not check all agent configuration files.'
-                : errors.length ? 'Agent connection review is incomplete. Review the remaining connections.' : ''),
-        ].filter(Boolean).join(' ') || 'No agent connections changed.';
-        this.agentReport(errors.length ? 'warning' : 'info', 'Agent connection repair', {
-            status,
-            facts: [{ label: 'Unresolved checks', value: followups.length }],
-            tables: [{ label: 'Reviewed connections', columns: ['Client', 'Connection', 'Configuration file', 'Observation'],
-                rows: affected.map(entry => [agentLabels[entry.agent] ?? 'Agent', entry.serverKey, entry.file,
-                    isRemoved(entry) ? 'Retired connection removed' : nowCurrent(entry) ? 'Connection current'
-                        : selected.includes(entry) ? 'Retired connection still in place' : 'Review needed']) },
-            ...(followups.length ? [{ label: 'Follow-up checks', columns: ['Connection', 'Configuration file', 'Outcome', 'Next step'],
-                rows: followups }] : [])],
-        }, { before: report, repaired, after, removalCheck, removed, unresolved: errors });
-        if (errors.length) throw Object.assign(new Error(status), { alreadyNotified: true });
     }
 
-    /** "Connect Coding Agent…" (U110): write the agent's entry for this folder with the endpoint URL and the
-     * response-mode header only; agents choose their scope per call or use the workspace default. */
-    async connectAgent(): Promise<void> {
-        await this.requireReady();
-        const folders = vscode.workspace.workspaceFolders?.filter(folder => folder.uri.scheme === 'file') ?? [];
-        if (!folders.length) {
-            this.notify('warning', 'Open a local folder to connect an agent to it.', agentActions);
-            return;
-        }
-        const picked = folders.length === 1 ? { folder: folders[0] } : await vscode.window.showQuickPick(
-            folders.map(folder => ({ label: folder.name, description: folder.uri.fsPath, folder })),
-            { title: 'Choose a folder for the agent connection', matchOnDescription: true },
-        );
-        if (!picked) return;
-        const folder = picked.folder.uri.fsPath;
-        const client = await vscode.window.showQuickPick([
-            { label: 'Claude Code', client: 'claude' as Client }, { label: 'Codex', client: 'codex' as Client }, { label: 'VS Code / GitHub Copilot Chat', client: 'vscode' as Client },
-        ], { title: `Connect an agent to ${picked.folder.name}` });
-        if (!client) { return; }
-        if (!vscode.workspace.isTrusted || !this.folders().includes(folder)) {
-            this.notify('warning', 'The selected folder or workspace trust changed. Choose the folder again.', agentActions);
-            return;
-        }
-        await connectAgent(this.airkctl, client.client, folder);
-        this.notify('info', `${client.label} is configured for ${folder}.`, agentActions);
+    // ---- The service ----
+    /** Find the installation and read its state. It never starts the service. */
+    async start(): Promise<void> {
+        await this.airkctl.check();
+        await this.retireShim();
     }
-
-    /** VS Code MCP provider (§8.1, U110): the service's endpoint URL with the response-mode header; no credential. */
-    async provideDefinitions(): Promise<vscode.McpHttpServerDefinition[]> {
-        if (this.disposed || !vscode.workspace.isTrusted || !vscode.workspace.getConfiguration('airk').get<boolean>('mcp.registrationEnabled', true)) { return []; }
-        const installId = this.airkctl.installation?.pointer.install_id;
-        if (installId === undefined || this.context.workspaceState.get<string>(VSCODE_PROVIDE_KEY) !== installId
-            || this.airkctl.state.kind !== 'ready') { return []; }
-        let url: string | undefined;
-        try { url = connectionUrl(await agentEndpoint(this.airkctl)); }
-        catch (error) {
-            this.output.appendLine(`AIRK MCP endpoint: ${errorOf(error).code}`);
-            this.notify('warning', 'Copilot could not connect to AIRK Service.', agentActions);
-            return [];
-        }
-        if (!url || this.airkctl.installation?.pointer.install_id !== installId) { return []; }
-        const mode = vscode.workspace.getConfiguration('airk').get<string>('mcp.responseMode', 'terse') === 'full' ? 'full' : 'terse';
-        return [new vscode.McpHttpServerDefinition('AIRK', vscode.Uri.parse(url), { 'X-AIRK-Response-Mode': mode }, `${installId}:${this.airkctl.state.version}:${url}:${mode}`)];
-    }
-    async manageVscodeMcp(): Promise<void> {
-        await this.requireReady();
-        const installId = this.airkctl.installation?.pointer.install_id;
-        if (installId === undefined) { return; }
-        const current = this.context.workspaceState.get<string>(VSCODE_PROVIDE_KEY) === installId;
-        const picked = await vscode.window.showQuickPick([
-            { label: 'Make AIRK available to Copilot', description: current ? 'Current setting' : undefined, provide: true },
-            { label: 'Disable the AIRK connection for Copilot', description: current ? undefined : 'Current setting', provide: false },
-        ], { title: 'AIRK connection for Copilot in this window' });
-        if (!picked || this.airkctl.installation?.pointer.install_id !== installId) { return; }
-        await this.context.workspaceState.update(VSCODE_PROVIDE_KEY, picked.provide ? installId : undefined);
-        this.definitions.fire();
-    }
-
-    async requireReady(): Promise<void> {
-        if (this.airkctl.state.kind !== 'ready') { await this.airkctl.check(); }
-        const state = this.airkctl.state;
-        if (state.kind !== 'ready') {
-            const advice = guidance(state);
-            this.notify(advice.severity === 'none' ? 'info' : advice.severity, stateMessage(state), advice.actions.filter(action => action !== 'airk.showExtensionOutput'));
-            throw new Error(stateMessage(state));
-        }
-    }
-    /** Open standalone AIRK Admin in the default browser. */
-    async openAdmin(target: AdminTarget = { page: 'overview' }): Promise<void> {
-        await this.admin.open(target);
+    private async startInstalled(): Promise<{ message: string } | undefined> {
+        if (this.starting) { return undefined; }
+        this.starting = true;
+        this.changed();
+        try {
+            const state = await this.airkctl.check();
+            if (state.kind === 'ready') { return undefined; }
+            if (state.kind !== 'stopped') { return { message: describe(state) }; }
+            const result = await this.airkctl.start();
+            if (result.startupAdvisory) { void vscode.window.showWarningMessage(result.startupAdvisory); }
+            return result.error ? { message: result.error.message } : undefined;
+        } catch (error) { return { message: errorOf(error).message }; }
+        finally { this.starting = false; this.changed(); }
     }
     async startService(): Promise<void> {
-        await this.airkctl.check();
-        const result = await this.airkctl.start();
-        if (result.class !== 'success') { throw new AirkctlCommandError(['service', 'start'], result); }
-        await this.host.refresh(false);
+        const problem = await this.startInstalled();
+        if (problem) { this.say('warning', `The AIRK service did not start. ${problem.message}`, { label: 'Open setup', command: 'airk.setup' }); }
+    }
+    async enableNativeExecution(): Promise<void> {
+        await vscode.workspace.getConfiguration('airk').update('runtime.nativeExecution', true, vscode.ConfigurationTarget.Global);
+        await this.start();
+    }
+    /** The PATH entry of an extension before 1.4, removed once an installed command takes its place. */
+    private async retireShim(): Promise<void> {
+        if (process.platform !== 'win32' || vscode.env.remoteName || !vscode.workspace.isTrusted || !nativeExecutionAllowed() || !this.airkctl.installation) { return; }
+        const storage = this.context.globalStorageUri.fsPath;
+        try {
+            if (!await retireLegacyShim(storage)) { return; }
+            const variables = this.context.environmentVariableCollection, entry = variables.get('PATH');
+            const own = path.join(storage, 'service-cli', 'bin') + ';';
+            if (entry?.type === vscode.EnvironmentVariableMutatorType.Prepend && entry.value.toLowerCase() === own.toLowerCase()) { variables.delete('PATH'); }
+        } catch (error) { this.log(`AIRK terminal command of an earlier extension: ${String(error)}`); }
+    }
+    private stateChanged(state: AirkctlState): void {
+        const instance = readyServiceInstance(state);
+        if (state.kind === 'gated' || instance !== undefined && this.instance !== undefined && instance !== this.instance) { this.endAccess(); }
+        this.instance = instance ?? this.instance;
+        if (state.kind === 'ready') { this.admins.alignService(instance, true); }
+        void vscode.commands.executeCommand('setContext', 'airk.serviceState', state.kind);
+        this.mcp.refresh();
+        // The controller reports the change to the pages.
+        this.setup.stateChanged();
+        if (!needsSetup(state)) { this.notify(state); return; }
+        // Whether this package can help is known before anything offers its setup.
+        void this.setup.open().then(() => { if (!this.disposed && this.airkctl.state === state) { this.notify(state); } }, error => this.log(`AIRK setup package: ${errorOf(error).message}`));
+    }
+    private updateStatus(): void {
+        const { icon, text, command } = advice(this.airkctl.state, this.starting, this.setup.view());
+        this.status.text = `$(${icon}) ${text}`;
+        this.status.tooltip = serviceView(this.airkctl.state, this.starting).sentence;
+        this.status.command = command;
+    }
+
+    /** Which offer the user can put off. A new extension version asks once more. */
+    private offerKey(state = this.airkctl.state): string { return `${String(this.context.extension.packageJSON?.version)}:${offerFor(state)}`; }
+    private async later(): Promise<void> {
+        await this.setup.later();
+        if (this.airkctl.state.kind !== 'ready') { await this.context.globalState.update(LATER, this.offerKey()); }
+    }
+    /** Once for each state of a window. The user's own steps report their result themselves. */
+    private notify(state: AirkctlState): void {
+        const setup = this.setup.view(), { unavailable } = setup, { notify, step, command } = advice(state, this.starting, setup), key = this.offerKey(state) + state.kind;
+        if (!notify || !step || this.starting || setup.step.kind !== 'idle' || key === this.notified) { return; }
+        this.notified = key;
+        if (state.kind !== 'refused' && this.context.globalState.get(LATER) === this.offerKey(state)) { return; }
+        this.say(notify, unavailable !== undefined && needsSetup(state) ? `${describe(state)} ${unavailable}` : describe(state), { label: step, command }, state.kind === 'refused' ? undefined
+            : () => this.context.globalState.update(LATER, this.offerKey(state)));
+    }
+    private say(kind: 'info' | 'warning', sentence: string, step: { label: string; command: string }, later?: () => Thenable<void>): void {
+        const show = kind === 'info' ? vscode.window.showInformationMessage : vscode.window.showWarningMessage;
+        void Promise.resolve(show(sentence, step.label, ...(later ? ['Not now'] : [])))
+            .then(choice => choice === step.label ? vscode.commands.executeCommand(step.command) : choice === 'Not now' ? later?.() : undefined)
+            .then(undefined, error => this.log(`AIRK notification: ${String(error)}`));
+    }
+
+    // ---- Commands ----
+    /** Map change for the symbol or line of the active editor. */
+    async mapChange(): Promise<void> {
+        const editor = vscode.window.activeTextEditor, source = editor && sourceSelection(editor);
+        if (!source) { void vscode.window.showInformationMessage('Open a saved file first. Map change starts from a symbol or a line in it.'); return; }
+        await this.surfaces.openWorkbench({ kind: 'source', source });
+    }
+    /** The same Admin in the default browser. */
+    async openInBrowser(): Promise<void> {
+        const result = await this.airkctl.command(['open', 'admin']);
+        if (result.error) { this.say('warning', result.error.message, { label: 'Open Admin here', command: 'airk.openAdmin' }); }
     }
 
     dispose(): void {
         if (this.disposed) { return; }
         this.disposed = true;
-        this.bootstrap.cancel();
+        this.setup.dispose();
+        void this.admins.close().catch(() => undefined);
+        for (const item of this.subscriptions.splice(0).reverse()) { item.dispose(); }
         this.airkctl.dispose();
-        for (const item of this.subscriptions.splice(0)) { item.dispose(); }
     }
 }
 
-let active: SplitExtension | undefined;
+export interface ExtensionApi {
+    getServerDefinitions(): Promise<vscode.McpServerDefinition[]>;
+    whenReady(): Promise<void>;
+    prepareForUpdate(): Promise<void>;
+}
+let active: AirkWindow | undefined;
 export function deactivate(): void { active?.dispose(); active = undefined; }
 
-export async function activate(context: vscode.ExtensionContext): Promise<{ getServerDefinitions(): Promise<vscode.McpServerDefinition[]>; whenReady(): Promise<void>; workbenchOpen(): boolean; prepareForUpdate(): Promise<void> }> {
+export async function activate(context: vscode.ExtensionContext): Promise<ExtensionApi> {
     setNativeExecutionGate(nativeExecutionSetting);
-    const extension = new SplitExtension(context); active = extension;
-    context.subscriptions.push(extension);
-    const management = registerManagementVscode(context, extension.host, extension.airkctl,
-        () => workbenchVscode.openFeedback(), (origin,text,label) => workbenchVscode.addScreenEvidence(origin,text,label));
-    const workbenchVscode = registerWorkbenchVscode(context, extension.host, extension.airkctl, extension.output, management.focusIndex);
-    context.subscriptions.push(workbenchVscode,management);
-    context.subscriptions.push(registerWorkbenchLauncher(workbenchVscode.open, extension.output, () => extension.airkctl.state));
-    const safe = (name: string, action: (...args: unknown[]) => unknown) => async (...args: unknown[]) => {
-        try { return await action(...args); }
-        catch (error) {
-            if ((error as { alreadyNotified?: unknown })?.alreadyNotified === true) throw error;
-            const detail = errorOf(error);
-            extension.output.appendLine(`AIRK ${name}: ${detail.code}`);
-            if (name === 'setupAgent' || name === 'reconnectAgents' || name === 'manageVscodeMcp') {
-                const actionName = name === 'setupAgent' ? 'connect the selected agent'
-                    : name === 'reconnectAgents' ? 'repair the agent connections' : 'change the Copilot connection';
-                const presentation = presentError(detail, { action: actionName });
-                extension.notify('error', presentation.message + ' ' + presentation.nextStep, agentActions);
-            } else {
-                const presentation = presentError(detail, { action: 'complete the service action' });
-                extension.notify('error', presentation.message + ' ' + presentation.nextStep, serviceActions);
-            }
-            throw error;
-        }
-    };
-    const commands: Record<string, (...args: unknown[]) => unknown> = {
-        // Status and explicit installation choices (§8.1 and §8.5).
-        openAdmin: page => extension.openAdmin({ page: typeof page === 'string' && (ADMIN_PAGES as readonly string[]).includes(page) ? page as AdminPage : 'overview' }),
-        serviceStart: () => extension.startService(),
-        downloadService: () => extension.installService(),
-        installationInstructions: () => vscode.env.openExternal(vscode.Uri.parse(DOWNLOAD_URL)),
-        reviewSetupAttempt: () => extension.reviewSetupAttempt(),
-        checkAgain: () => extension.start(),
-        serviceConnect: () => extension.start(),
-        enableNativeExecution: async () => { await vscode.workspace.getConfiguration('airk').update('runtime.nativeExecution', true, vscode.ConfigurationTarget.Global); await extension.start(); },
+    const window = new AirkWindow(context);
+    active = window;
+    context.subscriptions.push(window);
+    const commands: Record<string, () => unknown> = {
+        openWorkbench: () => window.surfaces.openWorkbench(),
+        openAdmin: () => window.surfaces.openAdmin(FOLDERS),
+        openAdminInBrowser: () => window.openInBrowser(),
+        addFolder: () => window.surfaces.openAdmin(ADD_FOLDER),
+        openAgentSetup: () => window.surfaces.openAdmin(AGENTS),
+        openHelp: () => window.surfaces.openAdmin(HELP),
+        reportAProblem: () => window.surfaces.openAdmin(HELP + '/report-a-problem'),
+        joinTheCommunity: () => window.surfaces.openAdmin(HELP + '/join-the-community'),
+        mapChange: () => window.mapChange(),
+        setup: () => window.surfaces.openAdmin(SETUP_PATH),
+        startService: () => window.startService(),
+        checkAgain: () => window.start(),
+        updateExtension: () => vscode.commands.executeCommand('workbench.extensions.action.showExtensionsWithIds', [context.extension.id]),
+        enableNativeExecution: () => window.enableNativeExecution(),
         manageWorkspaceTrust: () => vscode.commands.executeCommand('workbench.trust.manage'),
-        showExtensionOutput: () => extension.output.show(false),
-        // Agent connections through `airk agents …`.
-        setupAgent: () => extension.connectAgent(),
-        reconnectAgents: () => extension.reconnectAgents(),
-        manageVscodeMcp: () => extension.manageVscodeMcp(),
+        manageVscodeMcp: () => window.mcp.manage(),
+        showOutput: () => window.output.show(false),
+        'folders.appearance': () => window.surfaces.postTo('folders', { type: 'appearance-menu' }),
+        'workbench.appearance': () => window.surfaces.postTo('workbench', { type: 'appearance-menu' }),
     };
-    for (const [name, action] of Object.entries(commands)) { context.subscriptions.push(vscode.commands.registerCommand(`airk.${name}`, safe(name, action))); }
-    if (vscode.lm?.registerMcpServerDefinitionProvider) {
-        context.subscriptions.push(vscode.lm.registerMcpServerDefinitionProvider('airk.collections', {
-            onDidChangeMcpServerDefinitions: extension.definitions.event,
-            provideMcpServerDefinitions: () => extension.provideDefinitions(),
+    for (const [name, action] of Object.entries(commands)) {
+        context.subscriptions.push(vscode.commands.registerCommand(`airk.${name}`, async () => {
+            try { await action(); }
+            catch (error) {
+                const failure = errorOf(error);
+                window.log(`AIRK ${name}: ${failure.code}`);
+                void vscode.window.showErrorMessage(failure.message);
+            }
         }));
     }
     context.subscriptions.push(
-        vscode.workspace.onDidChangeWorkspaceFolders(() => { void extension.start(); }),
-        // U97: the read-only index library and "Create an index for this folder"
-        // follow changes made in AIRK Admin when the window regains focus.
-        vscode.window.onDidChangeWindowState(state => { if (state.focused && extension.airkctl.state.kind === 'ready') { void extension.host.refresh(false); } }),
-        vscode.workspace.onDidGrantWorkspaceTrust(() => { void extension.start(); }),
+        vscode.window.onDidChangeWindowState(state => { if (state.focused) { window.surfaces.postTo('folders', { type: 'changed' }); } }),
+        vscode.window.onDidChangeActiveTextEditor(() => window.editorChanged()),
+        vscode.workspace.onDidChangeTextDocument(() => window.editorChanged()),
+        vscode.workspace.onDidSaveTextDocument(() => window.editorChanged()),
+        vscode.workspace.onDidGrantWorkspaceTrust(() => { void window.start(); }),
         vscode.workspace.onDidChangeConfiguration(event => {
-            if (event.affectsConfiguration('airk.runtime.nativeExecution')) { void extension.start(); }
-            else if (event.affectsConfiguration('airk.mcp')) { extension.definitions.fire(); }
+            if (event.affectsConfiguration('airk.runtime.nativeExecution')) { void window.start(); }
+            if (event.affectsConfiguration('airk.mcp')) { window.mcp.refresh(); }
+            if (event.affectsConfiguration('airk.appearance')) { window.changed(); }
         }));
-    const ready = extension.start().catch(error => {
-        extension.output.appendLine(`AIRK service discovery: ${errorOf(error).code}`);
-        extension.notify('error', 'AIRK Service could not be found. Review the installation or check again.', serviceActions);
-    });
+    const ready = window.start().catch(error => { window.log(`AIRK discovery: ${errorOf(error).code}`); });
     return {
-        getServerDefinitions: async () => { await ready; return extension.provideDefinitions(); },
+        getServerDefinitions: async () => { await ready; return window.mcp.definitions(); },
         whenReady: () => ready,
-        workbenchOpen: () => workbenchVscode.isOpen(),
-        prepareForUpdate: async () => { extension.dispose(); },
+        prepareForUpdate: async () => window.dispose(),
     };
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pure native UI lifetime; browser token storage and native authority are separate owners.
 import { endsSession } from '../../admin/src/envelope';
-import type { Operation } from '../../vscode/src/adminUiContract';
+import type { Operation } from '../../admin/src/operations';
 import type { ApiPort, ApiResult, RetainedPreparation } from './apiPort';
 
 export type NativeUiSession = Readonly<{ kind: 'native'; serviceInstance: string }>;

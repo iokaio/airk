@@ -2,7 +2,7 @@
 //! Bounded worker observations for console display and maintenance guards.
 use crate::{
     identity::{Incarnation, RevisionToken, Sha256Digest, framed_digest},
-    readiness::{DiscoveryState, SemanticState},
+    readiness::DiscoveryState,
     service_records::{ProjectBinding, WorkerIdentity},
 };
 use anyhow::{Result, ensure};
@@ -29,23 +29,13 @@ pub enum SourceState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InspectionFailure {
-    VectorEngineReindexRequired,
+    IndexOldFormat,
     IndexObservationFailed,
     IndexRequiresRecovery,
     SettingsObservationFailed,
     RecoveryObservationFailed,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SemanticSummary {
-    pub state: SemanticState,
-    pub selected_artifacts: u64,
-    pub completed_artifacts: u64,
-    pub selected_units: Option<u64>,
-    pub completed_units: u64,
-    pub failed: bool,
-}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DiscoverySummary {
@@ -69,10 +59,17 @@ pub struct StorageSummary {
     pub replacement_estimate_bytes: u64,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub enum InspectionSchema {
+    #[serde(rename = "airk.index.inspection/2")]
+    V2,
+}
+
 /// Every field is content-free. Registration paths are a separate trusted UI input.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InspectionSnapshot {
+    pub schema: InspectionSchema,
     pub project: ProjectBinding,
     pub incarnation: Incarnation,
     pub publication: Option<RevisionToken>,
@@ -83,19 +80,14 @@ pub struct InspectionSnapshot {
     pub source_state: SourceState,
     pub recovery_required: Option<bool>,
     pub indexed_files: Option<u64>,
-    pub indexed_vectors: Option<u64>,
-    pub vectors_enabled: Option<bool>,
     #[serde(default)]
     pub index_detail: Option<crate::extraction::IndexDetail>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configured_retained_profile: Option<crate::retention::RetainedProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub published_retained_profile: Option<crate::retention::RetainedProfile>,
-    pub semantic: Option<SemanticSummary>,
     pub discovery: Option<DiscoverySummary>,
     pub failure: Option<InspectionFailure>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vector_engine_error: Option<crate::readiness::VectorEngineReindexRequired>,
     #[serde(default)]
     pub storage: Option<StorageSummary>,
 }
@@ -106,19 +98,6 @@ impl InspectionSnapshot {
                 .is_none_or(|token| token.incarnation == self.incarnation),
             "inspection publication differs from incarnation"
         );
-        ensure!(
-            self.vector_engine_error.is_some()
-                == (self.failure == Some(InspectionFailure::VectorEngineReindexRequired)),
-            "inspection refusal differs from reported failure"
-        );
-        if let Some(error) = &self.vector_engine_error {
-            error.validate()?;
-            ensure!(
-                self.index_state == IndexState::Unavailable
-                    && self.publication == Some(error.indexed_revision),
-                "inspection refusal differs from publication"
-            );
-        }
         ensure!(
             match self.index_state {
                 IndexState::Empty =>

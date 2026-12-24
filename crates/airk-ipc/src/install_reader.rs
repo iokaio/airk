@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared bounded I4 filesystem reader. Platform folder discovery and signature
-//! policy stay with callers; this module has no process or service dependency.
+//! policy stay with callers; only `recorded` asks the service, for `Health`.
 use airk_core::install_record::{
-    Executable, InstallPointer, InstallRecord, MAX_POINTER_BYTES, MAX_RECORD_BYTES, Signing,
+    Executable, InstallPointer, InstallRecord, Installer, MAX_POINTER_BYTES, MAX_RECORD_BYTES,
+    Signing, setup_recovery::active::ActiveSetup,
 };
+use airk_process::directory::OpenedDirectory;
 use sha2::{Digest, Sha256};
 use std::{
     io::Read,
@@ -11,9 +13,14 @@ use std::{
 };
 
 mod history;
+mod recorded;
 pub use history::{
-    KeepRecord, completed_inventory, keep_locations, matching_keep, same_retained_locations,
+    KeepRecord, active_owner, active_owner_for_setup_review, completed_inventory, keep_locations,
+    matching_keep, same_retained_locations, settled_setups, setup_inventory, setup_placement,
+    start_refusal,
 };
+
+pub use recorded::{BoundService, Recorded, RecordedDiscovery, read_recorded};
 
 /// A verified installation.
 #[derive(Debug)]
@@ -44,6 +51,31 @@ fn unverified(code: &str, message: impl Into<String>) -> Discovery {
     }
 }
 
+/// Give the owner a reversible way to clear only the retired registration
+/// metadata. Callers supply decoded metadata, and this grants no authority.
+pub fn retired_portable_refusal(
+    pointer: &Path,
+    active: Option<&ActiveSetup>,
+    record: Option<&InstallRecord>,
+) -> Option<String> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if crate::portable_fixture::selected().is_some() {
+        return None;
+    }
+
+    let path = if active.is_some_and(ActiveSetup::is_portable_registration) {
+        pointer.with_file_name("active-setup.json")
+    } else if record.is_some_and(|record| record.installed_by.installer == Installer::Portable) {
+        pointer.to_owned()
+    } else {
+        return None;
+    };
+    Some(format!(
+        "portable_registration_retired: Close any old AIRK installer or uninstaller. Move only {} to a private backup outside the AIRK installation metadata directory, then retry. The extracted portable folder and its files can stay where they are.",
+        path.display(),
+    ))
+}
+
 /// A regular, single-component file that is not a link.
 fn regular(path: &Path) -> Result<std::fs::Metadata, String> {
     let metadata = std::fs::symlink_metadata(path).map_err(|error| error.to_string())?;
@@ -68,21 +100,61 @@ pub fn owned_bytes(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// An executable inside `program` whose size and digest match the record.
-fn executable(program: &Path, listed: &Executable) -> Result<PathBuf, String> {
+/// An executable at its recorded path, opened.
+type OpenedImage = (PathBuf, std::fs::File);
+
+/// The recorded `airksvc` and `airk`, opened. The folders above the program
+/// folder are the user's own layout and may be links, so its parent is resolved
+/// once, here. The program folder itself may not be a link or a Windows reparse
+/// point. The paths keep the recorded spelling.
+fn sized_pair(program: &Path, record: &InstallRecord) -> Result<[OpenedImage; 2], String> {
+    let (Some(parent), Some(name)) = (program.parent(), program.file_name()) else {
+        return Err(format!("{} is not a program folder", program.display()));
+    };
+    let root = parent
+        .canonicalize()
+        .and_then(|parent| OpenedDirectory::open(&parent)?.open_child(name))
+        .map_err(|error| format!("{}: {error}", program.display()))?;
+    Ok([
+        sized(&root, program, &record.executables.airk)?,
+        sized(&root, program, &record.executables.airkctl)?,
+    ])
+}
+
+/// The opened regular file of the recorded size below `root`, the opened
+/// `program`. No folder on the way and not the file itself may be a link or a
+/// Windows reparse point, and the file has one name. Its content is not read.
+fn sized(
+    root: &OpenedDirectory,
+    program: &Path,
+    listed: &Executable,
+) -> Result<OpenedImage, String> {
     let path = program.join(&listed.path);
-    let metadata = regular(&path)?;
-    if metadata.len() != listed.bytes {
+    let failed = |error: std::io::Error| format!("{}: {error}", path.display());
+    let relative = Path::new(&listed.path);
+    let name = relative
+        .file_name()
+        .ok_or_else(|| format!("{} names no file", path.display()))?;
+    let mut folder = root.clone();
+    for component in relative.parent().into_iter().flat_map(Path::iter) {
+        folder = folder.open_child(component).map_err(failed)?;
+    }
+    let file = folder.open_regular_file(name).map_err(failed)?;
+    if file.metadata().map_err(failed)?.len() != listed.bytes {
         return Err(format!("{} changed size", path.display()));
     }
+    Ok((path, file))
+}
+
+/// Refuse an opened executable whose content has another digest than recorded.
+fn unchanged((path, file): &mut OpenedImage, listed: &Executable) -> Result<(), String> {
     let mut hash = Sha256::new();
-    let mut file = std::fs::File::open(&path).map_err(|error| error.to_string())?;
-    std::io::copy(&mut file, &mut hash).map_err(|error| error.to_string())?;
+    std::io::copy(file, &mut hash).map_err(|error| error.to_string())?;
     let digest = airk_core::identity::Sha256Digest::from_bytes(hash.finalize().into());
     if digest != listed.sha256 {
         return Err(format!("{} changed content", path.display()));
     }
-    Ok(path)
+    Ok(())
 }
 
 /// Read and verify the installation the pointer at `pointer_path` names.
@@ -97,17 +169,22 @@ pub fn read(
     };
     let pointer = image.pointer;
     let record = image.record;
-    let program = PathBuf::from(&pointer.program);
-    let airk = match executable(&program, &record.executables.airk) {
-        Ok(path) => path,
+    let listed = &record.executables;
+    let pair = sized_pair(Path::new(&pointer.program), &record).and_then(|mut pair| {
+        unchanged(&mut pair[0], &listed.airk)?;
+        unchanged(&mut pair[1], &listed.airkctl)?;
+        Ok(pair)
+    });
+    // Both files stay open until the signature check, which opens the paths
+    // again, has finished. Windows then refuses to write, rename, delete or
+    // replace them in between.
+    let [(airk, airk_file), (airkctl, airkctl_file)] = match pair {
+        Ok(pair) => pair,
         Err(message) => return unverified("installation_unverified", message),
     };
-    let airkctl = match executable(&program, &record.executables.airkctl) {
-        Ok(path) => path,
-        Err(message) => return unverified("installation_unverified", message),
-    };
-    let executables = [airkctl.as_path(), airk.as_path()];
-    if let Err((code, message)) = signature(&record.signing, &executables) {
+    let signed = signature(&record.signing, &[airkctl.as_path(), airk.as_path()]);
+    drop((airk_file, airkctl_file));
+    if let Err((code, message)) = signed {
         return unverified(&code, message);
     }
     Discovery::Verified(Box::new(Verified {

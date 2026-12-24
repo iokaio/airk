@@ -61,9 +61,6 @@ pub(super) enum Served {
     /// The implemented `ControlMethod` with the same result; the request body
     /// is that method's JSON.
     Equivalent(&'static str),
-    /// `workbench.client_inventory`: the passive installed-client roster,
-    /// answered by this plane's local handler and never by a `ControlMethod`.
-    ClientInventory,
     /// The plane's own typed handler (`local.rs`). The request body is that
     /// handler's Rust-owned request, never a `ControlMethod`, so the generic
     /// call path refuses the row.
@@ -73,8 +70,22 @@ pub(super) enum Served {
 /// The reviewed mapping of table methods that name no `ControlMethod`.
 pub(super) const MAPPINGS: &[(&str, Served)] = &[
     ("LogsExport", Served::Equivalent("Logs")),
-    ("WorkbenchClientInventory", Served::ClientInventory),
     ("IndexStatus", Served::Local),
+    ("EvidenceRead", Served::Local),
+    ("LocationTree", Served::Local),
+    ("SearchExpression", Served::Local),
+    ("AgentsStatus", Served::Local),
+    ("AgentsConfig", Served::Local),
+    ("AgentsTest", Served::Local),
+    ("AgentsPreview", Served::Local),
+    ("AgentsApply", Served::Local),
+    ("Startup", Served::Local),
+    ("StartupSet", Served::Local),
+    ("SkillsList", Served::Local),
+    ("SkillsPreview", Served::Local),
+    ("SkillsApply", Served::Local),
+    ("SkillsCompare", Served::Local),
+    ("AgentUsage", Served::Local),
 ];
 
 /// How the row whose table `method` is `method` is served.
@@ -115,15 +126,7 @@ pub(super) fn names(method: &str, encoded: &Value) -> bool {
         Value::Object(object) if object.len() == 1 => match (object.get(&variant), action) {
             (Some(_), None) => true,
             (Some(inner), Some(action)) => {
-                if variant == "workbench_scoring" {
-                    inner
-                        .get("request")
-                        .and_then(|request| request.get("operation"))
-                        .and_then(Value::as_str)
-                        == Some(snake(action).as_str())
-                } else {
-                    inner.get("action").and_then(Value::as_str) == Some(snake(action).as_str())
-                }
+                inner.get("action").and_then(Value::as_str) == Some(snake(action).as_str())
             }
             (None, _) => false,
         },

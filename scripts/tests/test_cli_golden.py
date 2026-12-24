@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Golden capture must normalize machine paths and compare outputs exactly."""
-from hashlib import sha256
 import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import sys
 import tempfile
 import unittest
@@ -122,123 +120,6 @@ class CliGolden(unittest.TestCase):
         actual = [(row["id"], row["argv"], row["stdin"], row["error_format"])
                   for row in captured["cases"]]
         self.assertEqual(actual, expected)
-
-    def test_retained_windows_golden_rows_match_the_reviewed_captures(self):
-        # 58 original rows from b3279d989 plus both model-catalog rows captured with
-        # AIRK_PRINT_MODEL_CATALOG_FIXTURES=1 and airkctl_model_catalog_matches_airk.
-        # The digest keeps this check independent of Git history on shallow CI checkouts.
-        preserved = {
-            "model-catalog",
-            "service-legacy-list-missing",
-            "service-logs-json",
-            "service-logs-missing-text",
-            "service-prepare-registration",
-            "service-record-error-missing",
-            "tools-call-help",
-            "tools-call-status-missing",
-            "tools-help-capabilities",
-            "tools-help-changes",
-            "tools-help-code-facts",
-            "tools-help-context",
-            "tools-help-diagnostics",
-            "tools-help-document-facts",
-            "tools-help-file-info",
-            "tools-help-help",
-            "tools-help-imports",
-            "tools-help-list-files",
-            "tools-help-outline",
-            "tools-help-parse",
-            "tools-help-projects",
-            "tools-help-query-scope",
-            "tools-help-read-file",
-            "tools-help-references",
-            "tools-help-relationships",
-            "tools-help-search",
-            "tools-help-status",
-            "tools-help-symbols",
-            "tools-list-json",
-            "usage-import-preview",
-        }
-        text = (ROOT / "fixtures" / "cli-golden" / "windows" / "airk.json").read_bytes().decode("utf-8")
-        decoder = json.JSONDecoder()
-        separator = re.compile(r"[\s,]*")
-        marker = '"cases": ['
-        offset = text.index(marker) + len(marker)
-        rows = []
-        for _ in json.loads(text)["cases"]:
-            start = separator.match(text, offset).end()
-            row, offset = decoder.raw_decode(text, start)
-            if row["id"] in preserved:
-                rows.append(((row["id"], row["error_format"]), text[start:offset].encode("utf-8")))
-        expected = {(case, mode) for case in preserved for mode in (False, True)}
-        self.assertCountEqual([identity for identity, _ in rows], expected)
-        self.assertEqual(sha256(b"".join(data for _, data in rows)).hexdigest(),
-                         "25b5f5bc757c999fc1d8b48cd03a90ee6ba8ac5286956017428cf895b490b2a9")
-
-
-class Differential(unittest.TestCase):
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.root = Path(self.temporary.name)
-
-    def tearDown(self):
-        self.temporary.cleanup()
-
-    def cases(self, *cases, replace=()):
-        path = self.root / "differential.json"
-        path.write_text(json.dumps({"schema": GOLDEN.DIFFERENTIAL_SCHEMA, "service": False,
-                                    "replace": [{"old": o, "new": n} for o, n in replace],
-                                    "cases": list(cases)}), encoding="utf-8")
-        return path
-
-    def run_pair(self, cases):
-        return GOLDEN.differential(sys.executable, sys.executable, cases, fixture_base=self.root / "work")
-
-    def test_equal_outputs_compare_equal(self):
-        code = ["-c", "import os;print(os.getcwd())"]
-        problems, results = self.run_pair(self.cases({"id": "same", "old": code, "new": code}))
-        self.assertEqual(problems, [])
-        self.assertTrue(results[0]["equal"])
-
-    def test_differences_are_reported_per_stream(self):
-        problems, results = self.run_pair(self.cases(
-            {"id": "out", "old": ["-c", "print(1)"], "new": ["-c", "print(2)"]},
-            {"id": "exit", "old": ["-c", "raise SystemExit(0)"], "new": ["-c", "raise SystemExit(5)"]}))
-        self.assertIn("out stdout differs", problems)
-        self.assertIn("exit exit differs", problems)
-        self.assertFalse(results[0]["equal"])
-
-    def test_reviewed_renames_apply_to_the_old_side(self):
-        problems, _ = self.run_pair(self.cases(
-            {"id": "renamed", "old": ["-c", "print('run airk service start')"],
-             "new": ["-c", "print('run airk service start')"]},
-            replace=[("airk service", "airk service")]))
-        self.assertEqual(problems, [])
-
-    def test_case_files_need_the_schema_and_unique_ids(self):
-        path = self.root / "bad.json"
-        path.write_text(json.dumps({"schema": "other", "cases": [{"id": "a", "old": [], "new": []}]}))
-        with self.assertRaises(ValueError):
-            GOLDEN.differential(sys.executable, sys.executable, path)
-        twice = self.cases({"id": "a", "old": ["-c", "1"], "new": ["-c", "1"]},
-                           {"id": "a", "old": ["-c", "1"], "new": ["-c", "1"]})
-        with self.assertRaises(ValueError):
-            GOLDEN.differential(sys.executable, sys.executable, twice)
-
-    def test_committed_differential_case_files_are_valid(self):
-        names = set(GOLDEN.placeholders(Path("base")))
-        files = sorted((ROOT / "fixtures" / "cli-golden" / "differential").glob("*.json"))
-        self.assertTrue(files)
-        for path in files:
-            document = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(document["schema"], GOLDEN.DIFFERENTIAL_SCHEMA, path.name)
-            ids = [case["id"] for case in document["cases"]]
-            self.assertEqual(len(ids), len(set(ids)), path.name)
-            for case in document["cases"]:
-                for part in case["old"] + case["new"]:
-                    part.format(**{name: "x" for name in names})
-            for pair in document.get("replace", []):
-                self.assertTrue(pair["old"] and pair["new"], path.name)
 
 
 if __name__ == "__main__":

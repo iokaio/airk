@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded storage-root execution slots shared by indexing processes.
-use airk_core::execution::{ExecutionMode, ExecutionPlan};
+use airk_core::execution::{ExecutionMode, ExecutionPlan, ExecutionPlanSchema};
 use anyhow::{Context, Result, ensure};
 use std::{
     fs::{File, OpenOptions},
@@ -15,6 +15,22 @@ impl std::fmt::Display for CapacityBusy {
     }
 }
 impl std::error::Error for CapacityBusy {}
+
+/// An automatic check of a recorded folder that waits for the folder's startup
+/// delay after the service started. It read and wrote nothing; the service
+/// keeps its job pending until `ready_unix_ms` and reports no failure.
+#[derive(Debug)]
+pub struct StartupWait {
+    pub ready_unix_ms: u64,
+}
+
+impl std::fmt::Display for StartupWait {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("waiting for this folder's first check after the service started")
+    }
+}
+
+impl std::error::Error for StartupWait {}
 
 pub(crate) struct ExecutionLease {
     pub plan: ExecutionPlan,
@@ -59,39 +75,23 @@ pub(crate) fn plan(slots: usize) -> Result<ExecutionPlan> {
         if interactive { 1 } else { cpu_share.min(4) },
         4,
     )?;
-    let inference = requested(
-        "AIRK_INDEX_WORKERS",
-        if interactive {
-            1
-        } else {
-            default_inference_workers(cpu_share, budget)
-        },
-        airk_retrieval::embedding_batch::MAX_INFERENCE_WORKERS,
-    )?;
     let extraction_memory = (budget.saturating_sub(airk_ingest::MAX_FILE_BYTES)
         / (2 * airk_ingest::ExtractionExecution::MAX_RESULT_BYTES
             + airk_ingest::ExtractionExecution::MAX_PARALLEL_SOURCE_BYTES
             + (64 << 20)))
         .max(1);
     Ok(ExecutionPlan {
+        schema: ExecutionPlanSchema::V2,
         mode,
         logical_cpus: cpus,
         detected_memory_bytes: memory,
         requested_extraction_workers: extraction,
         extraction_workers: extraction.min(cpu_share).min(extraction_memory),
-        requested_inference_workers: inference,
-        inference_workers: inference.min(cpu_share),
         working_memory_bytes: budget,
         resource_slots: slots,
         coordination:
             "four advisory slots per storage root; other applications/roots are not measured".into(),
     })
-}
-
-/// One embedding session per processor of this process's share, bounded by
-/// the sessions its working-memory budget admits.
-fn default_inference_workers(cpu_share: usize, budget: usize) -> usize {
-    airk_retrieval::embedding_batch::session_count(cpu_share, cpu_share, budget)
 }
 
 fn working_budget(mode: ExecutionMode, memory: Option<u64>, slots: usize) -> usize {
@@ -196,20 +196,5 @@ mod tests {
             + (64 << 20);
         let budget = working_budget(ExecutionMode::Throughput, Some(128 * gib), 2);
         assert!((budget - airk_ingest::MAX_FILE_BYTES) / worker >= 4);
-    }
-
-    #[test]
-    fn inference_default_follows_processors_and_memory() {
-        let gib = 1usize << 30;
-        // 64 processors: one slot's share is 16, two throughput slots' 32.
-        assert_eq!(default_inference_workers(16, 4 * gib), 16);
-        assert_eq!(default_inference_workers(32, 4 * gib), 32);
-        assert_eq!(default_inference_workers(16, gib), 7);
-        assert_eq!(default_inference_workers(16, (480 << 20) - 1), 1);
-        assert_eq!(default_inference_workers(16, 480 << 20), 2);
-        assert_eq!(default_inference_workers(3, gib), 3);
-        assert_eq!(default_inference_workers(1, 128 << 20), 1);
-        assert_eq!(default_inference_workers(0, 0), 1);
-        assert_eq!(default_inference_workers(256, 64 * gib), 32);
     }
 }

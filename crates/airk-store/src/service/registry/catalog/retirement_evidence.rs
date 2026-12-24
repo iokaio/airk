@@ -153,8 +153,10 @@ impl ServiceRegistry {
 /// `RetireIndex` fence is applied, no fence is pending, the physical cleanup
 /// committed (its registration is gone, or kept unregistered with its cleanup
 /// guard cleared) and `service_removed_projects` holds its exact cleanup
-/// identity. It keeps any definition still named by a membership, a context
-/// default, a source policy or an enabled source. Its sources, aliases and description go with it, and so does a
+/// identity. It keeps any definition still named by a context default, a
+/// source policy or an enabled source, and one whose former storage still waits
+/// for its deletion. A group rule keeps its own record of
+/// the folder and its review reason, so it does not hold the definition. Its sources, aliases and description go with it, and so does a
 /// retained registration that nothing else refers to. Returns how many were
 /// deleted.
 pub(super) fn delete_retired_definitions(db: &Connection) -> Result<usize> {
@@ -163,25 +165,9 @@ pub(super) fn delete_retired_definitions(db: &Connection) -> Result<usize> {
         [],
         |row| row.get(0),
     )?;
-    let removal_history: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='service_removed_projects')",
-        [],
-        |row| row.get(0),
-    )?;
-    if pending || !removal_history {
+    if pending {
         return Ok(0);
     }
-    let optional = |table: &str| -> Result<bool> {
-        Ok(db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
-            [table],
-            |row| row.get(0),
-        )?)
-    };
-    let (policies, descriptions) = (
-        optional("index_source_policies")?,
-        optional("catalog_descriptions")?,
-    );
     let mut statement =
         db.prepare("SELECT id FROM index_definitions WHERE tombstone=1 ORDER BY id LIMIT 1025")?;
     let ids = statement
@@ -193,20 +179,13 @@ pub(super) fn delete_retired_definitions(db: &Connection) -> Result<usize> {
     for id in ids {
         let index_id: IndexId = id.parse()?;
         let referenced: bool = db.query_row(
-            &format!(
-                "SELECT EXISTS(SELECT 1 FROM project_index_memberships WHERE index_id=?1) \
-                 OR EXISTS(SELECT 1 FROM context_default_indexes WHERE index_id=?1) \
-                 OR EXISTS(SELECT 1 FROM index_sources WHERE index_id=?1 AND enabled<>0){}",
-                if policies {
-                    " OR EXISTS(SELECT 1 FROM index_source_policies WHERE index_id=?1)"
-                } else {
-                    ""
-                }
-            ),
+            "SELECT EXISTS(SELECT 1 FROM context_default_indexes WHERE index_id=?1) \
+             OR EXISTS(SELECT 1 FROM index_sources WHERE index_id=?1 AND enabled<>0) \
+             OR EXISTS(SELECT 1 FROM index_source_policies WHERE index_id=?1)",
             [&id],
             |row| row.get(0),
         )?;
-        if referenced {
+        if referenced || super::super::project_removal::left_storage(db, index_id)? {
             continue;
         }
         let index = index_record(db, index_id)?;
@@ -226,12 +205,10 @@ pub(super) fn delete_retired_definitions(db: &Connection) -> Result<usize> {
         let removed = (|| -> rusqlite::Result<()> {
             db.execute("DELETE FROM index_source_aliases WHERE index_id=?1", [&id])?;
             db.execute("DELETE FROM index_sources WHERE index_id=?1", [&id])?;
-            if descriptions {
-                db.execute(
-                    "DELETE FROM catalog_descriptions WHERE kind='index' AND id=?1",
-                    [&id],
-                )?;
-            }
+            db.execute(
+                "DELETE FROM catalog_descriptions WHERE kind='index' AND id=?1",
+                [&id],
+            )?;
             db.execute("DELETE FROM index_definitions WHERE id=?1", [&id])?;
             // The registration was kept only as this definition's backing
             // identity; anything that still refers to it keeps both.

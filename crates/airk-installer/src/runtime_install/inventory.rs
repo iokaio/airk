@@ -90,7 +90,7 @@ fn projects(root: &Path) -> Result<(Vec<serde_json::Value>, bool)> {
                     "data_root":registration.data_root,"collection":registration.collection,
                     "storage_warning":storage_warning,
                     "state":if inactive {"inactive"} else {"registered"},
-                    "removal":"Unregister the project in AIRK Management, or submit {\"operation\":\"unregister\"} through `airk configure --stdin`; source files are untouched"}));
+                    "removal":"Remove the folder in AIRK Management or with `airk folder remove`; source files are untouched"}));
             }
             if rows.len() > 4096 {
                 return Ok((rows, false));
@@ -148,13 +148,13 @@ pub fn inventory(root: &Path) -> Result<serde_json::Value> {
                 "install",
                 &paths.install,
                 "not_purgeable",
-                "Runtime payloads; use `airk runtime uninstall`.",
+                "Runtime payloads; use `airk service uninstall`.",
             ),
             (
                 "launcher",
                 &paths.launcher,
                 "not_purgeable",
-                "Agent launcher; retired by `airk runtime uninstall`.",
+                "Agent launcher; retired by `airk service uninstall`.",
             ),
             (
                 "configuration",

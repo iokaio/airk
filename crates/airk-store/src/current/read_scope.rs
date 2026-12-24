@@ -31,7 +31,6 @@ impl CurrentRead {
         &self,
         scope: Arc<CompiledReadScope>,
         revoked: Arc<std::sync::atomic::AtomicBool>,
-        cursor_fingerprint: Option<Sha256Digest>,
     ) -> Result<()> {
         self.attach_read_scope(scope)?;
         if let Err(revoked) = self.read_scope_fence.set(revoked) {
@@ -42,14 +41,7 @@ impl CurrentRead {
                 ScopeReadRefused
             );
         }
-        if let Some(fingerprint) = cursor_fingerprint
-            && let Err(fingerprint) = self.read_scope_cursor_fingerprint.set(fingerprint)
-        {
-            ensure!(
-                self.read_scope_cursor_fingerprint.get() == Some(&fingerprint),
-                ScopeReadRefused
-            );
-        }
+
         self.require_read_scope_live()
     }
 
@@ -103,10 +95,13 @@ impl CurrentRead {
     /// Retains authority identity/revocation while avoiding a path roster walk
     /// for a frozen scope covering every source of this exact publication.
     pub fn restricts_paths(&self) -> bool {
+        self.source_policy_restricts() || self.selected_scope_restricts_paths()
+    }
+    /// Whether a permanent source policy withholds any part of this folder.
+    pub fn source_policy_restricts(&self) -> bool {
         self.source_policy
             .get()
             .is_some_and(|policy| policy.restricts)
-            || self.selected_scope_restricts_paths()
     }
     /// Selected Project coverage of this exact publication, independently of
     /// permanent source-policy filtering. Read scope attachment computes this
@@ -130,14 +125,10 @@ impl CurrentRead {
     }
 
     pub fn scope_bound_cursor_identity(&self, original: &str) -> String {
-        self.read_scope_cursor_fingerprint
-            .get()
-            .copied()
-            .or_else(|| self.read_scope_fingerprint())
-            .map_or_else(
-                || original.to_owned(),
-                |fingerprint| format!("{original}:scope:{fingerprint}"),
-            )
+        self.read_scope_fingerprint().map_or_else(
+            || original.to_owned(),
+            |fingerprint| format!("{original}:scope:{fingerprint}"),
+        )
     }
 
     pub(crate) fn accepts_endpoint(

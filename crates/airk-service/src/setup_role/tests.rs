@@ -19,6 +19,17 @@ fn parse<T: serde::de::DeserializeOwned>(value: &Value) -> T {
     serde_json::from_value(value.clone()).expect("fixture value")
 }
 
+/// A system can put every home folder behind its own link, such as
+/// `/home -> var/home`. `/var/run -> /run` is such a link on every Linux host.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_home_behind_a_host_link_passes_the_first_installation_check() {
+    let pointer = std::path::Path::new(
+        "/var/run/lock/airk-test-absent-home/.config/airk/install-pointer/current.json",
+    );
+    super::refuse_retired_portable(pointer).unwrap();
+}
+
 #[test]
 fn resumes_run_the_reviewed_remaining_actions() {
     let fixture: Value = serde_json::from_str(INTERRUPTIONS).unwrap();
@@ -86,15 +97,12 @@ fn operation(kind: OperationKind) -> SetupOperation {
 }
 
 #[test]
-fn portable_alias_opt_out_keeps_the_upgrade_actions_and_recovery_fence() {
+fn inno_alias_opt_out_keeps_the_upgrade_actions_and_recovery_fence() {
     use airk_core::install_record::canonical;
     let mut request = operation(OperationKind::Upgrade);
     if cfg!(windows) {
         request.locations = locations(r"C:\Users\fixture");
     }
-    request.requested_by = "airkctl-portable".into();
-    request.options.login_startup = false;
-    request.options.start = false;
     let old = request.options.clone();
     request.options.skip_path_alias_check = true;
     SetupOperation::decode(&canonical(&request), request.created_unix_ms).unwrap();
@@ -491,7 +499,7 @@ fn a_location_parent_may_be_readable_by_others_but_an_existing_location_may_not(
         refusal.contains("choose a folder that does not exist yet"),
         "{refusal}"
     );
-    Ok(())
+    super::in_place_journey::installed_location_projection_refuses_readable_output(&parent)
 }
 
 #[test]
@@ -534,11 +542,11 @@ fn receipts_share_one_safe_folder_summary_and_keep_all_report_rows() -> anyhow::
     use super::{Leftover, leftovers};
 
     let temporary = airk_host::test_support::tempdir()?;
-    let directory = temporary
-        .path()
-        .join("launcher")
-        .join("extension-uninstall");
-    let report_path = temporary.path().join("leftovers.txt");
+    // Setup writes only below a private folder, whatever the temporary folder allows.
+    let folder = temporary.path().join("private");
+    airk_ipc::endpoint::prepare_root(&folder)?;
+    let directory = folder.join("launcher").join("extension-uninstall");
+    let report_path = folder.join("leftovers.txt");
     let items: Vec<_> = (1..=26)
         .map(|i| Leftover {
             item: directory.join(format!("{i:064x}.json")).display().to_string(),
@@ -548,12 +556,8 @@ fn receipts_share_one_safe_folder_summary_and_keep_all_report_rows() -> anyhow::
             restarts_old_service: false,
         })
         .collect();
-    leftovers::publish(
-        temporary.path(),
-        &items,
-        &temporary.path().join("receipt.json"),
-    )?;
-    let summary = std::fs::read_to_string(temporary.path().join("leftovers-summary.txt"))?;
+    leftovers::publish(&folder, &items, &folder.join("receipt.json"))?;
+    let summary = std::fs::read_to_string(folder.join("leftovers-summary.txt"))?;
     assert_eq!(
         summary,
         format!(
@@ -585,7 +589,8 @@ fn unavailable_leftover_outputs_point_to_the_surviving_record() -> anyhow::Resul
     use super::{Leftover, leftovers};
 
     let directory = airk_host::test_support::tempdir()?;
-    let folder = directory.path();
+    let folder = &directory.path().join("private");
+    airk_ipc::endpoint::prepare_root(folder)?;
     let receipt = folder.join("receipt.json");
     let report = folder.join("leftovers.txt");
     let summary = folder.join("leftovers-summary.txt");
@@ -1178,6 +1183,8 @@ async fn live_linux_setup_plan_observes_desktop_processes() -> anyhow::Result<()
         wrapper_silent: true,
         cli_alias: None,
         cli_alias_search_path: None,
+        managed_placement: None,
+        wait_until: None,
     })
     .await?;
     let plan: Value = serde_json::from_slice(&std::fs::read(root.join("plan.json"))?)?;
@@ -1186,4 +1193,241 @@ async fn live_linux_setup_plan_observes_desktop_processes() -> anyhow::Result<()
     assert_eq!(plan["location_problems"], json!([]));
     assert!(!pointer.try_exists()?);
     Ok(())
+}
+
+#[cfg(unix)]
+mod unix_reinstall {
+    use super::*;
+    use crate::setup_role::{Setup, effects::program_files, files, plan::Host, system_clock};
+    use airk_process::directory::OpenedDirectory;
+    use anyhow::Result;
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+        path::Path,
+    };
+
+    fn install(root: &Path) -> Result<Setup> {
+        let digest = files::digest_bytes(b"old");
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "schema":"airk-service-payload/1", "version":env!("CARGO_PKG_VERSION"),
+            "channel":"stable", "target":"x86_64-unknown-linux-gnu",
+            "executables":{"airk":"service/airksvc","airkctl":"bin/airk"},
+            "files":{"service/airksvc":{"sha256":digest,"bytes":3},"bin/airk":{"sha256":digest,"bytes":3}},
+            "admin_assets":{"bundle_sha256":digest,"inventory_sha256":digest},
+            "signing":{"platform":"linux","signed":false,"integrity":"record-sha256"}
+        }))?;
+        let mut op = operation(OperationKind::Install);
+        op.requested_by = "install-sh".into();
+        op.locations = locations(root.to_str().unwrap());
+        op.payload_inventory_sha256 = files::digest_bytes(&bytes);
+        Ok(Setup {
+            inventory: files::PayloadInventory::decode(&bytes, op.payload_inventory_sha256)?,
+            operation_path: root.join("operation-request.json"),
+            mode: Mode::Prepare,
+            operation: op,
+            existing: None,
+            receipt: receipt(digest, false),
+            clock: system_clock,
+            host: Host::Linux,
+            readiness: None,
+            owner: None,
+            purge_control: None,
+            purged_data_root: None,
+            takeover: None,
+        })
+    }
+
+    #[test]
+    fn removal_leaves_directories_for_the_next_installation() -> Result<()> {
+        let temp = airk_host::test_support::tempdir()?;
+        let mut setup = install(&temp.path().canonicalize()?)?;
+        let program = PathBuf::from(&setup.operation.locations.program);
+        let old = "notices/earlier/dependency/license";
+        fs::create_dir_all(program.join("notices/earlier/dependency"))?;
+        fs::create_dir_all(program.join("bin"))?;
+        let root = OpenedDirectory::open(&program)?;
+        for name in [old, "bin/airk"] {
+            fs::write(program.join(name), b"old")?;
+            assert_eq!(
+                program_files::remove(&root, name, files::digest_bytes(b"old"), Some(3))?,
+                program_files::Removal::Removed
+            );
+        }
+        assert!(program.join("bin").is_dir());
+        let problems = setup.location_problems()?;
+        assert!(problems.is_empty(), "{problems:?}");
+        setup.host = Host::Macos;
+        setup.operation.requested_by = "dmg".into();
+        assert!(setup.location_problems()?.is_empty());
+        assert!(program.join("notices/earlier/dependency").is_dir());
+        // A previous directory must never receive a candidate file as a child.
+        fs::create_dir(program.join("bin/airk"))?;
+        assert!(!setup.location_problems()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn reject_a_file_link_or_writable_folder_in_a_retained_tree() -> Result<()> {
+        let temp = airk_host::test_support::tempdir()?;
+        let setup = install(&temp.path().canonicalize()?)?;
+        let leaf = Path::new(&setup.operation.locations.program).join("notices/old/deep");
+        fs::create_dir_all(&leaf)?;
+        let entry = leaf.join("entry");
+        let refused = || !setup.location_problems().unwrap().is_empty();
+        fs::write(&entry, b"other")?;
+        assert!(refused());
+        assert_eq!(fs::read(&entry)?, b"other");
+        fs::remove_file(&entry)?;
+        symlink(&leaf, &entry)?;
+        assert!(refused());
+        assert_eq!(fs::read_link(&entry)?, leaf);
+        fs::remove_file(&entry)?;
+        fs::set_permissions(&leaf, fs::Permissions::from_mode(0o720))?;
+        assert!(refused());
+        Ok(())
+    }
+}
+
+#[test]
+fn trim_storage_defaults_and_suffixes_follow_decision_179() {
+    let account = PathBuf::from(base());
+    let defaults = |host| plan::managed_bases(host, &account, [None, None, None]);
+    assert_eq!(
+        defaults(plan::Host::Windows),
+        [
+            account.join("AIRK Service"),
+            account.join("AIRK Service"),
+            account.join("AIRK Service"),
+            account.join("AIRK Service"),
+        ]
+    );
+    assert_eq!(
+        defaults(plan::Host::Macos),
+        [
+            account.join("Library/Application Support/AIRK"),
+            account.join("Library/Application Support/AIRK"),
+            account.join("Library/Caches/AIRK"),
+            account.join("Library/Logs/AIRK"),
+        ]
+    );
+    let custom = account.join("custom data");
+    assert_eq!(
+        plan::managed_bases(
+            plan::Host::Linux,
+            &account,
+            [
+                Some(custom.clone()),
+                Some(PathBuf::from("relative")),
+                Some(PathBuf::new()),
+            ]
+        ),
+        [
+            custom.join("airk"),
+            account.join(".local/state/airk"),
+            account.join(".cache/airk"),
+            account.join(".local/state/airk"),
+        ]
+    );
+    let id = Incarnation::from_bytes([0xab; 16]);
+    for (index, expected) in [
+        "trim/abababababababababababababababab/state-3/data/indexes",
+        "trim/abababababababababababababababab/state-3/state/service",
+        "trim/abababababababababababababababab/state-3/cache/service",
+        "trim/abababababababababababababababab/state-3/logs/service",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            plan::managed_storage_suffix(id, index),
+            PathBuf::from(expected)
+        );
+    }
+}
+
+#[test]
+fn trim_replacement_rejects_equal_and_nested_predecessor_storage() -> anyhow::Result<()> {
+    let scratch = airk_host::test_support::tempdir()?;
+    let path = |name: &str| scratch.path().join(name).to_string_lossy().into_owned();
+    let prior = Locations {
+        program: path("program"),
+        data: path("previous/data/indexes"),
+        state: path("previous/state/service"),
+        cache: path("previous/cache/service"),
+        logs: path("previous/logs/service"),
+    };
+    let mut selected = Locations {
+        program: prior.program.clone(),
+        data: path("fresh/data/indexes"),
+        state: path("fresh/state/service"),
+        cache: path("fresh/cache/service"),
+        logs: path("fresh/logs/service"),
+    };
+    assert!(super::in_place::managed_location_problems(&selected, Some(&prior))?.is_empty());
+    for overlap in [
+        prior.data.clone(),
+        path("previous/data/indexes/nested"),
+        path("previous/data"),
+    ] {
+        selected.data = overlap;
+        let problems = super::in_place::managed_location_problems(&selected, Some(&prior))?;
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].starts_with("predecessor_location_overlap: data location"));
+    }
+
+    // AIRK 1.9.201 kept its folders beside the generation folder, not in it.
+    let generation = |parent: &str| Locations {
+        program: prior.program.clone(),
+        data: path(&format!("{parent}/data/indexes")),
+        state: path(&format!("{parent}/state/service")),
+        cache: path(&format!("{parent}/cache/service")),
+        logs: path(&format!("{parent}/logs/service")),
+    };
+    let generation_2 = generation("trim/id");
+    let generation_3 = generation("trim/id/state-3");
+    assert!(
+        super::in_place::managed_location_problems(&generation_3, Some(&generation_2))?.is_empty()
+    );
+    let mut enclosing = generation_2.clone();
+    enclosing.data = path("trim/id");
+    let problems = super::in_place::managed_location_problems(&generation_3, Some(&enclosing))?;
+    for role in ["data", "state", "cache", "logs"] {
+        let expected = format!("predecessor_location_overlap: {role} location");
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.starts_with(&expected)),
+            "{role}: {problems:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn fresh_install_id_matches_the_retained_i4_digest_vector() {
+    let operation = Incarnation::from_bytes([0x0e; 16]);
+    assert_eq!(
+        plan::fresh_install_id(operation).to_string(),
+        "50f73cff9b207cfe2e80e6c17013d9ad"
+    );
+}
+
+#[test]
+fn sign_in_startup_is_recognized_from_the_admitted_role() {
+    for (role, expected) in [
+        ("service-login", true),
+        ("service-login-current", true),
+        ("service-detached", false),
+        ("foreground", false),
+    ] {
+        assert_eq!(
+            super::started_by_login(
+                ["__airk_role", role]
+                    .into_iter()
+                    .map(std::ffi::OsString::from)
+            ),
+            expected
+        );
+    }
 }

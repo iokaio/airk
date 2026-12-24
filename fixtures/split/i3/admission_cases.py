@@ -44,10 +44,13 @@ def refuse(status, code):
 
 
 PEER_REFUSED = refuse(403, "admin_peer_refused")
-SHELL, REDIRECT = {"kind": "shell"}, {"kind": "redirect"}
+RETIRED = {"kind": "retired"}
 EXCHANGE = {"kind": "exchange"}
-EVENTS = {"kind": "events"}
 LIVE = {"created_at_ms": NOW - 60_000, "last_used_at_ms": NOW - 1_000, "same_instance": True, "token_matches": True}
+
+
+def PAGE(page):
+    return {"kind": "page", "page": page}
 
 
 def api(target, **fields):
@@ -81,27 +84,42 @@ def route(value):
 def path_cases():
     gone = {"match": "not_found"}
     other = {"match": "not_admin"}
-    yield path("/admin", route(REDIRECT))
-    yield path("/admin/", route(SHELL))
+    yield path("/admin", route(PAGE("landing")))
+    yield path("/admin/", route(PAGE("landing")))
+    for target, page in (("/admin/workbench", "workbench"), ("/admin/manage/folders", "folders"),
+                         ("/admin/manage/groups", "groups"), ("/admin/manage/diagnostics", "diagnostics"),
+                         ("/admin/manage/agents", "agents"), ("/admin/manage/usage", "usage"),
+                         ("/admin/help", "help"),
+                         ("/admin/help/service.stopped", "help"), ("/admin/help/" + "a" * 64, "help")):
+        yield path(target, route(PAGE(page)))
+    # Addresses of an earlier release: one redirect, no handler behind it.
+    for target in ("/admin/spaces/service/manage/index-library", "/admin/spaces/", "/admin/spaces/x/workbench/search",
+                   "/admin/spaces", "/admin/spaces?q=x", "/admin/spaces/a?b", "/admin/spaces/x/workbench/search?q=a%20b&open=1"):
+        yield path(target, route(RETIRED))
     yield path("/admin/launch", gone)
     yield path("/admin/assets/app.3f2a9c.js", route({"kind": "asset", "name": "app.3f2a9c.js"}))
     yield path("/admin/assets/inter-latin_400.woff2", route({"kind": "asset", "name": "inter-latin_400.woff2"}))
     yield path("/admin/assets/" + "a" * 128, route({"kind": "asset", "name": "a" * 128}))
     yield path("/admin/api/v1/session", gone)
-    yield path("/admin/api/v1/session/logout", gone)
+    yield path("/admin/api/v1/session/logout", route({"kind": "logout"}))
+    yield path("/admin/api/v1/session/opening", route({"kind": "opening"}))
     yield path("/admin/api/v1/call/storage.purge", route({"kind": "call", "operation": "storage.purge"}))
-    yield path("/admin/api/v1/call/workbench.scoring_status",
-               route({"kind": "call", "operation": "workbench.scoring_status"}))
     yield path("/admin/api/v1/call/catalog.index_setup_draft",
                route({"kind": "call", "operation": "catalog.index_setup_draft"}))
     yield path("/admin/api/v1/call/" + "a" * 30 + "." + "b" * 33, route({"kind": "call",
                                                                        "operation": "a" * 30 + "." + "b" * 33}))
-    yield path("/admin/api/v1/events", route(EVENTS))
+    # An earlier address without a route answers like every unknown address.
+    yield path("/admin/api/v1/events", gone)
     yield path("/admin/api/v1/workbench/bootstrap", gone)
     yield path("/admin/api/v1/workbench/renew", gone)
     yield path("/admin/api/v1/workbench/bootstrap#synthetic", gone)
     yield path("/admin/api/v1/workbench/bootstrap/", gone)
     yield path("/admin/api/v1/workbench/renew?credential=synthetic", gone)
+    for target in ("/admin/workbench/", "/admin/workbench?q=x", "/admin/workbench#open=x", "/admin/manage",
+                   "/admin/manage/", "/admin/manage/usage/", "/admin/manage/folders/x", "/admin/help/", "/admin/help/A",
+                   "/admin/help/a/b", "/admin/help/..", "/admin/help/a..b", "/admin/help/" + "a" * 65, "/admin/spacesuit",
+                   "/admin/spaces.old/a", "/admin/spaces/%2e%2e/x", "/admin/api/v1/spaces/x/events", "/admin/api/v1/session/opening/"):
+        yield path(target, gone)
     for target in ("/admin//", "/admin/launch/", "/admin/launch?c=x", "/admin/launch#c=x", "/admin/assets/",
                    "/admin/assets/../secret", "/admin/assets/.hidden", "/admin/assets/app.js.", "/admin/assets/a..b.js",
                    "/admin/assets/App.js", "/admin/assets/sub/app.js", "/admin/assets/%2e%2e/x", "/admin/%2e%2e/mcp",
@@ -159,8 +177,7 @@ def admission_document():
         "generator": GENERATOR,
         "port": PORT,
         "limits": {"max_sessions": 16, "max_request_body_bytes": 65_536,
-                   "max_response_bytes": 33_554_432, "max_streams_per_session": 2, "max_streams": 16,
-                   "stream_buffer_events": 256, "stream_buffer_bytes": 1_048_576, "stream_seconds": 120,
+                   "max_response_bytes": 33_554_432, "max_admin_requests": 16,
                    "max_asset_name_bytes": 128, "max_operation_bytes": 64, "secret_text_chars": 43,
                    "max_confirm_text_bytes": 256, "max_reviews_per_session": 32},
         "conventions": ["Decision 20 browser admission is covered by local_trust_cases.json.",
@@ -262,7 +279,6 @@ def headers_document():
         "comparison": "Header sets are compared as sorted [name, value] pairs.",
         "kinds": {
             "api": security + no_store + [["content-type", "application/json"]],
-            "events": security + no_store + [["content-type", "application/x-ndjson"]],
             "shell": security + no_store + [["content-type", "text/html; charset=utf-8"]],
             "asset": security + [["cache-control", "private, max-age=31536000, immutable"]],
             "redirect": security + no_store + [["location", "/admin/"]],
@@ -335,13 +351,13 @@ def envelopes_document():
             # U98: a generate-mode draft names its review token; the request key stays in the session.
             {"name": "review_token", "json": success("catalog.index_setup_draft", {"draft": "elided"},
                                                      review="5f" * 16)},
-            # R04: an unknown mutation's optional handle authorizes only its
-            # matching receipt, never another apply or a new mutation key.
+            # The handle of a lost reply only looks up what became of that
+            # change, never another apply or a new mutation key.
             {"name": "lost_mutation_without_handle", "json": failure(
                 "service_request_outcome_unknown", "unavailable", False)},
-            {"name": "lost_mutation_receipt_handle", "json": failure(
+            {"name": "lost_mutation_with_handle", "json": failure(
                 "service_request_outcome_unknown", "unavailable", False, review="5f" * 16)},
-            {"name": "native_unknown_receipt_handle", "json": failure(
+            {"name": "native_unknown_with_handle", "json": failure(
                 "catalog_metadata_saved_outcome_unknown", "unavailable", False, review="5f" * 16,
                 native={"status": "failure", "code": "catalog_metadata_saved_outcome_unknown"})},
             {"name": "native_catalog_unknown_without_handle", "json": failure(
@@ -396,22 +412,19 @@ def envelopes_document():
             {"name": "unknown_is_not_known_no_effect_refusal", "reason": "error_class",
              "json": failure("catalog_apply_outcome_unknown", "refused", False)},
         ],
-        "stream_lines": [
-            {"name": "event", "json": {"kind": "event", "cursor": "opaque-1", "event": {"kind": "job"}}},
-            {"name": "resync", "json": {"kind": "resync", "reason": "overflow"}},
-            {"name": "resync_restart", "json": {"kind": "resync", "reason": "service_restarted"}},
-            {"name": "closing", "json": {"kind": "closing"}},
-        ],
-        "invalid_stream_lines": [
-            {"name": "unknown_kind", "json": {"kind": "gap"}},
-            {"name": "closing_with_field", "json": {"kind": "closing", "cursor": "x"}},
-            {"name": "unknown_reason", "json": {"kind": "resync", "reason": "later"}},
-        ],
+        # A code outside the first list never claims that an outcome is unknown.
+        "unknown_codes": ["service_request_outcome_unknown", "admin_prepared_reply_unavailable",
+                          "catalog_apply_outcome_unknown", "catalog_index_setup_outcome_unknown",
+                          "catalog_metadata_saved_outcome_unknown"],
+        "not_unknown_codes": ["admin_review_capacity", "source_change_jobs_pending", "registry_busy",
+                              "not_yet_served", "future_outcome_unknown", "catalog_apply_outcome_unknown_extra"],
     }
 
 
 ALL4 = ["pipe", "airkctl", "session", "admin"]
 MGMT = ["pipe", "airkctl", "admin"]
+# No page and no extension calls these: the Admin plane does not serve them.
+RELAYED = ["pipe", "airkctl", "session"]
 LOCAL = ["pipe", "airkctl"]
 
 
@@ -436,23 +449,20 @@ def row(operation, method, plane, surfaces, effect, idempotency, conformance, *,
 # definitions in crates/airk-core/src/service.rs and the catalog request types.
 # "generate": the service fills a fresh identity and returns a review token.
 # "review": the browser names that token; the service fills the identity back.
+# Only rows that the Admin plane serves have a rule: every other client fills its own.
 KEYS = {
-    "indexes.configure": ("generate", "caller", "key"),
     "jobs.enqueue": ("generate", "caller", "key"),
-    "jobs.retry": ("generate", "caller", "key"),
-    "requests.prepare": ("generate", "caller", "key"),
     "recovery.plan_create": ("generate", "caller", "key"),
-    "catalog.policy_resume": ("generate", "caller", "key"),
     "service.stop": ("generate", "caller", "key"),
     "service.restart": ("generate", "caller", "key"),
     "catalog.preview": ("generate", "request.caller", "request.key"),
     "catalog.index_setup_draft": ("generate", None, "selection.key"),
+    "catalog.index_move_draft": ("generate", None, "selection.key"),
     "catalog.source_draft": ("generate", None, "selection.key"),
     "catalog.apply": ("review", "request.caller", "request.key"),
     "catalog.index_setup_apply": ("review", "draft.request.caller", "draft.request.key"),
     "catalog.receipt": ("review", "caller", "key"),
     "catalog.index_setup_receipt": ("review", "caller", "key"),
-    "catalog.policy_resume_receipt": ("review", "caller", "key"),
 }
 CONFIRM = {
     "catalog.apply": "catalog_target",
@@ -466,32 +476,31 @@ def operations():
     natural, keyed, digest = ["P2", "P3", "P5"], ["P1", "P2", "P3", "P5", "P9"], ["P2", "P3", "P5", "P9"]
     job = ["P1", "P2", "P3", "P4", "P5", "P9"]
     reads = [
-        ("service.health", "Health", ALL4), ("service.resources", "Resources", MGMT),
-        ("service.workers", "Workers", MGMT), ("service.login_startup_status", "LoginStartup.Status", MGMT),
-        ("indexes.list", "Projects", ALL4), ("indexes.inspect", "Inspection", ALL4),
-        ("indexes.progress", "Progress", ALL4), ("indexes.plan_registration", "PlanRegistration", MGMT),
-        # U103: the Explorer shows watch state; the admin pages read it through Progress.
-        ("indexes.watch_state", "Watch", ["pipe", "airkctl", "session"]),
-        ("indexes.prepare_configuration", "PrepareConfiguration", MGMT), ("catalog.page", "CatalogPage", ALL4),
-        ("catalog.detail", "CatalogDetail", ALL4), ("catalog.preview", "CatalogPreview", MGMT),
+        ("service.health", "Health", ALL4), ("service.resources", "Resources", LOCAL),
+        ("service.workers", "Workers", LOCAL), ("service.login_startup_status", "LoginStartup.Status", MGMT),
+        ("indexes.list", "Projects", RELAYED), ("indexes.inspect", "Inspection", RELAYED),
+        ("indexes.progress", "Progress", ALL4), ("indexes.plan_registration", "PlanRegistration", LOCAL),
+        # U103 added this read for the Explorer. Progress carries no watch state, so
+        # the admin pages read it here too (contracts §4.3d).
+        ("indexes.watch_state", "Watch", ALL4),
+        ("indexes.prepare_configuration", "PrepareConfiguration", LOCAL), ("catalog.page", "CatalogPage", ALL4),
+        ("catalog.detail", "CatalogDetail", RELAYED), ("catalog.preview", "CatalogPreview", MGMT),
         ("catalog.receipt", "CatalogReceipt", MGMT), ("catalog.index_setup_draft", "CatalogIndexSetupDraft", MGMT),
+        # The storage of an index; approval and receipt are those of a setup.
+        ("catalog.index_move_draft", "CatalogIndexMoveDraft", MGMT),
         ("catalog.index_setup_receipt", "CatalogIndexSetupReceipt", MGMT),
-        ("catalog.retirement_evidence", "CatalogIndexRetirementEvidence", MGMT),
-        ("catalog.policy_status", "CatalogPolicyStatus", ALL4), ("events.page", "Events", ALL4),
+        ("catalog.retirement_evidence", "CatalogIndexRetirementEvidence", LOCAL),
+        ("catalog.policy_status", "CatalogPolicyStatus", ALL4), ("events.page", "Events", RELAYED),
         # Split completion (U97, U98): every catalog read the Index library uses.
         ("catalog.source_draft", "CatalogSourceMutationDraft", MGMT),
-        ("catalog.source_observation", "CatalogSourceChangeObservation", MGMT),
-        ("catalog.pending_source", "CatalogPendingSourceChange", MGMT),
-        ("catalog.policy_resume_receipt", "CatalogPolicyResumeReceipt", MGMT),
-        # U103: usage and recent logs are basic status in the Explorer.
-        ("usage.document", "UsageDocument", ALL4),
-        ("jobs.get", "Job", ALL4), ("requests.list", "ClientRequestList", MGMT),
-        ("requests.receipt", "RequestReceipt", MGMT), ("recovery.plan", "Plan", MGMT),
-        ("recovery.plan_items", "PlanItems", MGMT), ("storage.inventory", "StorageInventory", MGMT),
+        ("catalog.source_observation", "CatalogSourceChangeObservation", LOCAL),
+        ("jobs.get", "Job", ALL4), ("requests.list", "ClientRequestList", LOCAL),
+        ("requests.receipt", "RequestReceipt", LOCAL), ("recovery.plan", "Plan", MGMT),
+        ("recovery.plan_items", "PlanItems", LOCAL), ("storage.inventory", "StorageInventory", MGMT),
         ("storage.purge_plan", "StoragePurgePlan", MGMT),
         # M24: the Browse dialog of the path fields (folders only, never files).
         ("files.browse", "FolderBrowse", MGMT),
-        ("logs.recent", "Logs", ALL4), ("logs.project_recent", "ScopedLogs", MGMT),
+        ("logs.recent", "Logs", ALL4), ("logs.project_recent", "ScopedLogs", LOCAL),
         ("logs.export", "LogsExport", MGMT),
         # The local HTTPS MCP endpoint an agent is pointed at (no credential).
         ("agents.endpoint", "AgentEndpoint", MGMT),
@@ -501,53 +510,60 @@ def operations():
         # .verify) were removed with the credential.
         # Local trust plan C: https.trust_status and https.rotation_status were
         # removed with the loopback issuer.
-        ("models.catalog", "ModelCatalog", MGMT),
-        ("indexes.resolve", "ResolveProject", ["pipe", "airkctl", "session"]),
+        ("indexes.resolve", "ResolveProject", RELAYED),
     ]
     for operation, method, surfaces in reads:
         yield row(operation, method, "management", surfaces, "read", "read", read_m)
-    for operation, method, surfaces in (("tools.catalog", "ToolsCatalog", ALL4), ("search.call", "ToolsCall", ALL4),
-                                        ("evidence.native_read_scoped", "NativeReadScoped",
-                                         ["pipe", "airkctl", "session"])):
-        yield row(operation, method, "evidence", surfaces, "read", "read", read_e)
+    yield row("evidence.native_read_scoped", "NativeReadScoped", "evidence",
+              RELAYED, "read", "read", read_e)
     yield row("indexes.status", "IndexStatus", "management", ["admin"],
               "read", "read", read_m, local_read=True)
-    yield row("workbench.client_inventory", "WorkbenchClientInventory", "management", ["admin"],
-              "read", "read", read_m, local_read=True)
-    yield row("workbench.scoring_status", "WorkbenchScoring.Status", "management", ["pipe", "admin"],
-              "read", "read", read_m, local_read=True)
-    yield row("search.select_scope", "AdminScopeGrant", "evidence", ["admin"], "mutation", "natural", natural)
+    # The signed-in browser reads as the owner: no other loopback route may name a base.
+    for operation, method in (("evidence.read", "EvidenceRead"), ("evidence.locations", "LocationTree")):
+        yield row(operation, method, "evidence", ["admin"], "read", "read", read_e, local_read=True)
+    yield row("airk.search-expression/1", "SearchExpression", "evidence", ["admin"],
+              "read", "read", read_e, local_read=True)
+    # Personal skills belong to the signed-in browser: no pipe, session or program route has them.
+    for operation, method in (("skills.list", "SkillsList"), ("skills.preview", "SkillsPreview"),
+                              ("skills.compare", "SkillsCompare")):
+        yield row(operation, method, "management", ["admin"], "read", "read", read_m, local_read=True)
+    yield row("skills.apply", "SkillsApply", "management", ["admin"], "mutation", "operation_digest", digest)
+    # Agent setup shares the same browser authority as personal skills.
+    for operation, method in (("agents.status", "AgentsStatus"), ("agents.config", "AgentsConfig"),
+                              ("agents.test", "AgentsTest"), ("agents.preview", "AgentsPreview"),
+                              ("service.startup", "Startup")):
+        yield row(operation, method, "management", ["admin"], "read", "read", read_m, local_read=True)
+    for operation, method in (("agents.apply", "AgentsApply"), ("service.startup_set", "StartupSet")):
+        yield row(operation, method, "management", ["admin"], "mutation", "operation_digest", digest)
+    # The counts of agent calls (Decision 191): the signed-in owner and nobody else.
+    yield row("usage.read", "AgentUsage", "management", ["admin"], "read", "read", read_m, local_read=True)
     management_operations = [
-        ("indexes.prepare_storage", "PrepareStorage", MGMT, "mutation", "natural", natural),
-        ("indexes.register", "Register", MGMT, "mutation", "natural", natural),
-        ("indexes.configure", "ConfigureProject", MGMT, "mutation", "request_key", keyed),
+        ("indexes.prepare_storage", "PrepareStorage", LOCAL, "mutation", "natural", natural),
+        ("indexes.register", "Register", LOCAL, "mutation", "natural", natural),
+        ("indexes.configure", "ConfigureProject", LOCAL, "mutation", "request_key", keyed),
         # U103: the Explorer's everyday index and job actions.
         ("indexes.watch", "ConfigureWatch", ALL4, "mutation", "natural", natural),
         ("indexes.pause", "Pause", ALL4, "mutation", "natural", natural),
         ("jobs.enqueue", "Enqueue", ALL4, "mutation", "request_key", job),
-        ("jobs.retry", "Retry", ALL4, "mutation", "request_key", job),
         ("jobs.cancel", "Cancel", ALL4, "mutation", "natural", ["P2", "P3", "P4", "P5"]),
         ("requests.prepare", "ClientRequestPrepare", LOCAL, "mutation", "request_key", keyed),
-        ("requests.submit", "ClientRequestSubmit", MGMT, "mutation", "request_key", keyed),
-        ("requests.forget", "ClientRequestForget", MGMT, "mutation", "natural", natural),
+        ("requests.submit", "ClientRequestSubmit", LOCAL, "mutation", "request_key", keyed),
+        ("requests.forget", "ClientRequestForget", LOCAL, "mutation", "natural", natural),
         ("catalog.apply", "CatalogApply", MGMT, "destructive", "operation_digest", digest),
         ("catalog.index_setup_apply", "CatalogIndexSetupApply", MGMT, "mutation", "operation_digest", digest),
-        ("catalog.policy_resume", "CatalogPolicyResume", MGMT, "mutation", "request_key", keyed),
-        ("catalog.source_resolve", "CatalogSourceChangeResolve", MGMT, "mutation", "natural", natural),
         ("recovery.plan_create", "PlanCreate", MGMT, "mutation", "request_key", keyed),
         ("recovery.plan_execute", "PlanExecute", MGMT, "destructive", "operation_digest", digest),
-        ("recovery.plan_pause", "PlanPause", MGMT, "mutation", "natural", natural),
-        ("recovery.plan_cancel", "PlanCancel", MGMT, "mutation", "natural", natural),
+        ("recovery.plan_cancel", "PlanCancel", LOCAL, "mutation", "natural", natural),
         ("storage.purge", "StoragePurge", MGMT, "destructive", "operation_digest", digest),
-        ("service.configure_resources", "ConfigureResources", MGMT, "mutation", "natural", natural),
+        ("service.configure_resources", "ConfigureResources", LOCAL, "mutation", "natural", natural),
         ("service.stop", "Lifecycle.Stop", MGMT, "mutation", "request_key", keyed),
         # Admin Restart (plan §7.3, P0 decision): the handler restarts through the OS login
         # manager when login startup is registered; otherwise it refuses with guidance.
         ("service.restart", "Lifecycle.Restart", MGMT, "mutation", "request_key", keyed),
-        ("service.abandon_lifecycle", "AbandonLifecycle", MGMT, "mutation", "natural", natural),
+        ("service.abandon_lifecycle", "AbandonLifecycle", LOCAL, "mutation", "natural", natural),
         ("service.login_startup_install", "LoginStartup.Install", MGMT, "mutation", "natural", natural),
         ("service.login_startup_uninstall", "LoginStartup.Uninstall", MGMT, "mutation", "natural", natural),
-        ("service.record_client_error", "RecordClientError", ALL4, "mutation", "natural", natural),
+        ("service.record_client_error", "RecordClientError", RELAYED, "mutation", "natural", natural),
         ("scope.defaults", "WorkspaceScopeDefaults", MGMT, "read", "read", read_m),
         ("scope.default", "WorkspaceScopeDefault", MGMT, "mutation", "natural", natural),
         # Question 30 (A14): change or restore agent assistance settings against the revision read.
@@ -560,8 +576,6 @@ def operations():
 
 
 NEVER = [
-    {"item": "workbench_scoring_owner", "methods": ["WorkbenchScoring.ScoreScreenContext"],
-     "reason": "Screen-context scoring requires the private owner channel."},
     {"item": "bearer_credentials", "methods": [],
      "reason": "Bearer tokens and credential files never leave the owner plane."},
     {"item": "connection_grants", "methods": ["Connect", "ConnectScoped"], "reason": "Raw ConnectionGrant."},
@@ -633,7 +647,7 @@ def invalid_tables():
 
 def operations_document():
     return {
-        "schema": "airk.split-fixture.i3-operations/1",
+        "schema": "airk.split-fixture.i3-operations/2",
         "contract": CONTRACT + "; split plan §7.3; contracts.md §2.2",
         "generator": GENERATOR,
         "status": "Reviewed table (C5, amended by U98 on 12 November 2026). admin_plane/CONTRACT.md lists the rows the service serves and the rows it refuses.",

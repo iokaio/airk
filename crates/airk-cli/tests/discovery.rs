@@ -1,77 +1,106 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Shipped command parsing and MCP schemas share discovery continuation semantics.
-use anyhow::{Context, Result, ensure};
+//! Continuations advance to the next directory, outline entry or definition.
+use airk_core::evidence_read::{EvidenceResult, ReadOutput};
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::fs;
 mod common;
 
 #[test]
-fn cli_and_mcp_resume_the_same_compact_outline_and_fact_pages() -> Result<()> {
+fn tree_outline_and_definition_pages_resume_at_their_cursor() -> Result<()> {
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
-    fs::write(
-        root.path().join("many.rs"),
-        "pub fn alpha() {}\npub fn beta() {}\n",
-    )?;
-    fs::write(
-        root.path().join("other.txt"),
-        "Original discovery fixture.\n",
-    )?;
-    let _service = common::Service::reviewed(root.path(), state.path(), "default");
-    let cli = |arguments: &[&str]| -> Result<Value> {
-        common::call(root.path(), state.path(), "default", arguments)
-    };
-    let tool = |name: &str, arguments: Value| -> Result<Value> {
-        let encoded = serde_json::to_string(&arguments)?;
-        let envelope = cli(&["tools", "call", name, "--args", &encoded])?;
-        ensure!(envelope["isError"] != true, "{envelope}");
-        Ok(serde_json::from_str(
-            envelope["content"][0]["text"]
-                .as_str()
-                .context("tool content")?,
-        )?)
-    };
-    cli(&["index"])?;
-    let first = cli(&["files", "--limit", "1"])?;
-    let next = tool(
-        "airk_list_files",
-        json!({"limit":1,"cursor":first["cursor"]}),
-    )?;
-    assert_eq!(first["paths"], json!(["many.rs"]));
-    assert_eq!(next["paths"], json!(["other.txt"]));
-    assert_eq!(next["truncated"], false);
+    for directory in ["alpha", "beta"] {
+        fs::create_dir(root.path().join(directory))?;
+        fs::write(
+            root.path().join(directory).join("record.txt"),
+            "Original discovery fixture.\n",
+        )?;
+    }
+    let source = (0..102)
+        .map(|n| format!("pub fn alpha_{n:03}() {{}}\n"))
+        .collect::<String>();
+    fs::write(root.path().join("many.rs"), &source)?;
+    for directory in ["alpha", "beta"] {
+        fs::write(
+            root.path().join(directory).join("probe.rs"),
+            "pub fn shared_probe() {}\n",
+        )?;
+    }
+    let service = common::Service::reviewed(root.path(), state.path(), "default");
+    service.index()?;
+    let folder = service.folder();
+    let mut token: Option<String> = None;
+    for path in [".", "alpha", "beta"] {
+        let mut command = vec!["folder", "tree", "--in", &folder, "--limit", "1"];
+        if let Some(token) = token.as_deref() {
+            command.extend(["--continue", token]);
+        }
+        let page = service.ask(&command)?;
+        let rows = page["rows"].as_array().context("tree rows")?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["path"], path);
+        token = page
+            .get("continuation")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        assert_eq!(token.is_some(), path != "beta", "{page}");
+    }
 
-    let first = cli(&["outline", "many.rs", "--compact", "--limit", "1"])?;
-    let next = tool(
-        "airk_outline",
-        json!({"path":"many.rs","compact":true,"limit":1,"cursor":first["cursor"]}),
-    )?;
-    assert_eq!(first["items"][0]["name"], "alpha");
-    assert_eq!(next["items"][0]["name"], "beta");
-    assert!(next.get("facts").is_none());
-    assert_eq!(next["truncated"], false);
-    let direct = cli(&[
-        "outline",
-        "many.rs",
-        "--compact",
-        "--limit",
-        "1",
-        "--cursor",
-        first["cursor"].as_str().context("outline cursor")?,
-    ])?;
-    assert_eq!(next["items"], direct["items"]);
+    let answer = |operation: Value, token| {
+        service
+            .evidence(operation, None, token)?
+            .map_err(|error| anyhow::anyhow!("{error:?}"))
+    };
+    let outline = json!({"op":"read","input":{"path":"many.rs","outline":true}});
+    let first = answer(outline.clone(), None)?;
+    let next = first
+        .continuation
+        .as_deref()
+        .context("second outline page")?;
+    let second = answer(outline, Some(next))?;
+    let names = |result| -> Result<Vec<String>> {
+        match result {
+            EvidenceResult::Read(read) => match *read {
+                ReadOutput::Outline(outline) => Ok(outline
+                    .entries
+                    .into_iter()
+                    .map(|entry| entry.name)
+                    .collect()),
+                _ => anyhow::bail!("outline returned another read kind"),
+            },
+            _ => anyhow::bail!("outline returned another operation"),
+        }
+    };
+    assert_eq!(
+        names(first.result)?,
+        (0..100)
+            .map(|n| format!("alpha_{n:03}"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(names(second.result)?, ["alpha_100", "alpha_101"]);
+    assert_eq!(second.continuation, None);
 
-    let first = cli(&["code-facts", "--kind", "definition", "--limit", "1"])?;
-    let next = tool(
-        "airk_code_facts",
-        json!({"kind":"definition","limit":1,"cursor":first["cursor"]}),
-    )?;
-    assert_eq!(first["items"][0]["name"], "alpha");
-    assert_eq!(next["items"][0]["name"], "beta");
-    assert_eq!(next["truncated"], false);
-    let schema = cli(&["tools", "help", "airk_outline", "--output", "json"])?;
-    // The public help schema exposes the additive inputs used above.
-    let schema_text = serde_json::to_string(&schema)?;
-    assert!(schema_text.contains("compact") && schema_text.contains("cursor"));
+    let search = json!({"op":"search","input":{"query":"shared_probe","match":"exact","kind":"definition","limit":1,"order":"path"}});
+    let first = answer(search.clone(), None)?;
+    let next = first
+        .continuation
+        .as_deref()
+        .context("second definition page")?;
+    let second = answer(search, Some(next))?;
+    for (page, path) in [(first, "alpha/probe.rs"), (second, "beta/probe.rs")] {
+        let EvidenceResult::Search(search) = page.result else {
+            anyhow::bail!("expected definitions")
+        };
+        assert_eq!(search.results.len(), 1);
+        let hit = &search.results[0];
+        let definition = hit.definition.as_ref().context("definition in result")?;
+        assert_eq!(
+            (&*definition.name, definition.start_line),
+            ("shared_probe", 1)
+        );
+        assert_eq!(hit.path, path);
+    }
+    service.shutdown_reviewed()?;
     Ok(())
 }

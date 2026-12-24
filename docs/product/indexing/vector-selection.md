@@ -1,5 +1,7 @@
 # Explicit vector selection
 
+AIRK 1.10 uses deterministic search with no vector policy. The settings and commands described here apply to the earlier vector index. [Current search](../interfaces/search-execution.md)
+
 AIRK indexes lexical passages, facts and original file evidence independently of vector selection. A collection can exclude selected files from semantic planning, embedding inference and DiskANN while retaining that other evidence. Rich Structure/Search Only retain the version-1 default with no exclusions. Agent Lean derives version-2 defaults when no explicit vector policy is saved: reviewed lockfile basenames and `.min.js`/`.min.css` stay lexical-only. No broad generated-file, vendor or test-directory classifier runs automatically.
 
 The selection policy is separate from the collection's vector enabled setting. Saving exclusions preserves an existing opt-out, and toggling vectors preserves exclusions. Policies are bound to the collection's owner root.
@@ -67,4 +69,4 @@ File information reports `vector_selection.eligible`, `vector_selection.excluded
 
 An excluded file remains available to lexical search, exact file reads and structural/document fact retrieval. Hybrid search can still return it through the lexical branch. Its semantic-only search contribution is removed on the next successful index.
 
-The saved enabled setting and exclusions survive `airk index --full`. Obsolete derived indexes require that explicit rebuild; their evidence is not read to configure the replacement. Source files are never rewritten by selection changes or rebuilding.
+The saved enabled setting and exclusions survive a full rebuild. In AIRK Management, open the index in **Indexes and sources** and select **Review rebuild** when it shows **Rebuild required**. Obsolete derived indexes require that explicit rebuild; their evidence is not read to configure the replacement. Source files are never rewritten by selection changes or rebuilding.

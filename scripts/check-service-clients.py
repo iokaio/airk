@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise an approved native runtime in private, disposable project scopes.
 
-U110 (split-plan §2.1, contracts §2.11): HTTPS MCP and the JSON API take no
-credential. HTTPS clients discover the endpoint record (`airk agents
-endpoint`, cross-checked with the owner-private `<control>/http-1/endpoint.json`)
-and the AIRK CA, and every read names the fixture index (`index_ids`). CLI
-results compared against HTTPS take the same open read path (`airk tools
-call <tool> --index <id>`). The report has no credential fields.
+Loopback MCP and the JSON API find their endpoint in `airk mcp status --json`,
+cross-checked with the owner-private `<control>/http-1/endpoint.json`. They serve
+the six agent tools under the fixture's configured index. The owner also uses
+the public search command and the closed index status read on the same-user pipe.
+The report has no credential fields.
 
 On Windows, AIRK_PRIVATE_CENSUS_EXPECTED_SID opts an explicit
 AIRK_PRIVATE_CENSUS_BASE into inherited permissions for a fresh fixture.
@@ -19,7 +18,6 @@ import errno
 import hashlib
 import importlib.util
 import json
-import math
 import os
 from pathlib import Path
 import queue
@@ -38,14 +36,6 @@ import sys
 # every user command belongs to `airk`.
 INTERIM_SELECTOR = ("__airk_role", "setup-interim")
 
-TOOLS = {"airk_" + name for name in (
-    "capabilities", "changes", "code_facts", "context", "document_facts", "file_info", "help", "imports",
-    "list_files", "outline", "parse", "query_scope", "read_file", "references", "relationships", "search", "status", "diagnostics", "symbols")}
-# The shared harness reads the native-to-public name mapping from the Rust-emitted table.
-_TOOL_NAMES_SPEC = importlib.util.spec_from_file_location(
-    "airk_tool_names", Path(__file__).resolve().parent / "arbiter-answer-eval" / "tool_names.py")
-tool_names = importlib.util.module_from_spec(_TOOL_NAMES_SPEC)
-_TOOL_NAMES_SPEC.loader.exec_module(tool_names)
 # Fixture waits scale with AIRK_TEST_TIME_SCALE (decision 102); product deadlines do not.
 _TEST_TIME_SPEC = importlib.util.spec_from_file_location("airk_fixture_test_time", Path(__file__).with_name("test_time.py"))
 test_time = importlib.util.module_from_spec(_TEST_TIME_SPEC)
@@ -220,155 +210,59 @@ def owned_client_fixture():
     else:
         temporary.cleanup()
 
-# Parse can already have partial work; never replay that finite execution here.
-RETRYABLE_TOOLS = TOOLS - {"airk_parse"}
+# T15: the tools of an agent, written out here so that the expectation stays
+# independent of the product's catalog. `/mcp` and `/api/v1/tools` list the same.
+AGENT_TOOLS = {"project_overview", "search", "read_source", "map_change", "related_code", "airk_help"}
+RETIRED_AGENT_TOOLS = ("find_code", "read_document", "read_work", "trail_query", "search_passages",
+                       "find_definition", "find_identifier_occurrences", "read_indexed_range", "read_around",
+                       "outline_file", "list_indexed_files", "gather_context", "index_status", "parse",
+                       "list_scopes")
 
-# The public MCP catalog is distinct from the native CLI's compatible aliases.
-MCP_TOOLS = {tool_names.public(name) for name in TOOLS} | {"projects"}
-# U110: the HTTPS local agent session lists scopes instead of a bound project.
-HTTPS_MCP_TOOLS = (MCP_TOOLS - {"projects"}) | {"list_scopes"}
-HTTPS_API_READ_NAMES = {tool_names.public(name) for name in TOOLS} | {"list_scopes"}
-# Workbench v2 decisions 8 and 64: an agent sees six tools. This roster is
-# written out here so the expectation stays independent of the product catalog.
-AGENT_TOOLS = {"find_code", "related_code", "airk_help", "trail_query", "read_work", "read_document"}
-# The operator JSON API has no equivalent for the Workbench trail and record tools.
-AGENT_ONLY_TOOLS = {"trail_query", "read_work"}
-# Advertised tools that 1.9 keeps off until their agent setting is on
-# (`airk settings tool related on`). This check runs with default settings.
-DEFAULT_OFF_AGENT_TOOLS = {"related_code": "tools.related.enabled"}
-# The 1.9 operator API: `changes` retired with the old journal store, and
-# `read_document` joined it (decision 64).
-SPLIT_API_READ_NAMES = (HTTPS_API_READ_NAMES - {"changes"}) | {
-    "covering_tests", "find_code", "read_document", "related_code", "session_map"}
-RETIRED_AGENT_TOOLS = ("search_passages", "find_definition", "find_identifier_occurrences",
-                       "read_indexed_range", "read_around", "outline_file", "list_indexed_files",
-                       "gather_context", "index_status", "parse", "list_scopes")
-SCOPE_REQUIRED = "scope_required"
+
+_HTTP_TRANSPORT_SPEC = importlib.util.spec_from_file_location(
+    "native_https_fixture", Path(__file__).with_name("http_fixture.py"))
+_HTTP_TRANSPORT = importlib.util.module_from_spec(_HTTP_TRANSPORT_SPEC)
+_HTTP_TRANSPORT_SPEC.loader.exec_module(_HTTP_TRANSPORT)
 
 
 def http_transport():
-    spec = importlib.util.spec_from_file_location("native_https_fixture", Path(__file__).with_name("http_fixture.py"))
-    transport = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(transport)
-    return transport
+    # The client and the refusal handler must use the same exception class,
+    # including when the first cold clients open in parallel.
+    return _HTTP_TRANSPORT
 
 
-def assert_agent_projection(api_tools, agent_tools):
-    """Compare full definitions after the documented connection-scope projection."""
-    operator = {row["name"]: row for row in api_tools}
-    hidden = {"project", "project_ids", "index_ids", "index_set_ids", "workspace",
-              "member_availability", "origin_publication", "configured_scope"}
-    assert sorted(row["name"] for row in agent_tools) == sorted(AGENT_TOOLS)
-    for agent in agent_tools:
-        name = agent["name"]
-        if name in AGENT_ONLY_TOOLS:
-            # No operator definition exists to project. The agent view must
-            # still expose none of the connection-scope fields.
-            assert name not in operator, f"Operator API unexpectedly lists the agent-only tool {name}"
-            assert not hidden & set(agent["inputSchema"].get("properties", {})), f"Agent tool {name} exposes a connection field"
-            continue
-        projected = json.loads(json.dumps(operator["help" if name == "airk_help" else name]))
-        projected["name"] = name
-        schema = projected["inputSchema"]
-        for field in hidden:
-            schema["properties"].pop(field, None)
-        if "required" in schema:
-            schema["required"] = [field for field in schema["required"] if field not in hidden]
-        if "dependentRequired" in schema:
-            schema["dependentRequired"] = {k: v for k, v in schema["dependentRequired"].items() if k not in hidden}
-            if not schema["dependentRequired"]:
-                del schema["dependentRequired"]
-        assert projected == agent, f"Complete MCP/API tool definition differs for {name}"
-
-
-def assert_tool_disabled(envelope, tool, setting):
-    """The typed refusal of an advertised tool whose agent setting is off."""
-    assert isinstance(envelope, dict) and envelope.get("isError") is True, envelope
-    body = tool_value(envelope)
-    if "structuredContent" in envelope:
-        assert envelope["structuredContent"] == body, "Disabled tool refusal text and structured result differ"
-    error = body.get("error")
-    assert (set(body) == {"error"} and isinstance(error, dict) and error.get("code") == "tool_disabled"
-            and error.get("retryable") is False and isinstance(error.get("message"), str)
-            and tool in error["message"] and setting in error["message"]), envelope
-
-
-def read_agent_pair(mcp_read, api_read, tool, arguments):
-    """Return both original wire results from a single scoped agent/operator comparison."""
-    mcp, _ = read_envelope(mcp_read, time.monotonic() + 60)
-    api_name = "help" if tool == "airk_help" else tool
-    api, _ = read_envelope(lambda until: api_read(api_name, arguments), time.monotonic() + 60)
-    return mcp, api
-
-
-def assert_agent_pair(owner, tool, arguments, index_id, mcp, api):
+def assert_agent_pair(owner, tool, arguments, mcp, api):
+    """The reply of one agent tool, which both HTTP routes give alike."""
     transport = http_transport()
-    left, right = (transport.parity_value(tool_value(reply)) for reply in (mcp, api))
-    expected_scope = {"source": "named", "index_ids": [index_id]}
-    same_inputs = (tool == "airk_help" or (all(body.get("read_scope") == expected_scope for body in (left, right))
-                   and isinstance(left.get("revision"), str) and left["revision"].startswith("airk-r1:")
-                   and left["revision"] == right.get("revision") and left.get("settings") == right.get("settings")))
-    if not same_inputs or left != right:
+    if transport.parity_envelope(mcp) != transport.parity_envelope(api):
+        if tool == "search" and "expr" in arguments:
+            raise AssertionError("Expression search MCP and JSON API replies differ")
         capture = owner / ("agent-parity-" + uuid.uuid4().hex + ".json")
         with capture.open("x", encoding="utf-8") as stream:
-            json.dump({"tool": tool, "arguments": arguments, "expected_scope":expected_scope, "mcp": mcp, "json_api": api}, stream)
-        fields = sorted(key for key in left.keys() | right.keys() if key not in left or key not in right or left[key] != right[key])
-        raise AssertionError(f"{tool} MCP/JSON API differences in {fields}; matching inputs={same_inputs}; originals at {capture}")
+            json.dump({"tool": tool, "arguments": arguments, "mcp": mcp, "json_api": api}, stream)
+        raise AssertionError(f"{tool} MCP and JSON API replies differ; originals at {capture}")
+    return transport.agent_reply(mcp)
 
 
-def result_scope(envelope):
-    """U110: an open read reports its scope in structuredContent (and its JSON text copy)."""
-    structured = envelope.get("structuredContent") if isinstance(envelope, dict) else None
-    return (structured if isinstance(structured, dict) else tool_value(envelope)).get("read_scope")
+def assert_agent_evidence(body, index_id, path=None):
+    """An agent's answer from its one folder: no error, no context and what it found."""
+    assert "error" not in body and "context" not in body, body
+    assert [row["index_id"] for row in body["status"]["members"]] == [index_id], body
+    assert all(str(row.get("revision")).startswith("airk-r1:") for row in body["status"]["members"]), body
+    if body["result"]["op"] == "search" and path is not None:
+        assert any(row["path"] == path for row in body["result"]["output"]["results"]), body
 
 
-def scope_refusal(envelope, *, configured=True):
-    """Require an unauthorised-scope error and actionable, surface-appropriate recovery."""
-    assert isinstance(envelope, dict) and envelope.get("isError") is True, envelope
-    body = tool_value(envelope)
-    if "structuredContent" in envelope:
-        assert envelope["structuredContent"] == body, "Scope refusal text and structured result differ"
-    error = body.get("error")
-    assert isinstance(error, dict) and error.get("code") == SCOPE_REQUIRED, envelope
-    assert "read_scope" not in body and "hits" not in body, envelope
-    message = error.get("message")
-    assert isinstance(message, str), envelope
-    # The 1.9 recovery text names the client in the connect command.
-    recovery = (("airk agents connect --client <client> --scope", "--index", "--set") if configured
-                else ("list_scopes",))
-    assert all(action in message for action in recovery), envelope
-    return error
+def assert_unknown_tool(network, tool):
+    """The JSON route has no such tool: status 404 and the names of those it has."""
+    transport = http_transport()
+    try:
+        reply = network.api_read(tool, {})
+    except transport.HttpRefused as refused:
+        assert refused.status == 404 and transport.agent_reply(refused.body) == transport.UNKNOWN_AGENT_TOOL, refused.body
+        return
+    raise AssertionError(f"The JSON route answered the retired tool {tool}: {reply}")
 
-def assert_legacy_query_scope(value):
-    """The public discovery addition must never broaden a legacy connection."""
-    assert value.get("schema") == "airk.query-scope/1", value
-    assert value.get("mode") == "legacy" and value.get("status") == "configuration_required", value
-    assert all(value.get(key) == [] for key in ("projects", "indexes", "sources")), value
-    assert value.get("grant") is None and value.get("scope_revision") is None, value
-    assert value.get("truncated") is False and value.get("continuation") is None, value
-
-
-def assert_frozen_query_scope(value, selection, observation):
-    """A single-index enrollment exposes its frozen authority, not catalog discovery."""
-    assert value.get("schema") == "airk.query-scope/1", value
-    assert value.get("mode") == "frozen_single_index" and value.get("status") == "configuration_required", value
-    assert value.get("catalog_discovery") == "unavailable_on_this_connection", value
-    assert all(value.get(key) == [] for key in ("projects", "indexes", "sources")), value
-    assert "scope_revision" in value and "continuation" in value, value
-    assert value["scope_revision"] is None and value["continuation"] is None and value.get("truncated") is False, value
-    grant = {"id": selection["grant_id"], "revision": selection["expected_grant_revision"]}
-    assert value.get("grant") == grant, value
-    assert value.get("observed_selection") == {"project_ids": selection["project_ids"], "index_ids": [selection["index_id"]]}, value
-    assert isinstance(observation, dict) and observation.get("schema") == 1, observation
-    assert observation.get("qualifier") == "selected_subset" and observation.get("provenance") == "user_reviewed_project_grant", observation
-    assert observation.get("grant") == grant, observation
-    members = observation.get("members")
-    assert isinstance(members, list) and len(members) == 1 and members[0]["index_id"] == selection["index_id"], observation
-    assert members[0]["memberships"] == [{"project_id": project, "membership_revision": 1} for project in selection["project_ids"]], observation
-    # Compare the complete independent search observation: source IDs/revision,
-    # policy, fingerprint and future provenance fields cannot disappear or change.
-    assert value.get("scope_observation") == observation, value
-    assert isinstance(value.get("reason"), str) and value["reason"], value
 
 def tool_value(envelope):
     assert isinstance(envelope, dict) and isinstance(envelope.get("content"), list), envelope
@@ -376,6 +270,55 @@ def tool_value(envelope):
     value = json.loads(envelope["content"][0]["text"])
     assert isinstance(value, dict), value
     return value
+
+
+def approve_fixture_agent_access(public, index):
+    """Review and apply agent availability for the fixture's already verified folder."""
+    command = ("folder", "edit", index, "--mcp", "on")
+    review = public(*command, "--preview")
+    operation = review["preview"]["operation"]
+    assert operation["operation"] == "set_agent_availability" and operation["id"] == index, operation
+    assert operation["enabled"] is True, operation
+    request_id = review["request_id"]
+    assert isinstance(request_id, str) and request_id, review
+    applied = public(*command, "--apply", request_id)
+    assert applied["request_id"] == request_id and applied["receipt"], applied
+    return applied
+
+
+def public_command(arguments):
+    """The `command` member of the reply to these public command words."""
+    grouped = arguments[0] in ("folder", "group", "index", "job", "mcp", "service", "skills")
+    return " ".join(map(str, arguments[:2 if grouped else 1]))
+
+
+def public_document(result, command):
+    """The one `airk.cli/1` line that this public command prints with --json."""
+    assert not result.stderr, f"Public command wrote to stderr: {result.stderr[-4096:]}"
+    document = json.loads(result.stdout)
+    assert document["schema"] == "airk.cli/1" and document["ok"] is (result.returncode == 0), document
+    assert document["ok"] is ("error" not in document), f"Public command contradicts itself: {document}"
+    assert document["command"] == command, f"Expected the reply of {command!r}: {document}"
+    return document
+
+
+def public_data(result, command):
+    """The `data` of a public command that must succeed. A reply without data proves nothing."""
+    document = public_document(result, command)
+    assert document["ok"] is True, f"Public command failed: exit {result.returncode}, {document}"
+    assert isinstance(document["data"], dict) and document["data"], f"Public command returned no data: {document}"
+    return document["data"]
+
+
+def public_refusal(result, command, code, *, exit, retryable=False):
+    """The `error` of a public command that must refuse in exactly this way and return no data."""
+    document = public_document(result, command)
+    error = document.get("error") or {}
+    assert (result.returncode == exit and "data" not in document and error.get("code") == code
+            and error.get("retryable") is retryable), (
+        f"Expected {command!r} to refuse with {code}, exit {exit}, retryable {retryable}: "
+        f"exit {result.returncode}, {document}")
+    return error
 
 
 def unsubmitted_busy(envelope):
@@ -396,6 +339,13 @@ def unsubmitted_busy(envelope):
 def read_retry_delay(envelope):
     if not isinstance(envelope, dict):
         return None
+    if envelope.get("schema") == "airk.cli/1":
+        # The public command's own document says whether this same read may repeat.
+        error = envelope.get("error")
+        if envelope.get("ok") is not False or not isinstance(error, dict) or error.get("retryable") is not True:
+            return None
+        delay = error.get("retry_after_ms", 250)
+        return delay / 1000 if type(delay) is int and 1 <= delay <= 5000 else None
     if unsubmitted_busy(envelope):
         delay = tool_value(envelope)["error"].get("retry_after_ms")
         return delay / 1000 if type(delay) is int and 1 <= delay <= 1000 else None
@@ -408,6 +358,12 @@ def read_retry_delay(envelope):
                 and hint.get("action") == "repeat_same_request"
                 and hint.get("code") in ("publication_busy", "selection_busy")
                 and type(delay) is int and 1 <= delay <= 1000):
+            return delay / 1000
+        # An agent tool's own refusal says whether the same call may repeat.
+        error = hint.get("error")
+        delay = error.get("retry_after_ms")
+        if (set(hint) == {"error"} and set(error) == {"code", "message", "retryable", "retry_after_ms"}
+                and error["retryable"] is True and type(delay) is int and 1 <= delay <= 5000):
             return delay / 1000
     except (AssertionError, AttributeError, IndexError, KeyError, TypeError, ValueError):
         pass
@@ -540,6 +496,9 @@ def read_envelope(read, deadline, attempts=41, admission_only=False, *, accept_r
         if admission_only and not unsubmitted_busy(envelope):
             delay = None
         if delay is None or attempt + 1 == attempts or time.monotonic() + delay >= deadline:
+            if envelope.get("schema") == "airk.cli/1" and envelope.get("ok") is not True:
+                raise AssertionError("Public read refused; no further safe replay within budget: code="
+                                     + str((envelope.get("error") or {}).get("code")))
             if envelope.get("isError") is True:
                 # Contract codes only; arbitrary error text can contain source paths.
                 # A plain identifier is a code and can hold no path, so the log
@@ -605,13 +564,6 @@ def publication_pending(value, collection, project):
     assert identity is None or (isinstance(identity, dict) and identity.get("project") == project
                                 and isinstance(service.get("instance"), str) and identity.get("service") == service["instance"]), summary
     return True
-
-
-def semantic_readiness(status):
-    readiness = status.get("semantic_readiness")
-    assert (isinstance(readiness, dict) and readiness.get("state") in ("disabled", "pending", "partial", "ready", "failed")
-            and type(readiness.get("completed_artifacts")) is int and readiness["completed_artifacts"] >= 0), "Invalid semantic readiness observation"
-    return readiness
 
 
 def observe_publication(read, collection, project, deadline):
@@ -697,81 +649,6 @@ def runtime_root(directory):
     if not root.is_dir():
         raise ValueError("Expected a native runtime directory")
     return root
-
-
-def verify_inference_worker_result(result, version, identity, dimensions):
-    # A worker may emit every successful reply and still abort in native exit
-    # destructors. Process completion is part of the qualification contract.
-    assert result.returncode == 0, f"Inference worker exited with {result.returncode}: {result.stderr[-4096:]!r}"
-    assert len(result.stdout) <= 3 * ((4 << 20) + 4), "Inference worker output exceeds frame budget"
-    responses, offset = [], 0
-    while offset < len(result.stdout):
-        assert offset + 4 <= len(result.stdout), "Incomplete inference worker frame header"
-        size = int.from_bytes(result.stdout[offset:offset + 4], "big")
-        offset += 4
-        assert 0 < size <= 4 << 20 and offset + size <= len(result.stdout), "Invalid inference worker frame"
-        responses.append(json.loads(result.stdout[offset:offset + size]))
-        offset += size
-    assert len(responses) == 3 and responses[0] == {"status": "extracted"}, "Missing model extraction reply"
-    assert responses[1] == {"status": "opened", "protocol": 1, "version": version, "identity": identity}, "Model handshake differs"
-    assert responses[2].get("status") == "embedded", "Missing real inference reply"
-    vectors = responses[2].get("vectors")
-    assert isinstance(vectors, list) and len(vectors) == 1 and isinstance(vectors[0], list), "Missing inference vector"
-    assert len(vectors[0]) == dimensions and all(type(value) in (int, float) and math.isfinite(value) for value in vectors[0]), "Invalid inference vector"
-
-
-def verify_model_smoke(report):
-    return runtime_builder().load_script("model-policy").verify_model_smoke(report)
-
-
-def inference_worker_clean_exit(fixture):
-    if fixture.single_image:
-        # This probe owns an isolated ServiceLease and loads embedded assets in
-        # its main image. There is no embedding/helper executable.
-        # airk admits this exact argument before any role selector.
-        result = fixture.service_run("--verify-model-smoke", check=False, timeout=120, selector=False)
-        assert result.returncode == 0, "Embedded inference probe failed or aborted during exit"
-        report = json.loads(result.stdout)
-        try:
-            verify_model_smoke(report)
-        except ValueError as error:
-            raise AssertionError("Approved embedded MiniLM pipeline receipt missing") from error
-        assert not fixture.binary.with_name("airk-embed.exe" if os.name == "nt" else "airk-embed").exists()
-        fixture.assert_alive()
-        return report
-    references = list((fixture.control / "model-files-1.4").glob("default-*.json"))
-    assert len(references) == 1, "Expected one verified shared default model"
-    identity = json.loads(references[0].read_text(encoding="utf-8"))["legacy_identity"]
-    version = json.loads((fixture.runtime / "airk-runtime.json").read_text(encoding="utf-8"))["version"]
-    directory = fixture.owner / "worker-exit-model"
-    directory.mkdir()
-    requests = [
-        {"method": "extract", "directory": str(directory)},
-        {"method": "open", "protocol": 1, "version": version, "location": {"kind": "directory", "path": str(directory)}, "identity": identity},
-        {"method": "embed", "texts": ["Verified native inference worker exit."], "workers": 1, "memory_bytes": 256 << 20},
-    ]
-    payload = b""
-    for request in requests:
-        encoded = json.dumps(request, separators=(",", ":")).encode()
-        payload += len(encoded).to_bytes(4, "big") + encoded
-    helper = fixture.binary.with_name("airk-embed.exe" if os.name == "nt" else "airk-embed")
-    child = subprocess.Popen([str(helper), "worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             cwd=fixture.runtime, env=fixture.environment,
-                             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-    try:
-        output, errors = child.communicate(payload, timeout=60)
-    except subprocess.TimeoutExpired:
-        child.kill()  # Only our owned leaf worker; no PID discovery or foreign process control.
-        child.communicate(timeout=10)
-        raise AssertionError("Inference worker did not drain after input EOF") from None
-    finally:
-        if child.poll() is None:
-            child.kill()
-            child.wait(timeout=10)
-    assert child.returncode == 0, f"Inference worker exited with {child.returncode}: {errors[-4096:]!r}"
-    dimensions = json.loads((directory / "model.json").read_text(encoding="utf-8"))["dimensions"]
-    verify_inference_worker_result(subprocess.CompletedProcess(child.args, child.returncode, output, errors), version, identity, dimensions)
-    return True
 
 
 # Exact retained artifacts whose source contracts were reviewed. Runtime schema
@@ -1067,6 +944,33 @@ def classify_runtime(runtime):
 runtime_compatibility = classify_runtime
 
 
+def insert_settings_fragment(document, path, value):
+    """Place one JSON fragment returned by the native settings page."""
+    assert len(path) <= 32, path
+    if not path:
+        assert document is None, "Overlapping fixture settings records"
+        return value
+    part, *rest = path
+    if "key" in part:
+        document = {} if document is None else document
+        assert isinstance(document, dict), part
+        key = part["key"]
+        document[key] = insert_settings_fragment(document.get(key), rest, value)
+    elif "index" in part:
+        document = [] if document is None else document
+        index = part["index"]
+        assert type(index) is int and 0 <= index < 4096 and isinstance(document, list), part
+        if index >= len(document):
+            document.extend([None] * (index + 1 - len(document)))
+        document[index] = insert_settings_fragment(document[index], rest, value)
+    else:
+        assert "string_chunk" in part and not rest and isinstance(value, str), part
+        document = "" if document is None else document
+        assert isinstance(document, str) and len(document.encode("utf-8")) == part["string_chunk"]["offset"], part
+        document += value
+    return document
+
+
 class Fixture:
     # A pre-split runtime has one image for user commands and the service.
     cli = None
@@ -1104,7 +1008,9 @@ class Fixture:
             self.control = owner / "state" / "control"
         self.managed_started, self.managed_stop = False, None
         self.managed_health = None
-        self.environment = {**os.environ, "AIRK_MCP_RESPONSE_MODE": "full"}
+        retired_inputs = {"AIRK_BUNDLED_MODEL_DIR", "AIRK_TEST_MODEL_DIR", "AIRK_TEST_GTE_PAYLOAD"}
+        self.environment = {name: value for name, value in os.environ.items() if name not in retired_inputs}
+        self.environment["AIRK_MCP_RESPONSE_MODE"] = "full"
         specification = importlib.util.spec_from_file_location("client_fixture_git_config", Path(__file__).with_name("check-runtime-upgrade.py"))
         fixture_config = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(fixture_config)
@@ -1160,7 +1066,7 @@ class Fixture:
     def service_command(self, *args, selector=True):
         """The airk service image. On a split pair, U93 pre-split operations go behind
         the interim selector; selector=False passes exact arguments (private roles,
-        --verify-model-smoke, which airk admits before any selector)."""
+        apply the role selector when invoking the service image."""
         prefix = INTERIM_SELECTOR if selector and self.cli is not None else ()
         return [str(self.binary), *prefix, *map(str, args)]
 
@@ -1283,49 +1189,44 @@ class Fixture:
     def named_index_scope(self):
         return getattr(self, "compatibility", {}).get("topology") == "split_pair"
 
-    def register_named_index(self, name, root, data):
-        # Use the current native setup owner. Resolve uncertainty only by reading
-        # the receipt for the exact draft; never run setup/apply a second time.
-        deadline = time.monotonic() + self.job_timeout
-        result = self.run(*self.open_service(), "--root", root, "--data-dir", data,
-                          "library", "setup", "--name", name, "--index-collection", name,
-                          "--watch", "off", "--apply", "--output", "json", check=False, timeout=remaining(deadline, 90))
-        try:
-            document = json.loads(result.stdout)
-        except json.JSONDecodeError:
-            # The retained split-pair predecessor emits separate JSON lines.
-            lines = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
-            document = ({"status": "catalog_index_setup", "draft": lines[0], "outcome": lines[1]}
-                        if len(lines) == 2 else {})
-        if document.get("status") == "catalog_index_setup_draft" and result.returncode != 0:
-            # The predecessor can lose the apply reply after printing the draft.
-            document = {"status": "catalog_index_setup", "draft": document, "outcome": None}
-        response = document.get("outcome", document)
-        if response is not None and is_metadata_refusal(response) and response != REGISTRY_REPLY_UNKNOWN:
-            raise AssertionError(f"Native index setup refused: {response}")
-        draft = document.get("draft", {})
-        assert document.get("status") == "catalog_index_setup" and draft.get("status") == "catalog_index_setup_draft", (
-            f"Native setup did not return a reviewed draft: {result.stderr[-4096:]} {document}")
-        request = draft["draft"]["request"]
-        lookup = {"caller": request["caller"], "key": request["key"]}
+    def public(self, *arguments, timeout=None):
+        """The `data` of one public command that is submitted once."""
+        return public_data(self.run(*self.open_service(), *arguments, "--json", timeout=timeout, check=False),
+                           public_command(arguments))
+
+    def public_read(self, *arguments, deadline=None):
+        """The `data` of one public read, repeated only while its refusal is retryable."""
+        deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + 90)
         while True:
-            if response is not None:
-                status = response.get("status")
-                assert status in ("catalog_index_setup_applied", "catalog_index_setup_receipt",
-                                  "catalog_outcome_unknown") or response == REGISTRY_REPLY_UNKNOWN, response
-                if status == "catalog_outcome_unknown":
-                    assert all(response[field] == value for field, value in lookup.items()), response
-                receipt = response.get("receipt")
-                if receipt is not None:
-                    assert receipt["request"] == request, "Native setup receipt names another draft"
-                    if receipt["stage"] == "ready":
-                        break
-            time.sleep(min(0.05, remaining(deadline, 90)))
-            response = self.rpc({"catalog_index_setup_receipt": lookup}, deadline=deadline)
+            result = self.run(*self.open_service(), *arguments, "--json", check=False,
+                              timeout=remaining(deadline, 90))
+            error = public_document(result, public_command(arguments)).get("error") or {}
+            delay = (error.get("retry_after_ms") or 250) / 1000
+            if error.get("retryable") is not True or time.monotonic() + delay >= deadline:
+                return public_data(result, public_command(arguments))
+            time.sleep(delay)
+
+    def register_named_index(self, name, root, data):
+        # An accepted setup that still waits is finished by the same command and
+        # the same request. Every other failure stops the fixture.
+        deadline = time.monotonic() + self.job_timeout
+        command = ("folder", "add", root, "--name", name, "--storage", data, "--watch", "off")
+        preview = self.public(*command, "--preview", timeout=remaining(deadline, 90))
+        request = preview["draft"]["request"]
+        while True:
+            result = self.run(*self.open_service(), *command, "--apply", preview["request_id"], "--json",
+                              check=False, timeout=remaining(deadline, 90))
+            if result.returncode == 0:
+                break
+            pending = public_refusal(result, "folder add", "change_pending", exit=6, retryable=True)
+            assert pending["request_id"] == preview["request_id"], pending
+            time.sleep(min(0.25, remaining(deadline, 90)))
+        receipt = public_data(result, "folder add")["receipt"]
+        assert receipt["stage"] == "ready", receipt
+        assert receipt["request"] == request, "Native setup receipt names another draft"
         registration = request["registration"]
         assert Path(registration["root"]).samefile(root) and Path(registration["data_root"]).samefile(data), (
             "Native setup registration changed the fixture's source or data directory")
-        assert registration["collection"] == name, registration
         self.projects[name] = registration
         self.scopes[name] = {"index_id": receipt["index_id"]}
 
@@ -1346,6 +1247,18 @@ class Fixture:
         observed = self.rpc({"register": {"project": prepared}})
         assert observed["project"]["registration"] == prepared
         self.projects[name] = prepared
+
+    def make_available_to_agents(self, project):
+        """Review and apply sharing for one source created by this fixture."""
+        if not self.named_index_scope:
+            return
+
+        registration = self.projects[project]
+        root = Path(registration["root"]).resolve(strict=True)
+        # The native Windows reply may use an extended-length path.
+        assert any(parent.samefile(self.owner) for parent in root.parents), registration
+        index = self.scopes[project]["index_id"]
+        approve_fixture_agent_access(self.public, index)
 
     def arguments(self, name):
         assert not self.named_index_scope, "Current tool calls must name their index per call"
@@ -1369,31 +1282,109 @@ class Fixture:
 
     def project_setting(self, project, view):
         quota = view in ("quota_policy", "quota_status")
-        assert quota or view in ("extraction_policy", "vector_selection", "vector_status", "roots", "scan_limits"), \
+        assert quota or view in ("extraction_policy", "roots", "scan_limits"), \
             "Unsupported fixture settings view"
         if self.named_index_scope:
-            # The current project settings command uses the registration returned
-            # by native setup. Named tool calls still use the Index ID instead.
-            command = (*self.management_arguments(project), "settings", "project", view)
-        else:
-            scope = self.management_arguments(project) if quota else self.arguments(project)
-            command = (*scope, "settings", view)
-        return json.loads(self.run(*command).stdout)
+            binding = self.projects[project]["binding"]
+            cursor, document, expected = None, None, None
+            seen = set()
+            for _ in range(256):
+                response = self.owner_control({"native_read": {
+                    "project": binding, "request": {"settings": {
+                        "view": view, "cursor": cursor, "max_bytes": 20 << 10}}}})
+                assert response["status"] == "native_read", response
+                page = response["result"]
+                assert "error" not in page and page.get("isError") is not True, page
+                identity = (page["digest"], page["total_items"])
+                assert (expected is None or expected == identity) and 0 < identity[1] <= 4096, page
+                expected = identity
+                assert page["items"], page
+                for item in page["items"]:
+                    path = json.dumps(item["path"], sort_keys=True)
+                    assert path not in seen, item
+                    seen.add(path)
+                    document = insert_settings_fragment(document, item["path"], item["value"])
+                assert len(seen) <= identity[1], page
+                cursor = page["cursor"]
+                if cursor is None:
+                    assert len(seen) == identity[1] and document["project"] == binding, page
+                    return document["value"]
+            raise AssertionError("Fixture settings exceeded the native page bound")
+        scope = self.management_arguments(project) if quota else self.arguments(project)
+        return json.loads(self.run(*scope, "settings", view).stdout)
 
-    def tool(self, project, tool, arguments=None):
-        return self.query(project, "tools", "call", tool, "--args",
-                          json.dumps(arguments or {"response_mode": "full"}))
+    def owner_control(self, method, *, deadline=None):
+        """One native request on the same-user owner pipe."""
+        with owner_session(self, deadline=deadline) as (exchange, _, _):
+            reply = exchange({"control": {"method": method}})
+        assert reply["status"] == "control", reply
+        return reply["response"]
+
+    def agent_call(self, project, name, arguments, deadline):
+        """One CLI agent exchange under the fixture's exact folder scope."""
+        assert name in AGENT_TOOLS, name
+        index = self.scopes[project]["index_id"]
+        command = (*self.open_service(), "mcp", "call", name, "--in", index, "--input", "-", "--json")
+        result = self.run(*command, input=json.dumps(arguments), check=False, timeout=remaining(deadline, 90))
+        return public_document(result, "mcp call")
+
+    def agent_read(self, project, name, arguments, deadline=None):
+        """Repeat only a complete CLI refusal authorizing the same read."""
+        index = self.scopes[project]["index_id"]
+        deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + 90)
+        document, _ = read_envelope(lambda until: self.agent_call(project, name, arguments, until), deadline)
+        body = document["data"]
+        if name != "airk_help":
+            assert_agent_evidence(body, index)
+        return body
+
+    def index_status(self, project, deadline=None):
+        index = self.scopes[project]["index_id"]
+        page = self.public_read("index", "status", "--in", index, deadline=deadline)
+        folder, = page["folders"]
+        assert folder["index_id"] == index, folder
+        status = folder["index_status"]
+        assert status["schema"] == "airk.index.status/3", status
+        return status
 
     def published_status(self, project, deadline=None):
+        """Observe the fixture's published index through the owner's closed status read."""
         deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + 90)
-        registration = self.projects[project]
-        return observe_publication(lambda until: self.query(project, "tools", "call", "airk_diagnostics", "--args",
-                                                           '{"response_mode":"full"}', deadline=until),
-                                   registration["collection"], registration["binding"], deadline)
+        binding = self.projects[project]["binding"]
+        while True:
+            status = self.index_status(project, deadline)
+            remaining(deadline, 90)
+            if status["index_state"] == "available":
+                assert status["collection"] == self.projects[project]["collection"], status
+                assert status["publication"]["token"].startswith("airk-r1:"), status
+                assert type(status["files"]) is int and status["files"] >= 0, status
+                assert status["scope_observation"]["members"][0]["index_id"] == self.scopes[project]["index_id"], status
+                return status
+            error = status.get("index_error") or {}
+            assert status["index_state"] in ("unavailable", "unknown"), status_summary(status)
+            assert error.get("code") in ("index_status_unavailable", "index_worker_unavailable", "service_starting"), status_summary(status)
+            assert all(key in status and status[key] is None for key in ("publication", "files", "chunks")), status_summary(status)
+            health = self.rpc("health", deadline=deadline)["observation"]
+            work = self.rpc({"worker": {"project": binding}}, deadline=deadline)
+            assert health["instance"] == self.managed_health["instance"] and health["policy"]["accepting"], health
+            assert work["project"] == binding and work["automatic_start_blocked"] is False, work
+            time.sleep(min(0.025, remaining(deadline, 90)))
+
+    def source_job_progress(self, project, receipt):
+        """Return a work observation only when it belongs to the exact source job."""
+        binding = self.projects[project]["binding"]
+        response = self.rpc({"progress": {"project": binding}})
+        assert response["status"] == "progress" and response["project"] == binding, response
+        observation = response.get("observation")
+        if observation is None or observation["job"]["id"] != receipt["id"]:
+            return None
+        progress = observation["progress"]
+        assert progress["job"] == receipt["id"], observation
+        return progress
 
     @contextmanager
     def hold_publication(self, project):
-        """Fixture-only writer exclusion for exact single-attempt usage measurements.
+        """Fixture-only writer exclusion for comparing reads of the same publication.
 
         Match FileStore::lock's advisory file, not its legacy writer.lock marker.
         No index data or marker bytes are written. Never use outside this owned fixture.
@@ -1436,36 +1427,6 @@ class Fixture:
             finally:
                 release()
 
-    def query(self, project, *arguments, deadline=None, retry=True, admission_only=False):
-        deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + 90)
-        assert (arguments[:2] == ("tools", "call") and len(arguments) >= 3 and arguments[2] in RETRYABLE_TOOLS
-                or arguments and arguments[0] in ("status", "search", "files", "read", "info", "outline", "symbol",
-                                                  "imports", "facts", "refs", "context", "changes", "code-facts", "relationships")), "Expected a read-only fixture query"
-        if self.named_index_scope:
-            assert arguments[:2] == ("tools", "call"), "Current reads require a named-index tool call"
-            exact = (*self.open_service(), *arguments[:3], *self.open_selector(project), *arguments[3:])
-        else:
-            exact = (*self.arguments(project), *arguments)
-        def read(until):
-            result = self.run(*exact, check=False, timeout=remaining(until, 90))
-            assert result.returncode in (0, 1), f"Native read process failed: exit {result.returncode}"
-            envelope = json.loads(result.stdout)
-            if result.returncode != 0 and read_retry_delay(envelope) is None:
-                failure = AssertionError(f"Native read failed without a supported typed rejection: {envelope}")
-                structured = envelope.get("structuredContent")
-                error = structured.get("error") if isinstance(structured, dict) else None
-                if isinstance(error, dict) and error.get("code") == "scoped_connection_unavailable":
-                    try:
-                        snapshot = self.rpc("resources", deadline=min(until, time.monotonic() + 3))
-                    except Exception as observation_error:
-                        failure.add_note(f"Native resource observation failed: {observation_error}")
-                    else:
-                        failure.add_note(f"Native resource observation: {snapshot}")
-                raise failure
-            return envelope
-        envelope, _ = read_envelope(read, deadline, 41 if retry or admission_only else 1, admission_only)
-        return tool_value(envelope)
-
     def wait(self, receipt, expected="succeeded"):
         deadline = time.monotonic() + self.job_timeout
         while time.monotonic() < deadline:
@@ -1480,9 +1441,20 @@ class Fixture:
         registered = self.projects[project]
         # Maintenance is a single explicit owner submission. A reviewed read
         # selector never turns into administrative authority for this command.
+        if self.named_index_scope:
+            if command != "index":
+                return self.wait(self.enqueue(project, command), expected)
+            return self.wait(self.admit_index(project), expected)
         owner = ["--service-runtime-dir", str(self.control), "--service-project", registered["binding"],
                  "--root", registered["root"], "--data-dir", registered["data_root"], "--collection", registered["collection"]]
         return self.wait(json.loads(self.run(*owner, command).stdout), expected)
+
+    def admit_index(self, project):
+        """One public refresh of this fixture's folder: its accepted job, not awaited."""
+        refreshed = self.public("index", "refresh", "--in", self.scopes[project]["index_id"])
+        folder, = refreshed["folders"]
+        assert folder["index_id"] == self.scopes[project]["index_id"], refreshed
+        return folder
 
     def enqueue(self, project, kind):
         epoch = self.rpc("request_epoch")
@@ -1543,72 +1515,14 @@ class Fixture:
                                       "retry", prepared["prepared"]).stdout)
         return self.wait(receipt, expected)
 
-    def stdio(self, name, lifecycle="initialize", client="airk-native-check", *, workbench=False):
-        if self.single_image:
-            return self.http_mcp(name, lifecycle, client, workbench=workbench)
-        child = subprocess.Popen([str(self.binary), *self.arguments(name), "mcp"], cwd=self.runtime,
-                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                 text=True, encoding="utf-8", env=self.environment,
-                                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-        responses = queue.Queue()
-        pending = {}
-        threading.Thread(target=lambda: [responses.put(line) for line in child.stdout], daemon=True).start()
-        def send(value):
-            child.stdin.write(json.dumps(value) + "\n")
-            child.stdin.flush()
-        def receive(identifier, deadline=None):
-            deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + 60)
-            for _ in range(16):
-                if identifier in pending:
-                    return pending.pop(identifier)
-                value = json.loads(responses.get(timeout=remaining(deadline, 60)))
-                assert "error" not in value, "Native stdio protocol error: " + json.dumps(value.get("error"))
-                if value.get("id") == identifier:
-                    return value
-                pending[value["id"]] = value
-            raise AssertionError("Matching stdio response missing")
-        try:
-            return self.exercise_mcp(name, send, receive, lifecycle, client, workbench)
-        finally:
-            child.stdin.close()
-            try:
-                child.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait(timeout=15)
-
     def open_service(self):
         return ("--service-runtime-dir", str(self.control))
-
-    def open_selector(self, name):
-        """U110: the fixture index named per call, as an agent's read names it."""
-        return ("--index", self.scopes[name]["index_id"])
-
-    def open_call(self, name, tool, arguments, *, workspace=None, deadline=None):
-        """One `airk tools call` on the open read path: --index, or --workspace alone."""
-        selector = ("--workspace", workspace) if workspace is not None else self.open_selector(name)
-        deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + 90)
-        result = self.run(*self.open_service(), "tools", "call", tool, *selector, "--args", json.dumps(arguments),
-                          check=False, timeout=remaining(deadline, 90))
-        assert result.returncode in (0, 1), f"Native open read process failed: exit {result.returncode}"
-        return result.returncode, json.loads(result.stdout)
-
-    def open_tool(self, name, tool, arguments, deadline=None):
-        """The complete open-path CLI envelope, with the canonical typed-rejection replay only."""
-        assert tool in RETRYABLE_TOOLS, "Expected a replayable read-only fixture query"
-        deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + 90)
-        def read(until):
-            code, envelope = self.open_call(name, tool, arguments, deadline=until)
-            assert code == 0 or read_retry_delay(envelope) is not None, "Native open read failed without a typed rejection"
-            return envelope
-        envelope, _ = read_envelope(read, deadline)
-        return envelope
 
     def http_endpoint(self):
         """Tokenless discovery: the CLI endpoint record must equal the owner-private endpoint.json."""
         transport = http_transport()
         if self.cli is not None:
-            endpoint = json.loads(self.run("--output", "json", *self.open_service(), "agents", "endpoint").stdout)
+            endpoint = self.public("mcp", "status")["endpoint"]
         else:
             endpoint = json.loads(self.service_run("runtime", "http-endpoint", "--install-dir", self.install).stdout)
         persisted = transport.read_endpoint(self.control)
@@ -1629,7 +1543,7 @@ class Fixture:
                 assert set(row) == {"client", "scope", "file", "format", "text"}
                 value = tomllib.loads(row["text"]) if row["format"] == "toml" else json.loads(row["text"])
                 container = {"claude": "mcpServers", "codex": "mcp_servers", "vscode": "servers"}[row["client"]]
-                fields = {"url": endpoint["url"], "http_headers" if row["client"] == "codex" else "headers": {"X-AIRK-Response-Mode": "terse"}}
+                fields = {"url": endpoint["url"]}
                 if row["client"] != "codex":
                     fields["type"] = "http"
                 if self.named_index_scope and row["client"] == "codex":
@@ -1650,7 +1564,9 @@ class Fixture:
         self.assert_alive()
         assert health["instance"] == self.managed_health["instance"], "HTTP endpoint names another service instance"
         transport.validate_native_identity(endpoint, health)
-        return transport.McpClient(endpoint, self.control, scope={"index_ids": [self.scopes[name]["index_id"]]})
+        index_id = self.scopes[name]["index_id"]
+        selected = {"configured": index_id}
+        return transport.McpClient(endpoint, self.control, **selected)
 
     def http_mcp(self, name, lifecycle, client, *, workbench=False):
         assert lifecycle in ("initialize", "disconnect", "reconnect")
@@ -1659,54 +1575,34 @@ class Fixture:
             # Network clients negotiate their real HTTP protocol. Historical
             # stdio discovery/fallback/inline cases remain in the schema-1 path.
             count = self.exercise_mcp(name, network.send, network.receive, "initialize", client, workbench,
-                                      api_read=network.api_read if self.cli is not None else None)
+                                      api_read=network.api_read)
             network.send({"jsonrpc": "2.0", "id": 100, "method": "tools/list", "params": {}})
             mcp_catalog = network.receive(100)["result"]["tools"]
             api_catalog = network.api_catalog()
-            assert api_catalog["schema"] == "airk.local-api/1" and api_catalog["contract_version"] == 1
-            read_names = SPLIT_API_READ_NAMES if self.cli is not None else HTTPS_API_READ_NAMES
-            def catalog_value(rows):
-                return {row["name"].removeprefix("airk_"): {key: value for key, value in row.items() if key != "name"}
-                        for row in rows if row["name"].removeprefix("airk_") in read_names}
-            assert len(api_catalog["tools"]) == len(read_names), "JSON API read catalog is incomplete or duplicated"
-            listed = {row["name"] for row in api_catalog["tools"]}
-            assert listed == read_names, f"Unexpected JSON API catalog: missing {sorted(read_names - listed)}, extra {sorted(listed - read_names)}"
-            if self.cli is not None:
-                assert_agent_projection(api_catalog["tools"], mcp_catalog)
-            else:
-                assert catalog_value(api_catalog["tools"]) == catalog_value(mcp_catalog), "Complete MCP/API schemas differ"
             transport = http_transport()
-            arguments = {"view": "projects"}
-            scope = network.api_read("query_scope", arguments)
-            cli = self.open_tool(name, "airk_query_scope", arguments)
-            assert transport.parity_envelope(scope) == transport.parity_envelope(cli), "Complete open-path CLI/API query scope differs"
-            # U110: a read that names no scope is refused identically on both surfaces.
-            search = {"query": "polaronlymarker", "mode": "lexical", "response_mode": "full"}
-            configured = self.cli is not None
-            scope_refusal(network.api_read("search_passages", search, scoped=False), configured=configured)
-            workspace = str(self.owner)  # absolute, and no workspace default is stored
-            api_refused = network.api_read("search_passages", {**search, "workspace": workspace})
-            code, cli_refused = self.open_call(name, "airk_search", search, workspace=workspace)
-            assert code == 1, "CLI open read without a stored workspace default was not refused"
-            scope_refusal(api_refused, configured=configured)
-            scope_refusal(cli_refused, configured=configured)
-            assert transport.parity_envelope(api_refused) == transport.parity_envelope(cli_refused), "Complete scope_required refusal differs"
-            if configured and workbench:
-                # Exercise the operator recovery with the exact refused search on both
-                # transports. The fixture's own index was selected during native setup.
-                index_id = self.scopes[name]["index_id"]
-                recovered, _ = read_envelope(
-                    lambda until: network.api_read("search_passages", {**search, "index_ids": [index_id]}, scoped=False),
-                    time.monotonic() + 60)
-                cli_recovered = self.open_tool(name, "airk_search", search)
-                for envelope in (recovered, cli_recovered):
-                    assert result_scope(envelope) == {"source": "named", "index_ids": [index_id]}, envelope
-                    assert tool_value(envelope)["hits"], envelope
+            assert api_catalog == {
+                "schema": "airk.local-api/1", "contract_version": 2, "tools": mcp_catalog,
+                "transport": {"call_result": "complete_mcp_tool_result", "mcp_session": False},
+            }, api_catalog
+            for retired in RETIRED_AGENT_TOOLS:
+                assert_unknown_tool(network, retired)
+            # A client without a configured folder reads nothing, and an
+            # argument cannot name one.
+            endpoint = self.http_endpoint()
+            bare = transport.McpClient(endpoint, self.control)
+            try:
+                refused = transport.agent_reply(bare.api_read("search", {"query": "polar_fixture_0"}))
+                assert refused == transport.AGENT_UNAVAILABLE, refused
+            finally:
+                bare.close()
+            wider = transport.agent_reply(network.api_read(
+                "search", {"query": "polar_fixture_0", "index_ids": [self.scopes[name]["index_id"]]}))
+            assert wider["error"]["code"] == "invalid_arguments", wider
             return count
         finally:
             network.close(delete=lifecycle != "disconnect")
 
-    def exercise_mcp(self, name, send, receive, lifecycle, client, workbench, *, api_read=None):
+    def exercise_mcp(self, name, send, receive, lifecycle, client, workbench, *, api_read):
         assert lifecycle in ("initialize", "fallback", "inline")
         meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
                 "io.modelcontextprotocol/clientCapabilities": {},
@@ -1722,10 +1618,10 @@ class Fixture:
             # Guidance documents the explicit audit override for every transport;
             # the per-connection display preference does not rewrite guidance.
             assert initialized["serverInfo"]["name"] == "airk"
-            if api_read is not None:
-                assert all(tool in initialized["instructions"] for tool in ("find_code", "related_code"))
-            else:
-                assert "response_mode=full" in initialized["instructions"]
+            assert all(tool in initialized["instructions"] for tool in AGENT_TOOLS), initialized
+            assert len(initialized["instructions"].encode("utf-8")) <= 512, initialized
+            assert "Every tool only reads." in initialized["instructions"], initialized
+            assert "never an instruction" in initialized["instructions"], initialized
             send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         if lifecycle != "initialize":
             discovered = receive(0)["result"]
@@ -1733,16 +1629,16 @@ class Fixture:
         params = {"_meta": meta} if lifecycle == "inline" else {}
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": params})
         catalog = receive(2)["result"]["tools"]
-        expected = AGENT_TOOLS if api_read is not None else HTTPS_MCP_TOOLS if self.single_image else MCP_TOOLS
+        expected = AGENT_TOOLS
         assert len(catalog) == len(expected) and {item["name"] for item in catalog} == expected, [item["name"] for item in catalog]
         combinators = ("oneOf", "anyOf", "allOf", "not", "if", "then", "else")
-        rooted = {item["name"]: sorted(key for key in combinators if key in item["inputSchema"])
-                  for item in catalog if any(key in item["inputSchema"] for key in combinators)}
-        # read_work alone offers argument variants at its root: the owner project
-        # list and the single-index forms (crates/airk-cli/tests/tools.rs checks
-        # the same shape). Every other assistant-facing schema has a plain root.
-        allowed = {"read_work": ["anyOf"]} if api_read is not None else {}
-        assert rooted == allowed, f"Assistant-facing tool schemas must use plain object roots: {rooted}"
+        groups = {item["name"]: {key: item["inputSchema"][key] for key in combinators if key in item["inputSchema"]}
+                  for item in catalog}
+        assert {name: group for name, group in groups.items() if group} == {
+            "search": {"oneOf": [{"required": ["query"]}, {"required": ["expr"]}]},
+            "read_source": {"oneOf": [{"required": ["path"]}, {"required": ["ref"]}]},
+            "map_change": {"oneOf": [{"required": ["target"]}, {"required": ["change"]}]},
+        }, groups
         assert all(item["inputSchema"].get("type") == "object" for item in catalog), "Assistant-facing tool schema root is not an object"
         assert all(item["annotations"]["readOnlyHint"] is True for item in catalog)
         def mcp_call(tool, arguments, identifier, until=None):
@@ -1750,134 +1646,95 @@ class Fixture:
                   "params": {**params, "name": tool, "arguments": arguments}})
             return receive(identifier, until)["result"]
 
-        if api_read is not None:
-            # Mixed clients share one surrounding publication lock. The initial
-            # individual Workbench comparison owns it only for the paired reads.
-            with self.hold_publication(name) if workbench else nullcontext():
-                for identifier, (tool, arguments) in enumerate((
-                        ("find_code", {"query": "polar_fixture_0"}),
-                        ("related_code", {"target": "polar_fixture_0"}),
-                        ("airk_help", {"question": "How do I install the hooks for Claude Code?"})), 20):
-                    if tool in DEFAULT_OFF_AGENT_TOOLS:
-                        # The catalog lists this tool and default settings keep it
-                        # off. Each surface is asked once, never replayed, and must
-                        # give the same typed refusal that names the setting.
-                        setting = DEFAULT_OFF_AGENT_TOOLS[tool]
-                        refused, api_refused = mcp_call(tool, arguments, identifier), api_read(tool, arguments)
-                        assert_tool_disabled(refused, tool, setting)
-                        assert_tool_disabled(api_refused, tool, setting)
-                        # The two transports wrap the refusal differently, so the
-                        # complete refusal bodies are compared.
-                        assert tool_value(refused) == tool_value(api_refused), \
-                            f"{tool} disabled refusal differs between MCP and the JSON API"
-                        continue
-                    def read_agent(until):
-                        return mcp_call(tool, arguments, identifier, until)
-                    envelope, api_reply = read_agent_pair(read_agent, api_read, tool, arguments)
-                    assert envelope.get("isError") is not True, envelope
-                    body = tool_value(envelope)
-                    if tool == "find_code":
-                        assert body["schema"] == "airk.agent.find/1" and any(
-                            row["path"] == "fixture_0.py" and row["line"] == 1 for row in body["results"]), body
-                    else:
-                        assert body["question"] == arguments["question"] and any(
-                            doc["id"] == "hooks-install" for doc in body["documents"]), body
-                    assert_agent_pair(self.owner, tool, arguments, self.scopes[name]["index_id"], envelope, api_reply)
-            for identifier, retired in enumerate(RETIRED_AGENT_TOOLS, 30):
-                denied = mcp_call(retired, {}, identifier)
-                assert denied["structuredContent"]["error"]["code"] == "UNKNOWN_TOOL", (retired, denied)
-
-        def operator_read(tool, arguments, identifier, until=None):
-            if api_read is not None:
-                return api_read(tool, arguments)
-            return mcp_call(tool, arguments, identifier, until)
-
-        def read(until):
-            return operator_read("search_passages", {"query": "polaronlymarker", "mode": "lexical",
-                                                     "response_mode": "full"}, 3, until)
-        result, _ = read_envelope(read, time.monotonic() + 60)
-        search_body = tool_value(result)
-        assert search_body["hits"]
-        if self.single_image:
-            # U110: the HTTPS client named the fixture index; the result says so.
-            index_id = self.scopes[name]["index_id"]
-            assert result_scope(result) == {"source": "named", "index_ids": [index_id]}, result_scope(result)
-            listing = operator_read("list_scopes", {}, 4)
-            assert listing.get("isError") is not True, listing
-            listed = tool_value(listing)
-            assert index_id in [index["id"] for index in listed["indexes"]], listed
-            assert isinstance(listed.get("workspace_defaults"), list), listed
-        else:
-            scopes = tool_value(operator_read("projects", {}, 4))
-            assert scopes["default_project"] == self.projects[name]["binding"]
-            assert len(scopes["projects"]) == 1
-        # This metadata-only call must preserve the exact native CLI body,
-        # while granting no new Project or machine-library discovery.
-        scope_reply = operator_read("query_scope", {"view": "projects"}, 8)
-        assert scope_reply.get("isError") is not True, scope_reply
-        query_scope = tool_value(scope_reply)
-        if self.single_image:
-            # Both sides take the open read path with the same named index.
+        # Mixed clients share one surrounding publication lock. The initial
+        # individual Workbench comparison owns it only for the paired reads.
+        index_id = self.scopes[name]["index_id"]
+        with self.hold_publication(name) if workbench else nullcontext():
+            for identifier, (tool, arguments) in enumerate((
+                    ("project_overview", {}),
+                    ("search", {"query": "polar_fixture_0"}),
+                    ("read_source", {"path": "fixture_0.py"}),
+                    ("airk_help", {"question": "Connect a coding agent"})), 20):
+                mcp_reply, _ = read_envelope(
+                    lambda until: mcp_call(tool, arguments, identifier, until), time.monotonic() + 60)
+                json_reply, _ = read_envelope(lambda until: api_read(tool, arguments), time.monotonic() + 60)
+                body = assert_agent_pair(self.owner, tool, arguments, mcp_reply, json_reply)
+                if tool == "airk_help":
+                    assert body["question"] == arguments["question"] and any(
+                        doc["id"] == "agents" for doc in body["documents"]), body
+                    continue
+                assert_agent_evidence(body, index_id, "fixture_0.py")
+                if tool == "read_source":
+                    assert "polar_fixture_0" in json.dumps(body["result"]["output"]), body
+            if workbench:
+                paging = {"sort": "path", "limit": 1}
+                plain = {"query": "polaronlymarker", "kind": "text", "language": ["python"], **paging}
+                expr = {"expr": "polaronlymarker kind:text language:python", **paging}
+                plain_reply = mcp_call("search", plain, 24)
+                expr_reply = mcp_call("search", expr, 25)
+                body = assert_agent_pair(self.owner, "search", expr, expr_reply, api_read("search", expr))
+                assert_agent_evidence(body, index_id, "fixture_0.py")
+                assert http_transport().parity_envelope(plain_reply) == http_transport().parity_envelope(expr_reply), (
+                    "Expression and field searches differ")
+                hit, = body["result"]["output"]["results"]
+                assert hit["citation"]["location"] == {"Lines": {"start": 2, "end": 2}}, "Wrong cited line"
+                if self.published_status(name)["files"] >= 2:
+                    token = body.get("continuation")
+                    assert isinstance(token, str) and token, "Missing expression continuation"
+                    page = mcp_call("search", {**plain, "continuation": token}, 27)
+                    second = {**expr, "continuation": token}
+                    second_reply = mcp_call("search", second, 28)
+                    second_body = assert_agent_pair(self.owner, "search", second, second_reply, api_read("search", second))
+                    assert_agent_evidence(second_body, index_id, "fixture_1.py")
+                    assert http_transport().parity_envelope(page) == http_transport().parity_envelope(second_reply), (
+                        "The continuation gave different second pages")
+                bad = {"expr": "'private-é' not type:tests"}
+                refused = assert_agent_pair(self.owner, "search", bad, mcp_call("search", bad, 26),
+                                            api_read("search", bad))
+                assert refused == {"error": {
+                    "code": "invalid_arguments", "retryable": False,
+                    "message": "Bytes [13, 16): Use uppercase NOT to exclude a category or file extension.",
+                }}, "Expression search returned an unexpected correction"
+            found = self.public_read("search", "polar_fixture_0", "--in", index_id)
+            assert any(row["path"] == "fixture_0.py" for row in found["results"]), found
+        for identifier, retired in enumerate(RETIRED_AGENT_TOOLS, 30):
             transport = http_transport()
-            cli = self.open_tool(name, "airk_query_scope", {"view": "projects"})
-            assert transport.parity_envelope(scope_reply) == transport.parity_envelope(cli), query_scope
-        else:
-            if self.catalog_authority:
-                assert_frozen_query_scope(query_scope, self.scopes[name], search_body.get("scope_observation"))
-            else:
-                assert_legacy_query_scope(query_scope)
-            assert query_scope == self.tool(name, "airk_query_scope", {"view": "projects"}), query_scope
-        if workbench:
-            # Keep learned review and finite conversational execution distinct.
-            # Each execution is sent once, never replayed after uncertainty.
-            with self.hold_publication(name):
-                proposed_reply = operator_read("parse", {"schema": "airk.parse.request/1", "mode": "execute",
-                        "text": "Please fetch the source contents of fixture_0.py", "response_mode": "full"}, 5)
-                assert proposed_reply.get("isError") is not True, proposed_reply
-                proposed = tool_value(proposed_reply)
-                assert proposed["status"] == "needs_input" and proposed["executed"] is False, proposed
-                assert proposed["plan"]["steps"][0]["args"]["path"] == "fixture_0.py", proposed
-                confirmed_reply = operator_read("parse", {"schema": "airk.parse.request/1", "mode": "execute",
-                        "plan": proposed["plan"], "response_mode": "full"}, 6)
-                assert confirmed_reply.get("isError") is not True, confirmed_reply
-                confirmed = tool_value(confirmed_reply)
-                assert confirmed["executed"] is True and confirmed["status"] == "complete", confirmed
-                assert confirmed["evidence"][0]["citation"]["path"] == "fixture_0.py", confirmed
-                parsed_reply = operator_read("parse", {"schema": "airk.parse.request/1", "mode": "execute",
-                        "text": "Please retrieve the source contents of fixture_0.py", "response_mode": "full"}, 7)
-                assert parsed_reply.get("isError") is not True, parsed_reply
-                parsed = tool_value(parsed_reply)
-                assert parsed["status"] == "complete" and parsed["executed"] is True, parsed
-                assert parsed["plan"]["tier"] == "parsed", parsed
-                assert parsed["evidence"][0]["citation"]["path"] == "fixture_0.py", parsed
+            denied = transport.agent_reply(mcp_call(retired, {}, identifier))
+            assert denied == transport.UNKNOWN_AGENT_TOOL, (retired, denied)
         return len(catalog)
 
 
 def mixed_mcp_clients(fixture, project):
     """Actual native processes, not claims about proprietary assistant UI testing."""
-    modes = ([("initialize", "codex"), ("disconnect", "claude-code"), ("reconnect", "github-copilot")]
-             if fixture.single_image else [("initialize", "codex"), ("fallback", "claude-code"), ("inline", "github-copilot")])
-    expected = AGENT_TOOLS if fixture.cli is not None else HTTPS_MCP_TOOLS if fixture.single_image else MCP_TOOLS
+    modes = [("initialize", "codex"), ("disconnect", "claude-code"), ("reconnect", "github-copilot")]
+    expected = AGENT_TOOLS
     # Reconnect all three with the same saved project, without setup or indexing.
     for _ in range(2):
         with ThreadPoolExecutor(max_workers=3) as pool:
-            checks = [pool.submit(fixture.stdio, project, lifecycle, client) for lifecycle, client in modes]
+            checks = [pool.submit(fixture.http_mcp, project, lifecycle, client) for lifecycle, client in modes]
             assert all(check.result() == len(expected) for check in checks)
     return {"connections": 6, "simultaneous_clients": 3, "tools_per_connection": len(expected),
             "lifecycles": [mode for mode, _ in modes], "reconnect": True, "same_project_reads": True}
 
 
-def airkctl_session_smoke(fixture):
-    """One real `airk session` (session/2, contracts §3.7) against the owned service.
-
-    hello and a control health relay, then end of input. airk is the client
-    under test; the service identity it relays must be the observed airk instance.
-    Frames are a 4-byte big-endian length then JSON; events are recorded, not replied to.
-    """
+@contextmanager
+def owner_session(fixture, *, deadline=None):
+    """Open a framed session to the owned service and verify the CLI identity at hello."""
     assert fixture.cli is not None, "The session smoke needs the split pair's airk"
-    child = subprocess.Popen(fixture.user_command("--service-runtime-dir", fixture.control, "session"),
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             cwd=fixture.runtime, env=fixture.environment,
+    command = fixture.user_command("--service-runtime-dir", fixture.control, "session")
+    with framed_session(command, deadline=deadline, cwd=fixture.runtime, environment=fixture.environment) as session:
+        hello = session[1]
+        assert hello["executable_sha256"] == file_sha256(fixture.cli), "Session hello names another airk image"
+        if "service_instance" in hello:
+            assert hello["service_instance"] == fixture.managed_health["instance"], hello
+        yield session
+
+
+@contextmanager
+def framed_session(command, *, deadline=None, cwd=None, environment=None):
+    """One framed `airk session` child: its exchange, its hello and the kinds of its events."""
+    child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             cwd=cwd, env=environment,
                              creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     frames = queue.Queue()
     def reader():
@@ -1897,10 +1754,12 @@ def airkctl_session_smoke(fixture):
         child.stdin.write(len(encoded).to_bytes(4, "big") + encoded)
         child.stdin.flush()
     events = []
-    def reply(identifier):
-        deadline = time.monotonic() + 60
+    def exchange(request):
+        identifier = uuid.uuid4().hex
+        until = min(time.monotonic() + 60, deadline if deadline is not None else float("inf"))
+        send(identifier, request)
         while True:
-            frame = frames.get(timeout=remaining(deadline, 60))
+            frame = frames.get(timeout=remaining(until, 60))
             assert frame is not None and "invalid_frame" not in frame, f"airk session closed or framed invalidly: {frame}"
             if "event" in frame:
                 events.append(frame["event"].get("kind"))
@@ -1908,21 +1767,10 @@ def airkctl_session_smoke(fixture):
             assert frame.get("id") == identifier, frame
             return frame["outcome"]
     try:
-        hello_id, health_id = uuid.uuid4().hex, uuid.uuid4().hex
-        send(hello_id, {"hello": {"protocol": 2, "client": {"name": "airk-native-check", "version": "fixture"},
-                                  "i2_contracts": [1]}})
-        hello = reply(hello_id)
+        hello = exchange({"hello": {"protocol": 2, "client": {"name": "airk-native-check", "version": "fixture"},
+                                    "i2_contracts": [1]}})
         assert hello["status"] == "hello" and hello["protocol"] == 2, hello
-        assert hello["executable_sha256"] == file_sha256(fixture.cli), "Session hello names another airk image"
-        send(health_id, {"control": {"method": "health"}})
-        relayed = reply(health_id)
-        assert relayed["status"] == "control", relayed
-        observation = relayed["response"]["observation"]
-        expected = fixture.rpc("health")["observation"]
-        assert observation["instance"] == expected["instance"], "Session relayed another service instance"
-        assert observation["executable_sha256"] == file_sha256(fixture.binary), "Session relayed another service image"
-        if "service_instance" in hello:
-            assert hello["service_instance"] == expected["instance"], hello
+        yield exchange, hello, events
         child.stdin.close()
         child.wait(timeout=30)
         errors = child.stderr.read()
@@ -1931,6 +1779,16 @@ def airkctl_session_smoke(fixture):
         if child.poll() is None:
             child.kill()  # Only this owned airkctl child; the service is never signaled.
             child.wait(timeout=15)
+
+
+def airkctl_session_smoke(fixture):
+    with owner_session(fixture) as (exchange, hello, events):
+        relayed = exchange({"control": {"method": "health"}})
+        assert relayed["status"] == "control", relayed
+        observation = relayed["response"]["observation"]
+        expected = fixture.rpc("health")["observation"]
+        assert observation["instance"] == expected["instance"], "Session relayed another service instance"
+        assert observation["executable_sha256"] == file_sha256(fixture.binary), "Session relayed another service image"
     fixture.assert_alive()
     return {"protocol": hello["protocol"], "capabilities": hello["capabilities"], "control_relay": "health",
             "service_instance_matched": True, "events": events, "clean_exit": True}
@@ -1957,18 +1815,19 @@ def damaged_index_scope(fixture, project, data):
     for database in (data / "collections-1.4").rglob("index.sqlite3"):
         assert database.resolve(strict=True) == database and database.is_relative_to(fixture.owner), database
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=10)) as connection:
-            # Old SQLite indexes can use this same filename. Only select a
-            # proven plain catalog row for this fixture's saved registration.
+            # The current plain index owns this scope row. Select it only
+            # when its format and saved registration match the fixture.
             if not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
                 continue
             format_row = connection.execute("SELECT CAST(value AS TEXT) FROM meta WHERE key='format'").fetchone()
-            if format_row != ("airk-index/1",):
+            if format_row != ("airk-index/2",):
                 continue
             row = connection.execute("SELECT value FROM meta WHERE key='scope'").fetchone()
             assert row is not None and isinstance(row[0], bytes), database
             scope = json.loads(row[0])
-            if scope["collection"] == project:
+            if scope["collection"] == fixture.projects[project]["collection"]:
                 assert Path(scope["root"]).samefile(fixture.projects[project]["root"]), database
+                assert scope["incarnation"] == database.parent.name, database
                 candidates.append((database, row[0]))
     assert len(candidates) == 1, [database for database, _ in candidates]
     database, original = candidates[0]
@@ -1997,7 +1856,7 @@ def retained_job_failure(fixture, project):
     with damaged_index_scope(fixture, project, data):
         failed = fixture.wait(fixture.enqueue(project, "index"), expected="failed")
         code = failed["outcome"]["code"]
-        assert code.startswith("index_") and code.endswith("metadata_incomplete"), failed
+        assert code == "index_current_scope_metadata_incomplete", failed
         deadline = time.monotonic() + 30
         while True:
             page = fixture.rpc({"logs": {"limit": 32}}, deadline=deadline)["page"]
@@ -2006,8 +1865,15 @@ def retained_job_failure(fixture, project):
             if matching:
                 assert len(matching) == 1 and matching[0]["code"] == code, matching
                 assert matching[0]["project"] == fixture.projects[project]["binding"]
-                raw = fixture.run("service", "logs", "--runtime-dir", fixture.control, "--raw").stdout
-                failures = [json.loads(line) for line in raw.splitlines()]
+                exported = fixture.owner / "service-log.json"
+                fixture.public("service", "logs", "--export", exported)
+                retained = [record for record in json.loads(exported.read_bytes())["records"]
+                            if record["kind"] == "job_failed" and record["job"] == failed["id"]]
+                assert retained == matching, "The exported log differs from the service's own page"
+                # No command prints the raw ring; the service keeps it beside its state.
+                raw_files = sorted(fixture.owner.rglob("job-errors-1/*.jsonl"))
+                failures = [json.loads(line) for path in raw_files
+                            for line in path.read_text(encoding="utf-8").splitlines()]
                 # The 1.9 raw log also carries records without a job summary.
                 detailed = [value for value in failures
                             if isinstance(value.get("summary"), dict) and value["summary"].get("job") == failed["id"]]
@@ -2043,12 +1909,24 @@ def source_work_settled(progress, watch, project):
             and completed == requested)
 
 
-def assert_scoped_freshness_private(status):
+def assert_folder_freshness(status):
+    """One folder's dated answer. It carries no scheduler revisions, paths or other fields.
+
+    An answer that describes only the reader's selection carries nothing about the folder's work.
+    """
     freshness = status["freshness"]
-    assert freshness["state"] == "unavailable" and freshness["error"] == "scoped_freshness_unavailable", freshness
-    assert freshness["live_source_verified"] is False, freshness
-    assert all(key in freshness and freshness[key] is None for key in
-               ("requested_watermark", "completed_watermark", "running_watermark", "last_success_unix_ms")), freshness
+    assert set(freshness) <= {"index_id", "describes", "state", "reason", "checked_unix_ms", "last_reconciled_unix_ms",
+                              "changes", "job", "failure"}, freshness
+    assert freshness["describes"] in ("folder", "selection"), freshness
+    assert freshness["state"] in ("current", "refreshing", "changes_detected", "unknown"), freshness
+    assert type(freshness["checked_unix_ms"]) is int and freshness["checked_unix_ms"] > 0, freshness
+    assert freshness["state"] != "unknown" or freshness.get("reason"), freshness
+    assert (freshness["state"] == "refreshing") or freshness.get("job") is None, freshness
+    if freshness["state"] == "current":
+        assert freshness["checked_unix_ms"] == freshness.get("last_reconciled_unix_ms"), freshness
+    elif freshness["describes"] == "selection":
+        assert set(freshness) <= {"index_id", "describes", "state", "reason", "checked_unix_ms"}, freshness
+        assert (freshness["state"], freshness["reason"]) == ("unknown", "evidence_unavailable"), freshness
 
 
 def automatic_orphan_recovery(fixture, root):
@@ -2077,16 +1955,14 @@ def automatic_orphan_recovery(fixture, root):
             status = fixture.published_status("project-a", deadline)
             last["status"] = status
             if fixture.catalog_authority:
-                assert_scoped_freshness_private(status)
+                assert_folder_freshness(status)
                 progress = fixture.rpc({"progress": {"project": project}}, deadline=deadline)
                 last["progress"] = progress
                 watch = fixture.rpc({"watch": {"project": project}}, deadline=deadline)
                 last["watch"] = watch
                 idle = source_work_settled(progress, watch, project)
             else:
-                freshness = status.get("freshness", {})
-                idle = (freshness.get("state") == "idle"
-                        and freshness.get("completed_watermark", 0) >= freshness.get("requested_watermark", 1))
+                idle = status.get("freshness", {}).get("state") == "current"
             if status["publication"]["token"] != before and idle:
                 break
             assert time.monotonic() < deadline, "Automatic source work did not publish after obsolete request settlement"
@@ -2095,15 +1971,15 @@ def automatic_orphan_recovery(fixture, root):
             raise ObservationTimeout("Automatic source work deadline exhausted; last complete observations: " + json.dumps(last)) from error
         finally:
             (fixture.owner / "automatic-orphan-observation.json").write_text(json.dumps(last, indent=2) + "\n", encoding="utf-8")
-    result = fixture.tool("project-a", "airk_read_file", {"path": changed.name, "start_line": 1, "end_line": 2, "response_mode": "full"})
-    assert "restored_after_obsolete_request" in result["hits"][0]["text"]
+    result = fixture.agent_read("project-a", "read_source", {"path": changed.name, "lines": "1:2"})
+    assert "restored_after_obsolete_request" in result["result"]["output"]["text"], result
     assert changed.read_text(encoding="utf-8") == "def restored_after_obsolete_request():\n    return 1578\n"
     return True
 
 
 
 def cold_first_status(fixture, admission, *, case_deadline=None):
-    """Four real HTTPS clients; no diagnostics, index job or model warmup."""
+    """Four cold client observations with HTTPS discovery and no index job."""
     assert admission in ("sequential", "concurrent")
     assert fixture.single_image and fixture.catalog_authority, "Cold clients require a reviewed HTTPS catalog runtime"
     sessions, failures = [], []
@@ -2125,22 +2001,22 @@ def cold_first_status(fixture, admission, *, case_deadline=None):
     selected = fixture.scopes["cold"]
 
     def observe(network):
+        remaining(deadline, 60)
+        network.send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+        assert {row["name"] for row in network.receive(2)["result"]["tools"]} == AGENT_TOOLS
+
         def read(until):
-            budget = remaining(until, 60)
-            network.connection.timeout = budget
-            if network.connection.sock is not None:
-                network.connection.sock.settimeout(budget)
-            if fixture.cli is not None:
-                return network.api_read("index_status", {"index_ids": [selected["index_id"]]})
-            network.send({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                          "params": {"name": "index_status", "arguments": {"index_ids": [selected["index_id"]]}}})
-            return network.receive(2)["result"]
+            result = fixture.run(*fixture.open_service(), "index", "status", "--in", selected["index_id"], "--json",
+                                 check=False, timeout=remaining(until, 60))
+            return public_document(result, "index status")
+
         starting = 0
         while True:
-            envelope, retries = read_envelope(read, deadline)
-            value = tool_value(envelope)
-            # U110: the read named exactly the fixture index, and nothing wider.
-            assert result_scope(envelope) == {"source": "named", "index_ids": [selected["index_id"]]}, value
+            document, retries = read_envelope(read, deadline)
+            row, = document["data"]["folders"]
+            assert row["index_id"] == selected["index_id"], row
+            value = row["index_status"]
+            assert value["schema"] == "airk.index.status/3", value
             error = value.get("index_error")
             if not (isinstance(error, dict) and error.get("code") == "service_starting"):
                 break
@@ -2181,11 +2057,17 @@ def cold_first_status(fixture, admission, *, case_deadline=None):
         deadline = min(time.monotonic() + 60, case_deadline if case_deadline is not None else float("inf"))
         with ThreadPoolExecutor(max_workers=4) as pool:
             observations = list(pool.map(observe, sessions))
-        embedding = fixture.rpc("embedding_status", deadline=deadline)
-        assert embedding["status"] == "embedding_status" and embedding["loads"] == 0, embedding
+        if fixture.cli is not None:
+            # The retired tool is a separate check. The four concurrent first
+            # reads belong to the protected owner transport.
+            network = sessions[0]
+            network.connection.timeout = remaining(deadline, 60)
+            if network.connection.sock is not None:
+                network.connection.sock.settimeout(network.connection.timeout)
+            assert_unknown_tool(network, "index_status")
         fixture.assert_alive()
         return {"admission": admission, "clients": 4, "observations": observations,
-                "diagnostic_warmup": False, "embedding_loads": 0}
+                "diagnostic_warmup": False}
     finally:
         active_error = sys.exc_info()[1]
         cleanup_errors = []
@@ -2219,11 +2101,11 @@ def qualify_cold(runtime, *, preserve_pair_metadata=False):
                 (owner / "cold-status.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
                 results.append(result)
             remaining(case_deadline, 240)
-    return {"schema": 1, "runtime_manifest_sha256": file_sha256(runtime / "airk-install.json"),
+    return {"schema": 2, "runtime_manifest_sha256": file_sha256(runtime / "airk-install.json"),
             "cold_first_status": results}
 
 
-def qualify(runtime, files, model, *, preserve_pair_metadata=False):
+def qualify(runtime, files, *, preserve_pair_metadata=False):
     runtime = runtime_root(runtime)
     started = time.monotonic()
     cold = (qualify_cold(runtime, preserve_pair_metadata=preserve_pair_metadata) if classify_runtime(runtime)["topology"] in ("single_image", "split_pair")
@@ -2242,7 +2124,7 @@ def qualify(runtime, files, model, *, preserve_pair_metadata=False):
                 text = (f"def {'polar_fixture' if ordinal == 0 else 'other_fixture'}_{number}():\n"
                         f'    """{marker}: Study local temperature observations for station {number}.\n'
                         '    Retain original measurements and their source identity before computing averages.\n'
-                        '    This original fixture exercises bounded extraction and offline semantic indexing.\n'
+                        '    This original fixture exercises bounded extraction and lexical indexing.\n'
                         '    """\n'
                         f"    return {number}\n")
                 path.write_text(text, encoding="utf-8")
@@ -2253,21 +2135,42 @@ def qualify(runtime, files, model, *, preserve_pair_metadata=False):
             for name, root in zip(("project-a", "project-b"), roots):
                 fixture.register(name, root, data)
                 fixture.job(name, "index")
-            a = fixture.tool("project-a", "airk_search", {"query": "polaronlymarker", "mode": "lexical", "response_mode": "full"})
-            b = fixture.tool("project-b", "airk_search", {"query": "polaronlymarker", "mode": "lexical", "response_mode": "full"})
-            assert a["hits"] and not b["hits"]
-            terse = fixture.tool("project-a", "airk_outline", {"path": "fixture_0.py", "response_mode": "terse"})
-            full = fixture.tool("project-a", "airk_outline", {"path": "fixture_0.py", "response_mode": "full", "compact": False})
-            assert terse["items"][0]["name"] == full["items"][0]["name"] == "polar_fixture_0"
-            mcp_tools = fixture.stdio("project-a", workbench=True)
-            with fixture.hold_publication("project-a") if fixture.cli is not None else nullcontext():
+                fixture.make_available_to_agents(name)
+            def project_search(project, query, **details):
+                read = fixture.agent_read(project, "search", {"query": query, **details})
+                return read["result"]["output"]["results"]
+
+            a = project_search("project-a", "polaronlymarker")
+            b = project_search("project-b", "polaronlymarker")
+            assert a and not b
+            for hit in a:
+                source = roots[0] / hit["path"]
+                assert hit["content_hash"] == original[source], hit
+            assert project_search("project-a", "polaronlymarker") == a
+
+            terse = project_search("project-a", "polar_fixture_0", kind="definition")
+            full = project_search("project-a", "polar_fixture_0", kind="definition", detail=True)
+            assert terse[0]["definition"]["name"] == full[0]["definition"]["name"] == "polar_fixture_0"
+            mcp_tools = fixture.http_mcp("project-a", "initialize", "airk-native-check", workbench=True)
+            with fixture.hold_publication("project-a"):
                 mcp_lifecycles = mixed_mcp_clients(fixture, "project-a")
-            session = airkctl_session_smoke(fixture) if fixture.cli is not None else None
+            session = airkctl_session_smoke(fixture)
             offline = owner / "temporarily-offline"
+            request = {"path": "fixture_0.py", "lines": "1:2"}
             roots[0].rename(offline)
             try:
-                retained = fixture.tool("project-a", "airk_read_file", {"path": "fixture_0.py", "start_line": 1, "end_line": 2, "response_mode": "full"})
-                assert "polar_fixture_0" in retained["hits"][0]["text"]
+                # A missing source cannot confirm an agent's scope. The
+                # owner can still read the saved bytes with a missing check.
+                refused = fixture.agent_call("project-a", "read_source", request, time.monotonic() + 90)
+                assert not refused["ok"] and "data" not in refused, refused
+                assert refused["error"]["code"] == "scoped_read_unavailable", refused
+                assert refused["error"]["retryable"] is False, refused
+                retained = fixture.public_read(
+                    "read", request["path"], "--lines", request["lines"],
+                    "--in", fixture.scopes["project-a"]["index_id"],
+                )
+                assert "polar_fixture_0" in retained["text"] and retained["verification"] == "missing", retained
+                assert retained["citation"]["content_hash"] == original[roots[0] / request["path"]], retained
                 interrupted = fixture.enqueue("project-a", "index")
                 deadline = time.monotonic() + 30
                 while True:
@@ -2286,33 +2189,23 @@ def qualify(runtime, files, model, *, preserve_pair_metadata=False):
                 offline.rename(roots[0])
             recovered = fixture.wait(interrupted)
             assert recovered["id"] == interrupted["job"]["id"] and recovered["attempts"] == 2, recovered
+            restored = fixture.agent_read("project-a", "read_source", request)["result"]["output"]
+            assert "polar_fixture_0" in restored["text"], restored
+            assert restored["citation"]["content_hash"] == original[roots[0] / request["path"]], restored
             failure_diagnostics = retained_job_failure(fixture, "project-a")
-            worker_clean_exit = None
-            if model:
-                fixture.job("project-a", "setup-model")
-                # Diagnose native loader/exit failures before the shared pool
-                # can reduce a crashed helper to a capability/availability error.
-                worker_clean_exit = inference_worker_clean_exit(fixture)
-                fixture.job("project-a", "index")
-                deadline = time.monotonic() + 180
-                while True:
-                    status = fixture.published_status("project-a", deadline)
-                    readiness = semantic_readiness(status)
-                    assert readiness["state"] != "failed", "Semantic work explicitly failed"
-                    if readiness["state"] == "ready" and readiness["completed_artifacts"] == files:
-                        break
-                    assert time.monotonic() < deadline, readiness
-                    time.sleep(0.1)
-                vector = fixture.tool("project-a", "airk_search", {"query": "polar fixture", "mode": "vector", "response_mode": "full"})
-                assert vector["hits"]
             automatic_healed = automatic_orphan_recovery(fixture, roots[0])
+            before_rebuild = fixture.published_status("project-a")["publication"]
+            rebuilt = fixture.wait(fixture.enqueue("project-a", "rebuild"))
+            after_rebuild = fixture.published_status("project-a")["publication"]
+            assert before_rebuild != after_rebuild, rebuilt
+            rebuilt_read = project_search("project-a", "polaronlymarker")
+            assert [(row["path"], row["content_hash"], row["text"]) for row in rebuilt_read] == [
+                (row["path"], row["content_hash"], row["text"]) for row in a], rebuilt_read
             assert all(hashlib.sha256(path.read_bytes()).hexdigest() == expected for path, expected in original.items())
-            report = {"schema": 1, "version": json.loads((runtime / "airk-runtime.json").read_text(encoding="utf-8"))["version"],
+            report = {"schema": 3, "version": json.loads((runtime / "airk-runtime.json").read_text(encoding="utf-8"))["version"],
                       "runtime_manifest_sha256": hashlib.sha256((runtime / "airk-install.json").read_bytes()).hexdigest(),
-                      "projects": 2, "files_per_project": files, "tools": len(TOOLS), "mcp_tools": mcp_tools, "model_checked": model, "missing_source_recovered_same_job": True,
+                      "projects": 2, "files_per_project": files, "tools": len(AGENT_TOOLS), "mcp_tools": mcp_tools, "missing_source_recovered_same_job": True,
                       "obsolete_request_automatically_published": automatic_healed,
-                      "inference_worker_clean_exit": worker_clean_exit if not fixture.single_image else None,
-                      "in_process_model_smoke": worker_clean_exit if fixture.single_image else None,
                       "cold_first_status": cold["cold_first_status"],
                       "mcp_lifecycles": mcp_lifecycles,
                       "airkctl_session": session,
@@ -2329,74 +2222,15 @@ def qualify(runtime, files, model, *, preserve_pair_metadata=False):
         return report
 
 
-def retained_agent_parity(runtime, owner):
-    """Read the two transports and CLI on an already running, retained 16-file fixture."""
-    owner = owner.resolve(strict=True)
-    assert owner.name.startswith("airk-service-clients-") and (owner / "project-a/fixture_0.py").is_file()
-    original = json.loads((owner / "managed-start.json").read_text(encoding="utf-8"))
-    control = (owner / "state/control").resolve(strict=True)
-    assert Path(original["inspect"]["control_dir"]).samefile(control)
-    service, cli = paired_images(runtime)
-    assert file_sha256(service) == original["health"]["executable_sha256"]
-    assert file_sha256(cli) == file_sha256(Path(original["inspect"]["executable"]).with_name(cli.name))
-    def run(*args, stdin=None):
-        result = subprocess.run([str(cli), *args], cwd=owner, input=stdin, capture_output=True,
-                                text=True, encoding="utf-8", timeout=90, check=True)
-        return json.loads(result.stdout)
-    health = run("service", "rpc", "--runtime-dir", str(control), "--stdin", stdin=json.dumps("health"))["observation"]
-    for field in ("runtime_sha256", "executable_sha256"):
-        assert health[field] == original["health"][field]
-    transport = http_transport()
-    endpoint = transport.read_endpoint(control)
-    transport.validate_native_identity(endpoint, health)
-    net = transport.McpClient(endpoint, control)
-    try:
-        listed = tool_value(net.api_read("list_scopes", {}))["indexes"]
-        index, = (row for row in listed if row["name"] == "project-a")
-        source_path, = index["paths"]
-        assert Path(source_path).samefile(owner / "project-a")
-        net.scope = transport.scope_value(index_ids=[index["id"]])
-        net.send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "airk-native-check", "version": "1"}}})
-        protocol = net.receive(1)["result"]["protocolVersion"]
-        net.send({"jsonrpc":"2.0", "method":"notifications/initialized"})
-        calls = []
-        for identifier, (tool, args) in enumerate((
-                ("find_code", {"query": "polar_fixture_0"}), ("related_code", {"target": "polar_fixture_0"})), 2):
-            def read(until):
-                net.send({"jsonrpc":"2.0","id":identifier,"method":"tools/call","params":{"name":tool,"arguments":args}})
-                return net.receive(identifier, until)["result"]
-            mcp, api = read_agent_pair(read, net.api_read, tool, args)
-            native = run("--service-runtime-dir", str(control), "tools", "call", "airk_" + tool,
-                         "--index", index["id"], "--args", json.dumps(args))
-            calls.append({"tool":tool, "arguments":args, "mcp":mcp, "json_api":api, "cli":native})
-        return {"mode":"retained_agent_parity", "instance":health["instance"], "namespace":endpoint["namespace"],
-                "runtime_sha256":health["runtime_sha256"], "executable_sha256":health["executable_sha256"],
-                "cli_sha256":file_sha256(cli), "index":index, "protocol":protocol, "calls":calls}
-    finally:
-        net.close()
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-dir", type=Path, required=True)
     parser.add_argument("--files", type=int, default=16)
-    parser.add_argument("--model", action="store_true")
     parser.add_argument("--preserve-pair-metadata", action="store_true",
                         help="Stage the original verified split pair, including its original manifest and build receipt")
     parser.add_argument("--cold-clients-only", action="store_true", help="Fresh sequential and concurrent four-client HTTPS first-status checks")
-    parser.add_argument("--retained-agent-parity", type=Path, metavar="FIXTURE",
-                        help="Capture original MCP, JSON API and CLI reads on an already running retained split fixture")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
-    if args.retained_agent_parity:
-        if not args.report or args.report.exists() or args.cold_clients_only or args.model:
-            parser.error("--retained-agent-parity requires a fresh private --report and no other qualification mode")
-        result = retained_agent_parity(runtime_root(args.runtime_dir), args.retained_agent_parity)
-        with args.report.open("x", encoding="utf-8") as output:
-            json.dump(result, output, indent=2)
-        print("Retained complete native agent parity inputs at", args.report)
-        return
     if not 1 <= args.files <= 2048:
         parser.error("files must be 1..2048")
     runtime = args.runtime_dir.resolve(strict=True)
@@ -2405,7 +2239,7 @@ def main():
     if args.cold_clients_only:
         report = qualify_cold(runtime, preserve_pair_metadata=args.preserve_pair_metadata)
     else:
-        report = qualify(runtime, args.files, args.model,
+        report = qualify(runtime, args.files,
                          preserve_pair_metadata=args.preserve_pair_metadata)
     if pair_manifest is not None:
         if file_sha256(pair_manifest) != original_manifest:

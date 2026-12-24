@@ -347,11 +347,21 @@ fn qualify_observation(
 }
 
 pub(super) fn observe(images: &[Image], exclusions: &[Image]) -> Result<Vec<serde_json::Value>> {
-    images.iter().map(|image| {
-        let audit = crate::legacy_processes::audit(&image.path);
-        qualify_observation(image, &audit, exclusions)?;
-        Ok(serde_json::json!({"path":image.path,"sha256":image.sha256,"held_image_exclusion":exclusions.contains(image),"observation":audit}))
-    }).collect()
+    let roster: Vec<_> = images.iter().map(|image| image.path.as_path()).collect();
+    let audits = crate::legacy_processes::audit_images(&roster);
+    images
+        .iter()
+        .zip(audits)
+        .map(|(image, audit)| {
+            qualify_observation(image, &audit, exclusions)?;
+            Ok(serde_json::json!({
+                "path": image.path,
+                "sha256": image.sha256,
+                "held_image_exclusion": exclusions.contains(image),
+                "observation": audit,
+            }))
+        })
+        .collect()
 }
 
 pub(super) fn stop_legacy(paths: &[PathBuf]) -> Result<()> {

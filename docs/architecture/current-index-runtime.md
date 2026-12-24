@@ -1,6 +1,6 @@
 # Historical AIRK 1.3 index runtime
 
-AIRK 1.9 uses plain index format 2. Earlier indexes require rebuilding before search. See the [current store contract](../../crates/airk-store/src/current/CONTRACT.md) and [upgrade rules](../releases/release-1.9.0.md#upgrade-and-compatibility). The following writer and recovery records refer to the builds named in each entry.
+The Trim service publishes lexical, discovery and source evidence in fresh 1.10 storage. See the [current store contract](../../crates/airk-store/src/current/CONTRACT.md) and [Decision 176](../campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110). This page records historical writer, readiness and recovery behavior for the versions identified below.
 
 **F13b candidate follow-up:** optional native relationships and source-bound imported assertions now have immutable pages and keyed selection. Imported original vector positions and per-path cursor ranks are retained separately. Zero native edges use a checked metadata declaration. Replay verifies the selected source bindings and membership; explicit Verify resumes physical pages without decoding the authoritative analysis again. Strict public queries are unchanged; fast consumers and automatic audit scheduling remain pending.
 
@@ -39,7 +39,7 @@ The current head binds the collection configuration, counts, artifact map, selec
 
 The 1.8.0 candidate adds checked publication/retention writer adapters and bounded [owning integrity metadata](service/service-storage-ownership.md#18-integrity-foundation). It retains the existing source, extraction, current-map and physical FTS checks used by ordinary requests. No saved observation or census result is a byte certificate or query cache. Explicit service Verify now persists its retained-object cursor and component observation dates between turns and restarts. It audits lexical state once per selected lexical component and verifies retained source/extraction objects in bounded pages; legacy lexical hashing remains indivisible. Automatic maintenance, fresh owner-session recovery and private fast-read cutover are later phases.
 
-Each evidence request holds a multiprocess shared gate from selection through materialization. Publication and cleanup require the exclusive gate. Active readers can cause an explicit busy/retry result; requests during Applying are unavailable. Idle kernels and MCP connections hold no generation pins. Later requests see the latest head. Collection removal and relocation also respect active requests.
+Each evidence request holds a multiprocess shared gate from selection through materialization. Publication and cleanup require the exclusive gate. Active readers can cause an explicit busy/retry result; requests during Applying are unavailable. Idle kernels and MCP connections hold no generation pins. Later requests see the latest head. Collection removal also respects active requests.
 
 An exact revision is an equality check against the current token. A superseded token fails explicitly before evidence or inference is returned. File/fact/outline cursors expire when their head or filters change. Conditional validators bind the requested representation, so an unrelated file edit need not invalidate unchanged file content. Move following requires an exact current artifact handle and matching source hash; similarity and an old path alone never redirect a read.
 
@@ -55,7 +55,7 @@ Reuse lookup checks the retained objects' presence, regular-file type and stored
 
 Semantic failures retain their original typed cause when recording the failure also fails; the recording error is added as context. Temporary current-gate contention remains retryable without publishing failed semantic state, and a secondary busy gate cannot turn a corruption or permission failure into a retryable result.
 
-`airk_status`, search results and the extension report `semantic_readiness`: disabled, pending, partial, ready or failed; selected/completed artifacts; optional selected unit count and completed units; saved model/selection identities and a bounded failure reason. An unknown unit total remains null. The base publication removes vectors for changed or deleted inputs immediately. Pending work binds each path to its retained source hash and extraction object plus the saved model and selection digests; a superseding scan replaces incompatible work. Vector results always cite the current retained source. Exact/lexical evidence stays queryable while vectors are pending or failed.
+`airk_status`, search results and the extension reported `semantic_readiness`: disabled, pending, partial, ready or failed; selected/completed artifacts; optional selected unit count and completed units; saved model/selection identities and a bounded failure reason. An unknown unit total remains null. The base publication removes vectors for changed or deleted inputs immediately. Pending work binds each path to its retained source hash and extraction object plus the saved model and selection digests; a superseding scan replaces incompatible work. Vector results always cite the current retained source. Exact/lexical evidence stays queryable while vectors are pending or failed.
 
 The saved default search policy starts at `partial_hybrid`. It permits partial
 hybrid results; `lexical_while_pending` selects lexical evidence while enrichment
@@ -72,7 +72,7 @@ configuration and malformed-protocol errors do not become lexical fallback.
 A publication containing vectors from a previous engine returns `vector_engine_reindex_required`. Management can reindex it explicitly.
 
 Search `execution` records requested and served modes, semantic incompleteness
-and its reason. Indexed `semantic_readiness` still describes saved coverage;
+and its reason. At that stage, indexed `semantic_readiness` described saved coverage;
 `truncated` still describes omitted matching content from count/text/work limits.
 Verified returned source bytes do not establish that a missing semantic branch
 was complete. Strict helper failures retain known publication/readiness in a

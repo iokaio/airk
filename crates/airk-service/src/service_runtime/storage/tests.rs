@@ -63,6 +63,9 @@ impl ClosedLogs for FakeLogs {
     }
     fn delete(&self, plan: &[PurgeFile]) -> Result<Vec<PurgedFile>> {
         ensure!(*self.files.borrow() == plan, "{PLAN_CHANGED}");
+        for file in plan {
+            fs::remove_file(self.folder.join(&file.relative))?;
+        }
         self.files.borrow_mut().clear();
         Ok(plan
             .iter()
@@ -80,6 +83,13 @@ fn no_logs(locations: &Locations) -> FakeLogs {
         files: RefCell::new(Vec::new()),
     }
 }
+fn managed(paths: &Locations) -> ServedLocations {
+    ServedLocations {
+        paths: paths.clone(),
+        portable: false,
+    }
+}
+
 fn code(error: anyhow::Error) -> String {
     failure_code(&error, "storage_unavailable")
 }
@@ -175,7 +185,7 @@ fn cache_purge_applies_exactly_the_reviewed_plan() -> Result<()> {
     let foreign = write(outside.to_str().unwrap(), "foreign.bin", b"foreign")?;
     link_directory(&outside, &Path::new(&locations.cache).join("linked"))?;
     let logs = no_logs(&locations);
-    let plan = purge_plan(StorageLocationKind::Cache, &locations, &logs)?;
+    let plan = purge_plan(StorageLocationKind::Cache, &managed(&locations), &logs)?;
     let listed: Vec<_> = plan
         .files
         .iter()
@@ -188,12 +198,23 @@ fn cache_purge_applies_exactly_the_reviewed_plan() -> Result<()> {
 
     // A file added after the review changes the plan: nothing is deleted.
     let late = write(&locations.cache, "late.bin", b"l")?;
-    let refused = purge(StorageLocationKind::Cache, digest, &locations, &logs).unwrap_err();
+    let refused = purge(
+        StorageLocationKind::Cache,
+        digest,
+        &managed(&locations),
+        &logs,
+    )
+    .unwrap_err();
     assert_eq!(code(refused), PLAN_CHANGED);
     assert!(Path::new(&locations.cache).join("z.bin").exists());
     fs::remove_file(late)?;
 
-    let receipt = purge(StorageLocationKind::Cache, digest, &locations, &logs)?;
+    let receipt = purge(
+        StorageLocationKind::Cache,
+        digest,
+        &managed(&locations),
+        &logs,
+    )?;
     assert!(receipt.complete);
     assert_eq!(receipt.plan_digest, digest);
     assert!(
@@ -209,7 +230,7 @@ fn cache_purge_applies_exactly_the_reviewed_plan() -> Result<()> {
     assert_eq!(fs::read(foreign)?, b"foreign");
     assert_eq!(fs::read(kept)?, b"data");
     assert!(
-        purge_plan(StorageLocationKind::Cache, &locations, &logs)?
+        purge_plan(StorageLocationKind::Cache, &managed(&locations), &logs)?
             .files
             .is_empty()
     );
@@ -250,7 +271,7 @@ fn only_cache_and_closed_logs_are_purgeable() -> Result<()> {
         StorageLocationKind::State,
     ] {
         assert_eq!(
-            code(purge_plan(kind, &locations, &logs).unwrap_err()),
+            code(purge_plan(kind, &managed(&locations), &logs).unwrap_err()),
             NOT_PURGEABLE
         );
     }
@@ -263,12 +284,12 @@ fn only_cache_and_closed_logs_are_purgeable() -> Result<()> {
         .unwrap()
         .into();
     assert_eq!(
-        code(purge_plan(StorageLocationKind::Cache, &locations, &logs).unwrap_err()),
+        code(purge_plan(StorageLocationKind::Cache, &managed(&locations), &logs).unwrap_err()),
         OVERLAPS
     );
     locations.cache = base.path().to_str().unwrap().into();
     assert_eq!(
-        code(purge_plan(StorageLocationKind::Cache, &locations, &logs).unwrap_err()),
+        code(purge_plan(StorageLocationKind::Cache, &managed(&locations), &logs).unwrap_err()),
         OVERLAPS
     );
     Ok(())
@@ -289,11 +310,18 @@ fn closed_logs_purge_through_the_writer_and_its_location() -> Result<()> {
             bytes: 9,
         },
     ];
+    for file in &files {
+        write(
+            &locations.logs,
+            &file.relative,
+            &vec![b'x'; file.bytes as usize],
+        )?;
+    }
     let logs = FakeLogs {
         folder: PathBuf::from(&locations.logs),
         files: RefCell::new(files),
     };
-    let plan = purge_plan(StorageLocationKind::Logs, &locations, &logs)?;
+    let plan = purge_plan(StorageLocationKind::Logs, &managed(&locations), &logs)?;
     assert_eq!(
         plan.files
             .iter()
@@ -301,7 +329,12 @@ fn closed_logs_purge_through_the_writer_and_its_location() -> Result<()> {
             .collect::<Vec<_>>(),
         ["job-errors-1/previous-1.jsonl", "logs-1.4/previous-2.jsonl"]
     );
-    let receipt = purge(StorageLocationKind::Logs, plan.digest()?, &locations, &logs)?;
+    let receipt = purge(
+        StorageLocationKind::Logs,
+        plan.digest()?,
+        &managed(&locations),
+        &logs,
+    )?;
     assert!(receipt.complete && receipt.files.len() == 2);
     assert!(logs.files.borrow().is_empty());
 
@@ -311,7 +344,7 @@ fn closed_logs_purge_through_the_writer_and_its_location() -> Result<()> {
         files: RefCell::new(Vec::new()),
     };
     assert_eq!(
-        code(purge_plan(StorageLocationKind::Logs, &locations, &elsewhere).unwrap_err()),
+        code(purge_plan(StorageLocationKind::Logs, &managed(&locations), &elsewhere).unwrap_err()),
         LOGS_ELSEWHERE
     );
     Ok(())
@@ -327,4 +360,174 @@ fn failure_codes_come_from_the_error_prefix() {
         code(anyhow::anyhow!("Some IO error")),
         "storage_unavailable"
     );
+}
+
+fn portable_fixture() -> Result<(tempfile::TempDir, Locations)> {
+    let (base, _) = fixture()?;
+    let program = base.path().canonicalize()?.join("program");
+    let private = program.join(".airk-portable");
+    let text = |path: PathBuf| path.into_os_string().into_string().unwrap();
+    let locations = Locations {
+        program: text(program),
+        data: text(private.join("indexes")),
+        state: text(private.join("control")),
+        cache: text(private.join("cache")),
+        logs: text(private.join("logs")),
+    };
+    fs::create_dir_all(&locations.state)?;
+    Ok((base, locations))
+}
+
+#[test]
+fn portable_cache_and_closed_logs_purge_only_their_reviewed_files() -> Result<()> {
+    let (_base, locations) = portable_fixture()?;
+    let program = write(&locations.program, "runtime/airksvc", b"program")?;
+    let data = write(&locations.data, "index.bin", b"data")?;
+    let state = write(&locations.state, "state.json", b"state")?;
+    let cache_file = write(&locations.cache, "nested/cache.bin", b"cache")?;
+    let active = write(&locations.logs, "logs-1.4/current.jsonl", b"active log")?;
+    let closed = write(&locations.logs, "logs-1.4/previous-1.jsonl", b"closed log")?;
+    let closed_entry = PurgeFile {
+        relative: "logs-1.4/previous-1.jsonl".into(),
+        bytes: 10,
+    };
+    let logs = FakeLogs {
+        folder: PathBuf::from(&locations.logs),
+        files: RefCell::new(vec![closed_entry.clone()]),
+    };
+    let served = served_locations(Path::new(&locations.state), Some(locations.clone()))?;
+    let cache_plan = purge_plan(StorageLocationKind::Cache, &served, &logs)?;
+    assert_eq!(cache_plan.path, locations.cache);
+    assert_eq!(
+        cache_plan.files,
+        [PurgeFile {
+            relative: "nested/cache.bin".into(),
+            bytes: 5
+        }]
+    );
+    assert!(cache_file.is_file(), "preview does not delete");
+    let receipt = purge(
+        StorageLocationKind::Cache,
+        cache_plan.digest()?,
+        &served,
+        &logs,
+    )?;
+    assert!(receipt.complete && receipt.files.len() == 1 && receipt.files[0].deleted);
+    assert!(!cache_file.exists());
+    assert!(Path::new(&locations.cache).is_dir());
+    assert_eq!(fs::read(&closed)?, b"closed log");
+    let new_cache = write(&locations.cache, "fresh.bin", b"fresh cache")?;
+
+    let log_plan = purge_plan(StorageLocationKind::Logs, &served, &logs)?;
+    assert_eq!(log_plan.path, locations.logs);
+    assert_eq!(log_plan.files, [closed_entry]);
+    assert!(closed.is_file(), "preview does not delete");
+    let receipt = purge(
+        StorageLocationKind::Logs,
+        log_plan.digest()?,
+        &served,
+        &logs,
+    )?;
+    assert!(receipt.complete && receipt.files.len() == 1 && receipt.files[0].deleted);
+    assert!(!closed.exists());
+    for (path, expected) in [
+        (program, b"program".as_slice()),
+        (data, b"data"),
+        (state, b"state"),
+        (active, b"active log"),
+        (new_cache, b"fresh cache"),
+    ] {
+        assert_eq!(fs::read(path)?, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn portable_served_locations_require_its_control_folder() -> Result<()> {
+    let (base, locations) = portable_fixture()?;
+    let control = Path::new(&locations.state);
+    let other = base.path().join("another-control");
+    fs::create_dir(&other)?;
+    #[cfg(windows)]
+    let alternate = PathBuf::from(super::super::folders::shown(control));
+    #[cfg(not(windows))]
+    let alternate = Path::new(&locations.program).join(".airk-portable/./control");
+    assert_ne!(control.as_os_str(), alternate.as_os_str());
+    for candidate in [control, alternate.as_path()] {
+        assert_eq!(
+            served_locations(candidate, Some(locations.clone()))?.paths(),
+            &locations
+        );
+    }
+    let error = served_locations(&other, Some(locations))
+        .err()
+        .expect("another control folder was accepted");
+    assert_eq!(code(error), "storage_not_installed");
+    Ok(())
+}
+
+#[test]
+fn portable_cache_exception_preserves_all_other_overlap_refusals() -> Result<()> {
+    let (_base, locations) = portable_fixture()?;
+    let logs = no_logs(&locations);
+    let kept = write(&locations.cache, "kept.bin", b"kept")?;
+    assert_eq!(
+        code(purge_plan(StorageLocationKind::Cache, &managed(&locations), &logs).unwrap_err()),
+        OVERLAPS
+    );
+
+    let control = Path::new(&locations.state);
+    for cache in [
+        PathBuf::from(&locations.program),
+        Path::new(&locations.program).join("runtime/cache"),
+        Path::new(&locations.data).join("cache"),
+        Path::new(&locations.state).join("cache"),
+        Path::new(&locations.logs).join("cache"),
+    ] {
+        let mut overlap = locations.clone();
+        overlap.cache = cache.into_os_string().into_string().unwrap();
+        let served = served_locations(control, Some(overlap))?;
+        assert_eq!(
+            code(purge_plan(StorageLocationKind::Cache, &served, &logs).unwrap_err()),
+            OVERLAPS
+        );
+    }
+
+    let mut overlap = locations.clone();
+    overlap.data = Path::new(&locations.cache)
+        .join("index-data")
+        .into_os_string()
+        .into_string()
+        .unwrap();
+    let served = served_locations(control, Some(overlap))?;
+    assert_eq!(
+        code(purge_plan(StorageLocationKind::Cache, &served, &logs).unwrap_err()),
+        OVERLAPS
+    );
+    assert_eq!(fs::read(kept)?, b"kept");
+    Ok(())
+}
+
+#[test]
+fn portable_cache_purge_refuses_a_redirected_private_folder() -> Result<()> {
+    let (base, locations) = portable_fixture()?;
+    write(&locations.cache, "kept.bin", b"kept")?;
+    let control = Path::new(&locations.state);
+    let served = served_locations(control, Some(locations.clone()))?;
+    let logs = no_logs(&locations);
+    let plan = purge_plan(StorageLocationKind::Cache, &served, &logs)?;
+    let private = control.parent().unwrap();
+    let redirected = base.path().join("redirected");
+    fs::rename(private, &redirected)?;
+    link_directory(&redirected, private)?;
+    assert_eq!(
+        code(purge_plan(StorageLocationKind::Cache, &served, &logs).unwrap_err()),
+        LINKED
+    );
+    assert_eq!(
+        code(purge(StorageLocationKind::Cache, plan.digest()?, &served, &logs).unwrap_err()),
+        LINKED
+    );
+    assert_eq!(fs::read(redirected.join("cache/kept.bin"))?, b"kept");
+    Ok(())
 }

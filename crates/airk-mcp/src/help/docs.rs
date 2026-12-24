@@ -3,7 +3,7 @@
 //! people use for it (`docs/history/campaigns/arbiter/back-to-rust.md` step 5.3; contract `help/CONTRACT.md`).
 //! `airk_help question=...` returns the documents that best match a plain-language question.
 use super::Topic;
-use std::collections::{BTreeMap, BTreeSet};
+use airk_core::help_search::Guide;
 use std::sync::OnceLock;
 
 const SOURCE: &str = include_str!("docs.md");
@@ -29,9 +29,6 @@ pub(super) struct Doc {
     pub(super) words: Vec<&'static str>,
     #[cfg(test)]
     action_title: bool,
-    title_terms: BTreeSet<String>,
-    word_terms: BTreeSet<String>,
-    body_terms: BTreeMap<String, usize>,
 }
 
 /// The documents, parsed once. A malformed document is skipped, never served half-read; the
@@ -94,125 +91,37 @@ fn parse_one(block: &'static str) -> Result<Doc, String> {
             "{id}: use title: for a question or action: for an action"
         ));
     }
-    let mut body_terms = BTreeMap::new();
-    for term in terms(body) {
-        *body_terms.entry(term).or_insert(0) += 1;
-    }
     Ok(Doc {
         topic: Topic {
             id,
             title,
             text: body,
         },
-        title_terms: terms(title).collect(),
-        word_terms: words.iter().flat_map(|w| terms(w)).collect(),
         words,
         #[cfg(test)]
         action_title,
-        body_terms,
     })
-}
-
-pub(super) const STOP: &[&str] = &[
-    "a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "is", "it", "be", "do", "does",
-    "how", "what", "why", "when", "where", "which", "who", "can", "i", "my", "me", "we", "you",
-    "your", "with", "this", "that", "are", "was", "not", "no", "from", "at", "by", "as", "if",
-    "so", "there", "about", "airk", "get", "use", "using", "should", "would", "will", "into",
-    "out", "up", "any",
-];
-
-/// Lower-case word stems, without the commonest words.
-fn terms(text: &str) -> impl Iterator<Item = String> + '_ {
-    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .filter(|w| !w.is_empty())
-        .map(str::to_lowercase)
-        .filter(|w| !STOP.contains(&w.as_str()))
-        .map(|w| stem(&w))
-}
-
-pub(super) const STEM_SUFFIXES: &[&str] = &["ing", "ed", "es", "s"];
-pub(super) const MIN_STEM_BYTES: usize = 4;
-
-fn stem(word: &str) -> String {
-    for &suffix in STEM_SUFFIXES {
-        if word.len() >= suffix.len() + MIN_STEM_BYTES
-            && let Some(base) = word.strip_suffix(suffix)
-        {
-            return base.to_owned();
-        }
-    }
-    word.to_owned()
 }
 
 /// The documents for a question, best first, each with its score; only those that match at all.
 pub(super) fn search(question: &str) -> Vec<(&'static Doc, f64)> {
+    static GUIDES: OnceLock<Vec<Guide<'static>>> = OnceLock::new();
     let docs = docs();
-    let question_terms: Vec<_> = terms(question).collect();
-    let asked: BTreeSet<_> = question_terms.iter().collect();
-    let n = docs.len().max(1) as f64;
-    let term_weights: Vec<_> = asked
+    let guides = GUIDES.get_or_init(|| {
+        docs.iter()
+            .map(|doc| Guide::new(doc.topic.id, doc.topic.title, &doc.words, doc.topic.text))
+            .collect()
+    });
+    airk_core::help_search::rank(question, guides)
         .into_iter()
-        .map(|term| {
-            let df = docs
-                .iter()
-                .filter(|d| {
-                    d.title_terms.contains(term)
-                        || d.word_terms.contains(term)
-                        || d.body_terms.contains_key(term)
-                })
-                .count()
-                .max(1) as f64;
-            (term, (1.0 + n / df).ln())
-        })
-        .collect();
-    let mut scored: Vec<(&'static Doc, f64)> = docs
-        .iter()
-        .map(|doc| {
-            let mut score = 0.0;
-            for &(term, idf) in &term_weights {
-                let mut weight = 0.0;
-                if doc.title_terms.contains(term) {
-                    weight += 4.0;
-                }
-                if doc.word_terms.contains(term) {
-                    weight += 3.0;
-                }
-                weight += 0.5 * doc.body_terms.get(term).copied().unwrap_or(0).min(3) as f64;
-                score += idf * weight;
-            }
-            // An authored alias for the whole question carries more intent than
-            // scattered matches. Repeated aliases contribute only once.
-            let phrase_score = doc
-                .words
-                .iter()
-                .map(|phrase| terms(phrase).collect::<Vec<_>>())
-                .filter(|phrase| !phrase.is_empty())
-                .map(|phrase| {
-                    if phrase == question_terms {
-                        14
-                    } else if phrase.len() > 1
-                        && question_terms
-                            .windows(phrase.len())
-                            .any(|window| window == phrase)
-                    {
-                        4
-                    } else {
-                        0
-                    }
-                })
-                .max()
-                .unwrap_or(0);
-            (doc, score + f64::from(phrase_score))
-        })
-        .filter(|(_, score)| *score > 0.0)
-        .collect();
-    scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.topic.id.cmp(b.0.topic.id)));
-    scored
+        .map(|(position, score)| (&docs[position], score))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     #[test]
     fn authored_help_topics_fit_source_byte_limit() {
@@ -263,21 +172,37 @@ mod tests {
         assert!(docs().len() >= 20, "only {} help documents", docs().len());
     }
 
+    /// A reply names the rule of each row, and Help explains that name.
+    #[test]
+    fn every_rule_of_a_map_leads_to_its_guide() {
+        for rule in airk_core::change_map::RULES {
+            let ranked = search(rule.id);
+            assert_eq!(
+                ranked.first().map(|(doc, _)| doc.topic.id),
+                Some("map-rules"),
+                "{}",
+                rule.id
+            );
+        }
+    }
+
     #[test]
     fn help_search_ranks_everyday_questions() {
         // Each expected guide explains the action or setting named in the question.
         for (question, expected) in [
-            ("add an index", "index-folder"),
-            ("How do I make a folder searchable?", "index-folder"),
-            ("reindex", "index-rebuild"),
-            ("connect an agent", "connect-agent"),
-            ("why is scoring off", "model-enable"),
-            ("stop the service", "service-start-stop"),
-            ("records export", "workbench-transfer-records"),
-            ("workspace trust", "workbench-workspace-trust"),
-            ("screen context", "workbench-local-scoring"),
-            ("set of indexes", "index-sets"),
-            ("update AIRK", "upgrade-airk"),
+            ("index a folder", "indexing"),
+            ("move an index to another drive", "index-move"),
+            ("free disk space", "index-remove"),
+            ("connect an agent", "agents"),
+            ("stop the service", "service"),
+            ("search several folders together", "groups"),
+            ("exclude Markdown from a search", "search-hide-files"),
+            ("ignore all pdf files", "ignore-files"),
+            ("update to a new version", "upgrades"),
+            ("uninstall AIRK", "uninstall-airk"),
+            ("what does this change touch", "map-change"),
+            ("old command names in my scripts", "moving-to-1-10"),
+            ("why is this reference unchecked", "verify-outcomes"),
         ] {
             let ranked: Vec<_> = search(question)
                 .iter()
@@ -290,15 +215,5 @@ mod tests {
                 "{question}: {ranked:?}"
             );
         }
-    }
-
-    #[test]
-    fn stems_and_stop_words() {
-        assert_eq!(
-            terms("How do I install the hooks?").collect::<Vec<_>>(),
-            ["install", "hook"]
-        );
-        assert_eq!(stem("indexing"), "index");
-        assert_eq!(stem("runs"), "runs", "short words keep their ending");
     }
 }

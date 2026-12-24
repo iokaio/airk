@@ -26,7 +26,7 @@ For example, given “review this change; no edits,” a diff of a field rename 
 
 ### Proposed component boundaries
 
-The three client adapters already translate prompt events into one Rust extraction path. The extractor examines at most 8,192 prompt bytes. The A4 event carries bounded names and optional identifiers, errors, symptoms, constraints and a closed-vocabulary intent. The service clears prior clues on a new prompt. These fields currently support read-hint ranking; they do not distinguish all the deliverables in this catalog. In particular, receiving no clue is a loss of information. It is not evidence that the user asked to code. [Client normalization](../../../../crates/airkctl/src/hook.rs) · [Rust extractor](../../../../crates/airk-core/src/agent_assist/prompt.rs) · [A4 and session contracts](../../../../crates/airk-core/src/agent_assist/CONTRACT.md)
+The three client adapters already translate prompt events into one Rust extraction path. The extractor examines at most 8,192 prompt bytes. The A4 event carries bounded names and optional identifiers, errors, symptoms, constraints and a closed-vocabulary intent. The service clears prior clues on a new prompt. These fields currently support read-hint ranking; they do not distinguish all the deliverables in this catalog. In particular, receiving no clue is a loss of information. It is not evidence that the user asked to code. [Client normalization](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/hook.rs) · [Rust extractor](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-core/src/agent_assist/prompt.rs) · [A4 and session contracts](../../../../crates/airk-core/src/agent_assist/CONTRACT.md)
 
 | Owner | Proposed responsibility |
 | --- | --- |
@@ -36,7 +36,7 @@ The three client adapters already translate prompt events into one Rust extracti
 | Existing local inference owner | In an experimental lane, score a fixed shortlist on a resident, idle qualified 4B runtime. Return candidate identities and scores to the service. Keep the existing Focus profile and its model-input identity separate. |
 | Shared evidence resolver and scenario rule | Verify the fact against the source, target and event. Apply the requesting scenario’s own conditions before rendering. An intent label cannot establish a finding or grant access to a source. |
 
-[Session representation](../../../../crates/airk-core/src/agent_assist/session.rs) · [Service dispatch](../../../../crates/airk-service/src/service_runtime/agent_hooks.rs)
+[Session representation](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-core/src/agent_assist/session.rs) · [Service dispatch](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-service/src/service_runtime/agent_hooks.rs)
 
 ### Signal extraction and candidate selection
 

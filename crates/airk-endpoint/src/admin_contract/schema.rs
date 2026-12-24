@@ -5,11 +5,12 @@
 //! sends. The checked-in copy, `packages/contracts-gen/i3.schema.json`, is
 //! pinned by the `admin_contract_schema` test; `scripts/dev/contract_types.py
 //! i3` renders the TypeScript types from it. Formats of identities and
-//! secrets, and constant fields, are written here by hand. Admission inputs
-//! and outcomes are server-side only and are not exported.
+//! secrets, and constant fields, are written here by hand. The page
+//! addresses are exported for browser navigation. Transport admission
+//! inputs and outcomes stay server-side.
 use super::{
-    AcknowledgedMutationCall, AdminCode, Envelope, EventStreamRequest, MutationPreparation,
-    OperationRow, PreparedMutationCall, RecoverMutationCall, ReviewedCall, StreamLine,
+    AcknowledgedMutationCall, AdminCode, Envelope, MutationPreparation, OperationRow,
+    PreparedMutationCall, RecoverMutationCall, ReviewedCall,
 };
 use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings, json_schema};
 
@@ -46,49 +47,13 @@ pub fn document() -> serde_json::Value {
     let mut roots = Vec::new();
     root::<Envelope>(&mut generator, &mut roots);
     root::<AdminCode>(&mut generator, &mut roots);
-    root::<StreamLine>(&mut generator, &mut roots);
-    root::<EventStreamRequest>(&mut generator, &mut roots);
-    root::<super::local::RecordDetailsRequest>(&mut generator, &mut roots);
-    root::<airk_core::workbench_export::ExportRequest>(&mut generator, &mut roots);
-    root::<super::local::ScoringStatusRequest>(&mut generator, &mut roots);
+    root::<super::local::OpeningRequest>(&mut generator, &mut roots);
     root::<super::local::IndexStatusRequest>(&mut generator, &mut roots);
-    root::<airk_core::workbench_owner::inventory::WorkbenchClientInventory>(
-        &mut generator,
-        &mut roots,
-    );
-    use airk_core::agent_assist::settings::workbench_permissions::{
-        PermissionQuery, PermissionReview, PermissionUpdate,
-    };
-    root::<super::local::workbench::SkillQuery>(&mut generator, &mut roots);
-    root::<airk_core::workbench_skills::AgentSkillInventory>(&mut generator, &mut roots);
-    root::<airk_core::workbench_skills::SkillMutationResult>(&mut generator, &mut roots);
-    root::<airk_core::workbench_skills::SkillFailure>(&mut generator, &mut roots);
-    root::<airk_core::workbench_skills::SkillChange>(&mut generator, &mut roots);
-    root::<PermissionQuery>(&mut generator, &mut roots);
-    root::<PermissionReview>(&mut generator, &mut roots);
-    root::<PermissionUpdate>(&mut generator, &mut roots);
-    root::<airk_core::workbench_scoring::Status>(&mut generator, &mut roots);
-    root::<airk_core::workbench_scoring::SearchScoring>(&mut generator, &mut roots);
-    root::<super::local::workbench::BrowserPrepareTurn>(&mut generator, &mut roots);
-    root::<airk_core::workbench_records::ProjectDispositionOutcome>(&mut generator, &mut roots);
-    root::<airk_core::workbench_records::ProjectDispositionRequest>(&mut generator, &mut roots);
-    root::<super::local::workbench::BrowserRecipeRequest>(&mut generator, &mut roots);
-    root::<super::local::workbench::BrowserConfirmTurn>(&mut generator, &mut roots);
-    root::<super::local::workbench::BrowserTurnAddress>(&mut generator, &mut roots);
-    root::<super::local::workbench::feedback::BrowserFeedbackRequest>(&mut generator, &mut roots);
-    root::<super::local::workbench::feedback::BrowserFeedbackResult>(&mut generator, &mut roots);
-    root::<super::local::workbench::BrowserPermissionDecision>(&mut generator, &mut roots);
-    root::<super::local::workbench::BrowserPermissionOutcome>(&mut generator, &mut roots);
-    root::<super::local::workbench::BrowserPreview>(&mut generator, &mut roots);
-    root::<super::local::workbench::BrowserTurnConfirmation>(&mut generator, &mut roots);
-    root::<super::workbench_events::AdminEventStreamRequest>(&mut generator, &mut roots);
-    root::<super::workbench_events::WorkbenchEventStreamRequest>(&mut generator, &mut roots);
-    root::<super::workbench_events::WorkbenchStreamLine>(&mut generator, &mut roots);
     root::<OperationRow>(&mut generator, &mut roots);
-    root::<airk_core::service_logs::ScopedLogRequest>(&mut generator, &mut roots);
-    root::<airk_core::service_logs::ScopedLogPage>(&mut generator, &mut roots);
-    root::<airk_core::service::ManagementRetry>(&mut generator, &mut roots);
-    root::<airk_core::service_resources::ResourceConfiguration>(&mut generator, &mut roots);
+    root::<airk_core::service_logs::LogKind>(&mut generator, &mut roots);
+    root::<airk_core::service_logs::PreviousServiceExit>(&mut generator, &mut roots);
+    // The row of the `agent_catalog` values below.
+    root::<airk_core::workbench_owner::agent_catalog::AgentCatalogRow>(&mut generator, &mut roots);
     root::<ReviewedCall>(&mut generator, &mut roots);
     root::<MutationPreparation>(&mut generator, &mut roots);
     root::<PreparedMutationCall>(&mut generator, &mut roots);
@@ -100,8 +65,35 @@ pub fn document() -> serde_json::Value {
     root::<airk_core::agent_assist::settings::SettingsApply>(&mut generator, &mut roots);
     root::<airk_core::agent_workspace::WorkspaceScopeDefaultRequest>(&mut generator, &mut roots);
     root::<airk_core::agent_workspace::WorkspaceScopeDefaultsResult>(&mut generator, &mut roots);
-    root::<airk_core::combined_reads::agent_evidence::AgentEvidence>(&mut generator, &mut roots);
     root::<airk_core::combined_reads::query_scope::IndexWatchState>(&mut generator, &mut roots);
+    // After the 1.9 skill types above, which leave with their screens. Until then
+    // the parts of these that share a name with them get a number.
+    use airk_core::personal_skills as skills;
+    root::<skills::SkillFolder>(&mut generator, &mut roots);
+    root::<skills::SkillOperation>(&mut generator, &mut roots);
+    root::<skills::SkillApply>(&mut generator, &mut roots);
+    root::<skills::SkillCompare>(&mut generator, &mut roots);
+    root::<skills::SkillInventory>(&mut generator, &mut roots);
+    root::<skills::SkillReview>(&mut generator, &mut roots);
+    root::<skills::SkillResult>(&mut generator, &mut roots);
+    root::<skills::SkillComparison>(&mut generator, &mut roots);
+    root::<skills::SkillRefusal>(&mut generator, &mut roots);
+    use super::agent_setup as agents;
+    use airk_core::agent_clients::{check::ConnectionReport, setup};
+    root::<agents::AgentSetupStatus>(&mut generator, &mut roots);
+    root::<agents::AgentSetupConfig>(&mut generator, &mut roots);
+    root::<agents::AgentSetupTest>(&mut generator, &mut roots);
+    root::<agents::AgentSetupPreview>(&mut generator, &mut roots);
+    root::<agents::AgentSetupApply>(&mut generator, &mut roots);
+    root::<agents::StartupRead>(&mut generator, &mut roots);
+    root::<agents::StartupSave>(&mut generator, &mut roots);
+    root::<agents::StartupStatus>(&mut generator, &mut roots);
+    root::<ConnectionReport>(&mut generator, &mut roots);
+    root::<setup::ClientConfig>(&mut generator, &mut roots);
+    root::<setup::ClientReview>(&mut generator, &mut roots);
+    root::<setup::ClientResult>(&mut generator, &mut roots);
+    root::<airk_core::agent_usage::AgentUsageRequest>(&mut generator, &mut roots);
+    root::<airk_core::agent_usage::AgentUsage>(&mut generator, &mut roots);
     let definitions: std::collections::BTreeMap<String, serde_json::Value> = generator
         .definitions()
         .iter()
@@ -113,5 +105,8 @@ pub fn document() -> serde_json::Value {
         "i3_contract": super::I3_CONTRACT,
         "roots": roots,
         "$defs": definitions,
+        "browser_pages": super::local::BROWSER_PAGES,
+        "agent_catalog": airk_core::workbench_owner::agent_catalog::static_catalog(),
+        "skill_name_pattern": airk_core::skill_catalog::SKILL_NAME_PATTERN,
     })
 }

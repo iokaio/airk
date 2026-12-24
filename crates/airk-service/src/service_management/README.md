@@ -11,7 +11,7 @@ The service metadata actor receives native management requests, catalog connecti
 Run the service management cases and the Store commit-interleaving case with the checked-in Nextest profile.
 
 ```console
-cargo nextest run --profile ci --locked -p airk-service -p airk-store --lib --no-default-features --features airk-service/local-inference,airk-service/test-i4-fixture --build-jobs 4 --test-threads 1 --no-fail-fast --retries 0 --timings -E 'test(service_management::) | test(saved_observation_discards_the_result_when_another_connection_commits)'
+cargo nextest run --profile ci --locked --offline -p airk-service -p airk-store --lib --no-default-features --features airk-service/test-i4-fixture --build-jobs 4 --test-threads 1 --no-fail-fast --retries 0 --timings -E 'test(/^service_management::/) | test(=service::registry::tests::saved_registry_snapshot_survives_an_overlapping_wal_commit_and_next_read_sees_it)'
 ```
 
 The [service contract](../service_runtime/CONTRACT.md#registry-observations-and-maintenance) and [Store contract](../../../airk-store/src/service/registry/CONTRACT.md#stable-committed-registry-observations) define the delivery and snapshot rules.

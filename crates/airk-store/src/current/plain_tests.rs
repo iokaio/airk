@@ -21,6 +21,7 @@ use airk_core::{
     },
     identity::{ArtifactId, Incarnation, Sha256Digest, framed_digest},
     index_catalog::PathScope,
+    index_freshness::ReconciledScan,
     publication::InventoryFile,
     scoped_reads::{CompiledPathAtom, CompiledReadScope},
 };
@@ -57,11 +58,11 @@ fn utf8(path: &'static str, text: &'static str, facts: Vec<LocalFact>) -> Source
 
 fn document() -> Source {
     Source {
-        path: "docs/guide.pdf",
-        source: b"%PDF-1.7 binary original bytes".to_vec(),
+        path: "docs/guide.docx",
+        source: b"Office original bytes".to_vec(),
         text: "Guide heading\nalpha notes here",
-        language: "pdf",
-        method: "pdf-text",
+        language: "docx",
+        method: "docx-paragraphs-and-tables",
         facts: vec![fact(10, "Guide", "heading", 0..5, 1, None)],
     }
 }
@@ -184,9 +185,13 @@ fn payload(source: &Source) -> ExtractionPayload {
             },
             start_line: index + 1,
             end_line: index + 1,
-            location: DocumentLocation::Lines {
-                start: index + 1,
-                end: index + 1,
+            location: if source.language == "docx" {
+                DocumentLocation::Block { number: index + 1 }
+            } else {
+                DocumentLocation::Lines {
+                    start: index + 1,
+                    end: index + 1,
+                }
             },
             region: None,
         });
@@ -363,7 +368,6 @@ fn entry(source: &Source, sequence: u64) -> Result<(FileEntry, Written)> {
             kind: HandleKind::Artifact,
             value: file.state.artifact_id.as_bytes().to_vec(),
         }],
-        vector_pending: false,
     };
     Ok((
         entry,
@@ -377,7 +381,7 @@ fn entry(source: &Source, sequence: u64) -> Result<(FileEntry, Written)> {
 
 fn state(roots: BTreeMap<String, String>) -> super::collection::CollectionState {
     super::collection::CollectionState {
-        version: 1,
+        version: 2,
         configuration: super::collection::CollectionConfiguration {
             retained_profile: None,
             source_policy_digest: None,
@@ -394,20 +398,19 @@ fn state(roots: BTreeMap<String, String>) -> super::collection::CollectionState 
 
 /// Create a collection through the same writer that prepares a new plain index.
 pub(crate) fn initialize(store: &FileStore, scope: &CurrentScope) -> Result<super::CurrentToken> {
-    initialize_with_model(store, scope, None)
-}
-
-pub(super) fn initialize_with_model(
-    store: &FileStore,
-    scope: &CurrentScope,
-    model: Option<airk_core::model_objects::ModelObjectSet>,
-) -> Result<super::CurrentToken> {
     let lock = store.lock()?;
     let mut configuration = state(BTreeMap::new()).configuration;
-    configuration.model = model;
     configuration.index_detail = airk_core::extraction::IndexDetail::Detailed;
     store.plain_create(&lock, scope, &configuration)?;
     Ok(store.plain_read()?.token())
+}
+
+fn fixture_collection_state(roots: &BTreeMap<String, String>) -> Result<Vec<u8>> {
+    Ok(format!(
+        r#"{{"version":"airk.index.collection/3","configuration":{{"roots":{},"extractor_version":"plain-test/1","extraction_policy_digest":"{}","index_detail":"balanced"}},"counts":{{"files":0,"chunks":0,"facts":0,"source_bytes":0,"extracted_bytes":0}}}}"#,
+        serde_json::to_string(roots)?,
+        "04".repeat(32),
+    ).into_bytes())
 }
 
 struct Fixture {
@@ -442,12 +445,8 @@ impl Fixture {
             written.insert(source.path.to_owned(), files);
         }
         batch.resources.push(ResourceChange {
-            key: "semantic-policy".into(),
+            key: "scan-work".into(),
             body: Some(br#"{"policy":"fixture"}"#.to_vec()),
-        });
-        batch.resources.push(ResourceChange {
-            key: "source-measurement/src/def.rs".into(),
-            body: Some(b"{\"measured\":1}".to_vec()),
         });
         let commit = writer.apply(batch)?;
         assert_eq!(commit.sequence, 1);
@@ -455,7 +454,7 @@ impl Fixture {
         let connection = rusqlite::Connection::open(store.directory().join("index.sqlite3"))?;
         for (key, value) in [
             ("scope", serde_json::to_vec(&scope)?),
-            ("collection_state", state(roots).bytes()?),
+            ("collection_state", fixture_collection_state(&roots)?),
             (
                 "lexical_commit",
                 super::plain::lexical_commit(&scope, 1).as_bytes().to_vec(),
@@ -491,36 +490,10 @@ fn query(text: &str, limit: usize) -> SearchQuery {
     }
 }
 
-pub(super) fn word_vector_model(
-    pipeline: Sha256Digest,
-) -> airk_core::model_objects::ModelObjectSet {
-    use airk_core::model_objects::{ModelAssetName, ModelObjectRef, ModelObjectSet};
-    ModelObjectSet {
-        version: 2,
-        engine_id: airk_core::embedding::WORD_ENGINE_ID.to_owned(),
-        shared: None,
-        pipeline_digest: pipeline,
-        legacy_identity: pipeline.to_string(),
-        assets: [ModelAssetName::ModelJson, ModelAssetName::VocabularyJson]
-            .into_iter()
-            .map(|name| {
-                (
-                    name,
-                    ModelObjectRef {
-                        sha256: pipeline,
-                        bytes: 1,
-                    },
-                )
-            })
-            .collect(),
-    }
-}
-
 #[test]
 fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> Result<()> {
     use super::plain_writer::{CapturedPayload, PlainChange, PlainPublication, PlainUpsert};
-    use crate::index::{FileVectors, FtsRestore, FtsWitness, UnitEntry, VectorBatch, VectorSetup};
-    use std::time::{Duration, Instant};
+    use crate::index::{FtsRestore, FtsWitness};
 
     const TARGET: &str = "src/a.rs";
     const CONTROL: &str = "src/b.rs";
@@ -533,8 +506,6 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
     };
     let lock = store.lock()?;
     let mut configuration = state(BTreeMap::new()).configuration;
-    let pipeline = Sha256Digest::from_bytes([11; 32]);
-    configuration.model = Some(word_vector_model(pipeline));
     // This fixture's retained profile has no legacy detail option.
     configuration.index_detail = airk_core::extraction::IndexDetail::Detailed;
     store.plain_create(&lock, &scope, &configuration)?;
@@ -555,7 +526,6 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
             input: CapturedInput::new(compact),
             file,
             captured,
-            vector_pending: source.path == TARGET,
         })));
     }
     let normal = writer.publish(PlainPublication {
@@ -566,29 +536,15 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
     })?;
     assert_eq!((normal.files_changed, normal.chunks_added), (2, 3));
     let stale = store.capture_current_fts_permit(&lock)?;
-    let vector = VectorSetup {
-        dimensions: 2,
-        pipeline,
-    };
-    let key = Sha256Digest::from_bytes([12; 32]);
-    writer.configure_vectors(Some(&vector))?;
-    writer.commit_vectors(
-        VectorBatch {
-            setup: vector,
-            files: vec![FileVectors {
-                path: TARGET.into(),
-                source_hash: expected[0].file.state.source_hash,
-                units: vec![UnitEntry {
-                    ordinal: 0,
-                    embedding_key: key,
-                    members: b"fixture members".to_vec(),
-                }],
-                failed: false,
-            }],
-            vectors: vec![(key, vec![1.0, 0.0])],
-        },
-        vec![],
-    )?;
+    writer.publish(PlainPublication {
+        changes: vec![],
+        resources: vec![super::plain_writer::PlainResource {
+            key: "scan-work".into(),
+            body: Some(b"present".to_vec()),
+        }],
+        configuration: None,
+        recount: false,
+    })?;
     let healthy = store.current_read(&scope)?;
     let previous = healthy.token()?;
     let target_query = query("repairneedle", 5);
@@ -653,7 +609,6 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
             expected: None,
         },
     };
-    let deadline = || Instant::now() + Duration::from_secs(10);
     let stale_proposal = FtsRestore {
         sequence: normal.token.sequence,
         ..proposal.clone()
@@ -688,7 +643,7 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
         (&permit, &wrong_negative, "witness match differs"),
     ] {
         let error = writer
-            .restore_missing_fts_row(&store, &lock, permit, proposal, deadline(), || false)
+            .restore_missing_fts_row(&store, &lock, permit, proposal, || Ok(()))
             .unwrap_err();
         assert!(error.to_string().contains(message), "{error:#}");
     }
@@ -699,7 +654,7 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
     assert!(!settings_path.try_exists()?);
     crate::roots::RootConfig::load(store.directory(), ROOT)?.save(store.directory())?;
     let error = writer
-        .restore_missing_fts_row(&store, &lock, &permit, &proposal, deadline(), || false)
+        .restore_missing_fts_row(&store, &lock, &permit, &proposal, || Ok(()))
         .unwrap_err();
     assert!(
         error.to_string().contains("saved settings changed"),
@@ -736,7 +691,7 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
     );
     assert!(drifted.lexical_search(&target_query)?.values.is_empty());
     let error = writer
-        .restore_missing_fts_row(&store, &lock, &permit, &proposal, deadline(), || false)
+        .restore_missing_fts_row(&store, &lock, &permit, &proposal, || Ok(()))
         .unwrap_err();
     assert!(
         error.to_string().contains("publication is stale"),
@@ -748,10 +703,9 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
         ..proposal
     };
     let permit = store.capture_current_fts_permit(&lock)?;
-    let committed =
-        writer.restore_missing_fts_row(&store, &lock, &permit, &proposal, deadline(), || false)?;
+    let committed = writer.restore_missing_fts_row(&store, &lock, &permit, &proposal, || Ok(()))?;
     let reused = writer
-        .restore_missing_fts_row(&store, &lock, &permit, &proposal, deadline(), || false)
+        .restore_missing_fts_row(&store, &lock, &permit, &proposal, || Ok(()))
         .unwrap_err();
     assert!(
         reused.to_string().contains("publication is stale"),
@@ -802,17 +756,7 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
         after.reader().file(CONTROL)?,
         pinned.reader().file(CONTROL)?
     );
-    assert_eq!(
-        after.reader().vector_setup()?,
-        pinned.reader().vector_setup()?
-    );
-    assert_eq!(
-        after.reader().units(TARGET)?,
-        pinned.reader().units(TARGET)?
-    );
-    let matrix = after.reader().load_vectors()?.expect("vector matrix");
-    assert_eq!(matrix.rows(), 1);
-    assert_eq!(matrix.search(&[1.0, 0.0], 1, None)?[0].score, 1.0);
+    assert_eq!(after.resource("scan-work")?, Some(b"present".to_vec()));
     Ok(())
 }
 
@@ -826,8 +770,13 @@ fn hit_paths(candidates: &lexical::CurrentLexicalCandidates) -> Vec<(String, u64
 
 fn exact_scope(path: &str) -> Arc<CompiledReadScope> {
     Arc::new(CompiledReadScope {
+        exclude: Vec::new(),
+        source_exclude: Vec::new(),
+        withheld: Vec::new(),
+        source_withheld: Vec::new(),
         fingerprint: Sha256Digest::from_bytes([8; 32]),
         atoms: vec![CompiledPathAtom {
+            stops: Vec::new(),
             kind: PathScope::Exact,
             path: path.into(),
         }],
@@ -864,7 +813,7 @@ fn head_token_counts_and_collection_state_come_from_the_index() -> Result<()> {
         token.digest,
         framed_digest(
             b"current-index-head/3",
-            &[&[1; 16], &1u64.to_be_bytes(), b"airk-index/1"]
+            &[&[1; 16], &1u64.to_be_bytes(), b"airk-index/2"]
         )
     );
     read.require_token(&token)?;
@@ -893,7 +842,7 @@ fn ranked_lexical_search_applies_prefix_paths_and_scope_before_the_limit() -> Re
         found,
         vec![
             ("a/long.rs".into(), 0),
-            ("docs/guide.pdf".into(), 1),
+            ("docs/guide.docx".into(), 1),
             ("src/def.rs".into(), 1),
             ("src/use.rs".into(), 1),
             ("z/short.rs".into(), 0),
@@ -938,13 +887,182 @@ fn ranked_lexical_search_applies_prefix_paths_and_scope_before_the_limit() -> Re
     Ok(())
 }
 
+/// The selected corpus with `outside` and `filtered` files left out.
+fn selected(
+    read: &CurrentRead,
+    outside: &[&str],
+    filtered: &[&str],
+) -> Result<lexical::SelectedCorpus> {
+    use lexical::FileEligibility::{Admitted, Filtered, Outside};
+    read.selected_corpus(
+        &mut |path, _| {
+            if outside.contains(&path) {
+                Outside
+            } else if filtered.contains(&path) {
+                Filtered
+            } else {
+                Admitted
+            }
+        },
+        || false,
+    )
+}
+
+fn matched(
+    read: &CurrentRead,
+    corpus: &lexical::SelectedCorpus,
+    text: &str,
+    matches: usize,
+    filtered: usize,
+) -> Result<lexical::SelectedMatches> {
+    let bounds = lexical::MatchBounds { matches, filtered };
+    read.selected_matches(corpus, text, true, bounds, || false)
+}
+
+/// Each match as its path, passage and length, in path order.
+fn units(found: &lexical::SelectedMatches) -> Vec<(&str, u64, u64)> {
+    let mut units: Vec<_> = found
+        .matches
+        .iter()
+        .map(|unit| {
+            let candidate = &unit.candidate;
+            (
+                candidate.citation.path.as_str(),
+                candidate.local,
+                unit.length,
+            )
+        })
+        .collect();
+    units.sort();
+    units
+}
+
+/// B3: hidden evidence changes no count, bound or statistic. The lengths are
+/// the distinct terms of each passage and its path, counted by hand.
+#[test]
+fn selected_matches_count_only_eligible_evidence() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let read = fixture.read()?;
+    let all = selected(&read, &[], &[])?;
+    // Two passages in four files and one in `z/short.rs`: 16 + 5, 4 + 6,
+    // 5 + 5, 6 + 5 and 4 terms.
+    assert_eq!((all.chunks, all.length), (9, 56));
+    let found = matched(&read, &all, "alpha", 100, 100)?;
+    assert!(found.complete && found.filtered.is_empty());
+    assert_eq!(
+        units(&found),
+        [
+            ("a/long.rs", 0, 16),
+            ("docs/guide.docx", 1, 6),
+            ("src/def.rs", 1, 5),
+            ("src/use.rs", 1, 5),
+            ("z/short.rs", 0, 4),
+        ]
+    );
+    assert_eq!(found.term_chunks, [("alpha".to_owned(), 5)]);
+
+    let gone = ["docs/guide.docx", "src/def.rs"];
+    let left = [
+        ("a/long.rs", 0, 16),
+        ("src/use.rs", 1, 5),
+        ("z/short.rs", 0, 4),
+    ];
+    // Outside the selection a match leaves no trace at all.
+    let some = selected(&read, &gone, &[])?;
+    assert_eq!((some.chunks, some.length), (5, 36));
+    let found = matched(&read, &some, "alpha", 100, 100)?;
+    assert!(found.complete && found.filtered.is_empty());
+    assert_eq!(units(&found), left);
+    assert_eq!(found.term_chunks, [("alpha".to_owned(), 3)]);
+    // Behind a filter it is known only as a candidate for the filter notice.
+    let some = selected(&read, &[], &gone)?;
+    assert_eq!((some.chunks, some.length), (5, 36));
+    let found = matched(&read, &some, "alpha", 100, 100)?;
+    assert!(found.complete);
+    assert_eq!(units(&found), left);
+    assert_eq!(found.term_chunks, [("alpha".to_owned(), 3)]);
+    let mut filtered: Vec<_> = found
+        .filtered
+        .iter()
+        .map(|unit| unit.citation.path.as_str())
+        .collect();
+    filtered.sort_unstable();
+    assert_eq!(filtered, gone);
+    Ok(())
+}
+
+/// A6: each bound counts what it bounds, and neither hidden nor filtered
+/// matches use up the one on matches.
+#[test]
+fn selected_match_bounds_hold_at_and_one_past() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let read = fixture.read()?;
+    let all = selected(&read, &[], &[])?;
+    let at = matched(&read, &all, "alpha", 5, 5)?;
+    assert_eq!((at.matches.len(), at.complete), (5, true));
+    let past = matched(&read, &all, "alpha", 4, 5)?;
+    assert_eq!((past.matches.len(), past.complete), (4, false));
+
+    let others = ["a/long.rs", "docs/guide.docx", "src/def.rs", "src/use.rs"];
+    for (outside, filtered, kept) in [(&others[..], &[][..], 0), (&[][..], &others[..], 2)] {
+        let one = selected(&read, outside, filtered)?;
+        let found = matched(&read, &one, "alpha", 1, 2)?;
+        assert_eq!(units(&found), [("z/short.rs", 0, 4)]);
+        assert!(found.complete, "four matches left out are no cut");
+        assert_eq!(found.filtered.len(), kept);
+    }
+
+    // Every term is required, so a passage with one of two is no match.
+    let both = matched(&read, &all, "alpha gamma", 1, 1)?;
+    assert_eq!(units(&both), [("src/def.rs", 1, 5)]);
+    assert!(both.complete);
+    assert_eq!(
+        both.term_chunks,
+        [("alpha".to_owned(), 5), ("gamma".to_owned(), 1)]
+    );
+    Ok(())
+}
+
+/// A6: too many terms are refused before any lookup, and a read out of time
+/// does no more work.
+#[test]
+fn a_selected_query_ends_at_its_term_bound_and_deadline() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let read = fixture.read()?;
+    let all = selected(&read, &[], &[])?;
+    let words = |count: usize| -> String { (0..count).map(|n| format!("w{n} ")).collect() };
+    assert!(matched(&read, &all, &words(256), 1, 1)?.complete);
+    assert!(matched(&read, &all, &words(257), 1, 1).is_err());
+    assert!(matched(&read, &all, "", 1, 1).is_err());
+
+    let mut classified = 0;
+    let spent = read.selected_corpus(
+        &mut |_, _| {
+            classified += 1;
+            lexical::FileEligibility::Admitted
+        },
+        || true,
+    );
+    assert!(spent.is_err());
+    assert_eq!(classified, 0);
+    let bounds = lexical::MatchBounds {
+        matches: 1,
+        filtered: 1,
+    };
+    assert!(
+        read.selected_matches(&all, "alpha", true, bounds, || true)
+            .is_err()
+    );
+    Ok(())
+}
+
 #[test]
 fn reference_pages_continue_in_path_and_stable_order() -> Result<()> {
     let fixture = Fixture::new()?;
     let read = fixture.read()?;
     let mut expected = vec![
         ("a/long.rs".to_owned(), 0u64),
-        ("docs/guide.pdf".into(), 1),
+        ("docs/guide.docx".into(), 1),
         ("src/def.rs".into(), 1),
         ("src/use.rs".into(), 1),
         ("z/short.rs".into(), 0),
@@ -997,7 +1115,7 @@ fn path_lookups_page_by_files_language_and_selectors() -> Result<()> {
         files.paths,
         vec![
             "a/long.rs",
-            "docs/guide.pdf",
+            "docs/guide.docx",
             "src/def.rs",
             "src/use.rs",
             "z/short.rs"
@@ -1011,9 +1129,9 @@ fn path_lookups_page_by_files_language_and_selectors() -> Result<()> {
     assert_eq!(second.paths, vec!["src/use.rs"]);
     assert!(second.next_after.is_none());
     assert_eq!(
-        read.lookup_paths(Lookup::Language("pdf"), "", None, 10)?
+        read.lookup_paths(Lookup::Language("docx"), "", None, 10)?
             .paths,
-        vec!["docs/guide.pdf"]
+        vec!["docs/guide.docx"]
     );
     assert_eq!(
         read.lookup_paths(Lookup::FactName("Widget"), "", None, 10)?
@@ -1076,7 +1194,7 @@ fn symbols_and_outline_come_from_the_stored_payload() -> Result<()> {
     let outline = read.native_facts_page(
         &fixture.store,
         &FactQuery {
-            path_prefix: "docs/guide.pdf".into(),
+            path_prefix: "docs/guide.docx".into(),
             name: None,
             kind: None,
             language: None,
@@ -1094,6 +1212,44 @@ fn symbols_and_outline_come_from_the_stored_payload() -> Result<()> {
     )?;
     assert_eq!(outline.outline.len(), 1);
     assert_eq!(outline.outline[0].name, "Guide");
+    Ok(())
+}
+
+#[test]
+fn reopened_office_citation_preserves_the_original_block_and_source_identity() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let saved_revision = fixture.read()?.token()?;
+    let Fixture {
+        _directory,
+        store,
+        scope,
+        writer,
+        ..
+    } = fixture;
+    drop(writer);
+
+    let read = store.current_read(&scope)?;
+    read.require_token(&saved_revision)?;
+    let candidates = read.lexical_search(&query("notes", 1))?;
+    assert!(!candidates.incomplete);
+    assert_eq!(candidates.manifest_digest, read.head().lexical_commit);
+    assert_eq!(candidates.values.len(), 1);
+    let citation = &candidates.values[0].citation;
+    let path = "docs/guide.docx";
+    let original_hash = "c563b55c567b17efec66f0e473bb0618d16a334dd37b5e8a1d411b5b915d2a32";
+    assert_eq!(citation.path, path);
+    assert_eq!(citation.content_hash, original_hash);
+    assert_eq!((citation.start_line, citation.end_line), (2, 2));
+    assert_eq!(citation.location, DocumentLocation::Block { number: 2 });
+
+    let compact = read.artifact(path)?.expect("saved Office artifact");
+    let retained = read.load_retained(&compact)?;
+    assert_eq!(retained.content_hash, original_hash);
+    assert_eq!(
+        retained.chunks[1].location,
+        DocumentLocation::Block { number: 2 }
+    );
+    assert_eq!(retained.chunks[1].text, "alpha notes here");
     Ok(())
 }
 
@@ -1118,16 +1274,61 @@ fn utf8_source_is_the_payload_text_and_documents_have_none() -> Result<()> {
     read.verify_retained_source(&compact)?;
     let retrieval = read.load_retrieval_artifact(&compact)?;
     assert_eq!(retrieval.payload.text, "struct Widget;\nalpha gamma\n");
-    let document = read.artifact("docs/guide.pdf")?.unwrap();
+    let (artifact, source) = read.load_retained_and_source(&compact)?;
+    assert_eq!(serde_json::to_vec(&artifact)?, serde_json::to_vec(&full)?);
+    assert_eq!(
+        source.as_deref(),
+        Some(b"struct Widget;\nalpha gamma\n".as_slice())
+    );
+    let document = read.artifact("docs/guide.docx")?.unwrap();
     assert!(!read.retained_source_available(&document));
     assert!(read.read_retained_source(&document).is_err());
     read.verify_retained_source(&document)?;
-    assert_eq!(read.load_retained(&document)?.chunks.len(), 2);
+    let (office, source) = read.load_retained_and_source(&document)?;
+    assert!(source.is_none());
+    assert_eq!(office.chunks.len(), 2);
+    assert_eq!(
+        serde_json::to_vec(&office)?,
+        serde_json::to_vec(&read.load_retained(&document)?)?,
+    );
     let mut changed = document.clone();
     changed.content_hash = Sha256Digest::from_bytes([3; 32]).to_string();
     assert!(read.verify_retained_source(&changed).is_err());
     assert!(read.load_retained(&changed).is_err());
+    assert_eq!(
+        read.load_retained_and_source(&changed)
+            .unwrap_err()
+            .to_string(),
+        read.load_retained(&changed).unwrap_err().to_string(),
+    );
     assert!(read.artifact("missing.rs")?.is_none());
+    Ok(())
+}
+
+#[test]
+fn combined_retained_read_rejects_unbound_utf8_source() -> Result<()> {
+    let mut bad_hash = utf8("src/bad_hash.rs", "good text\n", vec![]);
+    bad_hash.source = b"bad bytes\n".to_vec();
+    let mut bad_length = utf8("src/bad_length.rs", "good text\n", vec![]);
+    bad_length.source = b"longer original bytes\n".to_vec();
+    let fixture = Fixture::with(vec![bad_hash, bad_length], BTreeMap::new())?;
+    let read = fixture.read()?;
+    for path in ["src/bad_hash.rs", "src/bad_length.rs"] {
+        let compact = read.artifact(path)?.unwrap();
+        read.load_retained(&compact)?;
+        let expected =
+            format!("stored source of {path:?} does not match its content hash; rebuild the index");
+        assert_eq!(
+            read.read_retained_source(&compact).unwrap_err().to_string(),
+            expected
+        );
+        assert_eq!(
+            read.load_retained_and_source(&compact)
+                .unwrap_err()
+                .to_string(),
+            expected,
+        );
+    }
     Ok(())
 }
 
@@ -1154,24 +1355,15 @@ fn file_metadata_handles_resources_and_measurements() -> Result<()> {
             .is_none()
     );
     assert_eq!(
-        read.resource(&fixture.store, "semantic-policy")?.as_deref(),
+        read.resource(&fixture.store, "scan-work")?.as_deref(),
         Some(br#"{"policy":"fixture"}"#.as_slice())
     );
-    let reference = read.resource_reference("semantic-policy")?.unwrap();
+    let reference = read.resource_reference("scan-work")?.unwrap();
     assert_eq!(reference.bytes, br#"{"policy":"fixture"}"#.len());
     assert!(read.resource(&fixture.store, "analysis")?.is_none());
     assert!(read.analysis(&fixture.store)?.is_none());
     assert!(read.resource_reference("analysis-projection")?.is_none());
     assert!(read.resource_reference("not-a-key").is_err());
-    assert_eq!(
-        read.map_get(MapDomain::SourceMeasurement, b"src/def.rs")?
-            .as_deref(),
-        Some(b"{\"measured\":1}".as_slice())
-    );
-    assert!(
-        read.map_get(MapDomain::SourceMeasurement, b"src/use.rs")?
-            .is_none()
-    );
     assert!(
         read.map_get(MapDomain::FileMetadata, b"src/use.rs")
             .is_err()
@@ -1226,6 +1418,724 @@ fn a_reader_keeps_its_snapshot_across_a_commit() -> Result<()> {
     Ok(())
 }
 
+/// The record commits with the batch it covers, and a scan that changed nothing
+/// moves only the record.
+#[test]
+fn a_reconciliation_record_names_exactly_one_publication() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let store = FileStore::new(directory.path().join("collections-1.2").join(COLLECTION));
+    let scope = CurrentScope {
+        root: ROOT.into(),
+        collection: COLLECTION.into(),
+        incarnation: Incarnation::from_bytes([5; 16]),
+    };
+    let created = initialize(&store, &scope)?;
+    let lock = store.lock()?;
+    let mut writer = store.plain_writer(&lock)?;
+    let batch = |body: &[u8]| super::plain_writer::PlainPublication {
+        changes: vec![],
+        resources: vec![super::plain_writer::PlainResource {
+            key: "scan-work".into(),
+            body: Some(body.to_vec()),
+        }],
+        configuration: None,
+        recount: false,
+    };
+    let scan = |started_unix_ms| ReconciledScan {
+        sources: Sha256Digest::from_bytes([9; 32]),
+        roots: None,
+        watch: None,
+        refresh: None,
+        started_unix_ms,
+        completed_unix_ms: started_unix_ms + 50,
+    };
+    let dated = || -> Result<Option<(u64, u64)>> {
+        Ok(store
+            .current_read(&scope)?
+            .reconciliation()?
+            .map(|record| (record.publication.generation, record.completed_unix_ms)))
+    };
+    assert_eq!(dated()?, None);
+    writer.publish(batch(b"partial"))?;
+    assert_eq!(dated()?, None, "an ordinary batch claims nothing");
+
+    let none = super::file_checks::ObservedFiles::default();
+    let last = writer.publish_final(batch(b"complete"), Some(scan(1_000)), &none)?;
+    assert_eq!(last.token.sequence, created.sequence + 2);
+    assert_eq!(dated()?, Some((last.token.sequence, 1_050)));
+
+    let open = store.current_read(&scope)?;
+    let unchanged = writer.record_reconciliation(scan(2_000), &none)?;
+    assert_eq!(
+        (
+            unchanged.publication.generation,
+            unchanged.completed_unix_ms
+        ),
+        (last.token.sequence, 2_050),
+        "no publication was created"
+    );
+    assert_eq!(dated()?, Some((last.token.sequence, 2_050)));
+    assert_eq!(
+        open.reconciliation()?
+            .map(|record| record.completed_unix_ms),
+        Some(1_050),
+        "an open reader keeps its snapshot"
+    );
+
+    let next = writer.publish(batch(b"partial again"))?;
+    assert_eq!(next.token.sequence, last.token.sequence + 1);
+    assert_eq!(
+        dated()?,
+        Some((last.token.sequence, 2_050)),
+        "a later publication does not inherit the check"
+    );
+    Ok(())
+}
+
+/// One resource batch, as the scan's working state is published.
+fn scan_work(body: &[u8]) -> super::plain_writer::PlainPublication<'static> {
+    super::plain_writer::PlainPublication {
+        changes: vec![],
+        resources: vec![super::plain_writer::PlainResource {
+            key: "scan-work".into(),
+            body: Some(body.to_vec()),
+        }],
+        configuration: None,
+        recount: false,
+    }
+}
+
+fn complete_scan(completed_unix_ms: u64) -> ReconciledScan {
+    ReconciledScan {
+        sources: Sha256Digest::from_bytes([9; 32]),
+        roots: None,
+        watch: None,
+        refresh: None,
+        started_unix_ms: 1,
+        completed_unix_ms,
+    }
+}
+
+#[test]
+fn a_staged_publication_is_invisible_until_its_one_commit() -> Result<()> {
+    let fixture = Fixture::with(
+        vec![
+            utf8("a.md", "alpha\n", vec![]),
+            utf8("b.md", "beta\n", vec![]),
+        ],
+        BTreeMap::new(),
+    )?;
+    let store = &fixture.store;
+    let lock = store.lock()?;
+    let first = store
+        .plain_writer(&lock)?
+        .publish_final(
+            // The fixture wrote its files without counting them.
+            super::plain_writer::PlainPublication {
+                recount: true,
+                ..scan_work(b"first")
+            },
+            Some(complete_scan(1_000)),
+            &Default::default(),
+        )?
+        .token;
+    // What a reader that opens now selects: publication, check and files.
+    type Selected = (u64, Option<u64>, Option<Vec<u8>>, bool);
+    let selected = || -> Result<Selected> {
+        let read = store.plain_read()?;
+        Ok((
+            read.sequence(),
+            read.reconciliation()?.map(|proof| proof.completed_unix_ms),
+            read.resource("scan-work")?,
+            read.input("a.md")?.is_some(),
+        ))
+    };
+    let before = (first.sequence, Some(1_000), Some(b"first".to_vec()), true);
+    assert_eq!(selected()?, before);
+
+    let remove = || super::plain_writer::PlainPublication {
+        changes: vec![super::plain_writer::PlainChange::Delete("a.md".into())],
+        ..scan_work(b"second")
+    };
+    for (case, last) in [("after one batch", false), ("at the final batch", true)] {
+        let mut stage = store.plain_stage(&lock)?;
+        assert_eq!(selected()?, before);
+        stage.publish(remove(), None, &Default::default())?;
+        assert!(stage.read().input("a.md")?.is_none(), "{case}");
+        if last {
+            stage.publish(
+                scan_work(b"third"),
+                Some(complete_scan(2_000)),
+                &Default::default(),
+            )?;
+        }
+        assert_eq!(selected()?, before, "{case}");
+        // A canceled, failed or killed refresh never reaches the commit.
+        drop(stage);
+        assert_eq!(selected()?, before, "{case}");
+    }
+
+    let held = store.plain_read()?;
+    let mut stage = store.plain_stage(&lock)?;
+    let staged = stage.publish(remove(), None, &Default::default())?.token;
+    assert_eq!(
+        stage
+            .publish(
+                scan_work(b"third"),
+                Some(complete_scan(2_000)),
+                &Default::default()
+            )?
+            .token,
+        staged
+    );
+    assert_eq!(stage.commit()?, staged);
+    // Two batches, one publication, with the check that covers it.
+    assert_eq!(staged.sequence, first.sequence + 1);
+    assert_eq!(
+        selected()?,
+        (staged.sequence, Some(2_000), Some(b"third".to_vec()), false)
+    );
+    let proof = store.plain_read()?.reconciliation()?.unwrap();
+    assert_eq!(proof.publication.generation, staged.sequence);
+    assert_eq!(proof.publication.revision, staged.digest);
+    assert_eq!(held.sequence(), first.sequence);
+    assert!(held.input("a.md")?.is_some());
+    Ok(())
+}
+
+#[test]
+fn a_stage_keeps_buffered_growth_admitted_until_rollback() -> Result<()> {
+    use crate::quota::{PressureScope, Quota, QuotaPressure};
+
+    const BATCH_BYTES: usize = 16 << 10;
+    const GRANT_BYTES: u64 = 24 << 10;
+
+    let fixture = Fixture::new()?;
+    let store = &fixture.store;
+    let lock = store.lock()?;
+    let quota = Quota::for_store(store)?;
+    let original = store
+        .plain_writer(&lock)?
+        .publish_final(
+            scan_work(b"selected"),
+            Some(complete_scan(1_000)),
+            &Default::default(),
+        )?
+        .token;
+    let before = quota.status()?.reserved_bytes;
+    let mut stage = store.plain_stage(&lock)?;
+    let first = quota.reserve(COLLECTION, GRANT_BYTES)?;
+    stage.publish_reserved(
+        scan_work(&vec![1; BATCH_BYTES]),
+        None,
+        &Default::default(),
+        &first,
+    )?;
+    drop(first);
+    assert_eq!(quota.status()?.reserved_bytes, before + GRANT_BYTES);
+
+    let second = quota.reserve(COLLECTION, GRANT_BYTES)?;
+    let batch = super::plain_writer::PlainPublication {
+        resources: vec![super::plain_writer::PlainResource {
+            key: "semantic-work".into(),
+            body: Some(vec![2; BATCH_BYTES]),
+        }],
+        ..scan_work(b"")
+    };
+    let error = stage
+        .publish_reserved(
+            batch,
+            Some(complete_scan(2_000)),
+            &Default::default(),
+            &second,
+        )
+        .expect_err("both buffered batches cannot fit in the new grant");
+    let pressure = error
+        .downcast_ref::<QuotaPressure>()
+        .expect("typed pressure");
+    assert!(matches!(pressure.scope, PressureScope::Reservation));
+    assert!(pressure.required_bytes > GRANT_BYTES);
+    assert_eq!(second.charged(), 0);
+    drop(second);
+    drop(stage);
+
+    let retained = store.plain_read()?;
+    assert_eq!(retained.token(), original);
+    assert_eq!(retained.reconciliation()?.unwrap().completed_unix_ms, 1_000);
+    assert_eq!(
+        retained.resource("scan-work")?.as_deref(),
+        Some(&b"selected"[..])
+    );
+    assert!(retained.resource("semantic-work")?.is_none());
+    assert_eq!(quota.status()?.reserved_bytes, before);
+    Ok(())
+}
+
+#[test]
+fn an_oversized_mistyped_or_future_check_is_refused_by_the_public_reader() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let lock = fixture.store.lock()?;
+    let current = fixture
+        .store
+        .plain_writer(&lock)?
+        .publish_final(
+            scan_work(b"first"),
+            Some(complete_scan(1_000)),
+            &Default::default(),
+        )?
+        .token;
+    drop(lock);
+    let open = || fixture.store.current_read(&fixture.scope);
+    let stored = open()?.reconciliation()?.expect("stored check");
+    assert_eq!(stored.publication.generation, current.sequence);
+    let database = rusqlite::Connection::open(fixture.store.directory().join("index.sqlite3"))?;
+    let held = open()?;
+    let good = stored.encode()?;
+    let future = String::from_utf8(good.clone())?.replacen("\"version\":1", "\"version\":2", 1);
+    assert_ne!(future.as_bytes(), good);
+    let cases: [(&str, rusqlite::types::Value); 4] = [
+        ("future version", future.into_bytes().into()),
+        ("over 1,024 bytes", vec![b' '; 1_025].into()),
+        ("64 MiB", vec![0u8; 64 << 20].into()),
+        ("text", String::from_utf8(good.clone())?.into()),
+    ];
+    for (case, value) in cases {
+        database.execute(
+            "UPDATE meta SET value=?1 WHERE key='reconciliation'",
+            [value],
+        )?;
+        let read = open()?;
+        assert!(read.reconciliation().is_err(), "{case}");
+        // Only the claim is refused. The index itself stays readable.
+        assert_eq!(read.token()?.sequence, current.sequence, "{case}");
+    }
+    assert_eq!(held.reconciliation()?, Some(stored));
+    Ok(())
+}
+
+#[test]
+fn source_examinations_belong_to_the_pinned_publication() -> Result<()> {
+    use super::source_examination::{
+        boundaries_key, encode_boundaries, encode_omitted, omitted_key,
+    };
+    use airk_core::{
+        index_catalog::SourceRootId,
+        omitted_files::{OmittedFiles, OmittedFormat},
+        repository_boundaries::{
+            BoundaryLimit, RepositoryBoundary, RepositoryEvidence, SourceBoundaries,
+        },
+    };
+    let root = |byte| SourceRootId::from_identity(Incarnation::from_bytes([byte; 16]));
+    let (first, second, broken) = (root(0x0a), root(0xff), root(0x0b));
+    assert_eq!(
+        boundaries_key(first),
+        "repository-boundaries/src_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+    );
+    assert_eq!(
+        omitted_key(first),
+        "omitted-files/src_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+    );
+    let found = SourceBoundaries {
+        repositories: vec![RepositoryBoundary {
+            path: "apps/payments".into(),
+            evidence: RepositoryEvidence::GitMarkerFile,
+        }],
+        ..Default::default()
+    };
+    let capped = SourceBoundaries {
+        unlocalized: Some(BoundaryLimit::Repositories),
+        ..Default::default()
+    };
+    let left_out = OmittedFiles {
+        formats: vec![OmittedFormat {
+            extension: "pdf".into(),
+            files: 3,
+            paths: vec!["policies/travel.pdf".into()],
+        }],
+    };
+    let found_bytes =
+        br#"{"repositories":[{"path":"apps/payments","evidence":"git_marker_file"}]}"#;
+    let capped_bytes = br#"{"repositories":[],"unlocalized":"repositories"}"#;
+    let omitted_bytes =
+        br#"{"formats":[{"extension":"pdf","files":3,"paths":["policies/travel.pdf"]}]}"#;
+    assert_eq!(encode_boundaries(&found)?, found_bytes);
+    assert_eq!(encode_boundaries(&capped)?, capped_bytes);
+    assert_eq!(encode_omitted(&left_out)?, omitted_bytes);
+
+    let mut fixture = Fixture::new()?;
+    let before = fixture.read()?;
+    let resource = |key: String, body: &[u8]| ResourceChange {
+        key,
+        body: Some(body.to_vec()),
+    };
+    fixture.writer.apply(Batch {
+        resources: vec![
+            resource(boundaries_key(first), found_bytes),
+            resource(boundaries_key(second), capped_bytes),
+            resource(omitted_key(second), omitted_bytes),
+        ],
+        ..Default::default()
+    })?;
+    assert!(before.source_boundaries()?.is_empty());
+    assert!(before.omitted_files()?.is_empty());
+    let after = fixture.read()?;
+    assert_eq!(
+        after.source_boundaries()?,
+        BTreeMap::from([(first, found), (second, capped)])
+    );
+    // `first` was never examined for omitted files, which is not an empty report.
+    assert_eq!(after.omitted_files()?, BTreeMap::from([(second, left_out)]));
+
+    for body in [
+        &b"{}"[..],
+        br#"{ "repositories":[]}"#,
+        // One path as a repository and as a gap.
+        br#"{"repositories":[{"path":"a","evidence":"git_directory"}],"gaps":[{"path":"a","reason":"marker_invalid"}]}"#,
+    ] {
+        fixture.writer.apply(Batch {
+            resources: vec![resource(boundaries_key(broken), body)],
+            ..Default::default()
+        })?;
+        assert!(fixture.read()?.source_boundaries().is_err());
+    }
+    Ok(())
+}
+
+/// The real writer: both families commit with the check that covers them, and
+/// no other publication can write or delete them.
+#[test]
+fn only_a_complete_check_changes_source_examinations() -> Result<()> {
+    use super::plain_writer::{PlainPublication, PlainResource};
+    use airk_core::index_catalog::SourceRootId;
+    let directory = tempfile::tempdir()?;
+    let store = FileStore::new(directory.path().join("collections-1.2").join(COLLECTION));
+    let scope = CurrentScope {
+        root: ROOT.into(),
+        collection: COLLECTION.into(),
+        incarnation: Incarnation::from_bytes([5; 16]),
+    };
+    initialize(&store, &scope)?;
+    let lock = store.lock()?;
+    let mut writer = store.plain_writer(&lock)?;
+    let configuration = state(BTreeMap::new()).configuration;
+    let check = |completed_unix_ms| ReconciledScan {
+        sources: configuration.source_identity(),
+        ..complete_scan(completed_unix_ms)
+    };
+    let batch = |key: &str, body: Option<&str>| PlainPublication {
+        changes: vec![],
+        resources: vec![PlainResource {
+            key: key.into(),
+            body: body.map(|body| body.as_bytes().to_vec()),
+        }],
+        configuration: None,
+        recount: false,
+    };
+    const ROSTER: &str = "repository-boundaries/src_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a";
+    const REPORT: &str = "omitted-files/src_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a";
+    const FOUND: &str = r#"{"repositories":[{"path":"apps/payments","evidence":"git_directory"}]}"#;
+    const NOTHING: &str = r#"{"formats":[]}"#;
+    let root = SourceRootId::from_identity(Incarnation::from_bytes([0x0a; 16]));
+    let examined = || -> Result<(u64, Vec<SourceRootId>, Vec<SourceRootId>)> {
+        let read = store.current_read(&scope)?;
+        Ok((
+            read.token()?.sequence,
+            read.source_boundaries()?.into_keys().collect(),
+            read.omitted_files()?.into_keys().collect(),
+        ))
+    };
+    let created = examined()?.0;
+
+    for (case, refused) in [
+        ("no check", writer.publish(batch(ROSTER, Some(FOUND)))),
+        ("no check", writer.publish(batch(REPORT, Some(NOTHING)))),
+    ] {
+        let error = refused.expect_err(case);
+        assert!(error.to_string().contains("complete"), "{error:#}");
+    }
+    for (key, body) in [
+        // Each family reads only its own form, spelled its own way.
+        (ROSTER, NOTHING),
+        (REPORT, FOUND),
+        (ROSTER, r#"{ "repositories":[]}"#),
+        (
+            ROSTER,
+            r#"{"repositories":[{"path":"../up","evidence":"git_directory"}]}"#,
+        ),
+        ("repository-boundaries/", FOUND),
+        ("repository-boundaries/docs", FOUND),
+        (
+            "repository-boundaries/src_0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A",
+            FOUND,
+        ),
+        (
+            "repository-boundaries/src_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a/x",
+            FOUND,
+        ),
+        ("something-else/src_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a", FOUND),
+    ] {
+        assert!(
+            writer
+                .publish_final(
+                    batch(key, Some(body)),
+                    Some(check(1_000)),
+                    &Default::default()
+                )
+                .is_err(),
+            "{key} {body}"
+        );
+    }
+    assert_eq!(
+        examined()?,
+        (created, vec![], vec![]),
+        "nothing was written"
+    );
+
+    let mut both = batch(ROSTER, Some(FOUND));
+    both.resources.push(PlainResource {
+        key: REPORT.into(),
+        body: Some(NOTHING.as_bytes().to_vec()),
+    });
+    writer.publish_final(both, Some(check(1_000)), &Default::default())?;
+    assert_eq!(examined()?, (created + 1, vec![root], vec![root]));
+    assert_eq!(
+        store.plain_read()?.stored_examinations()?,
+        BTreeMap::from([
+            (REPORT.to_owned(), NOTHING.as_bytes().to_vec()),
+            (ROSTER.to_owned(), FOUND.as_bytes().to_vec()),
+        ])
+    );
+
+    assert!(writer.publish(batch(ROSTER, None)).is_err());
+    writer.publish(scan_work(b"a narrower pass"))?;
+    assert_eq!(examined()?, (created + 2, vec![root], vec![root]));
+    writer.publish_final(batch(ROSTER, None), Some(check(2_000)), &Default::default())?;
+    assert_eq!(examined()?, (created + 3, vec![], vec![root]));
+    Ok(())
+}
+
+/// The sources can change before the next complete scan. Until then no stored
+/// path may be shown, because the new policy can exclude it.
+#[test]
+fn a_stored_examination_is_not_read_for_other_sources() -> Result<()> {
+    use super::plain_writer::{PlainPublication, PlainResource};
+    let directory = tempfile::tempdir()?;
+    let store = FileStore::new(directory.path().join("collections-1.2").join(COLLECTION));
+    let scope = CurrentScope {
+        root: ROOT.into(),
+        collection: COLLECTION.into(),
+        incarnation: Incarnation::from_bytes([5; 16]),
+    };
+    initialize(&store, &scope)?;
+    let lock = store.lock()?;
+    let mut writer = store.plain_writer(&lock)?;
+    let mut configuration = state(BTreeMap::new()).configuration;
+    configuration.index_detail = airk_core::extraction::IndexDetail::Detailed;
+    let publish = |body: &str, configuration| PlainPublication {
+        changes: vec![],
+        resources: vec![PlainResource {
+            key: "omitted-files/src_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a".into(),
+            body: Some(body.as_bytes().to_vec()),
+        }],
+        configuration,
+        recount: false,
+    };
+    let check = |configuration: &super::collection::CollectionConfiguration| ReconciledScan {
+        sources: configuration.source_identity(),
+        ..complete_scan(1_000)
+    };
+    let roots = || -> Result<usize> { Ok(store.current_read(&scope)?.omitted_files()?.len()) };
+    const ONE: &str = r#"{"formats":[{"extension":"pdf","files":1,"paths":["private/a.pdf"]}]}"#;
+    writer.publish_final(
+        publish(ONE, None),
+        Some(check(&configuration)),
+        &Default::default(),
+    )?;
+    assert_eq!(roots()?, 1);
+
+    // A policy that is applied without a scan.
+    configuration.source_policy_digest = Some(Sha256Digest::from_bytes([7; 32]));
+    writer.publish(PlainPublication {
+        configuration: Some(&configuration),
+        ..scan_work(b"policy applied")
+    })?;
+    assert_eq!(roots()?, 0);
+    assert_eq!(
+        store.plain_read()?.stored_examinations()?.len(),
+        1,
+        "the next complete scan sees it and replaces or deletes it"
+    );
+    writer.record_reconciliation(check(&configuration), &Default::default())?;
+    assert_eq!(roots()?, 1, "a complete scan found it still true");
+
+    // So can the folders themselves.
+    configuration
+        .roots
+        .insert("docs".into(), "fixture-docs".into());
+    writer.publish(PlainPublication {
+        configuration: Some(&configuration),
+        ..scan_work(b"another folder")
+    })?;
+    assert_eq!(roots()?, 0);
+    writer.record_reconciliation(check(&configuration), &Default::default())?;
+    assert_eq!(roots()?, 1);
+
+    // A check that cannot be read vouches for nothing, and is no error.
+    rusqlite::Connection::open(store.directory().join("index.sqlite3"))?.execute(
+        "UPDATE meta SET value=?1 WHERE key='reconciliation'",
+        [&b"damaged"[..]],
+    )?;
+    assert_eq!(roots()?, 0);
+    Ok(())
+}
+
+#[test]
+fn a_complete_scan_writes_only_what_differs_and_deletes_what_is_gone() -> Result<()> {
+    use super::source_examination::{Examined, changes};
+    use airk_core::{
+        index_catalog::SourceRootId,
+        omitted_files::OmittedFiles,
+        repository_boundaries::{RepositoryBoundary, RepositoryEvidence, SourceBoundaries},
+    };
+    let kept = SourceRootId::from_identity(Incarnation::from_bytes([0x0a; 16]));
+    let (none, omitted) = (SourceBoundaries::default(), OmittedFiles::default());
+    let one = SourceBoundaries {
+        repositories: vec![RepositoryBoundary {
+            path: "".into(),
+            evidence: RepositoryEvidence::GitMarkerFile,
+        }],
+        ..Default::default()
+    };
+    let examined = |boundaries| {
+        BTreeMap::from([(
+            kept,
+            Examined {
+                boundaries,
+                omitted: &omitted,
+            },
+        )])
+    };
+    let key = |family: &str, byte: &str| format!("{family}/src_{}", byte.repeat(16));
+    let body = |text: &str| Some(text.as_bytes().to_vec());
+
+    // The first empty result of a root is a fact of its own.
+    let first = changes(&BTreeMap::new(), &examined(&none))?;
+    assert_eq!(
+        first,
+        BTreeMap::from([
+            (key("omitted-files", "0a"), body(r#"{"formats":[]}"#)),
+            (
+                key("repository-boundaries", "0a"),
+                body(r#"{"repositories":[]}"#)
+            ),
+        ])
+    );
+    let mut stored = first
+        .into_iter()
+        .map(|(key, body)| (key, body.unwrap()))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(changes(&stored, &examined(&none))?, BTreeMap::new());
+    assert_eq!(
+        changes(&stored, &examined(&one))?,
+        BTreeMap::from([(
+            key("repository-boundaries", "0a"),
+            body(r#"{"repositories":[{"path":"","evidence":"git_marker_file"}]}"#)
+        )])
+    );
+
+    // A root that is gone, and a body that is damaged.
+    stored.insert(key("omitted-files", "0b"), br#"{"formats":[]}"#.to_vec());
+    stored.insert(key("repository-boundaries", "0b"), b"{}".to_vec());
+    stored.insert(key("omitted-files", "0a"), b"damaged".to_vec());
+    assert_eq!(
+        changes(&stored, &examined(&none))?,
+        BTreeMap::from([
+            (key("omitted-files", "0a"), body(r#"{"formats":[]}"#)),
+            (key("omitted-files", "0b"), None),
+            (key("repository-boundaries", "0b"), None),
+        ])
+    );
+    Ok(())
+}
+
+/// 256 paths of 4,096 bytes are 1,048,576 bytes, which is the whole bound. The
+/// last path is a gap, so the bound covers both lists.
+#[test]
+fn a_roster_holds_its_path_bound_exactly_and_not_one_byte_more() -> Result<()> {
+    use super::source_examination::{boundaries_key, encode_boundaries};
+    use airk_core::{
+        index_catalog::SourceRootId,
+        repository_boundaries::{
+            BoundaryGap, BoundaryGapReason, RepositoryBoundary, RepositoryEvidence,
+            SourceBoundaries,
+        },
+    };
+    let path = |number: usize| format!("{number:03}/{}", "p".repeat(4092));
+    assert_eq!(path(255).len(), 4096);
+    let body = |repositories: &[String], gap: &str| {
+        let rows: Vec<_> = repositories
+            .iter()
+            .map(|path| format!(r#"{{"path":"{path}","evidence":"git_directory"}}"#))
+            .collect();
+        format!(
+            r#"{{"repositories":[{}],"gaps":[{{"path":"{gap}","reason":"marker_invalid"}}]}}"#,
+            rows.join(",")
+        )
+    };
+    let roster = |repositories: &[String], gap: &str| SourceBoundaries {
+        repositories: repositories
+            .iter()
+            .map(|path| RepositoryBoundary {
+                path: path.clone(),
+                evidence: RepositoryEvidence::GitDirectory,
+            })
+            .collect(),
+        gaps: vec![BoundaryGap {
+            path: gap.into(),
+            reason: BoundaryGapReason::MarkerInvalid,
+        }],
+        unlocalized: None,
+    };
+    let exact: Vec<_> = (0..255).map(path).collect();
+    let mut beyond = exact.clone();
+    beyond.push("z".into());
+
+    let root = SourceRootId::from_identity(Incarnation::from_bytes([0x0a; 16]));
+    let mut fixture = Fixture::new()?;
+    let mut store = |body: String| {
+        fixture.writer.apply(Batch {
+            resources: vec![ResourceChange {
+                key: boundaries_key(root),
+                body: Some(body.into_bytes()),
+            }],
+            ..Default::default()
+        })?;
+        fixture.read()
+    };
+    let full = roster(&exact, &path(255));
+    assert_eq!(
+        encode_boundaries(&full)?,
+        body(&exact, &path(255)).into_bytes()
+    );
+    assert_eq!(
+        store(body(&exact, &path(255)))?.source_boundaries()?,
+        BTreeMap::from([(root, full)])
+    );
+
+    let error = encode_boundaries(&roster(&beyond, &path(255)))
+        .expect_err("one more byte is refused before it is stored");
+    assert!(error.to_string().contains("path bytes"), "{error:#}");
+    assert!(
+        store(body(&beyond, &path(255)))?
+            .source_boundaries()
+            .is_err()
+    );
+    // The same path in both lists is refused before it is stored, too.
+    let twice = ["a".to_owned()];
+    assert!(encode_boundaries(&roster(&twice, "a")).is_err());
+    Ok(())
+}
+
 #[test]
 fn old_and_foreign_directories_are_refused() -> Result<()> {
     let directory = tempfile::tempdir()?;
@@ -1259,7 +2169,6 @@ fn old_and_foreign_directories_are_refused() -> Result<()> {
     // A plain index of another root is not this collection's.
     let fixture = Fixture::new()?;
     let read = fixture.read()?;
-    assert!(read.graph_candidate_pointers(1).is_err());
     assert!(read.lexical_manifest().is_err());
     assert!(!read.has_prepared_update()?);
     assert!(
@@ -1301,102 +2210,5 @@ fn published_aliases_freeze_into_the_reader_sources() -> Result<()> {
                 .lexical_search(&query("alpha", 10))
                 .is_err()
     );
-    Ok(())
-}
-
-#[test]
-fn frozen_predecessor_publications_refuse_without_retired_weights() -> Result<()> {
-    use airk_core::readiness::VectorEngineReindexRequired;
-    use std::{fs, path::Path};
-    let fixtures =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/vector-engine-predecessor");
-    let receipts: serde_json::Value =
-        serde_json::from_slice(&fs::read(fixtures.join("provenance.json"))?)?;
-    for kind in ["local", "shared"] {
-        let root = tempfile::tempdir()?;
-        let directory = root.path().join(kind);
-        fs::create_dir(&directory)?;
-        fs::copy(
-            fixtures.join(format!("{kind}.sqlite")),
-            directory.join("index.sqlite3"),
-        )?;
-        fs::copy(
-            fixtures.join(format!("{kind}.f32")),
-            directory.join("vectors-1.f32"),
-        )?;
-        let manifest = fs::read(fixtures.join("local-manifest.json"))?;
-        let path = directory
-            .join("objects/models")
-            .join(format!("{:x}", Sha256::digest(&manifest)));
-        if kind == "local" {
-            fs::create_dir_all(path.parent().unwrap())?;
-            fs::write(&path, &manifest)?;
-        }
-        let index = crate::index::IndexReader::open(&directory)?;
-        let item = &receipts["publications"][kind];
-        let scope: CurrentScope = serde_json::from_value(item["scope"].clone())?;
-        let checked_owner =
-            || -> Result<Sha256Digest> { item["shared"]["owner"].as_str().unwrap().parse() };
-        let observe = || {
-            super::plain::publication_state_with_owner(&index, &scope, &directory, checked_owner)
-        };
-        for _ in 0..2 {
-            let failure = observe().unwrap_err();
-            let refusal = failure
-                .downcast_ref::<VectorEngineReindexRequired>()
-                .unwrap();
-            assert_eq!(refusal.collection, kind);
-            assert_eq!(refusal.indexed_revision.incarnation, scope.incarnation);
-            assert_eq!(refusal.indexed_revision.generation, 4);
-            let expected_revision = if kind == "shared" {
-                "430d120b1b1e3a3a376183a817a624a0fe2b184f32a1f0d2a9831cd47caaed0b"
-            } else {
-                "614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476"
-            };
-            assert_eq!(
-                refusal.indexed_revision.revision.to_string(),
-                expected_revision
-            );
-            assert_eq!(
-                refusal.receipt()["error"]["code"],
-                "vector_engine_reindex_required"
-            );
-        }
-        if kind == "local" {
-            fs::write(path, b"corrupt")?;
-            assert!(!observe().unwrap_err().is::<VectorEngineReindexRequired>());
-        } else {
-            let failure =
-                super::plain::publication_state_with_owner(&index, &scope, &directory, || {
-                    Ok(Sha256Digest::from_bytes([0; 32]))
-                })
-                .unwrap_err();
-            assert!(!failure.is::<VectorEngineReindexRequired>());
-        }
-        assert_eq!(index.sequence(), 4);
-        drop(index);
-        let db = rusqlite::Connection::open(directory.join("index.sqlite3"))?;
-        db.execute("UPDATE meta SET value=0 WHERE key='vector_rows'", [])?;
-        let index = crate::index::IndexReader::open(&directory)?;
-        let error =
-            super::plain::publication_state_with_owner(&index, &scope, &directory, checked_owner)
-                .unwrap_err();
-        assert!(!error.is::<VectorEngineReindexRequired>());
-        assert_eq!(
-            error.to_string(),
-            "vector mapping exceeds the committed generation"
-        );
-        drop(index);
-        db.execute_batch("DELETE FROM units; DELETE FROM vector_rows;")?;
-        drop(db);
-        let index = crate::index::IndexReader::open(&directory)?;
-        let lexical =
-            super::plain::publication_state_with_owner(&index, &scope, &directory, || {
-                anyhow::bail!("a lexical-only index has no shared engine dependency")
-            })?
-            .expect("lexical publication");
-        assert!(lexical.configuration.model.is_none());
-        assert_eq!(index.sequence(), 4);
-    }
     Ok(())
 }

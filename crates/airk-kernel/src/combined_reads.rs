@@ -21,9 +21,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-mod agent;
-pub use agent::{AgentMemberInput, compose_agent};
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CompositionRequest {
@@ -122,8 +119,6 @@ pub struct RankedReference {
 #[serde(deny_unknown_fields)]
 pub struct CombinedReadResult {
     pub schema: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_evidence: Option<airk_core::combined_reads::agent_evidence::AgentEvidence>,
     pub selection: SelectedScopeObservation,
     pub publication_vector: PublicationVector,
     pub rank_policy: String,
@@ -321,15 +316,18 @@ fn qualify(
     publication: &RevisionEnvelope,
 ) -> Result<QualifiedOrigin> {
     let (source, relative) = source_for_path(sources, path)?;
-    // U106(d): an open member is read whole and attributes no Project; its
-    // evidence must still lie inside its own scope atoms.
+    // U106(d): an open member attributes no Project; its evidence must still
+    // lie inside its own scope.
     let project_ids = if member.memberships.is_empty() {
         airk_core::index_catalog::relative_path(relative, false)?;
         ensure!(
             member
                 .scope
-                .iter()
-                .any(|atom| atom.matches_canonical(source.source_root_id, relative)),
+                .covers(&airk_core::location_selection::Location {
+                    index_id: member.index_id,
+                    source_root_id: source.source_root_id,
+                    path: relative.into(),
+                }),
             "member returned evidence outside its selected source scope"
         );
         Vec::new()
@@ -439,7 +437,7 @@ pub fn compose(
     request: &CompositionRequest,
     inputs: Vec<MemberInput>,
 ) -> Result<CombinedReadResult> {
-    compose_inner(request, inputs, false, None, None)
+    compose_inner(request, inputs, false)
 }
 
 /// The actual capabilities route may share exactly equal native field groups.
@@ -448,36 +446,16 @@ pub fn compose_capabilities(
     request: &CompositionRequest,
     inputs: Vec<MemberInput>,
 ) -> Result<CombinedReadResult> {
-    compose_inner(request, inputs, true, None, None)
-}
-
-/// The original map body keeps its serialized CurrentToken. The window's
-/// admitted collection supplies the missing name for the publication vector.
-pub fn compose_session_map(
-    request: &CompositionRequest,
-    inputs: Vec<MemberInput>,
-    collection: &str,
-) -> Result<CombinedReadResult> {
-    ensure!(
-        request.selection.members.len() == 1,
-        "session map requires one index"
-    );
-    compose_inner(request, inputs, false, None, Some(collection))
+    compose_inner(request, inputs, true)
 }
 
 fn compose_inner(
     request: &CompositionRequest,
     inputs: Vec<MemberInput>,
     capabilities: bool,
-    agent: Option<agent::AgentComposition>,
-    map_collection: Option<&str>,
 ) -> Result<CombinedReadResult> {
     request.selection.validate()?;
-    let allocations = if agent.is_some() {
-        request.budgets.allocate(&request.selection)?
-    } else {
-        request.budgets.allocate_member_reads(&request.selection)?
-    };
+    let allocations = request.budgets.allocate_member_reads(&request.selection)?;
     ensure!(
         request.observed_to_unix_ms >= request.observed_from_unix_ms,
         "invalid combined observation interval"
@@ -511,19 +489,13 @@ fn compose_inner(
     let mut partial = false;
     let mut truncated = false;
     let mut failed = Vec::new();
-    let mut agent_sources = vec![Vec::new(); allocations.len()];
     for (offset, allocation) in allocations.into_iter().enumerate() {
         let member = &request.selection.members[offset];
         let Some(input) = inputs_by_id.remove(&allocation.index_id) else {
             partial = true;
             truncated = true;
             failed.push(allocation.index_id);
-            let retained = agent
-                .as_ref()
-                .map(|agent| agent.publication(allocation.index_id, None))
-                .transpose()?
-                .flatten();
-            publications.push(MemberPublication::unobserved(allocation.index_id, retained));
+            publications.push(MemberPublication::unobserved(allocation.index_id, None));
             members.push(ComposedMember {
                 index_id: allocation.index_id,
                 index_name: request.index_names.get(&allocation.index_id).cloned(),
@@ -556,26 +528,7 @@ fn compose_inner(
                 .and_then(Value::as_bool)
                 .unwrap_or(false)
             || body.get("error").is_some_and(|error| !error.is_null());
-        let publication = if let Some(agent) = &agent {
-            agent_sources[offset] = input.sources.clone();
-            agent.publication(allocation.index_id, Some(body))?
-        } else if let Some(collection) = map_collection.filter(|_| !member_failed) {
-            ensure!(
-                body["schema"] == airk_core::agent_assist::map::MAP_SCHEMA,
-                "invalid native session map schema"
-            );
-            let token: airk_store::current::CurrentToken = serde_json::from_str(
-                body["publication"]
-                    .as_str()
-                    .context("session map has no exact publication")?,
-            )?;
-            Some(RevisionEnvelope::new(
-                collection.into(),
-                crate::current::runtime::revision(token),
-            ))
-        } else {
-            publication(body)?
-        };
+        let publication = publication(body)?;
         // The kernel produces this refusal only after successfully reading that
         // the collection has no current scope. Other read errors cannot prove absence.
         let observed_absence = publication.is_none()
@@ -612,11 +565,7 @@ fn compose_inner(
                 "exhausted member unexpectedly contains query evidence"
             );
         } else {
-            let records = if let Some(agent) = &agent {
-                agent.records(body)?
-            } else {
-                records(body)?
-            };
+            let records = records(body)?;
             ensure!(
                 records.len() <= allocation.limit,
                 "member result exceeded its count allocation"
@@ -690,7 +639,6 @@ fn compose_inner(
     });
     let mut result = CombinedReadResult {
         schema: COMBINED_READ_SCHEMA.into(),
-        agent_evidence: None,
         selection: request.selection.observation()?,
         publication_vector: PublicationVector {
             authority: request.authority,
@@ -712,13 +660,6 @@ fn compose_inner(
                 failed_members: failed,
             }),
     };
-    if let Some(agent) = agent {
-        let evidence = agent.project(request, &result, &agent_sources)?;
-        result.truncated |= evidence.members.iter().any(|member| {
-            member.coverage == airk_core::combined_reads::agent_evidence::AgentCoverage::Partial
-        });
-        result.agent_evidence = Some(evidence);
-    }
     if capabilities {
         let mut bodies = result
             .members

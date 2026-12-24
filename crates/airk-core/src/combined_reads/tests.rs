@@ -2,57 +2,11 @@
 use super::*;
 use crate::{
     identity::{Incarnation, RevisionToken},
-    index_catalog::{CatalogRevision, Membership, PathScope},
+    index_catalog::CatalogRevision,
+    read_scope::EffectiveArm,
+    scoped_reads::ReadArm,
 };
 use serde_json::json;
-
-#[test]
-fn exhausted_worker_refusal_has_only_public_restart_guidance() {
-    let private = json!({
-        "code": "worker_start_exhausted",
-        "message": "Private worker message",
-        "retryable": true,
-        "query_submitted": true
-    });
-    assert_eq!(
-        super::agent_evidence::sanitize_agent_member_error(&private, &[]),
-        json!({"error": {
-            "code": "worker_start_exhausted",
-            "message": "Review the project worker startup log, then use Restart project to retry.",
-            "retryable": false,
-            "query_submitted": false
-        }})
-    );
-}
-
-#[test]
-fn member_error_detail_requires_a_canonical_path_in_the_admitted_source_scope() {
-    use super::agent_evidence::sanitize_agent_member_error;
-
-    let scope = [atom("api", PathScope::Subtree)];
-    let private = |root, path| {
-        json!({
-            "code": "scope_refused",
-            "detail": {"source_root_id": root, "source_relative_path": path},
-        })
-    };
-    let valid = private(root(1), "api/probe.rs");
-    assert_eq!(
-        sanitize_agent_member_error(&valid, &scope)["error"]["detail"],
-        valid["detail"],
-    );
-    for input in [
-        private(root(2), "api/probe.rs"),
-        private(root(1), "api-other/probe.rs"),
-        private(root(1), "api/../private.txt"),
-        private(root(1), "/api/probe.rs"),
-        private(root(1), "api/line\nbreak"),
-    ] {
-        let error = sanitize_agent_member_error(&input, &scope);
-        assert_eq!(error["error"]["code"], "scope_refused");
-        assert!(error["error"].get("detail").is_none(), "{input}");
-    }
-}
 
 fn project(n: u8) -> QueryProjectId {
     QueryProjectId::from_identity(Incarnation::from_bytes([n; 16]))
@@ -63,28 +17,43 @@ fn index(n: u8) -> IndexId {
 fn root(n: u8) -> SourceRootId {
     SourceRootId::from_identity(Incarnation::from_bytes([n; 16]))
 }
-fn atom(path: &str, kind: PathScope) -> ScopeAtom {
-    ScopeAtom {
-        source_root_id: root(1),
-        kind,
-        path: path.into(),
+/// A subtree arm of root 1 in folder 1.
+fn arm(path: &str) -> ReadArm {
+    ReadArm {
+        include: EffectiveArm {
+            at: Location {
+                index_id: index(1),
+                source_root_id: root(1),
+                path: path.into(),
+            },
+            repository: None,
+        },
     }
 }
-fn member(p: u8, i: u8, path: &str) -> GrantedMembership {
-    GrantedMembership {
-        membership: Membership {
-            project_id: project(p),
-            index_id: index(i),
-            revision: CatalogRevision::INITIAL,
-            scope: vec![atom(path, PathScope::Subtree)],
-        },
+
+fn member(p: u8, i: u8, path: &str) -> GrantedArms {
+    let mut arm = arm(path);
+    arm.include.at.index_id = index(i);
+    GrantedArms {
+        project_id: project(p),
+        index_id: index(i),
+        revision: CatalogRevision::INITIAL,
+        arms: vec![arm],
+        exclude: Vec::new(),
+        withheld: Vec::new(),
         source_revision: CatalogRevision::INITIAL,
         policy_epoch: 0,
         policy_digest: None,
     }
 }
+/// The arms of `path` in folder `i`.
+fn arm_in(i: u8, path: &str) -> ReadArm {
+    let mut arm = arm(path);
+    arm.include.at.index_id = index(i);
+    arm
+}
 /// The current memberships a window selection resolves against.
-fn frozen(memberships: Vec<GrantedMembership>) -> Vec<GrantedMembership> {
+fn frozen(memberships: Vec<GrantedArms>) -> Vec<GrantedArms> {
     memberships
 }
 fn window() -> crate::scoped_reads::ScopeSelectionObservation {
@@ -96,10 +65,10 @@ fn window() -> crate::scoped_reads::ScopeSelectionObservation {
 }
 /// Test shorthand: resolve against `memberships` under the window selection.
 trait ResolveWindow {
-    fn resolve(&self, memberships: &[GrantedMembership]) -> Result<ResolvedSelection>;
+    fn resolve(&self, memberships: &[GrantedArms]) -> Result<ResolvedSelection>;
 }
 impl ResolveWindow for QuerySelection {
-    fn resolve(&self, memberships: &[GrantedMembership]) -> Result<ResolvedSelection> {
+    fn resolve(&self, memberships: &[GrantedArms]) -> Result<ResolvedSelection> {
         self.resolve_selection(memberships, window())
     }
 }
@@ -123,10 +92,7 @@ fn recommendations_narrow_disjoint_prefixes_and_cover_all_decision_rows() -> Res
         &available,
         Some(&selection(vec![project(1)], Some(vec![index(1)]))),
     )?;
-    assert_eq!(
-        selected.members[0].scope,
-        vec![atom("app", PathScope::Subtree)]
-    );
+    assert_eq!(selected.members[0].scope.arms, vec![arm("app")]);
     assert!(
         select(
             &available,
@@ -281,7 +247,7 @@ fn shared_index_is_executed_once_with_precise_selected_membership_attribution() 
     assert_eq!(resolved.members.len(), 1);
     let shared = &resolved.members[0];
     assert_eq!(shared.project_ids(), vec![project(1), project(2)]);
-    assert_eq!(shared.scope.len(), 2);
+    assert_eq!(shared.scope.arms.len(), 2);
     assert_eq!(
         shared.projects_for(root(1), "shared/api/one.rs")?,
         vec![project(1)]
@@ -333,12 +299,10 @@ fn open_roster_preserves_nested_set_attribution_and_direct_member_scope() -> Res
     assert_eq!(all.project_ids, [project(1), project(2), project(3)]);
     let a = &all.members[0];
     assert_eq!(a.index_id, index(1));
+    // Each membership keeps its own arm; a nested arm adds no reach.
     assert_eq!(
-        a.scope,
-        vec![
-            atom("docs", PathScope::Subtree),
-            atom("src/api", PathScope::Subtree)
-        ]
+        a.scope.arms,
+        vec![arm("docs"), arm("src/api"), arm("src/api/v1")]
     );
     assert_eq!(
         a.projects_for(root(1), "src/api/v1/file.rs")?,
@@ -348,12 +312,12 @@ fn open_roster_preserves_nested_set_attribution_and_direct_member_scope() -> Res
     assert!(a.projects_for(root(1), "private/x")?.is_empty());
     let b = &all.members[1];
     assert_eq!((b.index_id, b.project_ids()), (index(2), vec![project(1)]));
-    assert_eq!(b.scope, vec![atom("public", PathScope::Subtree)]);
+    assert_eq!(b.scope.arms, vec![arm_in(2, "public")]);
 
-    let direct = [(index(1), vec![root(1)])];
+    let direct = [MemberSelection::whole(index(1), [root(1)])];
     let mixed = named.resolve_open_members(&direct, &rows[3..], agent)?;
     assert_eq!(mixed.project_ids, [project(1)]);
-    assert_eq!(mixed.members[0].scope, [atom("", PathScope::Subtree)]);
+    assert_eq!(mixed.members[0].scope.arms, [arm("")]);
     assert!(mixed.members[0].memberships.is_empty());
     assert_eq!(&mixed.members[1], b);
     let one = selection(vec![project(1)], Some(vec![index(2)]));
@@ -415,76 +379,11 @@ fn public_selection_observation_binds_full_authority_without_repeating_scope_pre
     assert_eq!(encoded.as_object().unwrap().len(), 5);
     assert!(encoded.get("members").is_none());
     assert!(!encoded.to_string().contains("source_root_id"));
-    resolved.members[0].memberships[0].membership.revision = CatalogRevision::INITIAL.next()?;
+    resolved.members[0].memberships[0].revision = CatalogRevision::INITIAL.next()?;
     assert_ne!(observation.identity, resolved.observation()?.identity);
     let before = resolved.observation()?;
     resolved.members[0].memberships[0].source_revision = CatalogRevision::INITIAL.next()?;
     assert_ne!(before.identity, resolved.observation()?.identity);
-    Ok(())
-}
-
-#[test]
-fn canonical_union_preserves_exact_component_and_root_boundaries() -> Result<()> {
-    let mut other_root = atom("src", PathScope::Exact);
-    other_root.source_root_id = root(2);
-    let union = canonical_scope_union([
-        atom("src/one", PathScope::Exact),
-        atom("src", PathScope::Subtree),
-        atom("src-other", PathScope::Exact),
-        atom("src", PathScope::Subtree),
-        other_root.clone(),
-    ])?;
-    assert_eq!(union.len(), 3);
-    assert!(union.contains(&other_root));
-    assert!(union.contains(&atom("src-other", PathScope::Exact)));
-    let exact = canonical_scope_union([
-        atom("file", PathScope::Exact),
-        atom("file/child", PathScope::Exact),
-    ])?;
-    assert_eq!(exact.len(), 2);
-    assert!(canonical_scope_union([atom("", PathScope::Exact)]).is_err());
-    assert!(canonical_scope_union((0..4097).map(|_| atom("src", PathScope::Subtree))).is_err());
-    Ok(())
-}
-
-#[test]
-fn generated_utf8_unions_match_exactly_the_input_positive_predicate() -> Result<()> {
-    // Fixed-seed, bounded original scopes. The predicate, not the implementation
-    // representation, establishes no scope broadening or dropped permissions.
-    let mut seed = 0x1a1c_7007_u64;
-    for _ in 0..64 {
-        let mut input = Vec::new();
-        for _ in 0..16 {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-            let root_id = root(((seed >> 8) % 3) as u8);
-            let n = seed % 8;
-            input.push(ScopeAtom {
-                source_root_id: root_id,
-                kind: if seed & 1 == 0 {
-                    PathScope::Exact
-                } else {
-                    PathScope::Subtree
-                },
-                path: format!("café/δ{n}"),
-            });
-        }
-        let union = canonical_scope_union(input.clone())?;
-        for r in 0..3 {
-            for n in 0..10 {
-                for suffix in ["", "/child", "-other"] {
-                    let path = format!("café/δ{n}{suffix}");
-                    assert_eq!(
-                        input.iter().any(|a| a.matches_canonical(root(r), &path)),
-                        union.iter().any(|a| a.matches_canonical(root(r), &path))
-                    );
-                }
-            }
-        }
-        assert_eq!(union, canonical_scope_union(union.clone())?);
-        let mut reversed = input;
-        reversed.reverse();
-        assert_eq!(union, canonical_scope_union(reversed)?);
-    }
     Ok(())
 }
 
@@ -708,8 +607,11 @@ fn cursor_identity_binds_publications_scope_controls_positions_but_not_observati
         )?
     );
     let mut narrowed = resolved.clone();
-    narrowed.members[0].memberships[0].membership.scope[0].path = "one/private".into();
-    narrowed.members[0].scope = narrowed.members[0].memberships[0].membership.scope.clone();
+    narrowed.members[0].memberships[0].arms[0].include.at.path = "one/private".into();
+    narrowed.members[0].scope = GrantedArms::union(
+        narrowed.members[0].index_id,
+        &narrowed.members[0].memberships,
+    )?;
     assert_ne!(
         identity,
         continuation_identity(&base, &narrowed, &controls, &positions)?
@@ -719,6 +621,33 @@ fn cursor_identity_binds_publications_scope_controls_positions_but_not_observati
     assert!(continuation_identity(&subset, &resolved, &controls, &positions).is_err());
     assert_eq!(rank_contribution(0), 1.0 / 61.0);
     assert_eq!(rank_contribution(1), 1.0 / 62.0);
+    Ok(())
+}
+
+/// The identity of a window's selection and of an agent's, which also binds
+/// its denial. The digests come from `scripts/dev/read_vectors.py`.
+#[test]
+fn a_selection_identity_binds_its_exclusions_and_denials() -> Result<()> {
+    let below = |path: &str| arm(path).include.at;
+    let mut grant = member(1, 1, "api");
+    grant.exclude = vec![below("api/old")];
+    let query = selection(vec![project(1)], None);
+    assert_eq!(
+        query.resolve(&[grant.clone()])?.identity()?.to_string(),
+        "26724524aefe016bfedea8d7034dba610e31e79bd04677d911eb897865904a88"
+    );
+    grant.withheld = vec![below("api/private")];
+    let agent = crate::scoped_reads::ScopeSelectionObservation {
+        owner: crate::scoped_reads::SelectionOwnerKind::Agent,
+        ..window()
+    };
+    assert_eq!(
+        query
+            .resolve_selection(&[grant], agent)?
+            .identity()?
+            .to_string(),
+        "b3b47cf5a088d7a72179684027c1b930864a631c42946dd8b551c3df7407e053"
+    );
     Ok(())
 }
 
@@ -808,8 +737,8 @@ fn open_resolution_reads_named_indexes_whole_and_shares_budgets() -> Result<()> 
     );
     query.validate_open()?;
     let members = vec![
-        (index(2), vec![root(5), root(4)]),
-        (index(1), vec![root(3)]),
+        MemberSelection::whole(index(2), [root(5), root(4)]),
+        MemberSelection::whole(index(1), [root(3)]),
     ];
     let resolved = query.resolve_open(&members, agent_observation())?;
     assert!(resolved.project_ids.is_empty());
@@ -827,11 +756,12 @@ fn open_resolution_reads_named_indexes_whole_and_shares_budgets() -> Result<()> 
         assert!(
             member
                 .scope
+                .arms
                 .iter()
-                .all(|atom| atom.kind == PathScope::Subtree && atom.path.is_empty())
+                .all(|arm| arm.include.at.path.is_empty() && arm.include.repository.is_none())
         );
     }
-    assert_eq!(resolved.member(index(2)).unwrap().scope.len(), 2);
+    assert_eq!(resolved.member(index(2)).unwrap().scope.arms.len(), 2);
     let budgets = SharedBudgets {
         limit: 11,
         max_bytes: 4096,
@@ -863,7 +793,7 @@ fn open_resolution_reads_named_indexes_whole_and_shares_budgets() -> Result<()> 
 #[test]
 fn open_resolution_refuses_projects_owners_and_member_mismatches() -> Result<()> {
     let query = selection(Vec::new(), Some(vec![index(1)]));
-    let whole = vec![(index(1), vec![root(3)])];
+    let whole = vec![MemberSelection::whole(index(1), [root(3)])];
     // A Project or no named index is not an open read.
     assert!(
         selection(vec![project(1)], Some(vec![index(1)]))
@@ -880,16 +810,22 @@ fn open_resolution_refuses_projects_owners_and_member_mismatches() -> Result<()>
     // Members equal the named indexes exactly and read at least one source.
     for members in [
         vec![],
-        vec![(index(2), vec![root(3)])],
-        vec![(index(1), vec![root(3)]), (index(2), vec![root(4)])],
-        vec![(index(1), vec![root(3)]), (index(1), vec![root(4)])],
-        vec![(index(1), vec![])],
+        vec![MemberSelection::whole(index(2), [root(3)])],
+        vec![
+            MemberSelection::whole(index(1), [root(3)]),
+            MemberSelection::whole(index(2), [root(4)]),
+        ],
+        vec![
+            MemberSelection::whole(index(1), [root(3)]),
+            MemberSelection::whole(index(1), [root(4)]),
+        ],
+        vec![MemberSelection::whole(index(1), Vec::new())],
     ] {
         assert!(query.resolve_open(&members, agent_observation()).is_err());
     }
     // A narrowed atom or a project membership is not a whole open member.
     let mut resolved = query.resolve_open(&whole, agent_observation())?;
-    resolved.members[0].scope[0].path = "src".into();
+    resolved.members[0].scope.arms[0].include.at.path = "src".into();
     assert!(resolved.validate().is_err());
     let mut resolved = query.resolve_open(&whole, agent_observation())?;
     resolved.members[0].memberships.push(member(1, 1, ""));
@@ -900,7 +836,7 @@ fn open_resolution_refuses_projects_owners_and_member_mismatches() -> Result<()>
     let mut resolved = query.resolve_open(&whole, agent_observation())?;
     resolved.project_ids.push(project(1));
     resolved.validate()?;
-    resolved.members[0].scope[0].path = "src".into();
+    resolved.members[0].scope.arms[0].include.at.path = "src".into();
     assert!(resolved.validate().is_err());
     for (granting, valid) in [(1, true), (2, false)] {
         let mut resolved = query.resolve_open(&whole, agent_observation())?;
@@ -908,7 +844,7 @@ fn open_resolution_refuses_projects_owners_and_member_mismatches() -> Result<()>
         resolved.members[0]
             .memberships
             .push(member(granting, 1, ""));
-        resolved.members[0].scope = resolved.members[0].memberships[0].membership.scope.clone();
+        resolved.members[0].scope = GrantedArms::union(index(1), &resolved.members[0].memberships)?;
         assert_eq!(
             resolved.validate().is_ok(),
             valid,
@@ -980,7 +916,7 @@ fn per_index_allocations_match_the_reviewed_fixture() -> Result<()> {
         .resolve_open(
             &indexes
                 .iter()
-                .map(|id| (*id, vec![root(1)]))
+                .map(|id| MemberSelection::whole(*id, [root(1)]))
                 .collect::<Vec<_>>(),
             agent_observation(),
         )?;
@@ -1032,7 +968,10 @@ fn per_index_allocations_match_the_reviewed_fixture() -> Result<()> {
         member_availability: MemberAvailability::Report,
     }
     .resolve_open(
-        &[(index(1), vec![root(1)]), (index(2), vec![root(1)])],
+        &[
+            MemberSelection::whole(index(1), [root(1)]),
+            MemberSelection::whole(index(2), [root(1)]),
+        ],
         agent_observation(),
     )?;
     let over = SharedBudgets {

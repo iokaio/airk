@@ -40,6 +40,16 @@ class Render(unittest.TestCase):
             with self.assertRaises(TYPES.Unsupported, msg=json.dumps(schema)):
                 TYPES.render(schema)
 
+    def test_a_tag_beside_a_reference_is_kept(self):
+        tagged = {"type": "object", "$ref": "#/$defs/DocumentReply",
+                  "properties": {"kind": {"type": "string", "const": "document"}}, "required": ["kind"]}
+        self.assertEqual(TYPES.render(tagged), '{\n    kind: "document";\n} & DocumentReply')
+        self.assertEqual(TYPES.render({"$ref": "#/$defs/Limits", "default": {}, "description": "x"}), "Limits")
+        for beside in ({"enum": ["a"]}, {"type": "object"}, {"properties": {"a": {"type": "string"}}},
+                       {**tagged, "additionalProperties": False}):
+            with self.assertRaises(TYPES.Unsupported, msg=json.dumps(beside)):
+                TYPES.render({"$ref": "#/$defs/Name", **beside})
+
     def test_native_pure_json_maps_and_literal_task_keys_keep_exact_types(self):
         self.assertEqual(TYPES.render({"type": "object", "additionalProperties": True}), "Record<string, unknown>")
         key = "airk.context_next_read.v1"
@@ -98,23 +108,83 @@ class Render(unittest.TestCase):
     def test_checked_in_i3_types_match_their_schema(self):
         self.assertEqual(TYPES.main(["i3", "--check"]), 0)
 
+    def test_checked_in_evidence_types_match_their_schema(self):
+        self.assertEqual(TYPES.main(["evidence", "--check"]), 0)
+        document = json.loads(TYPES.CONTRACTS["evidence"].read_text(encoding="utf-8"))
+        self.assertEqual(document["roots"], ["EvidenceReadRequest", "EvidenceReadReply", "EvidenceReadError",
+                                             "LocationTreeRequest", "LocationTreeReply"])
+        self.assertLessEqual(set(document["roots"]), set(document["$defs"]))
+        operations = [arm["properties"]["op"]["const"] for arm in document["$defs"]["EvidenceOperation"]["oneOf"]]
+        results = [arm["properties"]["op"]["const"] for arm in document["$defs"]["EvidenceResult"]["oneOf"]]
+        self.assertEqual(operations, ["search", "read", "overview", "map", "verify"])
+        self.assertEqual(results, operations)
+        rendered = TYPES.generate("evidence")
+        self.assertIn('    kind: "document";\n} & DocumentReply | {', rendered)
+        self.assertIn('    kind: "outline";', rendered)
+        self.assertIn("    section: ProfileFocus;", rendered)
+
     def test_editor_declarations_are_exact_canonical_bytes_and_checked(self):
         contract = "i3"
         with self.subTest(contract=contract), tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             schema = root / "fixture.schema.json"
             schema.write_text(json.dumps({"title": "fixture", contract + "_contract": 1,
-                "$defs": {"A": {"type": "array", "items": {"type": ["string", "null"]}}}}), encoding="utf-8")
+                "$defs": {
+                    "A": {"type": "array", "items": {"type": ["string", "null"]}},
+                    "SkillClient": {"type": "string", "enum": ["fixture-client", "other-client"]},
+                },
+                "skill_name_pattern": "^[a-z]{1,12}$",
+                "browser_pages": [
+                    {"page": "workbench", "path": "/admin/workbench"},
+                    {"page": "help", "path": "/admin/help"},
+                ]}), encoding="utf-8")
             with mock.patch.dict(TYPES.CONTRACTS, {contract: schema}), mock.patch.object(TYPES, "ROOT", root):
                 self.assertEqual(TYPES.main([contract, "--write"]), 0)
                 canonical = root / "fixture.ts"
                 alias = root / f"packages/vscode/src/generated/{contract}.d.ts"
                 self.assertEqual(alias.read_bytes(), canonical.read_bytes())
                 self.assertEqual(TYPES.main([contract, "--check"]), 0)
+                runtime = root / "i3.routes.ts"
+                prefix = "export const BROWSER_PAGES = "
+                source = runtime.read_text(encoding="utf-8")
+                self.assertIn("Do not edit.", source)
+                payload = source.split(prefix, 1)[1].removesuffix(" as const;\n")
+                self.assertEqual(json.loads(payload), [
+                    {"page": "workbench", "path": "/admin/workbench"},
+                    {"page": "help", "path": "/admin/help"},
+                ])
+                self.assertNotIn(prefix, alias.read_text(encoding="utf-8"))
+                names = alias.with_name("skillName.ts")
+                generated = names.read_text(encoding="utf-8")
+                self.assertIn('export const SKILL_NAME_PATTERN = "^[a-z]{1,12}$";', generated)
+                clients = generated.split("export const SKILL_CLIENTS = ", 1)[1]
+                self.assertEqual(json.loads(clients.removesuffix(" as const satisfies readonly SkillClient[];\n")),
+                                 ["fixture-client", "other-client"])
+                for old, new in (("{1,12}", "{1,13}"), ("fixture-client", "unexpected-client")):
+                    names.write_text(generated.replace(old, new), encoding="utf-8")
+                    self.assertEqual(TYPES.main([contract, "--check"]), 1)
+                    self.assertEqual(TYPES.main([contract, "--write"]), 0)
+                    self.assertEqual(TYPES.main([contract, "--check"]), 0)
+                runtime.write_text(source.replace('"help"', '"unknown"'), encoding="utf-8")
+                self.assertEqual(TYPES.main([contract, "--check"]), 1)
+                self.assertEqual(TYPES.main([contract, "--write"]), 0)
+                self.assertEqual(TYPES.main([contract, "--check"]), 0)
                 alias.write_bytes(alias.read_bytes() + b"\n")
                 self.assertEqual(TYPES.main([contract, "--check"]), 1)
                 alias.unlink()
                 self.assertEqual(TYPES.main([contract, "--check"]), 1)
+
+    def test_i3_without_route_roster_refuses_generation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            schema = root / "i3.schema.json"
+            schema.write_text('{"title":"fixture","i3_contract":1,"$defs":{}}', encoding="utf-8")
+            with mock.patch.dict(TYPES.CONTRACTS, {"i3": schema}), mock.patch.object(TYPES, "ROOT", root):
+                with mock.patch("sys.stderr") as stderr:
+                    self.assertEqual(TYPES.main(["i3", "--write"]), 1)
+                self.assertIn("requires a nonempty browser_pages list",
+                              "".join(call.args[0] for call in stderr.write.call_args_list))
+                self.assertFalse((root / "i3.routes.ts").exists())
 
     def test_declaration_guard_refuses_runtime_even_inside_documentation_escape(self):
         valid = '/* doc */ export const I3_CONTRACT = 1; export type A = { x?: Array<string | null>; };'

@@ -1,5 +1,169 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use serde_json::json;
+
+mod named_commands;
+
+#[cfg(windows)]
+#[test]
+fn portable_open_with_a_missing_endpoint_never_uses_a_verified_managed_pair() -> anyhow::Result<()>
+{
+    use crate::install::{
+        self, Discovery,
+        tests::{accept, managed_windows_fixture},
+    };
+
+    let client = std::fs::read(std::env::current_exe()?)?;
+    let managed = managed_windows_fixture(VERSION, &client);
+    drop(client);
+    let Discovery::Verified(verified) = install::read(&managed.pointer, accept) else {
+        panic!("expected a verified managed record");
+    };
+    assert!(pair_exact(&verified.record));
+    let service_bytes = std::fs::read(&verified.airk)?;
+    let pointer_bytes = std::fs::read(&managed.pointer)?;
+    let extract = airk_ipc::test_support::PrivateTempDir::new()?;
+    let control = extract.path().join(".airk-portable/control");
+    std::fs::create_dir_all(&control)?;
+    let managed_control = PathBuf::from(&verified.record.locations.state);
+
+    // This is the post-start open path. Losing the portable endpoint must not
+    // discover or launch the otherwise matching managed pair.
+    let pointer = managed.pointer.clone();
+    let attempts = std::rc::Rc::new(std::cell::Cell::new(0));
+    let observed = attempts.clone();
+    let Ok(Cli {
+        command: Command::Open(command),
+        ..
+    }) = Cli::try_parse_from(["airk", "open"])
+    else {
+        panic!("an open command");
+    };
+    let outcome = install::with_fixture_discovery(
+        move || {
+            observed.set(observed.get() + 1);
+            install::read(&pointer, accept)
+        },
+        || {
+            let probe = crate::service::request(&control, ControlMethod::Health, VERSION);
+            assert!(probe.is_err_and(|line| line.class == ExitClass::ServiceMissing));
+            manage::open::open(&control, &command, None)
+        },
+    );
+    let Err(failure) = outcome else {
+        panic!("the portable control endpoint is missing");
+    };
+    assert_eq!(failure.class, ExitClass::ServiceMissing);
+    assert_eq!(failure.error.code, "service_unavailable");
+    assert_eq!(attempts.get(), 0);
+    assert!(control.read_dir()?.next().is_none());
+    assert!(!managed_control.exists());
+    assert_eq!(std::fs::read(verified.airk)?, service_bytes);
+    assert_eq!(std::fs::read(managed.pointer)?, pointer_bytes);
+    Ok(())
+}
+
+/// The public document of one `--json` run.
+fn document(stdout: &str) -> Value {
+    serde_json::from_str(stdout).unwrap_or_else(|_| panic!("one document: {stdout}"))
+}
+
+/// `doctor` and `service status` report a missing installation; neither
+/// starts anything.
+#[test]
+fn doctor_and_status_report_an_absent_installation() {
+    let (code, stdout, stderr) = run_line(&["service", "status", "--json"]);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let status = document(&stdout);
+    assert_eq!(status["command"], "service status");
+    assert_eq!(
+        status["data"]["installation"],
+        json!({"state": "not_found"})
+    );
+    assert_eq!(status["data"]["service"], json!({"state": "unknown"}));
+    let (code, stdout, stderr) = run_line(&["doctor", "--json"]);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let doctor = document(&stdout);
+    assert_eq!(
+        doctor["data"]["installation"],
+        status["data"]["installation"]
+    );
+    assert_eq!(doctor["data"]["service"], status["data"]["service"]);
+    assert_eq!(doctor["data"]["storage"]["state"], "unavailable");
+}
+
+/// An explicit endpoint is a target of its own. No command looks for the
+/// installed pair, and the checks and stops do not start a service there.
+#[test]
+fn an_explicit_target_stays_isolated() {
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("absent-control");
+    let explicit = ["--service-runtime-dir", control.to_str().unwrap(), "--json"];
+    let run_explicit = |args: &[&str]| {
+        online_admission::with_probe(
+            |_| panic!("a check must not use automatic admission"),
+            || {
+                run_line_with_discovery(&[args, explicit.as_slice()].concat(), || {
+                    panic!("an explicit target must not discover the installed pair")
+                })
+            },
+        )
+    };
+    let (code, stdout, stderr) = run_explicit(&["doctor"]);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let report = document(&stdout);
+    assert_eq!(report["data"]["installation"]["state"], "unverified");
+    assert_eq!(report["data"]["service"]["state"], "not_running");
+    for (args, name) in [
+        (&["doctor", "--in", "Fixture"][..], "doctor"),
+        (&["service", "settings"], "service settings"),
+        (&["service", "stop"], "service stop"),
+        (&["open", "--url"], "open"),
+    ] {
+        let (code, stdout, stderr) = run_explicit(args);
+        assert_eq!((code, stderr.as_str()), (3, ""), "{args:?}");
+        let refused = document(&stdout);
+        assert_eq!(refused["ok"], false, "{args:?}");
+        assert_eq!(refused["command"], name);
+        assert_eq!(refused["error"]["code"], "service_unavailable", "{args:?}");
+    }
+    assert!(!control.exists());
+}
+
+#[test]
+fn an_absent_explicit_folder_preview_does_not_discover_an_installation() {
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("absent-control");
+    let storage = directory.path().join("new-storage");
+    let (code, stdout, stderr) = run_line_with_discovery(
+        &[
+            "--service-runtime-dir",
+            control.to_str().unwrap(),
+            "folder",
+            "add",
+            directory.path().to_str().unwrap(),
+            "--name",
+            "Fixture",
+            "--storage",
+            storage.to_str().unwrap(),
+            "--preview",
+            "--json",
+        ],
+        || panic!("an absent explicit target must not discover the installed pair"),
+    );
+    assert_eq!((code, stderr.as_str()), (3, ""), "{stdout}");
+    let refused = document(&stdout);
+    assert_eq!(refused["ok"], false);
+    assert_eq!(refused["error"]["code"], "service_unavailable");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("this runtime directory")
+    );
+    assert!(!control.exists());
+    assert!(!storage.exists());
+}
 
 #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
 #[test]
@@ -16,23 +180,19 @@ fn production_cli_refuses_portable_fixture_selector() {
 }
 
 #[test]
-fn configuration_inspection_preserves_typed_native_refusals() {
-    for (code, class, retryable) in [
-        ("registry_busy", ExitClass::Refused, true),
-        (
-            "registry_response_unknown_retry_with_key",
-            ExitClass::OutcomeUnknown,
-            false,
-        ),
+fn busy_read_refusals_give_cli_and_terminal_retry_guidance() {
+    for response in [
+        ControlResponse::registry_busy(),
+        ControlResponse::Failure {
+            code: "registry_busy".into(),
+        },
     ] {
-        let line = configuration_inspection_job(ControlResponse::Failure { code: code.into() })
-            .expect_err("an unconfirmed inspection must stop before configuration");
-        assert_eq!(line.class, class);
-        assert_eq!(line.code, code);
-        assert_eq!(line.retryable, retryable);
+        let line = crate::service::refusal(&response);
+        assert_eq!(line.code, "registry_busy");
+        assert!(line.retryable);
         assert_eq!(
-            line.native,
-            Some(serde_json::json!({ "status": "failure", "code": code }))
+            line.message,
+            "AIRK is already handling other work. Wait for the current work to finish, then try again."
         );
     }
 }
@@ -57,6 +217,18 @@ fn startup_failure_uses_i2_without_constructing_the_parser() {
 
 /// Run a command line in process; returns (exit, stdout, stderr).
 fn run_line(arguments: &[&str]) -> (u8, String, String) {
+    run_line_with_discovery(arguments, || crate::install::Discovery::NotFound)
+}
+
+fn run_line_with_discovery(
+    arguments: &[&str],
+    discover: impl FnMut() -> crate::install::Discovery + 'static,
+) -> (u8, String, String) {
+    // Parser/output fixtures never discover the user's real installation.
+    crate::install::with_fixture_discovery(discover, || run_line_with_pointer(arguments))
+}
+
+fn run_line_with_pointer(arguments: &[&str]) -> (u8, String, String) {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut io = Io {
@@ -65,21 +237,172 @@ fn run_line(arguments: &[&str]) -> (u8, String, String) {
         stdout: &mut stdout,
         stderr: &mut stderr,
         full_responses: false,
-        window: None,
+        window_scope: false,
     };
     let mut line = vec![OsString::from("airk")];
     line.extend(arguments.iter().map(OsString::from));
-    // Parser/output unit fixtures never discover or start the user's real
-    // installation. Install-reader and admission suites retain those proofs.
-    let code = crate::install::with_fixture_discovery(
-        || crate::install::Discovery::NotFound,
-        || run(line, &mut io),
-    );
+    let code = run(line, &mut io);
     (
         code,
         String::from_utf8(stdout).unwrap(),
         String::from_utf8(stderr).unwrap(),
     )
+}
+
+fn assert_portable_registration_refusal(arguments: &[&str]) {
+    let fixture = crate::install::tests::portable_registration_fixture();
+    // The historical record and pointer are valid even without the recorded
+    // portable executables. Neither invocation should reach image discovery.
+    let before = std::fs::read(&fixture.pointer).unwrap();
+    let record = fixture.program.join("install-record.json");
+    let record_bytes = std::fs::read(&record).unwrap();
+    let (code, stdout, stderr) =
+        crate::install::with_fixture_pointer(&fixture.pointer, Ok(()), || {
+            run_line_with_pointer(arguments)
+        });
+    assert_eq!(
+        code,
+        ExitClass::InstallationUnverified.code(),
+        "{stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains("portable_registration_retired"),
+        "{stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains(&fixture.pointer.display().to_string()),
+        "{stdout}{stderr}"
+    );
+    assert_eq!(std::fs::read(&fixture.pointer).unwrap(), before);
+    assert_eq!(std::fs::read(record).unwrap(), record_bytes);
+}
+
+#[test]
+fn service_uninstall_refuses_retired_portable_registration_before_image_discovery() {
+    assert_portable_registration_refusal(&["service", "uninstall", "--yes"]);
+}
+
+#[test]
+fn service_repair_refuses_retired_portable_registration_before_inventory_review() {
+    assert_portable_registration_refusal(&["service", "repair"]);
+}
+
+fn assert_active_journal_refusal(
+    arguments: &[&str],
+    fixture: &crate::install::tests::Fixture,
+    error_code: &str,
+    file: &Path,
+) {
+    let journal_bytes = std::fs::read(file).unwrap();
+    let before = std::fs::read(&fixture.pointer).ok();
+    let record = fixture.program.join("install-record.json");
+    let record_bytes = std::fs::read(&record).unwrap();
+    let (code, stdout, stderr) =
+        crate::install::with_fixture_pointer(&fixture.pointer, Ok(()), || {
+            run_line_with_pointer(arguments)
+        });
+    assert_eq!(code, 7, "{stdout}{stderr}");
+    let error: Value = if arguments.contains(&"--json") {
+        assert!(stderr.is_empty(), "{stderr}");
+        let reply: Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(reply["schema"], "airk.cli/1");
+        assert_eq!(reply["command"], "service repair");
+        assert_eq!(reply["ok"], false);
+        reply["error"].clone()
+    } else {
+        assert!(stdout.is_empty(), "{stdout}");
+        let line: Value = serde_json::from_str(&stderr).unwrap();
+        assert_eq!(line["class"], "installation_unverified", "{stderr}");
+        line
+    };
+    assert_eq!(error["code"], error_code);
+    assert_eq!(error["retryable"], false);
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains(&file.display().to_string()), "{message}");
+    assert!(!message.contains("current.json"), "{message}");
+    assert_eq!(std::fs::read(file).unwrap(), journal_bytes);
+    assert_eq!(std::fs::read(&fixture.pointer).ok(), before);
+    assert_eq!(std::fs::read(record).unwrap(), record_bytes);
+    assert!(!fixture.pointer.with_file_name("install.lock").exists());
+}
+
+#[test]
+fn service_repair_checks_active_setup_before_portable_pointer_or_inventory() {
+    let repair = ["service", "repair", "--json"];
+    for applied in [false, true] {
+        let fixture = crate::install::tests::portable_registration_fixture();
+        let journal = crate::install::tests::write_portable_removal_journal(&fixture, applied);
+        assert_active_journal_refusal(&repair, &fixture, "portable_registration_retired", &journal);
+    }
+
+    let fixture = crate::install::tests::portable_registration_fixture();
+    let journal = fixture.pointer.with_file_name("active-setup.json");
+    airk_ipc::private_record::write_private(
+        journal.parent().unwrap(),
+        "active-setup.json",
+        b"{",
+        airk_core::install_record::setup_recovery::MAX_RECOVERY_BYTES,
+        false,
+    )
+    .unwrap();
+    assert_active_journal_refusal(&repair, &fixture, "setup_owner_refused", &journal);
+}
+
+#[test]
+fn service_uninstall_reports_retirement_for_an_active_portable_removal() {
+    let fixture = crate::install::tests::portable_registration_fixture();
+    let journal = crate::install::tests::write_portable_removal_journal(&fixture, true);
+    assert_active_journal_refusal(
+        &["service", "uninstall", "--yes", "--output", "json"],
+        &fixture,
+        "portable_registration_retired",
+        &journal,
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn pending_uninstall_reports_how_to_continue_if_no_receipt_appears() {
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut io = Io {
+        read_attempt: None,
+        stdin: &mut std::io::empty(),
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        full_responses: false,
+        window_scope: false,
+    };
+    let mut cx = Context {
+        output: Output::Json,
+        native_owner: true,
+        io: &mut io,
+    };
+    let value = serde_json::json!({"started": true, "receipt": r"C:\private\receipt.json"});
+    assert_eq!(private::report_uninstall(&mut cx, &value), 0);
+    assert_eq!(serde_json::from_slice::<Value>(&stdout).unwrap(), value);
+    let text = String::from_utf8(stderr).unwrap();
+    assert!(text.contains(r"C:\private\receipt.json"), "{text}");
+    assert!(text.contains("If the receipt does not appear"), "{text}");
+    assert!(text.contains("run the AIRK uninstaller again"), "{text}");
+}
+
+/// A wrong word lists the right ones, in text and in the document.
+#[test]
+fn an_invalid_choice_lists_the_valid_ones() {
+    let (code, stdout, text) = run_line(&["open", "no-such-page"]);
+    assert_eq!((code, stdout.as_str()), (2, ""));
+    for word in ["[PAGE]", "Choose one of", "admin", "diagnostics"] {
+        assert!(text.contains(word), "{text}");
+    }
+    assert!(!text.contains("no-such-page"), "{text}");
+    let (code, stdout, stderr) = run_line(&["open", "other-invalid", "--json"]);
+    assert_eq!((code, stderr.as_str()), (2, ""));
+    let refused = document(&stdout);
+    assert_eq!(refused["command"], "open");
+    assert_eq!(refused["error"]["code"], "usage");
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(!message.contains("other-invalid") && message.contains("Choose one of"));
 }
 
 #[test]
@@ -92,12 +415,15 @@ fn version_answers_locally_in_both_formats() {
     let (code, stdout, _) = run_line(&["version"]);
     assert_eq!(code, 0);
     assert!(stdout.starts_with(&format!("airk {VERSION} (AIRK Service)\n")));
-    let (code, stdout, _) = run_line(&["--output", "json", "version"]);
+    let (code, stdout, _) = run_line(&["version", "--json"]);
     assert_eq!(code, 0);
-    let document: Value = serde_json::from_str(&stdout).unwrap();
+    let version = document(&stdout);
+    assert_eq!(version["schema"], "airk.cli/1");
+    assert_eq!(version["command"], "version");
+    assert_eq!(version["data"]["version"], VERSION);
     assert_eq!(
-        document["capabilities"],
-        serde_json::json!([
+        version["data"]["capabilities"],
+        json!([
             "session/2",
             "events/1",
             "journal/1",
@@ -105,8 +431,6 @@ fn version_answers_locally_in_both_formats() {
             "agents/1",
             "agents-launch/1",
             "agents-verify/1",
-            "agents-entry-remove/1",
-            "agents-manual/1",
             "admin-launch/1",
             "window-scope/1",
             "admin-management/1"
@@ -114,155 +438,119 @@ fn version_answers_locally_in_both_formats() {
     );
 }
 
+/// Argument errors exit 2 and name the command they belong to.
 #[test]
-fn exact_entry_raw_argument_bound_and_conflicts_are_checked_before_discovery() {
-    let selector = r#"{"agent":"claude","scope":"project","file":"/fixture/.mcp.json","containerPath":["mcpServers"],"serverKey":"airk","transport":"stdio","status":"stdio_retired"}"#;
-    let at_limit = format!(
-        "{selector}{}",
-        " ".repeat(crate::contract::MAX_INVOKE_ARG_BYTES - selector.len())
-    );
-    assert!(parse_agent_entry(&at_limit).is_ok());
-    assert!(parse_agent_entry(&(at_limit + " ")).is_err());
-    for args in [
-        vec!["agents", "remove", "--entry", "{}"],
-        vec!["agents", "remove", "--entry"],
-        vec![
-            "agents",
-            "remove",
-            "--entry",
-            selector,
-            "--connection-id",
-            "11111111111111111111111111111111",
-        ],
-    ] {
-        let (code, stdout, _) = run_line(&args);
-        assert_eq!(code, 2, "{args:?}");
-        assert!(stdout.is_empty());
-    }
-}
-
-#[test]
-fn unserved_commands_and_argument_errors_keep_their_classes() {
-    for unserved in [
-        &["explorer", "templates"][..],
-        // `service login` is served since U101; another unknown subcommand.
-        &["library", "export"],
-    ] {
-        let (code, _, stderr) = run_line(unserved);
-        assert_eq!(code, 5, "{unserved:?}");
-        assert!(stderr.contains("not served"), "{unserved:?}: {stderr}");
-    }
+fn argument_errors_exit_2() {
     for invalid in [
-        &[][..],
+        &["nothing-like-this"][..],
         &["search"],
-        &["tools", "list", "--bogus"],
-        &["--output", "yaml", "version"],
+        &["folder"],
+        &["folder", "list", "--bogus"],
+        &["job", "show", "17"],
+        &["service", "logs", "--limit", "33"],
     ] {
-        assert_eq!(run_line(invalid).0, 2, "{invalid:?}");
+        let (code, stdout, stderr) = run_line(invalid);
+        assert_eq!((code, stdout.as_str()), (2, ""), "{invalid:?}");
+        assert!(stderr.starts_with("airk: "), "{stderr}");
     }
-    let (code, _, stderr) = run_line(&["--output", "json", "search"]);
-    assert_eq!(code, 2);
-    let line: Value = serde_json::from_str(stderr.trim()).unwrap();
-    assert_eq!(
-        (line["class"].as_str(), line["code"].as_str()),
-        (Some("usage"), Some("usage"))
-    );
-    assert_eq!(
-        run_line(&[
-            "tools",
-            "call",
-            "x",
-            "--args",
-            "[1]",
-            "--service-runtime-dir",
-            "."
-        ])
-        .2,
-        "airk: MCP arguments must be a JSON object\n"
-    );
+    let (_, stdout, _) = run_line(&["folder", "add", "--json"]);
+    let refused = document(&stdout);
+    assert_eq!(refused["command"], "folder add");
+    assert_eq!(refused["error"]["code"], "usage");
+    assert_eq!(refused["error"]["retryable"], false);
 }
 
+/// The earlier selection and output options left the public commands.
 #[test]
-fn a_missing_installation_or_service_exits_three() {
-    // run_line injects NotFound through the existing thread-local discovery
-    // seam, so both branches run even on an installed development host.
-    let (code, _, stderr) = run_line(&["tools", "list"]);
-    assert_eq!(code, 3);
-    assert!(stderr.contains("--service-runtime-dir"), "{stderr}");
+fn a_public_command_refuses_the_earlier_global_options() {
+    let binding = "ab".repeat(32);
+    for (option, value) in [
+        ("--output", "json"),
+        ("--output", "text"),
+        ("--root", "."),
+        ("--collection", "default"),
+        ("--data-dir", "."),
+        ("--service-project", &*binding),
+    ] {
+        for command in [&["folder", "list"][..], &["search", "x"], &["doctor"]] {
+            let line = [command, &[option, value]].concat();
+            let (code, stdout, stderr) =
+                run_line_with_discovery(&line, || panic!("the option is refused first"));
+            assert_eq!(code, 2, "{line:?}");
+            // An earlier script that asked for JSON reads its refusal as JSON.
+            assert_eq!(stdout.is_empty(), value != "json", "{line:?}");
+            assert!((stdout + &stderr).contains(option), "{line:?}");
+        }
+    }
+    // A private command keeps them, with its bare document.
+    let (code, stdout, stderr) = run_line(&["--output", "json", "service", "health"]);
+    assert_eq!((code, stdout.as_str()), (2, ""));
+    let line: Value = serde_json::from_str(&stderr).unwrap();
+    assert_eq!(line["class"], "usage");
+    assert!(line.get("ok").is_none(), "a bare error line: {line}");
+}
+
+/// Without an installation or a service, every online command exits 3.
+#[test]
+fn a_missing_installation_or_service_exits_3() {
     let fixture = tempfile::tempdir().unwrap();
     let missing = fixture.path().join("absent-control");
-    assert!(!missing.exists());
-    let (code, _, stderr) = run_line(&[
-        "--output",
-        "json",
-        "tools",
-        "list",
-        "--service-runtime-dir",
-        missing.to_str().unwrap(),
-    ]);
-    assert_eq!(code, 3);
-    let line: Value = serde_json::from_str(stderr.trim()).unwrap();
-    assert_eq!(line["code"], "service_unavailable");
-    assert_eq!(line["retryable"], true);
-}
-
-#[test]
-fn cutover_uses_one_settings_tree_and_one_registration_flag() {
-    for retired in [
-        &["usage", "set", "--mode", "off"][..],
-        &["agents", "settings"],
-        &["agents", "settings-apply"],
-        &["agents", "record-disclosure"],
+    let missing = missing.to_str().unwrap();
+    for command in [
+        &["search", "x", "--in", "Docs"][..],
+        &["folder", "list"],
+        &["index", "status", "--in", "Docs"],
+        &["job", "list"],
+        &["mcp", "access", "list"],
     ] {
-        assert!(
-            Cli::try_parse_from(std::iter::once("airk").chain(retired.iter().copied())).is_err()
+        let json = [command, &["--json"]].concat();
+        let (code, stdout, _) = run_line(&json);
+        assert_eq!(code, 3, "{command:?}");
+        assert_eq!(
+            document(&stdout)["error"]["code"],
+            "installation_not_found",
+            "{command:?}"
+        );
+        let (code, stdout, _) =
+            run_line(&[&json[..], &["--service-runtime-dir", missing]].concat());
+        assert_eq!(code, 3, "{command:?}");
+        let refused = document(&stdout);
+        assert_eq!(
+            refused["error"]["code"], "service_unavailable",
+            "{command:?}"
         );
     }
-    let binding = "ab".repeat(32);
-    for command in [
-        vec![
-            "service",
-            "prepare-configuration",
-            "--runtime-dir",
-            "fixture",
-        ],
-        vec!["service", "prepare-storage", "--runtime-dir", "fixture"],
-        vec![
-            "service",
-            "requests",
-            "prepare-configuration",
-            "--file",
-            "draft.json",
-        ],
-        vec!["service", "requests", "prepare"],
-    ] {
-        let argv = std::iter::once("airk").chain(command).collect::<Vec<_>>();
-        let good = Cli::try_parse_from(argv.iter().copied().chain(["--service-project", &binding]))
-            .unwrap();
-        assert_eq!(good.service_project.unwrap().to_string(), binding);
-        assert!(Cli::try_parse_from(argv.into_iter().chain(["--project", &binding])).is_err());
-    }
+    assert!(!Path::new(missing).exists());
 }
 
+/// Predecessor hooks and their removal stay served and hidden.
 #[test]
-fn catalog_project_and_service_binding_have_distinct_syntax() {
-    let binding = "ab".repeat(32);
-    let project = "prj_11111111111111111111111111111111";
-    let parsed = Cli::try_parse_from([
-        "airk",
-        "--service-project",
-        &binding,
-        "parse",
-        "q",
-        "--project",
-        project,
-    ])
-    .unwrap();
-    assert!(parsed.service_project.is_some());
-    assert!(parsed.project.is_some());
-    let (code, _, stderr) = run_line(&["parse", "q", "--project", &binding]);
-    assert_eq!(code, ExitClass::Usage.code());
-    assert!(stderr.contains("--project"), "{stderr}");
+fn private_commands_parse_and_are_not_shown() {
+    for private in [
+        &["session"][..],
+        &["hook", "claude"],
+        &["agents", "hooks", "remove-all"],
+        &["service", "rpc", "--stdin"],
+        &["service", "uninstall", "--yes"],
+    ] {
+        let line = std::iter::once("airk").chain(private.iter().copied());
+        assert!(Cli::try_parse_from(line).is_ok(), "{private:?}");
+    }
+    let catalog = help_catalog();
+    for hidden in [
+        "session",
+        "hook",
+        "agents",
+        "editor",
+        "workbench",
+        "service rpc",
+    ] {
+        assert!(!catalog.contains_key(hidden), "{hidden}");
+    }
+    assert_eq!(
+        run_line(&["hook", "claude", "stop"]),
+        (0, String::new(), String::new())
+    );
 }
 
 #[test]
@@ -293,7 +581,7 @@ fn help_catalog_matches_the_embedded_airk_mcp_catalog() {
         .unwrap()
         .join()
         .unwrap();
-    assert!(catalog.contains_key("agents connect"));
+    assert!(catalog.contains_key("mcp connect"));
     assert!(!catalog.keys().any(|key| key.starts_with("runtime")));
     let text = serde_json::to_string_pretty(&catalog).unwrap() + "\n";
     if std::env::var_os("AIRK_WRITE_CLI_HELP").is_some() {
@@ -325,7 +613,7 @@ fn cli_reference() -> String {
         }
     };
     let mut text = String::from(
-        "# AIRK CLI reference\n\n<!-- Generated from the client parser by `cargo test -p airkctl --lib cli_reference`; do not edit. Set AIRK_WRITE_CLI_REFERENCE=1 to regenerate. -->\n\nEvery public `airk` command and subcommand, exactly as `airk <command> --help` prints it. For concepts and workflows, see [Running AIRK headless](headless-cli.md) and [the CLI guide](cli.md).\n\nFor combined reads, `members[].allocation.deadline_ms` is the member’s share of execution time. AIRK divides the time among indexes with a positive count and byte allowance, in index ID order. An index with no count or bytes gets zero time. The original request deadline still bounds every member.\n\nRun `airksvc --verify-model-smoke` to verify the two embedded models. Its schema-2 JSON identifies the `candle-cpu` engine, Candle version, MiniLM weight and pipeline digests, vector dimensions and repeat result. The scorer object records the gte model, revision, catalog and profile digests, and raw logit.\n\n## Contents\n\n",
+        "# AIRK CLI reference\n\n<!-- Generated from the client parser by `cargo test -p airkctl --lib cli_reference`; do not edit. Set AIRK_WRITE_CLI_REFERENCE=1 to regenerate. -->\n\nEvery public `airk` command and subcommand, exactly as `airk <command> --help` prints it. For concepts and workflows, see [Running AIRK headless](headless-cli.md) and [the CLI guide](cli.md).\n\n## Contents\n\n",
     );
     for name in catalog.keys() {
         let title = title(name);
@@ -361,1082 +649,138 @@ fn cli_reference_documents_every_public_command() {
     );
 }
 
-/// U104: `library set-create --index` checks its indexes before any request.
 #[test]
-fn set_create_indexes_are_checked_before_the_service() {
-    online_admission::with_probe(
-        |_| panic!("invalid or repeated index must not probe or start a service"),
-        || {
-            let missing = std::env::temp_dir().join("airkctl-no-such-control-root");
-            let missing = missing.to_str().unwrap();
-            let (code, _, stderr) = run_line(&[
-                "library",
-                "set-create",
-                "--name",
-                "Docs",
-                "--index",
-                "not-an-index",
-                "--runtime-dir",
-                missing,
-            ]);
-            assert_eq!(
-                (code, stderr.as_str()),
-                (2, "airk: invalid --index: not-an-index\n")
-            );
-            let index = "idx_01010101010101010101010101010101";
-            let (code, _, stderr) = run_line(&[
-                "library",
-                "set-create",
-                "--name",
-                "Docs",
-                "--index",
-                index,
-                "--index",
-                index,
-                "--runtime-dir",
-                missing,
-            ]);
-            assert_eq!(
-                (code, stderr.as_str()),
-                (
-                    2,
-                    "airk: --index idx_01010101010101010101010101010101 is named twice\n"
-                )
-            );
-        },
-    );
-}
-
-/// U105: open read, connection and description arguments are checked before
-/// the service.
-#[test]
-fn open_agent_arguments_are_checked_before_the_service() {
-    let missing = std::env::temp_dir().join("airkctl-no-such-control-root");
-    let missing = missing.to_str().unwrap();
-    let project = "ab".repeat(32);
-    let (code, _, stderr) = run_line(&[
-        "--service-project",
-        &project,
-        "--service-runtime-dir",
-        missing,
-        "tools",
-        "call",
-        "search",
-        "--index",
-        "docs",
-    ]);
-    assert_eq!(
-        (code, stderr.as_str()),
-        (
-            2,
-            "airk: --index, --set and --workspace cannot be combined with a project selection\n"
-        )
-    );
-    let mut too_many = vec!["--service-runtime-dir", missing, "tools", "call", "search"];
-    let names: Vec<String> = (0..33).map(|n| format!("index{n}")).collect();
-    for name in &names {
-        too_many.extend(["--index", name.as_str()]);
-    }
-    assert_eq!(run_line(&too_many).0, 2);
-    let connection = "1c".repeat(16);
-    for invalid in [
-        // U110: `connect` needs neither --connection-id nor --open, but never both.
-        &[
-            "agents",
-            "connect",
-            "--client",
-            "codex",
-            "--open",
-            "--connection-id",
-            &connection,
-        ][..],
-        &["library", "describe", "--text", "x"],
-        &[
-            "library",
-            "describe",
-            "--index",
-            "idx_01010101010101010101010101010101",
-            "--text",
-            "x",
-            "--clear",
-        ],
-    ] {
-        assert_eq!(run_line(invalid).0, 2, "{invalid:?}");
-    }
-    // Local trust plan B: the connection commands and `--connection` are gone.
-    // A removed subcommand is not served (exit 5); a removed argument of a
-    // served command is a usage error (exit 2). Neither reaches the service.
-    for removed in [
-        &[
-            "agents",
-            "default",
-            "--connection-id",
-            &connection,
-            "--clear",
-        ][..],
-        &["agents", "info", "--connection-id", &connection],
-        &[
-            "agents",
-            "credential",
-            "--connection-id",
-            &connection,
-            "--format",
-            "header-json",
-        ],
-        &["agents", "revoke", "--connection-id", &connection],
-        &["agents", "verify", "--connection-id", &connection],
-        &[
-            "agents",
-            "launch",
-            "--client",
-            "codex",
-            "--connection-id",
-            &connection,
-        ],
-        &["agents", "list", "--connection-id", &connection],
-        &[
-            "tools",
-            "call",
-            "search",
-            "--index",
-            "docs",
-            "--connection",
-            &connection,
-        ],
-        &["tools", "list", "--connection", &connection],
-    ] {
-        let (code, _, stderr) = run_line(removed);
-        assert!(matches!(code, 2 | 5), "{removed:?}: {code}");
-        assert!(!stderr.is_empty(), "{removed:?}");
-    }
-}
-
-/// U110: the extension's `connectArgv` and `scopeDefaultArgv` shapes parse;
-/// connect names no connection.
-#[test]
-fn u110_connect_and_scope_default_arguments_parse() {
+fn portable_launcher_refuses_managed_actions_and_control_overrides_before_discovery() {
     for args in [
-        &[
-            "airk",
-            "agents",
-            "connect",
-            "--client",
-            "codex",
-            "--project-folder",
-            "/work/app",
-        ][..],
-        &[
-            "airk",
-            "scope",
-            "default",
-            "--workspace",
-            "/work/app",
-            "--workspace",
-            "/work/docs",
-            "--index",
-            "docs",
-            "--set",
-            "prj_34343434343434343434343434343434",
-        ],
-        &["airk", "scope", "default", "--workspace", "/work/app"],
-        &["airk", "scope", "defaults"],
-    ] {
-        assert!(Cli::try_parse_from(args).is_ok(), "{args:?}");
-    }
-    assert!(Cli::try_parse_from(["airk", "scope", "default"]).is_err());
-}
-
-#[test]
-fn portable_recovery_parser_accepts_only_original_request_not_pid_or_location_overrides() {
-    assert!(
-        Cli::try_parse_from([
-            "airk",
-            "service",
-            "setup",
-            "--resume",
-            "/private/original.json"
-        ])
-        .is_ok()
-    );
-    for args in [
-        vec![
-            "airk",
-            "service",
-            "setup",
-            "--resume",
-            "/private/original.json",
-            "--pid",
-            "1234",
-        ],
-        vec![
-            "airk",
-            "service",
-            "setup",
-            "--resume",
-            "/private/original.json",
-            "--program",
+        [
+            "--portable-launch",
+            "open",
+            "--service-runtime-dir",
             "/other",
-        ],
-        vec![
-            "airk",
+        ]
+        .as_slice(),
+        [
+            "--portable-launch",
             "service",
-            "setup",
-            "--resume",
-            "/private/original.json",
-            "--data",
+            "stop",
+            "--service-runtime-dir",
             "/other",
-        ],
+        ]
+        .as_slice(),
+        ["--portable-launch", "service", "uninstall", "--yes"].as_slice(),
+        [
+            "--portable-launch",
+            "folder",
+            "add",
+            "/other",
+            "--name",
+            "Other",
+        ]
+        .as_slice(),
+        // These look into a client's folder and into an installation's records.
+        ["--portable-launch", "skills", "list", "--client", "codex"].as_slice(),
+        ["--portable-launch", "skills", "install", "codex", "--all"].as_slice(),
     ] {
-        assert!(Cli::try_parse_from(args).is_err());
+        let (code, stdout, _) =
+            run_line_with_discovery(args, || panic!("portable CLI used managed discovery"));
+        assert_eq!(code, ExitClass::Usage.code(), "{args:?}");
+        assert!(stdout.is_empty(), "{args:?}");
     }
 }
 
+/// The skills are part of the program, so a portable copy shows them without
+/// its package storage, a service or an installation.
 #[test]
-fn portable_setup_records_explicit_alias_opt_out_only_on_a_fresh_request() {
-    let cli = Cli::try_parse_from([
-        "airk",
-        "service",
-        "setup",
-        "--portable",
-        "--program",
-        "/private/program",
-        "--skip-path-alias-check",
-    ])
-    .unwrap();
-    assert!(matches!(
-        cli.command,
-        Command::Service {
-            action: ServiceCommand::Setup {
-                skip_path_alias_check: true,
-                ..
-            }
-        }
-    ));
-    assert!(
-        Cli::try_parse_from([
-            "airk",
-            "service",
-            "setup",
-            "--resume",
-            "/private/original.json",
-            "--skip-path-alias-check",
-        ])
-        .is_err()
-    );
+fn a_portable_copy_shows_the_skills_that_it_carries() {
+    for (args, member) in [
+        (&["skills", "list"][..], "skills"),
+        (&["skills", "show", "airk-review"], "skill"),
+        (&["skills", "guide", "other"], "instructions"),
+    ] {
+        let portable = [&["--portable-launch"], args, &["--json"]].concat();
+        let (code, stdout, stderr) =
+            run_line_with_discovery(&portable, || panic!("portable CLI used managed discovery"));
+        assert_eq!((code, stderr.as_str()), (0, ""), "{args:?}");
+        let shown = document(&stdout);
+        assert!(!shown["data"][member].is_null(), "{shown}");
+        let installed = run_line_with_discovery(&portable[1..], || panic!("discovery"));
+        assert_eq!(stdout, installed.1);
+    }
 }
 
+/// The repair would change the installed AIRK of this account, which an
+/// explicit service directory does not name.
 #[test]
-fn manual_setup_command_accepts_every_supported_client_and_scope_without_edit_flags() {
-    for client in ["claude", "codex", "vscode"] {
-        for user in [false, true] {
-            let mut arguments = vec![
-                "airk",
-                "agents",
-                "manual",
-                "--client",
-                client,
-                "--project-folder",
-                "/work/app",
-            ];
-            if user {
-                arguments.push("--user");
-            }
-            assert!(Cli::try_parse_from(&arguments).is_ok(), "{arguments:?}");
-        }
-    }
-    assert!(Cli::try_parse_from(["airk", "agents", "manual", "--client", "unknown"]).is_err());
-}
-
-#[test]
-fn set_create_valid_indexes_keep_the_original_online_admission() {
-    let fixture = tempfile::tempdir().unwrap();
-    let control = plain(fixture.path().join("control"));
-    let expected = control.clone();
-    let (code, _, stderr) = online_admission::with_probe(
-        move |actual| {
-            assert_eq!(actual, expected);
-            Err(ErrorLine::new(
-                ExitClass::Refused,
-                "fixture_admission_refused",
-                false,
-                "fixture admission refused",
-            ))
-        },
-        || {
-            run_line(&[
-                "--output",
-                "json",
-                "library",
-                "set-create",
-                "--name",
-                "Docs",
-                "--index",
-                "idx_01010101010101010101010101010101",
-                "--runtime-dir",
-                control.to_str().unwrap(),
-            ])
-        },
-    );
-    assert_eq!(code, 1);
-    let refusal: Value = serde_json::from_str(stderr.trim()).unwrap();
-    assert_eq!(refusal["code"], "fixture_admission_refused");
-    assert_eq!(refusal["class"], "refused");
-    assert!(
-        !control.exists(),
-        "refused admission cannot create a control root"
-    );
-}
-
-#[test]
-fn agents_connect_removed_selection_file_is_a_usage_error_before_installation_or_service_admission()
-{
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    let mut io = Io {
-        read_attempt: None,
-        stdin: &mut std::io::empty(),
-        stdout: &mut stdout,
-        stderr: &mut stderr,
-        full_responses: false,
-        window: None,
-    };
-    let arguments = [
-        "airk",
-        "--output",
-        "json",
-        "agents",
-        "connect",
-        "--client",
-        "claude",
-        "--selection-file",
-        "missing-selection.json",
-        "--project-folder",
-        "missing-project",
-    ]
-    .map(OsString::from)
-    .to_vec();
-    let code = crate::install::with_fixture_discovery(
-        || panic!("retired selection must not discover the user's installation"),
-        || {
-            online_admission::with_probe(
-                |_| panic!("retired selection must not probe or start a service"),
-                || run(arguments, &mut io),
-            )
-        },
-    );
-    // `--selection-file` was removed with reviewed grants (change-log entry
-    // 68 part 3): an unknown argument, refused before any installation or
-    // service is touched.
-    assert_eq!(code, ExitClass::Usage.code());
-    assert!(stdout.is_empty());
-    let refusal: Value = serde_json::from_slice(&stderr).unwrap();
-    assert_eq!(refusal["class"], "usage");
-}
-
-mod library_json {
-    use super::{online_admission, run_line};
-    use airk_ipc::endpoint::{Listener, endpoint, read_message, write_message};
-    use serde_json::{Value, json};
-    use std::time::Duration;
-
-    const INDEX: &str = "idx_01010101010101010101010101010101";
-    const SET: &str = "prj_02020202020202020202020202020202";
-    const SOURCE: &str = "src_03030303030303030303030303030303";
-
-    fn page(items: Vec<Value>, continuation: Value) -> Value {
-        json!({
-            "status": "catalog_page",
-            "page": {"namespace": "04".repeat(16), "revision": 1, "items": items,
-                     "continuation": continuation},
-            "capabilities": {"maximum_registry_schema": 2, "authority_contract": 1,
-                             "policy_contract": 1, "production_activation_enabled": true}
-        })
-    }
-
-    fn registration() -> Value {
-        json!({"binding": "05".repeat(32), "root": "/source", "data_root": "/data",
-               "collection": "fixture"})
-    }
-
-    fn project(id: &str) -> Value {
-        json!({"kind": "project", "value": {"id": id, "name": "Fixture",
-               "definition_revision": 1, "scope_revision": 1, "defaults_revision": 1,
-               "default_indexes": []}})
-    }
-
-    fn index() -> Value {
-        json!({"kind": "index", "value": {"id": INDEX, "name": "Fixture",
-               "backing": registration(), "definition_revision": 1, "source_revision": 1,
-               "policy": null, "tombstone": false, "source_import": "complete"}})
-    }
-
-    fn detail(item: Value) -> Value {
-        json!({
-            "status": "catalog_detail",
-            "detail": {"namespace": "04".repeat(16), "revision": 1, "item": item},
-            "capabilities": page(vec![], Value::Null)["capabilities"],
-        })
-    }
-
-    fn epoch() -> Value {
-        json!({"status": "request_epoch", "namespace": "04".repeat(16), "epoch": 1})
-    }
-
-    async fn exchange(
-        arguments: &[&str],
-        replies: impl FnMut(&Value) -> Value,
-    ) -> anyhow::Result<((u8, String, String), Vec<Value>)> {
-        exchange_format("json", arguments, replies).await
-    }
-
-    async fn exchange_format(
-        output: &str,
-        arguments: &[&str],
-        replies: impl FnMut(&Value) -> Value,
-    ) -> anyhow::Result<((u8, String, String), Vec<Value>)> {
-        let control = tempfile::tempdir()?;
-        let mut listener = Listener::bind(&endpoint(control.path(), "control")?)?;
-        let args = ["--output", output, "--service-runtime-dir"]
-            .into_iter()
-            .chain([control.path().to_str().unwrap()])
-            .chain(arguments.iter().map(|&arg| {
-                if arg == "<control>" {
-                    control.path().to_str().unwrap()
-                } else {
-                    arg
-                }
-            }))
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        let mut cli = tokio::task::spawn_blocking(move || {
-            let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-            online_admission::with_probe(|_| Ok(()), || run_line(&args))
-        });
-        let wait = Duration::from_secs(10);
-        let mut observed = Vec::new();
-        let mut replies = replies;
-        let result = tokio::time::timeout(wait, async {
-            loop {
-                let mut stream = tokio::select! {
-                    result = &mut cli => break Ok::<_, anyhow::Error>(result?),
-                    stream = listener.accept() => stream?,
-                };
-                let request: Value = read_message(&mut stream, wait).await?.unwrap();
-                let reply = replies(&request["method"]);
-                write_message(&mut stream, &reply, wait).await?;
-                observed.push(reply);
-            }
-        })
-        .await??;
-        Ok((result, observed))
-    }
-
-    #[tokio::test]
-    async fn unknown_registry_reply_gives_watch_and_inspection_recovery_in_text_and_json()
-    -> anyhow::Result<()> {
-        let draft = tempfile::NamedTempFile::new()?;
-        std::fs::write(draft.path(), r#"{"operation":"vectors","enabled":false}"#)?;
-        let binding = "05".repeat(32);
-        let unknown = json!({"status":"failure","code":"registry_response_unknown_retry_with_key"});
-        for format in ["text", "json"] {
-            for watch in [true, false] {
-                let mut nonce = String::new();
-                let mut submits = 0;
-                let mut args = vec!["--service-project", &*binding];
-                if watch {
-                    args.extend(["index", "watch", "on"]);
-                } else {
-                    args.extend(["configure", "--file", draft.path().to_str().unwrap()]);
-                }
-                let ((code, stdout, stderr), _) = exchange_format(format, &args, |method| {
-                    if let Some(target) = method.get("resolve_project") {
-                        assert_eq!(target["target"]["binding"]["project"], binding);
-                        return json!({"status":"resolved","registration":registration()});
-                    }
-                    if method == "request_epoch" {
-                        return epoch();
-                    }
-                    if let Some(prepared) = method.get("client_request_prepare") {
-                        assert_eq!(prepared["request"]["enqueue"]["kind"], "inspect");
-                        nonce = prepared["key"]["nonce"].as_str().unwrap().to_owned();
-                        return json!({"status":"client_request_prepared","nonce":nonce,
-                            "project":binding,"kind":"inspect","duplicate":false});
-                    }
-                    if watch {
-                        assert_eq!(
-                            method["configure_watch"],
-                            json!({"project":binding,"enabled":true})
-                        );
-                    } else {
-                        assert_eq!(method["client_request_submit"]["nonce"], nonce);
-                    }
-                    submits += 1;
-                    unknown.clone()
-                })
-                .await?;
-                assert_eq!(code, 6, "{stderr}");
-                assert_eq!(submits, 1, "the CLI redispatched an uncertain mutation");
-                let expected_hint = if watch {
-                    "airk index watch status with the same scope".to_owned()
-                } else {
-                    format!("airk service requests --runtime-dir <control> retry {nonce}")
-                };
-                if format == "json" {
-                    let error: Value = serde_json::from_str(&stderr)?;
-                    assert_eq!(error["class"], "outcome_unknown");
-                    assert_eq!(error["code"], unknown["code"]);
-                    assert_eq!(error["retryable"], false);
-                    assert_eq!(error["native"], unknown);
-                    assert!(error["message"].as_str().unwrap().contains(&expected_hint));
-                } else {
-                    assert!(stderr.contains(&expected_hint), "{stderr}");
-                    assert!(stderr.contains("did not confirm"), "{stderr}");
-                }
-                if watch {
-                    assert_eq!(serde_json::from_str::<Value>(&stdout)?, unknown);
-                } else {
-                    assert!(stdout.is_empty());
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn fixture_health() -> anyhow::Result<Value> {
-        let instance = "03".repeat(16);
-        Ok(json!({
-            "status": "health",
-            "observation": {
-                "version": super::VERSION, "protocol": airk_core::service::PROTOCOL_VERSION,
-                "instance": instance, "process_id": std::process::id(),
-                "user": airk_ipc::endpoint::current_user()?, "uptime_ms": 1,
-                "executable_sha256": "01".repeat(32),
-                "logs": {"available": false, "dropped_records": 0, "write_failures": 0},
-                "policy": {
-                    "service": instance, "accepting": true, "projects": 0, "draining_projects": 0,
-                    "pending_connections": 0, "allocated": {"concurrent_queries": 0, "response_bytes": 0},
-                    "active_queries": 0, "reserved_response_bytes": 0
-                }
-            }
-        }))
-    }
-
-    fn assert_recovery_check(
-        format: &str,
-        code: u8,
-        stderr: &str,
-        check: &str,
-        expected_code: &str,
-        native: Option<&Value>,
-    ) -> anyhow::Result<()> {
-        assert_eq!(code, 6, "{stderr}");
-        if format == "json" {
-            let error: Value = serde_json::from_str(stderr)?;
-            assert_eq!(error["class"], "outcome_unknown");
-            assert_eq!(error["code"], expected_code);
-            assert_eq!(error["retryable"], false);
-            assert_eq!(error.get("native"), native);
-            assert!(
-                error["message"].as_str().unwrap().contains(check),
-                "{error}"
-            );
-        } else {
-            assert!(stderr.contains(check), "{stderr}");
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn non_journaled_native_mutations_report_read_only_checks_in_text_and_json()
-    -> anyhow::Result<()> {
-        let binding = "05".repeat(32);
-        let id = "06".repeat(32);
-        let registry_code = "registry_response_unknown_retry_with_key";
-        let unknown = json!({"status":"failure","code":registry_code});
-        let health = fixture_health()?;
-        let cases = [
-            (
-                "pause",
-                vec!["--service-project", &binding, "index", "pause"],
-                "airk index status with the same scope".into(),
-                true,
-            ),
-            (
-                "resume",
-                vec!["--service-project", &binding, "index", "resume"],
-                "airk index status with the same scope".into(),
-                true,
-            ),
-            (
-                "watch",
-                vec!["--service-project", &binding, "index", "watch", "off"],
-                "airk index watch status with the same scope".into(),
-                false,
-            ),
-            (
-                "retry",
-                vec!["jobs", "retry", &id],
-                format!("airk jobs get {id}"),
-                true,
-            ),
-            (
-                "cancel",
-                vec!["jobs", "cancel", &id],
-                format!("airk jobs get {id}"),
-                true,
-            ),
-            (
-                "register",
-                vec![
-                    "--data-dir",
-                    ".",
-                    "service",
-                    "register",
-                    "--runtime-dir",
-                    "<control>",
-                ],
-                "airk projects --runtime-dir <control>".into(),
-                true,
-            ),
-            (
-                "shutdown",
-                vec!["service", "shutdown"],
-                "airk service status --runtime-dir <control>".into(),
-                false,
-            ),
-            (
-                "stop",
-                vec!["service", "stop"],
-                "airk service status --runtime-dir <control>".into(),
-                false,
-            ),
-        ];
-        for format in ["text", "json"] {
-            for (operation, args, check, native_reply) in &cases {
-                let mut submits = 0;
-                let ((code, stdout, stderr), _) = exchange_format(format, args, |method| {
-                    if method == "health" {
-                        return health.clone();
-                    }
-                    if method == "request_epoch" {
-                        return epoch();
-                    }
-                    if method.get("resolve_project").is_some() {
-                        return json!({"status":"resolved","registration":registration()});
-                    }
-                    if method.get("plan_registration").is_some() {
-                        return json!({"status":"registration_plan","registration":registration()});
-                    }
-                    match *operation {
-                        "pause" | "resume" => assert_eq!(
-                            method["pause"],
-                            json!({"project":binding,"paused":*operation == "pause"})
-                        ),
-                        "retry" | "cancel" => assert_eq!(method[*operation]["id"], id),
-                        "watch" => assert_eq!(
-                            method["configure_watch"],
-                            json!({"project":binding,"enabled":false})
-                        ),
-                        "register" => assert_eq!(method["register"]["project"]["binding"], binding),
-                        "shutdown" => assert_eq!(method, "shutdown"),
-                        "stop" => assert_eq!(method["lifecycle"]["action"], "stop"),
-                        _ => unreachable!(),
-                    }
-                    submits += 1;
-                    if *native_reply {
-                        unknown.clone()
-                    } else {
-                        // A reply that cannot be decoded follows the same
-                        // post-send uncertainty path as a transport error.
-                        json!({"status":"lost_reply"})
-                    }
-                })
-                .await?;
-                assert_eq!(submits, 1, "{operation} was redispatched");
-                let (expected_code, native) = if *native_reply {
-                    assert_eq!(serde_json::from_str::<Value>(&stdout)?, unknown);
-                    (registry_code, Some(&unknown))
-                } else {
-                    assert!(stdout.is_empty(), "{stdout}");
-                    ("service_request_outcome_unknown", None)
-                };
-                assert_recovery_check(format, code, &stderr, check, expected_code, native)?;
-            }
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn service_register_lost_reply_gives_projects_check_in_text_and_json()
-    -> anyhow::Result<()> {
-        let binding = "05".repeat(32);
-        let check = format!(
-            "airk projects --runtime-dir <control> with the same control directory and look for project {binding}"
-        );
-        let args = [
-            "--data-dir",
-            ".",
-            "service",
-            "register",
-            "--runtime-dir",
-            "<control>",
-        ];
-        for format in ["text", "json"] {
-            let mut registrations = 0;
-            let ((code, stdout, stderr), _) = exchange_format(format, &args, |method| {
-                if method.get("plan_registration").is_some() {
-                    return json!({"status":"registration_plan","registration":registration()});
-                }
-                assert_eq!(method["register"]["project"]["binding"], binding);
-                registrations += 1;
-                // The owner received Register, but its reply cannot be decoded.
-                json!({"status":"lost_reply"})
-            })
-            .await?;
-            assert_eq!(registrations, 1);
-            assert!(stdout.is_empty(), "{stdout}");
-            assert_recovery_check(
-                format,
-                code,
-                &stderr,
-                &check,
-                "service_request_outcome_unknown",
-                None,
-            )?;
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn init_and_restart_report_read_only_checks_in_text_and_json() -> anyhow::Result<()> {
-        let native = json!({"status":"failure","code":"registry_response_unknown_retry_with_key"});
-        let unknown: super::ControlResponse = serde_json::from_value(native.clone())?;
-        let health = serde_json::from_value(fixture_health()?)?;
-        let stopped = "03".repeat(16).parse()?;
-        for format in ["text", "json"] {
-            for (init, check, expected_code, native) in [
-                (
-                    true,
-                    "airk projects",
-                    "registry_response_unknown_retry_with_key",
-                    Some(&native),
-                ),
-                (
-                    false,
-                    "airk service status --runtime-dir <control>",
-                    "lifecycle_predecessor_is_still_active",
-                    None,
-                ),
-            ] {
-                let mut stdout = Vec::new();
-                let mut stderr = Vec::new();
-                let mut io = super::Io {
-                    read_attempt: None,
-                    stdin: &mut std::io::empty(),
-                    stdout: &mut stdout,
-                    stderr: &mut stderr,
-                    full_responses: false,
-                    window: None,
-                };
-                let mut cx = super::Context {
-                    output: if format == "json" {
-                        super::Output::Json
-                    } else {
-                        super::Output::Text
-                    },
-                    io: &mut io,
-                };
-                let code = if init {
-                    super::print_init_unacknowledged(&mut cx, &unknown)
-                } else {
-                    super::print_restart_health(&mut cx, &health, stopped)
-                };
-                assert_recovery_check(
-                    format,
-                    code,
-                    std::str::from_utf8(&stderr)?,
-                    check,
-                    expected_code,
-                    native,
-                )?;
-            }
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn library_json_setup_apply_keeps_the_full_draft_and_outcome() -> anyhow::Result<()> {
-        for outcome_kind in ["applied", "unknown"] {
-            let ((code, stdout, stderr), replies) = exchange(
-                &["library", "setup", "--name", "Fixture", "--data-dir", ".", "--revision", "1", "--apply"],
-                |method| {
-                    if method == "request_epoch" {
-                        return epoch();
-                    }
-                    if let Some(selection) = method.get("catalog_index_setup_draft") {
-                        let request = json!({"caller": "06".repeat(16),
-                            "key": selection["selection"]["key"], "expected_catalog_revision": 1,
-                            "name": "Fixture", "registration": registration(), "sources": [{
-                                "canonical_path": "/source", "aliases": [], "owner": true
-                            }], "setup_watch": true
-                        });
-                        return json!({"status": "catalog_index_setup_draft", "request_digest": "07".repeat(32),
-                            "draft": {"schema": 1, "request": request, "storage_action": "create_missing_leaf",
-                                      "review_digest": "08".repeat(32)}});
-                    }
-                    let draft = &method["catalog_index_setup_apply"]["draft"];
-                    assert_eq!(draft["review_digest"], "08".repeat(32));
-                    let request = &draft["request"];
-                    if outcome_kind == "unknown" {
-                        return json!({"status": "catalog_outcome_unknown",
-                                      "code": "catalog_index_setup_outcome_unknown",
-                                      "caller": request["caller"], "key": request["key"],
-                                      "request_digest": "07".repeat(32)});
-                    }
-                    json!({"status": "catalog_index_setup_applied", "receipt": {
-                        "schema": 1, "operation_id": "09".repeat(16), "request": request,
-                        "request_digest": "07".repeat(32), "index_id": INDEX, "source_ids": [SOURCE],
-                        "stage": "reserved", "catalog_revision": 1, "source_revision": 1,
-                        "preparation": null, "completion": null
-                    }})
-                },
-            )
-            .await?;
-            let doc: Value = serde_json::from_str(&stdout)?;
-            assert_eq!(
-                doc,
-                json!({"status": "catalog_index_setup", "draft": replies[1], "outcome": replies[2]})
-            );
-            if outcome_kind == "unknown" {
-                assert_eq!(code, 6);
-                let error: Value = serde_json::from_str(&stderr)?;
-                assert_eq!(error["native"], doc["outcome"]);
-                assert!(
-                    error["message"]
-                        .as_str()
-                        .unwrap()
-                        .contains("catalog_index_setup_receipt")
-                );
-            } else {
-                assert_eq!(code, 0, "{stderr}");
-                assert!(stderr.is_empty());
-            }
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn library_json_catalog_apply_commands_keep_every_step() -> anyhow::Result<()> {
-        let cases: &[(&[&str], &[&str], bool)] = &[
-            (
-                &[
-                    "change",
-                    "--operation",
-                    r#"{"operation":"create_project","id":"prj_02020202020202020202020202020202","name":"Fixture"}"#,
-                ],
-                &["create_project"],
-                false,
-            ),
-            (
-                &["set-create", "--name", "Fixture"],
-                &["create_project"],
-                false,
-            ),
-            (
-                &["set-create", "--name", "Fixture", "--index", INDEX],
-                &["create_project", "set_membership"],
-                false,
-            ),
-            (
-                &["set-create", "--name", "Fixture", "--index", INDEX],
-                &["set_membership"],
-                true,
-            ),
-            (
-                &["set-rename", "--set", SET, "--name", "Updated"],
-                &["rename_project"],
-                false,
-            ),
-            (
-                &["set-delete", "--set", SET, "--confirm", "Fixture"],
-                &["delete_project"],
-                false,
-            ),
-            (
-                &["rename", "--index", INDEX, "--name", "Updated"],
-                &["rename_index"],
-                false,
-            ),
-            (
-                &["retire", "--index", INDEX, "--confirm", "Fixture"],
-                &["retire_index"],
-                false,
-            ),
-            (
-                &["describe", "--index", INDEX, "--text", "Updated"],
-                &["set_index_description"],
-                false,
-            ),
-            (
-                &["describe", "--set", SET, "--clear"],
-                &["set_project_description"],
-                false,
-            ),
-        ];
-        for &(args, expected_ops, reuse) in cases {
-            let argv = ["library"]
-                .into_iter()
-                .chain(args.iter().copied())
-                .chain(["--yes"])
-                .collect::<Vec<_>>();
-            let retirement = expected_ops == ["retire_index"];
-            let mut prepared_retirement = None;
-            let ((code, stdout, stderr), replies) = exchange(&argv, |method| {
-                if method == "request_epoch" {
-                    return epoch();
-                }
-                if let Some(draft) = method.get("catalog_source_mutation_draft") {
-                    use airk_core::catalog_management::{CatalogPreview, CatalogRequest};
-
-                    assert!(retirement && prepared_retirement.is_none(), "{method}");
-                    let selection = &draft["selection"];
-                    let key = &selection["key"];
-                    assert_eq!(key["namespace"], "04".repeat(16));
-                    assert_eq!(key["epoch"], 1);
-                    assert_eq!(selection, &json!({"key": key, "expected_catalog_revision": 1,
-                        "index_id": INDEX, "change": {"operation":"retire_index"}}));
-                    let operation = json!({"operation":"retire_index", "id":INDEX,
-                        "expected_definition_revision":1, "expected_source_revision":1,
-                        "reason":{"reason":"explicit"}});
-                    let request: CatalogRequest = serde_json::from_value(json!({
-                        "caller":"06".repeat(16), "key":key, "expected_catalog_revision":1,
-                        "operation":operation
-                    })).expect("independent native retirement request");
-                    let preview: CatalogPreview = serde_json::from_value(json!({
-                        "request_digest":request.identity().unwrap(), "catalog_revision":1,
-                        "next_revision":2, "operation":operation, "before":[], "after":[],
-                        "authority_fence_required":true, "file_data_changes":false
-                    })).expect("independent native retirement preview");
-                    let preview_digest = preview.identity().unwrap();
-                    prepared_retirement = Some((
-                        json!({"request":request, "preview_digest":preview_digest}),
-                        preview.request_digest,
-                    ));
-                    return json!({"status":"catalog_source_mutation_draft", "draft":{
-                        "request":request, "preview":preview, "preview_digest":preview_digest
-                    }});
-                }
-                if let Some(request) = method.get("catalog_page") {
-                    let items = match request["request"]["kind"].as_str().unwrap() {
-                        "sources" => vec![json!({"kind": "source", "value": {"id": SOURCE, "index_id": INDEX,
-                                                "canonical_path": "/source", "owner": true, "enabled": true, "aliases": []}})],
-                        "projects" if reuse => vec![project(SET)],
-                        _ => vec![],
-                    };
-                    return page(items, Value::Null);
-                }
-                if let Some(detail_request) = method.get("catalog_detail") {
-                    let entity = &detail_request["entity"];
-                    return if entity["kind"] == "index" {
-                        detail(index())
-                    } else {
-                        detail(project(entity["id"].as_str().expect("project detail id")))
-                    };
-                }
-                if let Some(preview) = method.get("catalog_preview") {
-                    assert!(!retirement, "retirement must use the native source draft: {method}");
-                    return json!({"status": "catalog_preview", "preview_digest": "10".repeat(32), "preview": {
-                        "request_digest": "11".repeat(32), "catalog_revision": 1, "next_revision": 2,
-                        "operation": preview["request"]["operation"], "before": [], "after": [],
-                        "authority_fence_required": false, "file_data_changes": false
-                    }});
-                }
-                let apply = method.get("catalog_apply").unwrap_or_else(|| panic!("unexpected native request: {method}"));
-                let request = &apply["request"];
-                let request_digest = if retirement {
-                    let (approved, digest) = prepared_retirement.take().expect("one reviewed retirement");
-                    assert_eq!(apply, &approved);
-                    json!(digest)
-                } else {
-                    assert_eq!(apply["preview_digest"], "10".repeat(32));
-                    json!("11".repeat(32))
-                };
-                json!({"status": "catalog_applied", "receipt": {"schema": 1, "operation_id": "12".repeat(16),
-                      "caller": request["caller"], "key": request["key"], "request_digest": request_digest,
-                      "catalog_revision": 2, "authority_fence_required": retirement}})
-            }).await?;
-            assert_eq!((code, stderr.as_str()), (0, ""), "{argv:?}");
-            let doc: Value = serde_json::from_str(&stdout)?;
-            let mut steps = replies
-                .into_iter()
-                .filter_map(|reply| match reply["status"].as_str() {
-                    Some("catalog_preview" | "catalog_applied") => Some(reply),
-                    Some("catalog_source_mutation_draft") => Some(json!({"status":"catalog_preview",
-                        "preview":reply["draft"]["preview"], "preview_digest":reply["draft"]["preview_digest"]})),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(steps.len(), expected_ops.len() * 2);
-            for (step, operation) in steps.iter().step_by(2).zip(expected_ops) {
-                assert_eq!(
-                    step["preview"]["operation"]["operation"], *operation,
-                    "{argv:?}"
-                );
-            }
-            if reuse {
-                steps.insert(
-                    0,
-                    json!({"status": "index_set_reused", "id": SET, "name": "Fixture"}),
-                );
-            }
-            assert_eq!(
-                doc,
-                json!({"status": "catalog_change", "steps": steps}),
-                "{argv:?}"
-            );
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn library_json_list_all_keeps_complete_pages_in_order() -> anyhow::Result<()> {
-        let cursor = json!({"kind": "indexes", "namespace": "04".repeat(16), "revision": 1, "index_id": null,
-                            "project_id": null, "after": INDEX});
-        let ((code, stdout, stderr), replies) = exchange(&["library", "list", "--all"], |method| {
-            let request = &method["catalog_page"]["request"];
-            if request["after"].is_null() {
-                page(vec![index()], cursor.clone())
-            } else {
-                assert_eq!(request["after"], cursor);
-                assert_eq!(request["expected_catalog_revision"], 1);
-                page(vec![], Value::Null)
-            }
-        })
-        .await?;
-        assert_eq!((code, stderr.as_str()), (0, ""));
-        assert_eq!(replies.len(), 2);
+fn an_explicit_service_directory_repairs_no_installation() {
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().to_str().unwrap();
+    let explicit = ["--service-runtime-dir", control, "service", "repair"];
+    let repair = ["--installer", "absent-installer.exe", "--yes"];
+    for asked in [&[][..], &repair] {
+        let args = [&explicit[..], asked, &["--json"]].concat();
+        let (code, stdout, stderr) =
+            run_line_with_discovery(&args, || panic!("an explicit target used discovery"));
+        assert_eq!((code, stderr.as_str()), (1, ""), "{args:?}");
         assert_eq!(
-            serde_json::from_str::<Value>(&stdout)?,
-            json!({"status": "catalog_list", "pages": replies})
+            document(&stdout)["error"],
+            serde_json::json!({
+                "code": "repair_not_started", "retryable": false,
+                "message": "Only an installed AIRK can be repaired. Run the command without an explicit service directory.",
+            })
         );
-        Ok(())
     }
 }
 
 #[test]
-fn service_logs_refuses_page_sizes_outside_the_native_bound_as_usage() {
-    // The native recent page holds 1 to 32 records. 1.8.220 sent 33 to the
-    // service and reported `diagnostic_logs_unavailable` for readable logs.
-    // clap reads `-1` as an unknown flag; that is also a usage refusal.
-    assert!(Cli::try_parse_from(["airk", "service", "logs", "--limit", "-1"]).is_err());
-    for limit in ["0", "33", "200", "many"] {
-        let error = Cli::try_parse_from(["airk", "service", "logs", "--limit", limit])
-            .err()
-            .unwrap_or_else(|| panic!("--limit {limit} was accepted"));
-        assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+fn a_portable_copy_refuses_a_repair_and_names_the_way_out() {
+    for args in [
+        &["--portable-launch", "service", "repair", "--json"][..],
+        &[
+            "--portable-launch",
+            "service",
+            "repair",
+            "--installer",
+            "airk-installer.exe",
+            "--json",
+        ],
+    ] {
+        let (code, stdout, stderr) =
+            run_line_with_discovery(args, || panic!("portable CLI used managed discovery"));
+        assert_eq!((code, stderr.as_str()), (1, ""), "{args:?}");
+        assert_eq!(
+            document(&stdout),
+            serde_json::json!({
+                "schema": "airk.cli/1", "ok": false, "command": "service repair",
+                "error": {
+                    "code": "repair_not_started", "retryable": false,
+                    "message": "A portable copy has no repair. Extract its ZIP again.",
+                },
+            })
+        );
     }
-    for limit in ["1", "32"] {
-        assert!(Cli::try_parse_from(["airk", "service", "logs", "--limit", limit]).is_ok());
+}
+
+#[test]
+fn retired_portable_setup_commands_are_refused() {
+    for args in [
+        [
+            "airk",
+            "service",
+            "setup",
+            "--portable",
+            "--program",
+            "/private/package",
+        ]
+        .as_slice(),
+        [
+            "airk",
+            "service",
+            "setup",
+            "--resume",
+            "/private/original.json",
+        ]
+        .as_slice(),
+    ] {
+        assert!(Cli::try_parse_from(args).is_err(), "{args:?}");
     }
-    assert!(Cli::try_parse_from(["airk", "service", "logs"]).is_ok());
 }

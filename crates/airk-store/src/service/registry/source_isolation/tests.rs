@@ -301,3 +301,185 @@ fn windows_unicode_case_aliases_cannot_cross_the_data_boundary() -> Result<()> {
     );
     Ok(())
 }
+
+/// Every installed folder with a source at it, inside it and around it, as the
+/// primary folder and as an added one, when reviewed and when committed. Index
+/// storage is outside the installation, so only these rows protect the folders.
+#[test]
+fn a_source_never_overlaps_an_installed_location() -> Result<()> {
+    use crate::service::ServiceLease;
+    let owner = tempfile::tempdir()?;
+    let base = owner.path().canonicalize()?;
+    let runtime = base.join("home/state");
+    std::fs::create_dir_all(&runtime)?;
+    let lease = ServiceLease::acquire(&runtime)?;
+    let mut registry = ServiceRegistry::open(&runtime, Incarnation::from_bytes([94; 16]))?;
+    let names = ["program", "data", "state", "cache", "logs"];
+    // Each location has its own parent, so that a source around it meets no
+    // other location.
+    let installed = names.map(|name| match name {
+        "state" => runtime.clone(),
+        _ => base.join(format!("{name}-parent")).join(name),
+    });
+    registry.record_installed_locations(&lease, installed.each_ref().map(|path| path.as_path()))?;
+    drop(lease);
+    let ordinary = project(&base, "source", "custom/ordinary", "ordinary")?;
+    registry.register(&ordinary)?;
+    let mut worker = ProjectLease::acquire(&runtime, ordinary.binding)?;
+    registry.admit_worker(&mut worker)?;
+    let refused = |result: Result<()>| result.unwrap_err().is::<SourceBoundary>();
+    // First while the locations other than state do not exist yet, so the
+    // nearest existing directory places them, then once they all exist.
+    for exists in [false, true] {
+        if exists {
+            for location in &installed {
+                std::fs::create_dir_all(location)?;
+            }
+        }
+        for (name, location) in names.into_iter().zip(&installed) {
+            let mut sources = vec![
+                location.clone(),
+                location.join("below"),
+                location.parent().unwrap().to_path_buf(),
+            ];
+            // Another spelling of the location names it where case does not
+            // count.
+            let cased = base.join(
+                location
+                    .strip_prefix(&base)?
+                    .to_str()
+                    .unwrap()
+                    .to_uppercase(),
+            );
+            if cfg!(any(windows, target_os = "macos")) {
+                sources.extend([cased.clone(), cased.join("below")]);
+            }
+            #[cfg(target_os = "linux")]
+            if exists {
+                // Existing objects can prove whether the two spellings alias,
+                // even on a filesystem that can fold case.
+                use std::os::unix::fs::MetadataExt;
+                std::fs::create_dir_all(&cased)?;
+                let installed = std::fs::metadata(location)?;
+                let candidate = std::fs::metadata(&cased)?;
+                if (installed.dev(), installed.ino()) == (candidate.dev(), candidate.ino()) {
+                    sources.extend([cased.clone(), cased.join("below")]);
+                } else {
+                    registry.preflight_source_isolation(
+                        &ordinary,
+                        &[cased.join("below").to_str().unwrap().to_owned()],
+                    )?;
+                }
+            }
+            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+            registry.preflight_source_isolation(
+                &ordinary,
+                &[cased.join("below").to_str().unwrap().to_owned()],
+            )?;
+            // A link to the folder above the location.
+            #[cfg(unix)]
+            {
+                let alias = base.join(format!("alias-{name}-{exists}"));
+                std::os::unix::fs::symlink(location.parent().unwrap(), &alias)?;
+                sources.extend([alias.join(name), alias.join(name).join("below")]);
+            }
+            for source in sources {
+                let text = source.to_str().unwrap().to_owned();
+                let primary = ProjectRegistration::new(
+                    text.clone(),
+                    base.join("custom/other").to_str().unwrap().into(),
+                    "other".into(),
+                )?;
+                assert!(
+                    refused(registry.preflight_source_isolation(&primary, &[])),
+                    "{name}: {text}"
+                );
+                assert!(refused(registry.register(&primary)), "{name}: {text}");
+                assert!(
+                    refused(
+                        registry.preflight_source_isolation(&ordinary, std::slice::from_ref(&text))
+                    ),
+                    "{name}: {text}"
+                );
+                assert!(
+                    refused(
+                        registry
+                            .record_watch_roots(&worker, std::slice::from_ref(&text))
+                            .map(drop)
+                    ),
+                    "{name}: {text}"
+                );
+            }
+            let beside = location.with_file_name(format!("{name}-2"));
+            registry
+                .preflight_source_isolation(&ordinary, &[beside.to_str().unwrap().to_owned()])?;
+        }
+    }
+    Ok(())
+}
+
+/// A relation is observed again when the change commits, so a link made after
+/// the review is refused.
+#[cfg(unix)]
+#[test]
+fn a_link_into_the_installation_made_after_the_review_is_refused_at_commit() -> Result<()> {
+    use crate::service::ServiceLease;
+    let owner = tempfile::tempdir()?;
+    let base = owner.path().canonicalize()?;
+    let runtime = base.join("state");
+    std::fs::create_dir(&runtime)?;
+    let lease = ServiceLease::acquire(&runtime)?;
+    let mut registry = ServiceRegistry::open(&runtime, Incarnation::from_bytes([96; 16]))?;
+    let installed = ["program", "data", "state", "cache", "logs"].map(|name| base.join(name));
+    for location in &installed {
+        std::fs::create_dir_all(location)?;
+    }
+    registry.record_installed_locations(&lease, installed.each_ref().map(|path| path.as_path()))?;
+    drop(lease);
+    let ordinary = project(&base, "source", "custom/ordinary", "ordinary")?;
+    registry.register(&ordinary)?;
+    let mut worker = ProjectLease::acquire(&runtime, ordinary.binding)?;
+    registry.admit_worker(&mut worker)?;
+    let later = base.join("later/notes").to_str().unwrap().to_owned();
+    registry.preflight_source_isolation(&ordinary, std::slice::from_ref(&later))?;
+    std::os::unix::fs::symlink(base.join("program"), base.join("later"))?;
+    assert!(
+        registry
+            .record_watch_roots(&worker, &[later])
+            .unwrap_err()
+            .is::<SourceBoundary>()
+    );
+    Ok(())
+}
+
+/// The default index storage lies in the installed data folder.
+#[test]
+fn index_storage_may_lie_in_the_installed_data_folder() -> Result<()> {
+    use crate::service::ServiceLease;
+    let owner = tempfile::tempdir()?;
+    let base = owner.path().canonicalize()?;
+    let runtime = base.join("state");
+    std::fs::create_dir(&runtime)?;
+    let lease = ServiceLease::acquire(&runtime)?;
+    let mut registry = ServiceRegistry::open(&runtime, Incarnation::from_bytes([95; 16]))?;
+    let installed = ["program", "data", "state", "cache", "logs"].map(|name| base.join(name));
+    registry.record_installed_locations(&lease, installed.each_ref().map(|path| path.as_path()))?;
+    registry.register(&project(&base, "source", "data/indexes/docs", "docs")?)?;
+    // A later installation replaces the record as a whole.
+    let moved = ["program", "data-2", "state", "cache", "logs"].map(|name| base.join(name));
+    registry.record_installed_locations(&lease, moved.each_ref().map(|path| path.as_path()))?;
+    let saved: i64 = registry.connection.query_row(
+        "SELECT count(*) FROM service_installed_locations",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(saved, 5);
+    let inside = project(&base, "data-2/notes", "other", "notes")?;
+    assert!(
+        registry
+            .register(&inside)
+            .unwrap_err()
+            .is::<SourceBoundary>()
+    );
+    Ok(())
+}

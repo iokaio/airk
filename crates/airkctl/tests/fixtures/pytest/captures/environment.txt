@@ -1,3 +1,0 @@
-pytest 8.4.1
-Python 3.13.7
-shell: Git Bash -c (Windows)

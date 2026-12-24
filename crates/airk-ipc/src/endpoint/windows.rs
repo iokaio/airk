@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit user-only pipe/file ACLs and native token checks on both connection ends.
 mod job;
-mod peer;
 use airk_process::windows_owner::CurrentTokenOwner;
 use anyhow::{Context, Result, ensure};
 pub use job::require_job_user;
 pub use job::with_current_user_job_security;
-pub use peer::{WindowsPipePeer, open_verified_process, process_creation_filetime};
 use std::{
     ffi::c_void,
     io, mem,
@@ -35,7 +33,7 @@ use windows_sys::Win32::{
     },
     Storage::FileSystem::CreateDirectoryW,
     System::{
-        Pipes::GetNamedPipeServerProcessId,
+        Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId},
         SystemServices::ACCESS_ALLOWED_ACE_TYPE,
         Threading::{
             GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -476,6 +474,15 @@ fn pipe(address: &str, first: bool) -> Result<NamedPipeServer> {
     })
 }
 
+fn pipe_client_pid(server: &NamedPipeServer) -> Result<u32> {
+    let mut pid = 0;
+    // SAFETY: the accepted pipe is live and pid points to writable storage.
+    if unsafe { GetNamedPipeClientProcessId(server.as_raw_handle(), &mut pid) } == 0 || pid == 0 {
+        return Err(super::PeerRejected.into());
+    }
+    Ok(pid)
+}
+
 pub struct Listener {
     address: String,
     next: NamedPipeServer,
@@ -499,50 +506,18 @@ impl Listener {
 
     pub async fn accept(&mut self) -> Result<Stream> {
         let server = self.accept_pipe().await?;
-        let pid = peer::pipe_client_pid(&server)?;
+        let pid = pipe_client_pid(&server)?;
         let peer = process_user(pid).map_err(|_| super::PeerRejected)?;
         if peer != current_user()? {
             return Err(super::PeerRejected.into());
         }
         Ok(Stream::Server(server))
     }
-
-    /// Keep the ordinary SID check when a legacy peer cannot be fully observed.
-    pub async fn accept_observed(&mut self) -> Result<(Stream, Option<WindowsPipePeer>)> {
-        let server = self.accept_pipe().await?;
-        let user = current_user()?;
-        let peer = WindowsPipePeer::capture(&server, &user).ok();
-        if peer.is_none()
-            && process_user(peer::pipe_client_pid(&server)?).map_err(|_| super::PeerRejected)?
-                != user
-        {
-            return Err(super::PeerRejected.into());
-        }
-        Ok((Stream::Server(server), peer))
-    }
-
-    /// Capture the process of this connection before reading its first frame.
-    pub async fn accept_attested(&mut self) -> Result<(Stream, WindowsPipePeer)> {
-        let server = self.accept_pipe().await?;
-        let user = current_user()?;
-        let peer = WindowsPipePeer::capture(&server, &user).map_err(|_| super::PeerRejected)?;
-        Ok((Stream::Server(server), peer))
-    }
 }
 
 pub enum Stream {
     Server(NamedPipeServer),
     Client(NamedPipeClient),
-}
-
-impl Stream {
-    /// Capture the exact server peer from this already connected client pipe.
-    pub fn server_peer(&self) -> Result<WindowsPipePeer> {
-        match self {
-            Self::Client(client) => WindowsPipePeer::capture_server(client, &current_user()?),
-            Self::Server(_) => Err(super::PeerRejected.into()),
-        }
-    }
 }
 
 pub async fn connect(address: &str) -> Result<Stream> {
@@ -620,7 +595,7 @@ pub(super) fn create_private_file(path: &Path) -> Result<std::fs::File> {
     use windows_sys::Win32::{
         Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE},
         Storage::FileSystem::{
-            CREATE_NEW, CreateFileW, FILE_FLAG_OPEN_REPARSE_POINT, READ_CONTROL,
+            CREATE_NEW, CreateFileW, DELETE, FILE_FLAG_OPEN_REPARSE_POINT, READ_CONTROL,
         },
     };
     let user = current_user()?;
@@ -635,7 +610,7 @@ pub(super) fn create_private_file(path: &Path) -> Result<std::fs::File> {
     let handle = unsafe {
         CreateFileW(
             path.as_ptr(),
-            GENERIC_READ | GENERIC_WRITE | READ_CONTROL,
+            GENERIC_READ | GENERIC_WRITE | READ_CONTROL | DELETE,
             0,
             &attributes,
             CREATE_NEW,
@@ -643,11 +618,10 @@ pub(super) fn create_private_file(path: &Path) -> Result<std::fs::File> {
             std::ptr::null_mut(),
         )
     };
-    ensure!(
-        handle != INVALID_HANDLE_VALUE,
-        "private file creation failed: {}",
-        io::Error::last_os_error()
-    );
+    if handle == INVALID_HANDLE_VALUE {
+        let error = io::Error::last_os_error();
+        return Err(anyhow::Error::new(error).context("private file creation failed"));
+    }
     // SAFETY: successful CreateFileW returns a fresh owned handle.
     Ok(unsafe { std::fs::File::from_raw_handle(handle) })
 }

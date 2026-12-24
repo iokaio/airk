@@ -12,7 +12,7 @@ pub use crate::service_records::{
     RegisteredProject, RequestKey, WorkerIdentity,
 };
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 3;
 pub const MAX_FRAME_BYTES: usize = 65_536;
 /// The worker query reply frame that carries a Parse result: the hard plan
 /// output bound its validation enforces (524,288 bytes) plus the same 16 KiB
@@ -31,6 +31,19 @@ pub fn query_reply_frame(tool: &str) -> usize {
         MAX_PARSE_REPLY_FRAME_BYTES
     } else {
         MAX_FRAME_BYTES
+    }
+}
+
+/// The private frame of one native read's reply, for the worker that writes it
+/// and the client that reads it. One folder's part of an evidence read or of a
+/// tree has its own; every other native reply keeps the standard frame.
+pub fn native_reply_frame(read: &crate::native_reads::NativeRead) -> usize {
+    use crate::native_reads::NativeRead;
+    match read {
+        NativeRead::EvidenceRead(_) | NativeRead::LocationTree(_) => {
+            crate::evidence_read::MEMBER_REPLY_FRAME_BYTES
+        }
+        _ => MAX_FRAME_BYTES,
     }
 }
 
@@ -109,12 +122,6 @@ pub enum ControlMethod {
     },
     /// Owner-authenticated local discovery; never an anonymous HTTP endpoint.
     HttpEndpoint,
-    /// Retain this same-user control connection as a browser Workbench owner.
-    WorkbenchRegisterHelper {
-        project: Option<crate::index_catalog::QueryProjectId>,
-        working_directory: String,
-        owner_id: Incarnation,
-    },
     /// Native administrative read. Runtime consumes its worker credential;
     /// this route never returns a reusable evidence connection.
     NativeRead {
@@ -148,37 +155,24 @@ pub enum ControlMethod {
     CatalogSourceMutationDraft {
         selection: crate::catalog_source_draft::SourceMutationDraftSelection,
     },
+    /// scripts/reviewed-source-fixture.py waits for the exact source change completion by begin operation.
     CatalogSourceChangeObservation {
         begin_operation: Incarnation,
-    },
-    /// Explicit native recovery discovery; None is not completion evidence.
-    CatalogPendingSourceChange {
-        index_id: crate::index_catalog::IndexId,
     },
     CatalogPolicyStatus {
         index_id: crate::index_catalog::IndexId,
     },
-    CatalogPolicyResume {
-        index_id: crate::index_catalog::IndexId,
-        operation_id: Incarnation,
-        caller: Incarnation,
-        key: RequestKey,
-    },
-    /// Read exact accepted retry evidence without replaying the mutation.
-    CatalogPolicyResumeReceipt {
-        index_id: crate::index_catalog::IndexId,
-        operation_id: Incarnation,
-        caller: Incarnation,
-        key: RequestKey,
-    },
+    /// scripts/check-storage-lifecycle.py and reviewed-source-fixture.py compare the retirement receipt with the settled index.
     CatalogIndexRetirementEvidence {
         index_id: crate::index_catalog::IndexId,
     },
-    CatalogSourceChangeResolve {
-        begin_operation: Incarnation,
-    },
     CatalogIndexSetupDraft {
         selection: crate::catalog_setup::IndexSetupSelection,
+    },
+    /// Reviews another storage folder for an existing index. The reply is a
+    /// `CatalogIndexSetupDraft`, applied and recovered as one.
+    CatalogIndexMoveDraft {
+        selection: crate::catalog_setup::IndexMoveSelection,
     },
     CatalogIndexSetupApply {
         draft: crate::catalog_setup::IndexSetupDraft,
@@ -209,22 +203,13 @@ pub enum ControlMethod {
     Register {
         project: ProjectRegistration,
     },
-    /// Reserve disjoint canonical planned storage before a trusted adapter creates it.
-    ReserveProject {
-        project: ProjectRegistration,
-        /// Atomically request native storage/model/source setup with this watch preference.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        setup_watch: Option<bool>,
-        /// Startup recovery cannot undo a project removal racing its metadata read.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        only_if_missing: bool,
-    },
     Projects {
         after: Option<ProjectBinding>,
         revision: Option<u64>,
         limit: usize,
     },
     RequestEpoch,
+    /// scripts/check-service-clients.py reads the original project removal receipt without replay.
     RequestReceipt {
         caller: Incarnation,
         key: RequestKey,
@@ -248,10 +233,6 @@ pub enum ControlMethod {
         id: Sha256Digest,
         preview: Sha256Digest,
         allow_fallback: bool,
-    },
-    PlanPause {
-        id: Sha256Digest,
-        paused: bool,
     },
     PlanCancel {
         id: Sha256Digest,
@@ -295,11 +276,6 @@ pub enum ControlMethod {
     Job {
         id: Sha256Digest,
     },
-    Retry {
-        id: Sha256Digest,
-        caller: Incarnation,
-        key: RequestKey,
-    },
     Pause {
         project: ProjectBinding,
         paused: bool,
@@ -323,6 +299,7 @@ pub enum ControlMethod {
         revision: Option<u64>,
         limit: usize,
     },
+    /// scripts/check-container.py observes worker admission after a qualification failure.
     Workers {
         projects: Vec<ProjectBinding>,
     },
@@ -333,41 +310,46 @@ pub enum ControlMethod {
         project: ProjectBinding,
         expected: Option<WorkerIdentity>,
     },
-    EmbeddingStatus,
-    StartEmbedding,
-    StopEmbedding {
-        worker: Incarnation,
-        #[serde(default)]
-        force: bool,
-    },
     SourceStatus,
+    /// scripts/check-container.py and check-service-clients.py observe resource admission after a failure.
     Resources,
+    /// crates/airk-cli/tests/combined_reads.rs configures the I4 fixture before its reads.
     ConfigureResources {
         configuration: crate::service_resources::ResourceConfiguration,
     },
-    /// M2 (`docs/split/contracts.md` §2): the unified tool catalog document,
-    /// read without a project. Response budget [`MAX_TOOLS_CATALOG_RESPONSE_BYTES`].
-    ToolsCatalog {
-        detail: ToolsCatalogDetail,
+    /// Read one registered index as its owner on protected local IPC.
+    IndexStatus {
+        project: ProjectBinding,
+        read_attempt: crate::read_attempt::ReadAttemptBudget,
     },
-    /// M3: run one unified tool for a selected project and return its complete
-    /// envelope. The service runs the pre-split CLI call path unchanged.
-    /// Request budget [`MAX_TOOLS_CALL_REQUEST_BYTES`], response budget
+    /// One page of the folder tree, for the protected owner only. Its response
+    /// budget is [`MAX_LOCATION_TREE_RESPONSE_BYTES`].
+    LocationTree {
+        request: Box<crate::location_tree::LocationTreeRequest>,
+    },
+    /// The one typed evidence read (protocol 3). Only a direct connection on
+    /// the protected pipe may name a base, and it reads as the owner. Request
+    /// budget [`MAX_TOOLS_CALL_REQUEST_BYTES`], response budget
     /// [`MAX_TOOLS_CALL_RESPONSE_BYTES`].
-    ToolsCall {
-        tool: String,
-        /// The caller's JSON object; the client bounds its encoding to
-        /// [`MAX_TOOL_ARGUMENT_BYTES`] as the pre-split CLI did.
+    EvidenceRead {
+        request: Box<crate::evidence_read::EvidenceReadRequest>,
+    },
+    /// One tool of [`crate::agent_tools`] for `airk mcp call`. It always reads
+    /// as an agent, whoever sends it. The service answers with a
+    /// [`ControlResponse::ToolResult`], under the budgets of `EvidenceRead`.
+    AgentTool {
+        name: String,
         arguments: serde_json::Map<String, serde_json::Value>,
-        selection: ToolSelection,
-        /// Inserted as `response_mode` for tools that take one, unless the
-        /// arguments already name it (the CLI's `AIRK_MCP_RESPONSE_MODE`).
-        response_mode: ToolResponseMode,
-        usage_client: crate::usage::ClientFamily,
-        /// Original same-host canonical read allowance. Omission retains the
-        /// legacy M3 lifetime; a supplied parent must never be downgraded.
+        /// The folder or group to read, as `X-AIRK-Scope` names it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        read_attempt: Option<crate::read_attempt::ReadAttemptBudget>,
+        scope: Option<String>,
+        /// The absolute working folder, whose saved default applies when no
+        /// scope is named.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workspace: Option<String>,
+        /// The program that asks, for the count of calls. It grants nothing.
+        usage_client: crate::usage::ClientFamily,
+        read_attempt: crate::read_attempt::ReadAttemptBudget,
     },
     /// M19 (U85): stop or restart this service through its lifecycle ledger.
     /// The service records the request, answers `LifecycleAccepted`, then
@@ -413,6 +395,16 @@ pub enum ControlMethod {
     /// M21 (U101): login startup status, install or uninstall (Windows).
     LoginStartup {
         action: crate::storage_admin::LoginStartupAction,
+    },
+    /// Whether the service stays running while nothing needs it; with `change`,
+    /// save another choice first. It starts and stops nothing.
+    KeepRunning {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        change: Option<crate::service_lifecycle::KeepRunningChange>,
+    },
+    /// Owner-only startup status and reviewed changes.
+    StartupSettings {
+        request: crate::startup_settings::StartupRequest,
     },
     /// M24: the folders in `path` (folders only, links never followed), or
     /// the starting list without a path, for the admin pages' Browse dialog
@@ -477,46 +469,6 @@ pub enum ControlMethod {
         project: ProjectBinding,
         draft: crate::service_configuration::ConfigurationDraft,
     },
-    /// N1 (split step 3c.5c; amended from per-page reads): one complete
-    /// settings or usage document, paged and reassembled in the service by
-    /// the CLI's own reader, for the project.
-    UsageDocument {
-        project: ProjectBinding,
-        read: UsageDocumentRead,
-    },
-    /// M10 (split step 3c.5d): the model catalog report `model-catalog`
-    /// printed (the kernel's catalog inspection and the bundled manifest).
-    ModelCatalog {},
-    /// Read the agent hook extensions this running service consumes.
-    AgentHookCapabilities {},
-    /// Resolve enabled prompt detectors for a bounded cwd/profile probe (A64-W).
-    AgentHookPromptContext {
-        cwd: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        profile: Option<String>,
-        budget_ms: u8,
-    },
-    /// `airk.agent.hook/1`: one client hook event from `airk hook <client> <event>`
-    /// (`agent_assist/CONTRACT.md` decision A4). Answered fast and never failed: an error is
-    /// an empty reply.
-    AgentHook {
-        event: crate::agent_assist::hook::HookEvent,
-    },
-    /// One hook with a receipt from an adapter bound to the verified installed service image.
-    AgentHookReceipt {
-        service_sha256: Sha256Digest,
-        event: crate::agent_assist::hook::HookEvent,
-    },
-    /// `airk agents sessions`: the tracked client sessions, after clearing one session
-    /// (`client` and `session`) or, with `clear` and neither, every session.
-    AgentSessions {
-        #[serde(default)]
-        clear: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        client: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        session: Option<String>,
-    },
     /// `airk.agent.settings/1` (`agent_assist/CONTRACT.md` decision A14): the agent
     /// settings of the global part (`section` empty) or one section.
     AgentSettings {
@@ -530,23 +482,6 @@ pub enum ControlMethod {
     /// Change Workbench settings on the direct owner-authenticated I1 listener.
     AgentSettingsApplyOwner {
         request: crate::agent_assist::settings::SettingsApply,
-    },
-    /// Change one reviewed agent level or acknowledge/revoke the Full access warning.
-    WorkbenchPermissionApply {
-        update: crate::agent_assist::settings::workbench_permissions::PermissionUpdate,
-    },
-    /// Saved Workbench records and transfers on the direct owner pipe.
-    WorkbenchRecordsOwner {
-        request: crate::workbench_records::transfer::owner::Request,
-    },
-    /// Inspect local scoring or request a model operation through the owner pipe.
-    WorkbenchScoring {
-        request: crate::workbench_scoring::Request,
-    },
-    /// Read or explicitly change loopback disclosure on the private owner pipe.
-    WorkbenchRecordDisclosure {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        full_text: Option<bool>,
     },
     /// W1 (contracts §2.5; split step 3f): the service mints a window for
     /// one session. The lease is returned once and only on this pipe.
@@ -577,11 +512,6 @@ pub enum ControlMethod {
         window_id: Incarnation,
         lease: WindowLease,
     },
-    /// A checked read grant for a private native Admin slot. The browser
-    /// uses explicit project selections on scoped calls.
-    AdminScopeGrant {
-        selection: WindowScopeSelection,
-    },
 }
 
 impl ControlMethod {
@@ -602,17 +532,16 @@ impl ControlMethod {
             | Self::AdminNativeRead { .. }
             | Self::AdminNativeCancel { .. }
             | Self::AdminNativeClose { .. }
-            | Self::WorkbenchRegisterHelper { .. }
             | Self::PrepareUpgradeCheckpoint { .. }
             | Self::ObserveUpgradeCheckpoint { .. }
             | Self::UpgradeRecoveryProbe { .. }
             | Self::ReleaseUpgradeAdmission { .. } => {
                 return Some("console_private_setup_forbidden");
             }
-            // M2 is an `airk` read (split step 3a.1); the retiring console relay
-            // never carries its larger response frame.
-            Self::ToolsCatalog { .. }
-            | Self::ToolsCall { .. }
+            Self::IndexStatus { .. }
+            | Self::AgentTool { .. }
+            | Self::LocationTree { .. }
+            | Self::EvidenceRead { .. }
             | Self::Lifecycle { .. }
             | Self::LifecycleStatus
             | Self::RecordClientError { .. }
@@ -624,8 +553,6 @@ impl ControlMethod {
             | Self::PlanRegistration { .. }
             | Self::PrepareStorage { .. }
             | Self::PrepareConfiguration { .. }
-            | Self::UsageDocument { .. }
-            | Self::ModelCatalog {}
             | Self::WindowOpen { .. }
             | Self::WindowRenew { .. }
             | Self::WindowClose { .. }
@@ -636,23 +563,15 @@ impl ControlMethod {
             | Self::StoragePurgePlan { .. }
             | Self::StoragePurge { .. }
             | Self::LoginStartup { .. }
+            | Self::KeepRunning { .. }
+            | Self::StartupSettings { .. }
             | Self::FolderBrowse { .. }
             | Self::AgentEndpoint {}
             | Self::WorkspaceScopeDefault(_)
             | Self::WorkspaceScopeDefaults {}
-            | Self::AdminScopeGrant { .. }
-            | Self::AgentHookCapabilities {}
-            | Self::AgentHookPromptContext { .. }
-            | Self::AgentHook { .. }
-            | Self::AgentHookReceipt { .. }
-            | Self::AgentSessions { .. }
             | Self::AgentSettings { .. }
             | Self::AgentSettingsApply { .. }
-            | Self::AgentSettingsApplyOwner { .. }
-            | Self::WorkbenchPermissionApply { .. }
-            | Self::WorkbenchRecordsOwner { .. }
-            | Self::WorkbenchRecordDisclosure { .. }
-            | Self::WorkbenchScoring { .. } => {
+            | Self::AgentSettingsApplyOwner { .. } => {
                 return Some("console_method_not_reviewed");
             }
             // Exhaustive review: a new service method must be considered here before
@@ -666,13 +585,10 @@ impl ControlMethod {
             | Self::CatalogLegacyBinding { .. }
             | Self::CatalogSourceMutationDraft { .. }
             | Self::CatalogSourceChangeObservation { .. }
-            | Self::CatalogPendingSourceChange { .. }
             | Self::CatalogPolicyStatus { .. }
-            | Self::CatalogPolicyResumeReceipt { .. }
-            | Self::CatalogPolicyResume { .. }
             | Self::CatalogIndexRetirementEvidence { .. }
-            | Self::CatalogSourceChangeResolve { .. }
             | Self::CatalogIndexSetupDraft { .. }
+            | Self::CatalogIndexMoveDraft { .. }
             | Self::CatalogIndexSetupApply { .. }
             | Self::CatalogIndexSetupReceipt { .. }
             | Self::CatalogPreview { .. }
@@ -683,7 +599,6 @@ impl ControlMethod {
             | Self::Health
             | Self::Shutdown
             | Self::Register { .. }
-            | Self::ReserveProject { .. }
             | Self::Projects { .. }
             | Self::RequestEpoch
             | Self::RequestReceipt { .. }
@@ -691,7 +606,6 @@ impl ControlMethod {
             | Self::Plan { .. }
             | Self::PlanItems { .. }
             | Self::PlanExecute { .. }
-            | Self::PlanPause { .. }
             | Self::PlanCancel { .. }
             | Self::Events { .. }
             | Self::Maintenance { .. }
@@ -703,7 +617,6 @@ impl ControlMethod {
             | Self::ConfigurationResult { .. }
             | Self::Enqueue { .. }
             | Self::Job { .. }
-            | Self::Retry { .. }
             | Self::Pause { .. }
             | Self::Cancel { .. }
             | Self::CancelPending { .. }
@@ -712,39 +625,12 @@ impl ControlMethod {
             | Self::Workers { .. }
             | Self::Worker { .. }
             | Self::RestartProject { .. }
-            | Self::EmbeddingStatus
-            | Self::StartEmbedding
-            | Self::StopEmbedding { .. }
             | Self::SourceStatus
             | Self::Resources
             | Self::ConfigureResources { .. } => {}
         }
         None
     }
-}
-
-/// What N1 reads, as `settings` and `usage report|policy` asked for it.
-/// Paths are absolute: the service opens them, never the client.
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum UsageDocumentRead {
-    Settings {
-        view: crate::native_reads::SettingsView,
-    },
-    ValidateSettingsFile {
-        view: crate::native_reads::SettingsView,
-        path: String,
-    },
-    Report {
-        days: u16,
-        format: crate::native_reads::ReportFormat,
-    },
-    ReportFile {
-        days: u16,
-        format: crate::native_reads::ReportFormat,
-        price_scenario_path: String,
-    },
-    Policy,
 }
 
 /// Which registration rule M4a applies, as the pre-split CLI chose it.
@@ -798,10 +684,6 @@ pub enum ToolSelection {
         window_id: Incarnation,
         lease: WindowLease,
     },
-    /// The calling admin session's A2 grant. Only the service's admin plane
-    /// resolves it, from the session the request was admitted under; on the
-    /// pipe there is no admin session (`admin_scope_not_granted`).
-    Admin,
     /// U105: an open agent read. `index_ids`/`index_set_ids` are ids or exact names
     /// (union, at most [`crate::index_catalog::MAX_SELECTION`] each); both
     /// empty reads the workspace default.
@@ -852,7 +734,7 @@ impl ToolSelection {
                 crate::index_catalog::encoded_size(self, MAX_OPEN_SELECTION_BYTES)?;
                 Ok(())
             }
-            Self::Unselected | Self::Project { .. } | Self::Window { .. } | Self::Admin => Ok(()),
+            Self::Unselected | Self::Project { .. } | Self::Window { .. } => Ok(()),
         }
     }
 }
@@ -865,29 +747,16 @@ pub enum ToolResponseMode {
     Full,
 }
 
-/// Which M2 catalog document to return.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum ToolsCatalogDetail {
-    /// `{"tools":[…]}`; each entry is complete with `schemas`, otherwise only
-    /// its `name` and `description`.
-    List { schemas: bool },
-    /// The one complete tool entry whose name, or name after an `airk_` prefix,
-    /// equals `tool`; otherwise the `unknown_tool` failure.
-    Help { tool: String },
-}
-
-/// The largest M2 response frame (contracts §2.8): the catalog with schemas.
-pub const MAX_TOOLS_CATALOG_RESPONSE_BYTES: usize = 1024 * 1024;
-/// N1's response budget (contracts §2.8): the I1 framing ceiling (4 MiB, as
-/// M3). The CLI reassembled up to 8 MiB of records; a larger document is
-/// refused by the frame reader (recorded gap, split step 3c.5c).
-pub const MAX_USAGE_DOCUMENT_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 /// The largest tool argument object, as the pre-split CLI bounded it.
 pub const MAX_TOOL_ARGUMENT_BYTES: usize = 64 * 1024;
 /// The largest M3 response frame (contracts §2.8): the largest canonical tool
 /// response the service's HTTPS route can be configured to return.
 pub const MAX_TOOLS_CALL_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// One tree page at its byte ceiling, with its scope and up to 256 gaps.
+pub const MAX_LOCATION_TREE_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+/// One catalog preview at its byte bound.
+pub const MAX_CATALOG_PREVIEW_RESPONSE_BYTES: usize =
+    crate::catalog_management::MAX_PREVIEW_BYTES + 16 * 1024;
 /// The largest client error input (M14), as `airk service record-error` bounded stdin.
 pub const MAX_CLIENT_ERROR_INPUT_BYTES: usize = 16 * 1024;
 /// The largest request frame the control endpoint reads before dispatch; each
@@ -919,11 +788,10 @@ impl ControlMethod {
                 | Self::CatalogHostContext { .. }
                 | Self::CatalogLegacyBinding { .. }
                 | Self::CatalogSourceChangeObservation { .. }
-                | Self::CatalogPendingSourceChange { .. }
                 | Self::CatalogPolicyStatus { .. }
-                | Self::CatalogPolicyResumeReceipt { .. }
                 | Self::CatalogIndexRetirementEvidence { .. }
                 | Self::CatalogIndexSetupDraft { .. }
+                | Self::CatalogIndexMoveDraft { .. }
                 | Self::CatalogIndexSetupReceipt { .. }
                 | Self::Job { .. }
                 | Self::RequestReceipt { .. }
@@ -948,12 +816,11 @@ impl ControlMethod {
             Self::AdminNativeCall { .. } | Self::AdminNativeRead { .. } => {
                 crate::native_admin::CHUNK_FRAME_BYTES
             }
-            Self::ToolsCatalog { .. } => MAX_TOOLS_CATALOG_RESPONSE_BYTES,
-            Self::ToolsCall { .. } | Self::WorkbenchRecordsOwner { .. } => {
+            Self::IndexStatus { .. } | Self::AgentTool { .. } | Self::EvidenceRead { .. } => {
                 MAX_TOOLS_CALL_RESPONSE_BYTES
             }
-            Self::UsageDocument { .. } => MAX_USAGE_DOCUMENT_RESPONSE_BYTES,
-            Self::AgentHookPromptContext { .. } => 4 * 1024,
+            Self::LocationTree { .. } => MAX_LOCATION_TREE_RESPONSE_BYTES,
+            Self::CatalogPreview { .. } => MAX_CATALOG_PREVIEW_RESPONSE_BYTES,
             _ => MAX_FRAME_BYTES,
         }
     }
@@ -964,8 +831,10 @@ impl ControlMethod {
         match self {
             Self::AdminNativeCall { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
             // JSON escaping can grow the 16 KiB input; M3's budget covers it.
-            Self::ToolsCall { .. } | Self::RecordClientError { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
-            Self::AgentHookPromptContext { .. } => 32 * 1024,
+            Self::IndexStatus { .. }
+            | Self::AgentTool { .. }
+            | Self::EvidenceRead { .. }
+            | Self::RecordClientError { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
             _ => MAX_FRAME_BYTES,
         }
     }
@@ -1038,14 +907,6 @@ pub struct RuntimeProcess {
     pub metadata_error: Option<String>,
 }
 
-/// Qualifies mutable policy/job observations accompanying an exact admitted
-/// request receipt. The current job can differ from that receipt's accepted job.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PolicyStatusBasis {
-    CurrentPolicy,
-}
-
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ControlResponse {
@@ -1072,10 +933,6 @@ pub enum ControlResponse {
     },
     HttpEndpoint {
         endpoint: Option<Box<crate::service_http::EndpointDescriptor>>,
-    },
-    WorkbenchHelperRegistered {
-        project: crate::index_catalog::QueryProjectId,
-        port: u16,
     },
     /// A pre-commit setup or rename refusal with the live name's owner.
     CatalogIndexNameConflict {
@@ -1118,52 +975,43 @@ pub enum ControlResponse {
     CatalogSourceChangeObservation {
         observation: crate::catalog_source_change::SourceChangeObservation,
     },
-    CatalogPendingSourceChange {
-        index_id: crate::index_catalog::IndexId,
-        observation: Option<crate::catalog_source_change::SourceChangeObservation>,
-    },
     CatalogPolicyStatus {
         index_id: crate::index_catalog::IndexId,
         snapshot: Option<crate::catalog_policy::PolicySnapshot>,
         job: Option<JobRecord>,
     },
-    CatalogPolicyResumed {
-        index_id: crate::index_catalog::IndexId,
-        accepted_job_id: Sha256Digest,
-        status_basis: PolicyStatusBasis,
-        snapshot: crate::catalog_policy::PolicySnapshot,
-        job: JobRecord,
-    },
-    CatalogPolicyResumeReceipt {
-        index_id: crate::index_catalog::IndexId,
-        operation_id: Incarnation,
-        caller: Incarnation,
-        key: RequestKey,
-        receipt: Option<crate::catalog_policy::PolicyResumeReceipt>,
-        expired: bool,
-    },
     CatalogIndexRetirementEvidence {
         index_id: crate::index_catalog::IndexId,
         evidence: Option<crate::catalog_fences::NativeIndexRetirementEvidence>,
     },
-    CatalogSourceChangeResolved {
-        observation: crate::catalog_source_change::SourceChangeObservation,
-    },
-    SourceChangeResolutionOutcomeUnknown {
-        code: String,
-        begin_operation: Incarnation,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        observation: Option<crate::catalog_source_change::SourceChangeObservation>,
-    },
     CatalogIndexSetupDraft {
         draft: crate::catalog_setup::IndexSetupDraft,
         request_digest: Sha256Digest,
+        /// What indexing would probably leave out of the folders in this draft.
+        /// Judged from file names, so no digest covers it and nothing depends
+        /// on it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        likely_omitted: Option<crate::index_omissions::LikelyOmissions>,
     },
     CatalogIndexSetupApplied {
         receipt: crate::catalog_setup::IndexSetupReceipt,
     },
     CatalogIndexSetupReceipt {
         receipt: Option<crate::catalog_setup::IndexSetupReceipt>,
+    },
+    /// One authorized page of the folder tree.
+    LocationTree {
+        reply: Box<crate::location_tree::LocationTreeReply>,
+    },
+    /// One evidence read: its status, the operation's output, the next page
+    /// and the context that later pages send back.
+    EvidenceRead {
+        reply: Box<crate::evidence_read::EvidenceReadReply>,
+    },
+    /// A refused or failed evidence read. It carries a context and details
+    /// only while the caller may still see them.
+    EvidenceReadFailed {
+        error: Box<crate::evidence_read::EvidenceReadError>,
     },
     CatalogPreview {
         preview: crate::catalog_management::CatalogPreview,
@@ -1214,6 +1062,7 @@ pub enum ControlResponse {
         observation: crate::service_watch::WatchObservation,
     },
     Progress {
+        schema: crate::service_progress::ProgressSchema,
         project: ProjectBinding,
         observation: Option<Box<crate::service_progress::ProgressObservation>>,
         #[serde(default)]
@@ -1304,28 +1153,6 @@ pub enum ControlResponse {
         project: ProjectBinding,
         previous: Option<WorkerIdentity>,
     },
-    EmbeddingStatus {
-        available: bool,
-        process_id: Option<u32>,
-        worker: Option<Incarnation>,
-        loads: u64,
-        reuses: u64,
-        sessions: usize,
-        observation_age_ms: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        provider: Option<crate::inference_provider::ProviderStatus>,
-    },
-    EmbeddingStarting,
-    EmbeddingStopped {
-        worker: Incarnation,
-    },
-    /// M2: the requested catalog document as the exact pretty-printed JSON
-    /// text the pre-split `airk tools list --json` / `tools help --json`
-    /// printed. Text, not a value, so a client keeps its key order: list
-    /// documents are key-sorted values, a help document keeps the tool's field order.
-    ToolsCatalog {
-        document: String,
-    },
     /// M3: the complete unified tool envelope (`content`, `isError`, …).
     ToolResult {
         result: serde_json::Value,
@@ -1375,6 +1202,18 @@ pub enum ControlResponse {
     /// M21 status after the action.
     LoginStartup {
         login: crate::storage_admin::LoginStartupStatus,
+    },
+    LoginStartupRefused {
+        code: String,
+        message: String,
+    },
+    KeepRunning {
+        keep_running: bool,
+        /// What keeps it running now, whatever the choice is.
+        needed_by: Vec<crate::service_lifecycle::ServiceNeed>,
+    },
+    StartupSettings {
+        settings: Box<crate::startup_settings::StartupStatus>,
     },
     /// M24.
     FolderListing {
@@ -1431,62 +1270,9 @@ pub enum ControlResponse {
     },
     /// W4b: the grant is released (or there was none).
     WindowScopeReleased {},
-    /// M10: the model catalog report.
-    ModelCatalog {
-        document: serde_json::Value,
-    },
-    /// The answer to [`ControlMethod::AgentHookCapabilities`].
-    AgentHookCapabilities {
-        instance: Incarnation,
-        #[serde(rename = "command_result/1")]
-        command_result: bool,
-    },
-    /// The resolver agreed to consume only these closed task detector IDs.
-    AgentHookPromptContext {
-        instance: Incarnation,
-        detectors: Vec<crate::agent_assist::hook::PromptDetector>,
-    },
-    /// The answer to [`ControlMethod::AgentHook`] or [`ControlMethod::AgentHookReceipt`].
-    AgentHook {
-        reply: crate::agent_assist::hook::HookReply,
-    },
-    /// The answer to [`ControlMethod::AgentSessions`].
-    AgentSessions {
-        sessions: Vec<crate::agent_assist::session::SessionSummary>,
-        cleared: usize,
-    },
     /// The answer to [`ControlMethod::AgentSettings`] and [`ControlMethod::AgentSettingsApply`].
     AgentSettings {
         document: crate::agent_assist::settings::SettingsDocument,
-    },
-    /// Result of an explicit owner-pipe saved-record operation.
-    WorkbenchRecords {
-        result: serde_json::Value,
-    },
-    WorkbenchScoring {
-        scoring: crate::workbench_scoring::Status,
-    },
-    WorkbenchContextScoring {
-        scoring: crate::workbench_scoring::ContextScoring,
-    },
-    /// Owner-pipe policy result with the warning shown on every read or change.
-    WorkbenchRecordDisclosure {
-        full_text: bool,
-        warning: String,
-    },
-    /// N1: the complete document `airk` printed (a report in CSV or Markdown
-    /// is a string).
-    UsageDocument {
-        document: serde_json::Value,
-    },
-    /// N1 failed. `message` is the full error chain bounded to 4,096
-    /// characters, as the pre-split CLI's `operation_failed` line carried it;
-    /// `native` is a failed native read's complete result, which the CLI
-    /// printed on stdout before that line.
-    UsageReadFailed {
-        message: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        native: Option<serde_json::Value>,
     },
     /// M9: the guarded configuration request.
     ConfigurationPrepared {
@@ -1510,13 +1296,6 @@ pub enum ControlResponse {
     LifecycleStatus {
         explicitly_stopped: bool,
         pending: Option<crate::service_lifecycle::LifecycleRecord>,
-    },
-    /// A2: the admin grant's identity, catalog revision and the calling
-    /// session's current expiry (the grant ends with the session).
-    AdminScopeGranted {
-        scope_identity: Sha256Digest,
-        catalog_revision: crate::index_catalog::CatalogRevision,
-        expires_at_ms: u64,
     },
 }
 
@@ -1549,7 +1328,6 @@ impl ControlResponse {
             self,
             Self::Connection { .. }
                 | Self::WindowOpened { .. }
-                | Self::WorkbenchHelperRegistered { .. }
                 | Self::AdminNativeOpened { .. }
                 | Self::AdminNativeChunk { .. }
                 | Self::AdminNativeCancelled { .. }
@@ -1690,5 +1468,35 @@ impl WindowConnectionClass {
             Self::OwnerChannelDisconnected => "owner_channel_disconnected",
             Self::ServiceChannelDisconnected => "service_channel_disconnected",
         }
+    }
+}
+
+#[cfg(test)]
+mod vector_progress_request_tests {
+    use super::{ControlRequest, ControlResponse};
+
+    const LEGACY: &str = r#"{"protocol":1,"method":{"progress":{"project":"1111111111111111111111111111111111111111111111111111111111111111"}}}"#;
+
+    #[test]
+    fn progress_request_defaults_to_the_1_9_0_bytes() -> anyhow::Result<()> {
+        let request: ControlRequest = serde_json::from_str(LEGACY)?;
+        assert_eq!(serde_json::to_string(&request)?, LEGACY);
+        Ok(())
+    }
+
+    #[test]
+    fn progress_request_refuses_the_removed_vector_counts_option() -> anyhow::Result<()> {
+        let opted_in = r#"{"protocol":1,"method":{"progress":{"project":"1111111111111111111111111111111111111111111111111111111111111111","include_vector_counts":true}}}"#;
+        assert!(serde_json::from_str::<ControlRequest>(opted_in).is_err());
+        Ok(())
+    }
+
+    const LEXICAL_REPLY: &str = r#"{"status":"progress","schema":"airk.service.progress/2","project":"1111111111111111111111111111111111111111111111111111111111111111","observation":null,"pending_job":null,"queued_jobs":[],"queue_truncated":null,"project_paused":null,"pending_paused":null,"observed_unix_ms":null}"#;
+
+    #[test]
+    fn progress_reply_is_versioned() -> anyhow::Result<()> {
+        let reply: ControlResponse = serde_json::from_str(LEXICAL_REPLY)?;
+        assert_eq!(serde_json::to_string(&reply)?, LEXICAL_REPLY);
+        Ok(())
     }
 }

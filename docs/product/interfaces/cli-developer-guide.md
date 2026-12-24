@@ -1,5 +1,19 @@
 # CLI developer guide
 
+## AIRK 1.10 command contracts
+
+The [generated CLI reference](../../cli-reference.md) and `airk <command> --help` give the public syntax. Use `--json` where the command supports it and consume the `airk.cli/1` envelope. To recover the outcome of a reviewed write after losing its reply, use `airk doctor --request <request-id>`. `airk help moving-to-1-10` maps earlier command names to their replacements.
+
+For agent tool calls, inspect the schemas through `airk mcp describe <tool>` and test an agent-scoped read with `airk mcp call`. [MCP developer guide](mcp-developer-guide.md)
+
+## Earlier command contracts
+
+The command inventory below documents earlier source versions. Use the parser reference for current syntax and supported operations.
+
+> **AIRK 1.10 replaced most of these commands.** This guide describes the commands
+> of AIRK 1.9. The [CLI reference](../../cli-reference.md) lists the current ones,
+> and a removed command names its replacement when you run it.
+
 AIRK supplies optional [evidence guidance](evidence-guidance.md)
 from returned metadata. Advice is bounded and inert; CLI/MCP/Workbench and
 complete/selected exports retain applicable reasons without additional reads.
@@ -73,10 +87,10 @@ For a known type or function, start compact with `airk symbol`, inspect exact te
 airk symbol Session --name-match suffix --path-prefix crates/ --limit 30 --include-count
 airk code-facts --name Owner --path-prefix crates/ --compact false
 airk refs Owner --language rust --order path --include-files --include-count
-airk search "ownership policy" --mode hybrid --evidence-kind document
+airk search "ownership policy" --mode lexical --evidence-kind document
 ```
 
-These examples are invocation shapes, not claims about this repository's result counts. Search and refs accept exact indexed `--language`, `--evidence-kind code|document|configuration|unknown`, and a literal `--exclude-path-prefix`. Classification follows saved extraction metadata; mixed or unclassified extraction remains unknown. These query filters neither change saved indexing nor bypass scope authorization. Both search branches filter before top-k selection, with independent bounded candidate-discovery coverage.
+These examples are invocation shapes, not claims about this repository's result counts. Search and refs accept exact indexed `--language` and `--evidence-kind code|document|configuration|unknown`. Classification follows the saved path and extraction language: `code` includes tests, and `unknown` covers files that no category fits. These query filters neither change saved indexing nor bypass scope authorization. Search filters candidates before selecting results and reports bounded candidate-discovery coverage.
 
 Symbol/code-facts matching stays exact when `--name-match` is omitted. Explicit suffix/contains compares simple or qualified names case-sensitively; opaque symbol IDs are not substring targets. `--include-count` requests qualified count metadata. Exact totals appear only when bounded work establishes them; otherwise inspect lower bound, completeness and count scope. Durable `--symbol-key` lookup excludes these matching/count options.
 
@@ -106,7 +120,6 @@ For a relationship investigation, a returned type/impl ID may provide bounded as
 - [airk init](#airk-init)
 - [airk inspect](#airk-inspect)
 - [airk jobs](#airk-jobs)
-- [airk model-catalog](#airk-model-catalog)
 - [airk outline](#airk-outline)
 - [airk parse](#airk-parse)
 - [airk index pause](#airk-index-pause)
@@ -143,7 +156,6 @@ For a relationship investigation, a returned type/impl ID may provide bounded as
 - [airk service stop](#airk-service-stop)
 - [airk session](#airk-session)
 - [airk settings](#airk-settings)
-- [airk setup-model](#airk-setup-model)
 - [airk index status](#airk-index-status)
 - [airk symbol](#airk-symbol)
 - [airk tools](#airk-tools)
@@ -191,13 +203,13 @@ Usage: airk agents [OPTIONS] <COMMAND>
 
 **Purpose:** Write an AIRK entry for Claude Code, Codex or VS Code, enrolling a reviewed selection (--selection-file with a new --connection-id), a new open connection (--open) or reusing an existing connection.
 
-**Behavior and developer use:** Writes the project's file, or the user-level file with --user (`--project F` names the project folder). Since U110 the entry holds only the endpoint URL and `X-AIRK-Response-Mode: terse`: no `Authorization`, no `headersHelper`/`http_headers_helper` and no connection is created, because `/mcp` takes no token. Only AIRK's own entry is touched. `--connection-id` and `--selection-file` are refused; `--open` is accepted and ignored. Agents name their scope per call (`index_ids`, `index_set_ids` or `workspace`); see [`airk scope`](#airk-scope).
+**Behavior and developer use:** Writes the project's file, or the user-level file with --user (`--project F` names the project folder). Since U110 the entry holds only the endpoint URL: no `Authorization`, no `headersHelper`/`http_headers_helper` and no connection is created, because `/mcp` takes no token. Only AIRK's own entry is touched. `--connection-id` and `--selection-file` are refused; `--open` is accepted and ignored. Agents name their scope per call (`index_ids`, `index_set_ids` or `workspace`); see [`airk scope`](#airk-scope).
 
 ```text
 Usage: airk agents connect [OPTIONS] --client <CLIENT>
 ```
 
-**Implementation:** [manage.rs](../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agents/config/tests.rs](../../../crates/airkctl/src/agents/config/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-agents-connect).
+**Implementation:** [manage.rs](../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agent_clients/tests.rs](../../../crates/airk-ipc/src/agent_clients/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-agents-connect).
 
 ## airk agents endpoint
 
@@ -221,7 +233,7 @@ Usage: airk agents endpoint [OPTIONS]
 Usage: airk agents list [OPTIONS]
 ```
 
-**Implementation:** [manage.rs](../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agents/config/tests.rs](../../../crates/airkctl/src/agents/config/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-agents-list).
+**Implementation:** [manage.rs](../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agent_clients/tests.rs](../../../crates/airk-ipc/src/agent_clients/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-agents-list).
 
 ## airk agents remove
 
@@ -233,7 +245,7 @@ Usage: airk agents list [OPTIONS]
 Usage: airk agents remove [OPTIONS]
 ```
 
-**Implementation:** [manage.rs](../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agents/config/tests.rs](../../../crates/airkctl/src/agents/config/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-agents-remove).
+**Implementation:** [manage.rs](../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agent_clients/tests.rs](../../../crates/airk-ipc/src/agent_clients/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-agents-remove).
 
 ## airk agents repair
 
@@ -245,7 +257,7 @@ Usage: airk agents remove [OPTIONS]
 Usage: airk agents repair [OPTIONS]
 ```
 
-**Implementation:** [manage.rs](../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agents/config/tests.rs](../../../crates/airkctl/src/agents/config/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-agents-repair).
+**Implementation:** [manage.rs](../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agent_clients/tests.rs](../../../crates/airk-ipc/src/agent_clients/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-agents-repair).
 
 ## airk code-facts
 
@@ -257,7 +269,7 @@ Usage: airk agents repair [OPTIONS]
 Usage: airk code-facts [OPTIONS]
 ```
 
-**Implementation:** [evidence.rs](../../../crates/airkctl/src/evidence.rs). Full options: [parser reference](../../cli-reference.md#airk-code-facts).
+**Implementation:** `evidence.rs`. Full options: [parser reference](../../cli-reference.md#airk-code-facts).
 
 ## airk configure
 
@@ -281,7 +293,7 @@ Usage: airk configure [OPTIONS]
 Usage: airk context [OPTIONS] <PATH> <LINE>
 ```
 
-**Implementation:** [evidence.rs](../../../crates/airkctl/src/evidence.rs). Full options: [parser reference](../../cli-reference.md#airk-context).
+**Implementation:** `evidence.rs`. Full options: [parser reference](../../cli-reference.md#airk-context).
 
 ## airk facts
 
@@ -293,7 +305,7 @@ Usage: airk context [OPTIONS] <PATH> <LINE>
 Usage: airk facts [OPTIONS] [PATH_PREFIX]
 ```
 
-**Implementation:** [evidence.rs](../../../crates/airkctl/src/evidence.rs). Full options: [parser reference](../../cli-reference.md#airk-facts).
+**Implementation:** `evidence.rs`. Full options: [parser reference](../../cli-reference.md#airk-facts).
 
 ## airk files
 
@@ -305,7 +317,7 @@ Usage: airk facts [OPTIONS] [PATH_PREFIX]
 Usage: airk files [OPTIONS] [PREFIX]
 ```
 
-**Implementation:** [evidence.rs](../../../crates/airkctl/src/evidence.rs). Full options: [parser reference](../../cli-reference.md#airk-files).
+**Implementation:** `evidence.rs`. Full options: [parser reference](../../cli-reference.md#airk-files).
 
 ## airk imports
 
@@ -317,7 +329,7 @@ Usage: airk files [OPTIONS] [PREFIX]
 Usage: airk imports [OPTIONS] [PATH_PREFIX]
 ```
 
-**Implementation:** [evidence.rs](../../../crates/airkctl/src/evidence.rs). Full options: [parser reference](../../cli-reference.md#airk-imports).
+**Implementation:** `evidence.rs`. Full options: [parser reference](../../cli-reference.md#airk-imports).
 
 ## airk index
 
@@ -341,7 +353,7 @@ Usage: airk index [OPTIONS]
 Usage: airk info [OPTIONS] <PATH>
 ```
 
-**Implementation:** [evidence.rs](../../../crates/airkctl/src/evidence.rs). Full options: [parser reference](../../cli-reference.md#airk-info).
+**Implementation:** `evidence.rs`. Full options: [parser reference](../../cli-reference.md#airk-info).
 
 ## airk init
 
@@ -379,18 +391,6 @@ Usage: airk jobs [OPTIONS] <COMMAND>
 
 **Implementation:** [cli.rs](../../../crates/airkctl/src/cli.rs), [journal.rs](../../../crates/airkctl/src/journal.rs). Full options: [parser reference](../../cli-reference.md#airk-jobs).
 
-## airk model-catalog
-
-**Purpose:** Print the offline model catalog and the CPU choice for this host
-
-**Behavior and developer use:** Served by the running service from bundled model metadata and its CPU selection.
-
-```text
-Usage: airk model-catalog [OPTIONS]
-```
-
-**Implementation:** [cli.rs](../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../cli-reference.md#airk-model-catalog).
-
 ## airk outline
 
 **Purpose:** Outline one file's structure: symbols, headings and sections with line ranges
@@ -401,7 +401,7 @@ Usage: airk model-catalog [OPTIONS]
 Usage: airk outline [OPTIONS] <PATH>
 ```
 
-**Implementation:** [evidence.rs](../../../crates/airkctl/src/evidence.rs). Full options: [parser reference](../../cli-reference.md#airk-outline).
+**Implementation:** `evidence.rs`. Full options: [parser reference](../../cli-reference.md#airk-outline).
 
 ## airk parse
 
@@ -420,7 +420,7 @@ the same native results and validation.
 Usage: airk parse [OPTIONS] [TEXT]
 ```
 
-**Implementation:** [evidence.rs](../../../crates/airkctl/src/evidence.rs). Full options: [parser reference](../../cli-reference.md#airk-parse).
+**Implementation:** `evidence.rs`. Full options: [parser reference](../../cli-reference.md#airk-parse).
 
 ## airk index pause
 
@@ -468,19 +468,19 @@ Usage: airk projects [OPTIONS]
 Usage: airk read [OPTIONS] --start-line <START_LINE> --end-line <END_LINE> <PATH>
 ```
 
-**Implementation:** [evidence.rs](../../../crates/airkctl/src/evidence.rs). Full options: [parser reference](../../cli-reference.md#airk-read).
+**Implementation:** `evidence.rs`. Full options: [parser reference](../../cli-reference.md#airk-read).
 
 ## airk refs
 
 **Purpose:** Find exact-case textual identifier uses; these are candidates, not resolved language references.
 
-**Behavior and developer use:** Returns matches verified within lexical candidates. Optional --language/--evidence-kind/--exclude-path-prefix scopes candidates; --cursor, --order index|path|code_first, --include-files and --include-count select bounded paging and qualified metadata. Repeat identifier, filters and ordering on continuation. Summaries cover this page; exact candidate-scoped counts are not whole-query totals because token seams can hide identifiers. UTF-8 lines are reconstructed; non-UTF-8 fragments retain explicit completeness/unit qualifiers. A record that fits the supported maximum but not the current text budget reports required bytes and a resumable cursor; records over 64 KiB and terminal scan/deduplication limits instead report incomplete coverage without usable continuation. An empty page never proves no uses by itself.
+**Behavior and developer use:** Returns matches verified within lexical candidates. Optional --language/--evidence-kind scopes candidates; --cursor, --order index|path|code_first, --include-files and --include-count select bounded paging and qualified metadata. Repeat identifier, filters and ordering on continuation. Summaries cover this page; exact candidate-scoped counts are not whole-query totals because token seams can hide identifiers. UTF-8 lines are reconstructed; non-UTF-8 fragments retain explicit completeness/unit qualifiers. A record that fits the supported maximum but not the current text budget reports required bytes and a resumable cursor; records over 64 KiB and terminal scan/deduplication limits instead report incomplete coverage without usable continuation. An empty page never proves no uses by itself.
 
 ```text
 Usage: airk refs [OPTIONS] <NAME>
 ```
 
-**Implementation:** [evidence.rs](../../../crates/airkctl/src/evidence.rs). Full options: [parser reference](../../cli-reference.md#airk-refs).
+**Implementation:** `evidence.rs`. Full options: [parser reference](../../cli-reference.md#airk-refs).
 
 ## airk relationships
 
@@ -492,7 +492,7 @@ Usage: airk refs [OPTIONS] <NAME>
 Usage: airk relationships [OPTIONS] <SYMBOL>
 ```
 
-**Implementation:** [evidence.rs](../../../crates/airkctl/src/evidence.rs). Full options: [parser reference](../../cli-reference.md#airk-relationships).
+**Implementation:** `evidence.rs`. Full options: [parser reference](../../cli-reference.md#airk-relationships).
 
 ## airk index resume
 
@@ -546,13 +546,13 @@ Usage: airk scope defaults [OPTIONS]
 
 **Purpose:** Search indexed evidence; results carry file, line and revision citations.
 
-**Behavior and developer use:** Use for concepts and supplementary discovery; named definitions usually begin with symbol/code-facts. --language and --evidence-kind filter indexed extraction before lexical/vector candidate selection; --exclude-path-prefix is literal query scope. Preserve mode/readiness policy, lexical AND semantics, partial coverage and exact citations. Bounded definition pointers can aid the next lookup without changing ranking. Filters do not change indexing policy.
+**Behavior and developer use:** Use for concepts and supplementary discovery; named definitions usually begin with symbol/code-facts. --language and --evidence-kind filter indexed extraction before candidate selection. Preserve mode/readiness policy, lexical AND semantics, partial coverage and exact citations. Bounded definition pointers can aid the next lookup without changing ranking. Filters do not change indexing policy.
 
 ```text
 Usage: airk search [OPTIONS] <QUERY>
 ```
 
-**Implementation:** [evidence.rs](../../../crates/airkctl/src/evidence.rs). Full options: [parser reference](../../cli-reference.md#airk-search).
+**Implementation:** `evidence.rs`. Full options: [parser reference](../../cli-reference.md#airk-search).
 
 ## airk service
 
@@ -700,7 +700,7 @@ Usage: airk service requests list [OPTIONS]
 
 ## airk service requests prepare
 
-**Purpose:** Save a job request (--kind index, inspect, reconcile, vectors, model_setup, verify, recover or maintain)
+**Purpose:** Save a job request (--kind index, inspect, reconcile, verify, recover or maintain)
 
 **Behavior and developer use:** Saves a job intent without submitting it. Keep the returned nonce to reconcile acceptance with the same durable identity.
 
@@ -832,31 +832,19 @@ Usage: airk settings [OPTIONS] <VIEW>
 
 **Implementation:** [cli.rs](../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../cli-reference.md#airk-settings).
 
-## airk setup-model
-
-**Purpose:** Prepare the bundled offline embedding model for vector search; keeps an existing or custom selection
-
-**Behavior and developer use:** Prepares the bundled offline embedding model through native job ownership and preserves an existing/custom selection. It is not a cloud model download or an evidence query.
-
-```text
-Usage: airk setup-model [OPTIONS]
-```
-
-**Implementation:** [journal.rs](../../../crates/airkctl/src/journal.rs). Full options: [parser reference](../../cli-reference.md#airk-setup-model).
-
 ## airk index status
 
 A completed status query that overlaps ordinary scalar-cache invalidation returns its original snapshot successfully with `status_observation.superseded: true`, `reason: scalar_invalidation` and an explanatory message. Original publication and observation age are retained. The superseded snapshot does not repopulate the current cache or acknowledge an obsolete status receipt; the query is not replayed. Project/namespace changes, authenticated worker replacement, expired source authorization and shutdown retain their existing rejection behavior. Cached reuse has its five-second limit; configured evidence capacity has one additional reserved status slot.
 
 **Purpose:** Print the project's publication, freshness, coverage and job status
 
-**Behavior and developer use:** Reads project publication/coverage and job observations. It differs from lightweight MCP status, whose scope excludes detailed job and process probes.
+**Behavior and developer use:** Reads project publication/coverage and job observations. `freshness` says whether the index accounts for the saved files: `current` as of `checked_unix_ms` with no known outstanding change, `refreshing`, `changes_detected` or `unknown`, with a `reason`. `describes` says whether the report covers the `folder` or, for a caller that may read only part of it, the `selection`. `failure` is a fixed code for the latest failed attempt. See [index freshness](../../architecture/service/service-freshness.md). It differs from lightweight MCP status, whose scope excludes detailed job and process probes.
 
 ```text
 Usage: airk index status [OPTIONS]
 ```
 
-**Implementation:** [evidence.rs](../../../crates/airkctl/src/evidence.rs). Full options: [parser reference](../../cli-reference.md#airk-index-status).
+**Implementation:** `evidence.rs`. Full options: [parser reference](../../cli-reference.md#airk-index-status).
 
 ## airk symbol
 
@@ -868,7 +856,7 @@ Usage: airk index status [OPTIONS]
 Usage: airk symbol [OPTIONS] <NAME>
 ```
 
-**Implementation:** [evidence.rs](../../../crates/airkctl/src/evidence.rs). Full options: [parser reference](../../cli-reference.md#airk-symbol).
+**Implementation:** `evidence.rs`. Full options: [parser reference](../../cli-reference.md#airk-symbol).
 
 ## airk tools
 
@@ -880,7 +868,7 @@ Usage: airk symbol [OPTIONS] <NAME>
 Usage: airk tools [OPTIONS] <COMMAND>
 ```
 
-**Implementation:** [tools.rs](../../../crates/airkctl/src/tools.rs). **Tests:** [tools/tests.rs](../../../crates/airkctl/src/tools/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-tools).
+**Implementation:** [tools.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools.rs). **Tests:** [tools/tests.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-tools).
 
 ## airk tools call
 
@@ -892,7 +880,7 @@ Usage: airk tools [OPTIONS] <COMMAND>
 Usage: airk tools call [OPTIONS] <TOOL>
 ```
 
-**Implementation:** [tools.rs](../../../crates/airkctl/src/tools.rs). **Tests:** [tools/tests.rs](../../../crates/airkctl/src/tools/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-tools-call).
+**Implementation:** [tools.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools.rs). **Tests:** [tools/tests.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-tools-call).
 
 ## airk tools help
 
@@ -904,7 +892,7 @@ Usage: airk tools call [OPTIONS] <TOOL>
 Usage: airk tools help [OPTIONS] <TOOL>
 ```
 
-**Implementation:** [tools.rs](../../../crates/airkctl/src/tools.rs). **Tests:** [tools/tests.rs](../../../crates/airkctl/src/tools/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-tools-help).
+**Implementation:** [tools.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools.rs). **Tests:** [tools/tests.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-tools-help).
 
 ## airk tools list
 
@@ -916,7 +904,7 @@ Usage: airk tools help [OPTIONS] <TOOL>
 Usage: airk tools list [OPTIONS]
 ```
 
-**Implementation:** [tools.rs](../../../crates/airkctl/src/tools.rs). **Tests:** [tools/tests.rs](../../../crates/airkctl/src/tools/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-tools-list).
+**Implementation:** [tools.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools.rs). **Tests:** [tools/tests.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/tools/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-tools-list).
 
 ## airk tools shell
 
@@ -928,7 +916,7 @@ Usage: airk tools list [OPTIONS]
 Usage: airk tools shell [OPTIONS]
 ```
 
-**Implementation:** [shell.rs](../../../crates/airkctl/src/cli/shell.rs). Full options: [parser reference](../../cli-reference.md#airk-tools-shell).
+**Implementation:** [shell.rs](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/shell.rs). Full options: [parser reference](../../cli-reference.md#airk-tools-shell).
 
 ## airk usage
 
@@ -1060,7 +1048,7 @@ Renamed in `airk`: `runtime http-*` became `agents …` (`runtime http-trust` an
 
 ## Changing a command safely
 
-Read the parser/dispatcher in [cli.rs](../../../crates/airkctl/src/cli.rs) and the owning module before editing; the links above are entrypoints, not a claim that every behavior lives in one file. `airk` reaches the service over its local control endpoint; the evidence reads are generated into [evidence.rs](../../../crates/airkctl/src/evidence.rs) by a committed port script, so edit the script's inputs rather than that file. Evidence requests reach the shared [MCP native handlers](../../../crates/airk-mcp/src/lib.rs), Kernel queries and Store inside the service. Unit tests sit beside the airk modules (for example [cli/tests.rs](../../../crates/airkctl/src/cli/tests.rs)); process tests that drive `airk` against a foreground service are under [crates/airk-cli/tests](../../../crates/airk-cli/tests). The CLI does not open project state or move service ownership into the editor, and Kernel/Store do not depend on UI adapters.
+Read the parser/dispatcher in [cli.rs](../../../crates/airkctl/src/cli.rs) and the owning module before editing; the links above are entrypoints, not a claim that every behavior lives in one file. `airk` reaches the service over its local control endpoint; the evidence reads are generated into `evidence.rs` by a committed port script, so edit the script's inputs rather than that file. Evidence requests reach the shared [MCP native handlers](../../../crates/airk-mcp/src/lib.rs), Kernel queries and Store inside the service. Unit tests sit beside the airk modules (for example [cli/tests.rs](../../../crates/airkctl/src/cli/tests.rs)); process tests that drive `airk` against a foreground service are under [crates/airk-cli/tests](../../../crates/airk-cli/tests). The CLI does not open project state or move service ownership into the editor, and Kernel/Store do not depend on UI adapters.
 
 For help changes, regenerate docs/cli-reference.md with the existing parser-reference test workflow and review its diff. Keep this guide, the [MCP developer guide](mcp-developer-guide.md), public schemas, [CLI workflows](../../cli.md), release notes and README links consistent. Run the relevant command/contract tests and repository checks; link evidence for the exact platform tested and report unavailable qualification honestly.
 

@@ -210,9 +210,68 @@ pub(super) fn retain(
     Ok(recovery)
 }
 
+#[cfg(unix)]
+pub(super) fn verify_retained_executable(recovery: &Path, relative: &str) -> Result<(), ErrorLine> {
+    use airk_ipc::endpoint;
+    use anyhow::ensure;
+    use std::os::unix::fs::MetadataExt;
+    let check = || -> anyhow::Result<()> {
+        endpoint::require_existing_root(recovery)?;
+        let root = OpenedDirectory::open(recovery)?;
+        endpoint::require_private_directory_handle(root.as_file())?;
+        let (directory, leaf) = relative.rsplit_once('/').unwrap_or(("", relative));
+        let parent = private_parent(&root, directory, false)
+            .map_err(|line| anyhow::anyhow!("{}", line.message))?;
+        let image = parent.open_file(std::ffi::OsStr::new(leaf))?;
+        let meta = image.metadata()?;
+        // SAFETY: geteuid has no pointer arguments.
+        let owner = unsafe { libc::geteuid() };
+        ensure!(
+            meta.is_file()
+                && meta.nlink() == 1
+                && meta.uid() == owner
+                && meta.mode() & 0o7022 == 0
+                && meta.mode() & 0o100 != 0,
+            "retained image is not an unlinked owner-controlled executable"
+        );
+        #[cfg(target_os = "macos")]
+        {
+            for ancestor in parent
+                .ancestor_files()
+                .chain(std::iter::once(parent.as_file()))
+            {
+                endpoint::require_no_granting_acl(ancestor)?;
+            }
+            endpoint::require_no_granting_acl(&image)?;
+        }
+        Ok(())
+    };
+    check().map_err(|error| {
+        failed(format!(
+            "retained removal executable {}: {error:#}",
+            recovery.join(relative).display()
+        ))
+    })
+}
+
+#[cfg(windows)]
+pub(super) fn verify_retained_executable(recovery: &Path, relative: &str) -> Result<(), ErrorLine> {
+    let image = recovery.join(relative);
+    airk_ipc::endpoint::require_owner_private(&image)
+        .and_then(|()| airk_ipc::private_record::require_regular_unlinked(&image))
+        .map_err(|error| {
+            failed(format!(
+                "retained removal executable {}: {error:#}",
+                image.display()
+            ))
+        })
+}
+
 pub(super) struct Inno {
     pub path: PathBuf,
-    // Release before launching Inno: it needs exclusive read/write DAT access.
+    _program: OpenedDirectory,
+    // Keep the pair immutable through process creation. The caller releases
+    // these before the primary thread can acquire Inno's exclusive DAT handle.
     _files: Vec<File>,
 }
 
@@ -296,6 +355,7 @@ pub(super) fn inno(
         .map_err(|(code, message)| failed(format!("{code}: {message}")))?;
     Ok(Inno {
         path,
+        _program: held,
         _files: files,
     })
 }

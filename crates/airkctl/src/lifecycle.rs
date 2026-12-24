@@ -29,8 +29,91 @@ fn unknown(code: &str, message: impl Into<String>) -> ErrorLine {
 /// Stop the service owning `control` (or drain it for a restart) and wait for
 /// its process to exit.
 pub fn stop(control: &Path, version: &str, action: LifecycleAction) -> Result<Stopped, ErrorLine> {
-    let instance = match crate::service::request(control, ControlMethod::Health, version)? {
-        ControlResponse::Health { observation } => observation.instance,
+    stop_target(control, version, action, None)
+}
+
+pub(crate) fn stop_portable(
+    package: &airk_ipc::portable::Package,
+    version: &str,
+) -> Result<Stopped, ErrorLine> {
+    let control = package
+        .existing_control()
+        .map_err(|error| {
+            ErrorLine::new(
+                ExitClass::Refused,
+                "portable_storage_unverified",
+                false,
+                &format!("{error:#}"),
+            )
+        })?
+        .ok_or_else(|| {
+            ErrorLine::new(
+                ExitClass::ServiceMissing,
+                "service_unavailable",
+                false,
+                "The extracted AIRK service is stopped.",
+            )
+        })?;
+    let _transition = package.lock_transition().map_err(|error| {
+        ErrorLine::new(
+            ExitClass::Refused,
+            "portable_transition_in_progress",
+            false,
+            &format!("{error:#}"),
+        )
+    })?;
+    let stopped = stop_target(
+        &control,
+        version,
+        LifecycleAction::Stop,
+        Some(package.service_digest()),
+    )?;
+    #[cfg(unix)]
+    if !airk_ipc::endpoint::retire_endpoint_namespace(&control).map_err(|error| {
+        ErrorLine::new(
+            ExitClass::Refused,
+            "portable_endpoint_retirement_incomplete",
+            false,
+            &format!("AIRK stopped. Its runtime socket directory could not be retired: {error:#}"),
+        )
+    })? {
+        return Err(ErrorLine::new(
+            ExitClass::Refused,
+            "portable_endpoint_retirement_incomplete",
+            false,
+            "AIRK stopped. Runtime endpoint cleanup is incomplete.",
+        ));
+    }
+    Ok(stopped)
+}
+
+fn stop_target(
+    control: &Path,
+    version: &str,
+    action: LifecycleAction,
+    expected_image: Option<airk_core::identity::Sha256Digest>,
+) -> Result<Stopped, ErrorLine> {
+    let health = if expected_image.is_some() {
+        crate::service::request_runtime()?
+            .block_on(airk_ipc::control::observe_health(control, version, None))
+            .map_err(crate::service::request_error)?
+    } else {
+        crate::service::request(control, ControlMethod::Health, version)?
+    };
+    let instance = match health {
+        ControlResponse::Health { observation } => {
+            if expected_image
+                .is_some_and(|digest| digest.to_string() != observation.executable_sha256)
+            {
+                return Err(ErrorLine::new(
+                    ExitClass::Refused,
+                    "portable_service_conflict",
+                    false,
+                    "The package control endpoint belongs to another AIRK image.",
+                ));
+            }
+            observation.instance
+        }
         other => return Err(crate::service::refusal(&other)),
     };
     let (namespace, epoch) = match crate::service::request_fenced(

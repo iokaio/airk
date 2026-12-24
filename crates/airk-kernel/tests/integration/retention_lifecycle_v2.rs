@@ -133,13 +133,9 @@ fn corrupt_live_ownership_refuses_cleanup_without_deleting_unowned_objects() -> 
         observation.token.generation
     );
     let read = read_current(&store)?;
-    let deferred = kernel.maintain_current()?;
-    assert!(deferred.pending);
-    assert_eq!(deferred.removed_files, 0);
-    assert!(orphan.exists());
-    drop(read);
-    assert_eq!(kernel.maintain_current()?.removed_files, 1);
-    assert!(!orphan.exists());
+    assert_eq!(kernel.maintain_current()?.removed_files, 0);
+    assert_eq!(read.head().sequence, observation.token.generation);
+    assert_eq!(fs::read(&orphan)?, b"orphan model fixture");
     assert_eq!(
         kernel.status()?.publication.unwrap().token,
         observation.token

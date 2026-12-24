@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! HTTP binds the local agent session (U110) to the native open-read path:
-//! the catalog check, the open backend and the query-capacity decoration.
+//! HTTP binds the local agent session (U110) to the service's one agent read:
+//! the catalog check, the agent backend and the query-capacity decoration.
 use airk_core::{identity::Incarnation, scoped_reads::ScopeReadRefused};
 use airk_mcp::{
     read_attempt::ReadAttemptContext,
@@ -13,8 +13,8 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
     time::Instant,
 };
-mod open;
-pub use open::{OpenHooks, OpenRead, OpenReader, open_factory};
+mod agent;
+pub use agent::{AgentRead, AgentReader, agent_factory};
 
 fn live(context: &ReadAttemptContext) -> Result<()> {
     ensure!(
@@ -25,8 +25,8 @@ fn live(context: &ReadAttemptContext) -> Result<()> {
 }
 
 /// The local agent session (U110) needs only a ready catalog of its
-/// namespace with no catalog fence pending; every call then reads through
-/// the open path, which resolves and leases its own scope.
+/// namespace with no catalog fence pending; every read then resolves and leases
+/// its own scope in the service.
 pub async fn validate_open(
     control: &Path,
     namespace: Incarnation,
@@ -110,12 +110,6 @@ impl RemoteTools for CapacityBackend {
     }
     fn local_help(&self) -> bool {
         self.backend.local_help()
-    }
-    /// Forwarded: without it the bridge filled neither the configured scope
-    /// nor the MCP-roots workspace for the local agent session (found 27
-    /// November 2026).
-    fn fills_workspace(&self, tool: &str) -> bool {
-        self.backend.fills_workspace(tool)
     }
     fn uses_response_mode(&self, tool: &str) -> bool {
         self.backend.uses_response_mode(tool)

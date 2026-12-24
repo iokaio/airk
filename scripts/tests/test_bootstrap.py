@@ -78,17 +78,18 @@ class BootstrapTests(unittest.TestCase):
     def test_offline_and_build_only_modes_preserve_argv_and_skip_tests(self):
         commands = {"cargo": ["rustup", "run", "1.100.1", "cargo"], "npm": ["node", "/space here/npm-cli.js"],
                     "pwsh": ["pwsh"], "git": ["git"]}
-        args = argparse.Namespace(download=False, no_tests=True, fast=False, source_directory=None)
+        args = argparse.Namespace(download=False, no_tests=True, fast=False)
         rows = dict(MODULE.steps(args, commands, Path("/owned space/run")))
-        self.assertEqual(set(rows), {"dependency-policy", "model-inputs", "npm-inputs", "runtime-build", "extension-build"})
+        self.assertEqual(set(rows), {"dependency-policy", "npm-inputs", "admin-assets", "runtime-build", "extension-build"})
         self.assertEqual(next(iter(rows)), "dependency-policy")
         self.assertIn("--offline", rows["dependency-policy"])
         self.assertEqual(rows["dependency-policy"][-1], str(Path("/owned space/run/dependency-policy.json")))
         self.assertIn("--offline", rows["npm-inputs"])
         self.assertFalse(any("--download" in command for command in rows.values()))
-        self.assertIn("scripts/provision-local-model.py", rows["model-inputs"])
-        self.assertNotIn("--source-directory", rows["model-inputs"])
-        self.assertEqual(rows["runtime-build"][-3], str(Path("/owned space/run/runtime")))
+        self.assertEqual(rows["runtime-build"][-6:], [
+            "--destination", str(Path("/owned space/run/runtime")), "--profile", "debug",
+            "--admin-inventory", str(Path("/owned space/run/admin-assets.json")),
+        ])
         args.download = True
         args.no_tests = False
         args.fast = True
@@ -100,16 +101,6 @@ class BootstrapTests(unittest.TestCase):
         self.assertNotIn("clippy", rows)
         self.assertIn("--all-features", rows["native-tests"])
         self.assertEqual(rows["native-tests"][-2:], ["--profile", "ci"])
-
-    def test_explicit_publisher_files_are_passed_to_the_offline_converter(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            source = Path(temporary).resolve()
-            args = argparse.Namespace(download=False, no_tests=True, fast=False, source_directory=source)
-            commands = {"cargo": ["cargo"], "npm": ["npm"], "pwsh": ["pwsh"], "git": ["git"]}
-            with patch.dict(MODULE.os.environ, {"AIRK_BUNDLED_MODEL_DIR": str(source / "cache")}):
-                inputs = dict(MODULE.steps(args, commands, source))["model-inputs"]
-            self.assertEqual(inputs[1:], ["-I", "-B", "scripts/provision-local-model.py",
-                                         "--destination", str(source / "cache"), "--source-directory", str(source)])
 
     def test_npm_windows_entry_uses_node_without_a_shell(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -192,7 +183,7 @@ class BootstrapTests(unittest.TestCase):
                     patch.object(MODULE, "prerequisites", return_value={"rustup": ["rustup"], "git": ["git"]}), \
                     patch.object(MODULE.subprocess, "check_output", return_value="fixture\n"), \
                     patch.object(MODULE.platform, "platform", return_value="fixture platform"), \
-                    patch.object(MODULE, "steps", return_value=[("dependency-policy", ["policy"]), ("model-inputs", ["download"])]):
+                    patch.object(MODULE, "steps", return_value=[("dependency-policy", ["policy"]), ("npm-inputs", ["download"])]):
                 def execute(name, command, directory, environment):
                     if policy is not None:
                         (directory / "dependency-policy.json").write_text(json.dumps(policy))

@@ -405,7 +405,7 @@ management/upgrade, retire or move to admin.
 | 11 | `ABOUT_LINKS` (93) | const | UI | Help on both shells |
 | 12 | `ConnectionState` (107) | type | UI | |
 | 13 | `IndexState` (108) | type | UI | derived display state |
-| 14 | `FreshnessState` (110) | type | WIRE | mirrors `airk_status.freshness.state` [I] |
+| 14 | `FolderFreshness` (110, now in `savedSourceObservation.ts`) | type | WIRE | mirrors `airk_status.freshness` (`airk.index.status/3`) with its dates and reason [I] |
 | 15 | `SemanticState` (111) | type | UI | derived |
 | 16 | `EvidenceClass` (113) | type | UI | |
 | 17 | `SearchMode` (114) | type | WIRE | native search mode values |
@@ -706,7 +706,7 @@ retiring the editor's existing saved workflows.
 
 ### 12.4 Editor actions and the narrow bridge boundary
 
-Existing [explorerContracts.ts](../../../packages/vscode/src/explorerContracts.ts)
+Existing [explorerContracts.ts](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/explorerContracts.ts)
 message validation and [ExplorerPanel](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerPanel.ts)
 own the bundled editor boundary. Keep exhaustive allowlists, request/session/panel
 generation and scope fences. Shared rendering code imports neither `vscode` nor
@@ -754,7 +754,7 @@ the owner IPC or native executable is proposed.
    continuation/error presentation and host applicability. Preserve bundled editor
    guidance when native execution/service access is unavailable. Native topics and
    tool schemas remain the content owners; retain Explorer evidence/strategy Help.
-   Browser uses `search.call(help)`/`tools.catalog`; editor's current `help.engine`
+   Browser uses `search.call(help)`; the tool catalog operation was retired in T15. The editor's `help.engine`
    requires a project. No-project metadata Help and tool catalog need a separately
    reviewed narrow host read before claiming equivalent native reference behavior.
    Preserve all topic/command/tool selectors, optional/null schema semantics and
@@ -868,8 +868,8 @@ release evidence or authorization to retire their current owners.
 This contract-only preparation creates the already-planned `packages/ui/` source
 directory. It currently contains no package manifest, dependency installation,
 consumer, build wiring or persisted state. The proposed local presentation boundary
-is [pilotContract.ts](../../../packages/ui/src/pilotContract.ts), with independent
-[request/admission cases](../../../packages/ui/test/fixtures/pilot_cases.json).
+is [pilotContract.ts](https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/pilotContract.ts), with independent
+[request/admission cases](https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/test/fixtures/pilot_cases.json).
 It does not change native Rust, I1/I2/I3 wire formats, service capabilities or
 existing C9 messages. Consumer adoption waits for primary review of this concrete
 contract and its integration points.
@@ -910,9 +910,9 @@ equivalent observations and their documented wrappers before claiming parity;
 the TypeScript contract alone does not establish those result semantics.
 
 The initial read-pilot preparation included an unadopted
-[native adapter draft](../../../packages/ui/src/nativePilot.ts),
-[browser adapter](../../../packages/ui/src/browserPilot.ts) using the existing
-I3 constructors, and a [pure presentation tree](../../../packages/ui/src/pilotPresentation.ts).
+[native adapter draft](https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/nativePilot.ts),
+[browser adapter](https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/browserPilot.ts) using the existing
+I3 constructors, and a [pure presentation tree](https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/pilotPresentation.ts).
 The tree has fixed tags/text children and accepts its rendering factory from the
 host, avoiding a second Preact or hooks instance. It currently displays context,
 applicability, explicit subset limits and the complete opaque outcome; readable
@@ -939,7 +939,7 @@ shared package reexports that single owner. The host consumes the sealed
 `out/uiPilotRuntime.js` bundle, and both existing Usage/Help screens expose the
 read preview without retiring their richer workflows. `pilotProjection.ts`
 unwraps only the operation-specific wrappers established by the actual
-Rust-emitted `fixtures/split/ui_pilot/native_reads.json`: I2 stdout contains the
+Historical pre-Trim UI pilot fixture (retired in t13n): I2 stdout contains the
 Usage document or Help MCP result directly; I3 retains the corresponding native
 `usage_document` or `tool_result` wrapper. Twelve independent cases compare the
 full request bodies/arguments, projected values and complete original channels,

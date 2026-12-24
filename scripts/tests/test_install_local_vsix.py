@@ -30,7 +30,7 @@ class InstallLocalVsixShellGuidanceTests(unittest.TestCase):
                 output.mkdir(parents=True)
                 archive_path = root / "fixture.vsix"
                 with zipfile.ZipFile(archive_path, "w") as archive:
-                    for name in ("serviceExtension.js", "workbench/webview.js", "workbenchHelpWebview.js", "management/panel.js"):
+                    for name in ("serviceExtension.js", "adminCalls.js", "airkctl/index.js", "views/assets.js"):
                         archive.writestr("extension/out/" + name, name)
                         (output / name).parent.mkdir(parents=True, exist_ok=True)
                         (output / name).write_text(name)
@@ -42,8 +42,7 @@ class InstallLocalVsixShellGuidanceTests(unittest.TestCase):
                 self.assertIn("Verified:", result.stdout)
                 if update_loader:
                     self.assertIn("active AIRK update loader refreshes AIRK automatically", result.stdout)
-                    self.assertIn('AIRK 1.8.11 or older, use "Restart Extensions"', result.stdout)
-                    self.assertIn("Extensions pane once", result.stdout)
+                    self.assertIn("AIRK 1.9 or earlier cannot take over the new files. Reload it once", result.stdout)
                     self.assertNotIn("Reload each open VS Code window", result.stdout)
                 else:
                     self.assertIn("Reload each open VS Code window", result.stdout)
@@ -52,7 +51,7 @@ class InstallLocalVsixShellGuidanceTests(unittest.TestCase):
 
 @unittest.skipUnless(PWSH, "PowerShell 7 is unavailable")
 class InstallLocalVsixTests(unittest.TestCase):
-    def verify(self, changed=None, update_loader=False):
+    def verify(self, changed=None, update_loader=False, missing=None):
         with tempfile.TemporaryDirectory(prefix="airk-vsix-verification-") as directory:
             root = Path(directory)
             extensions = root / "extensions"
@@ -60,8 +59,8 @@ class InstallLocalVsixTests(unittest.TestCase):
             installed.mkdir(parents=True)
             archive_path = root / "fixture.vsix"
             assets = {name: f"fixture {name}" for name in (
-                "serviceExtension.js", "workbench/webview.js", "workbenchHelpWebview.js", "management/panel.js"
-            )}
+                "serviceExtension.js", "adminCalls.js", "airkctl/index.js", "views/assets.js"
+            ) if name != missing}
             with zipfile.ZipFile(archive_path, "w") as archive:
                 archive.writestr("extension/package.json", json.dumps({
                     "publisher": "fixture", "name": "airk", "version": "1.0.0"
@@ -101,13 +100,16 @@ try {
         result = self.verify(update_loader=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("active AIRK update loader refreshes AIRK automatically", result.stdout)
-        self.assertIn('AIRK 1.8.11 or older, use "Restart Extensions"', result.stdout)
-        self.assertIn("Extensions pane once", result.stdout)
+        self.assertIn("AIRK 1.9 or earlier cannot take over the new files. Reload it once", result.stdout)
         self.assertNotIn("Reload each open VS Code window", result.stdout)
-        self.assertNotIn("Developer: Reload Window", result.stdout)
+
+    def test_an_incomplete_package_is_refused(self):
+        result = self.verify(missing="views/assets.js")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("VSIX is missing required extension code: views/assets.js", result.stderr)
 
     def test_ui_mismatch_fails_even_when_host_matches(self):
-        for name in ("workbench/webview.js", "workbenchHelpWebview.js", "management/panel.js"):
+        for name in ("adminCalls.js", "airkctl/index.js", "views/assets.js"):
             with self.subTest(asset=name):
                 result = self.verify(name)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)

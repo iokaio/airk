@@ -1,135 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Service-owned in-process retention migration. The fixture uses tiny word vectors.
+//! Service-owned retention changes and cited lexical evidence.
 use super::*;
-use airk_core::{
-    graph_storage::GraphRecordReader,
-    retention::RetainedProfile,
-    usage::{IndexMetric, IndexSummary, OperationSummary},
-};
+use airk_core::retention::RetainedProfile;
 
-// Keep positive transport flags and exact scoped members before unwrapping.
-fn retained_body(reply: &Value, index: IndexId, label: &str) -> Result<Value> {
-    airk_core::index_catalog::encoded_size(reply, 3 * airk_core::MAX_RESPONSE_BYTES + 4096)?;
+async fn configure(f: &Fixture, nonce: u8, draft: Value) -> Result<()> {
+    let project = f.registrations[2].binding;
+    fixture_job(f, 2, airk_core::service::JobKind::Inspect).await?;
+    let prepared = Ctl::new()
+        .args(["service", "prepare-configuration", "--runtime-dir"])
+        .arg(&f.control)
+        .arg("--service-project")
+        .arg(project.to_string())
+        .input(serde_json::to_vec(&draft)?)
+        .output()?;
     ensure!(
-        reply.is_object()
-            && reply
-                .get("isError")
-                .is_none_or(|flag| flag == &json!(false)),
-        "{label} outer error flag; complete bounded reply: {reply}"
+        prepared.status.success(),
+        "configuration was not prepared: {}",
+        String::from_utf8_lossy(&prepared.stderr)
     );
-    let value = body(reply)?;
-    let members = value["members"]
-        .as_array()
-        .with_context(|| format!("{label} members absent: {reply}"))?;
-    ensure!(
-        members.len() == 1
-            && members[0]["index_id"] == json!(index)
-            && members[0]["outcome"] == "complete"
-            && members[0]["is_error"] == false,
-        "{label} exact positive member changed: {reply}"
-    );
-    Ok(value)
-}
-/// U110: a positive one-index open MCP read has no combined member wrapper:
-/// its body is the index's own result and its `scope` names that index.
-fn retained_mcp_body(wire: &Value, index: IndexId, label: &str) -> Result<Value> {
-    airk_core::index_catalog::encoded_size(wire, 3 * airk_core::MAX_RESPONSE_BYTES + 8192)?;
-    ensure!(wire.get("error").is_none(), "{label} RPC error: {wire}");
-    let reply = wire
-        .get("result")
-        .filter(|value| value.is_object())
-        .with_context(|| format!("{label} RPC result absent: {wire}"))?;
-    ensure!(
-        reply
-            .get("isError")
-            .is_none_or(|flag| flag == &json!(false)),
-        "{label} outer error flag; complete bounded reply: {reply}"
-    );
-    let value = body(reply)?;
-    ensure!(
-        value["read_scope"]["index_ids"] == json!([index]) && value.get("members").is_none(),
-        "{label} one-index open read changed: {reply}"
-    );
-    Ok(value)
-}
-
-fn write_retention_observations(
-    name: &str,
-    observations: &[serde_json::Value],
-    limits: &str,
-) -> Result<()> {
-    let Some(directory) = std::env::var_os("AIRK_P11B_RESOURCE_OUTPUT_DIR") else {
-        return Ok(());
-    };
-    let directory = std::path::PathBuf::from(directory);
-    anyhow::ensure!(
-        directory.is_absolute()
-            && fs::symlink_metadata(&directory)?.is_dir()
-            && !fs::symlink_metadata(&directory)?.file_type().is_symlink(),
-        "explicit existing owned report directory required"
-    );
-    let bytes = serde_json::to_vec_pretty(
-        &serde_json::json!({"schema":"airk.p11b.retention-observations/1","observations":observations,"limits":limits}),
-    )?;
-    anyhow::ensure!(
-        bytes.len() <= 1 << 20,
-        "bounded retention observations exceeded1MiB"
-    );
-    use std::io::Write;
-    let mut file = fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(directory.join(name))?;
-    file.write_all(&bytes)?;
-    file.write_all(b"\n")?;
-    file.sync_all()?;
-    Ok(())
-}
-
-fn record_helper_retention(
-    observations: &mut Vec<Value>,
-    phase: &str,
-    started: Instant,
-    f: &Fixture,
-    operation: &OperationSummary,
-    snapshot: &Value,
-) -> Result<()> {
-    if std::env::var_os("AIRK_P11B_RESOURCE_OUTPUT_DIR").is_some() {
-        let wall_us = started.elapsed().as_micros();
-        let quota =
-            airk_store::quota::Quota::open_service(Path::new(&f.registrations[2].data_root))?
-                .status()?;
-        let records = snapshot["vectors"]
-            .as_array()
-            .context("positive graph record inventory missing")?;
-        let bytes = records.iter().try_fold(0usize, |sum, row| {
-            sum.checked_add(
-                row["vector_and_adjacency_bytes"]
-                    .as_array()
-                    .context("graph record bytes missing")?
-                    .len(),
-            )
-            .context("graph byte count overflow")
-        })?;
-        observations.push(json!({"phase":phase,"wall_us":wall_us,"quota":quota,"native_index_operation_cumulative":operation,"model_and_graph":snapshot,"retained_vector_record_bytes":bytes,"graph_records":records.len()}));
-    }
-    Ok(())
-}
-
-async fn configure(f: &Fixture, name: &str, draft: Value) -> Result<()> {
-    let file = f.owner.path().join(format!("retention-{name}.json"));
-    fs::write(&file, serde_json::to_vec(&draft)?)?;
-    let result = f
-        .native_cli(
-            2,
-            vec![
-                "configure".into(),
-                "--file".into(),
-                file.to_str().context("UTF8 draft")?.into(),
-            ],
-        )
-        .await?;
-    let response: ControlResponse = serde_json::from_value(result)?;
+    let response = crate::common::registry::request(
+        &f.control,
+        ControlMethod::ConfigureProject {
+            project,
+            caller: airk_kernel::service_broker::new_instance_id()?,
+            key: super::permanent_trim::policy_key(f, nonce).await?,
+            request: Box::new(serde_json::from_slice(&prepared.stdout)?),
+        },
+    )
+    .await?;
     let ControlResponse::Job { job } = response else {
         anyhow::bail!(
             "native retention Configure did not acknowledge exact job: {}",
@@ -148,16 +46,14 @@ async fn configure(f: &Fixture, name: &str, draft: Value) -> Result<()> {
 }
 
 #[tokio::test]
-async fn usage_counters_rebind_reissues_the_same_read() -> Result<()> {
+async fn settings_rebind_reissues_the_same_read() -> Result<()> {
     let method = ControlMethod::NativeRead {
         project: serde_json::from_value(json!("11".repeat(32)))?,
         usage_client: airk_core::usage::ClientFamily::Unknown,
-        request: airk_core::native_reads::NativeRead::UsageReport {
-            days: 1,
+        request: airk_core::native_reads::NativeRead::Settings {
+            view: airk_core::native_reads::SettingsView::QuotaPolicy,
             cursor: None,
             max_bytes: 20 << 10,
-            format: airk_core::native_reads::ReportFormat::Json,
-            price: None,
         },
     };
     let exact = serde_json::to_value(&method)?;
@@ -185,112 +81,10 @@ async fn usage_counters_rebind_reissues_the_same_read() -> Result<()> {
     Ok(())
 }
 
-async fn counters(f: &Fixture) -> Result<OperationSummary> {
-    let mut cursor = None;
-    let mut assembled = Value::Null;
-    for _ in 0..8 {
-        let response = crate::common::registry::request(
-            &f.control,
-            ControlMethod::NativeRead {
-                project: f.registrations[2].binding,
-                usage_client: airk_core::usage::ClientFamily::Unknown,
-                request: airk_core::native_reads::NativeRead::UsageReport {
-                    days: 1,
-                    cursor,
-                    max_bytes: 20 << 10,
-                    format: airk_core::native_reads::ReportFormat::Json,
-                    price: None,
-                },
-            },
-        )
-        .await?;
-        let ControlResponse::NativeRead { result } = response else {
-            anyhow::bail!(
-                "native index counters refused: {}; service tail: {}",
-                serde_json::to_string(&response)?,
-                crate::common::service_diagnostic_tail(&f.owner.path().join("service.log"))
-            );
-        };
-        ensure!(
-            result.get("error").is_none(),
-            "native index usage error: {result}"
-        );
-        let page: airk_kernel::usage_page::Page = serde_json::from_value(result)?;
-        for record in page.items {
-            airk_kernel::usage_page::assemble(&mut assembled, record)?;
-        }
-        cursor = page.cursor;
-        if cursor.is_none() {
-            return Ok(serde_json::from_value(
-                assembled
-                    .pointer("/value/report/operations/index")
-                    .context("native index work counters absent")?
-                    .clone(),
-            )?);
-        }
-    }
-    anyhow::bail!("native index counter report exceeded explicit eight-page budget")
-}
-fn metric(summary: &IndexSummary, key: IndexMetric) -> Result<u128> {
-    let total = summary
-        .metrics
-        .get(&key)
-        .context("required model/vector counter absent, not zero")?;
-    ensure!(total.samples > 0, "model/vector counter has no samples");
-    Ok(total.value)
-}
-/// Capture only bounded authenticated native metadata, dropping every pin before migration.
-fn graph(f: &Fixture) -> Result<Value> {
-    let registration = &f.registrations[2];
-    let selected = airk_store::service::collection::Collection::existing(
-        Path::new(&registration.data_root),
-        &registration.root,
-        &registration.collection,
-    )?
-    .select()?;
-    let scope = selected
-        .store
-        .current_scope(&registration.root, &registration.collection)?
-        .context("actual current absent")?;
-    let read = selected.store.current_read(&scope)?;
-    let config = read
-        .collection_state()?
-        .context("native applied config absent")?
-        .configuration;
-    let graph = &read.head().graph_head;
-    ensure!(
-        graph.allocated_count <= 128 && graph.live_nodes > 0,
-        "fixture vector bound exceeded or not positive"
-    );
-    let mut vectors = Vec::new();
-    for id in 1..u32::try_from(graph.allocated_count)? {
-        let record = read.read(id)?;
-        if record.live {
-            let binding = read.vector_for_graph_id(id)?;
-            vectors.push(json!({"embedding_key":binding.embedding_key,"graph_id":binding.graph_id,"vector_and_adjacency_bytes":record.bytes}));
-        }
-    }
-    Ok(
-        json!({"model":config.model.context("enabled fixture lacks actual model objects")?,"vectors":vectors,"selection":config.vector_selection,"target":config.retained_profile}),
-    )
-}
-
 #[tokio::test]
-async fn actual_helper_retention_migration_rebinds_evidence_without_new_embedding_inputs()
--> Result<()> {
-    let mut observations = Vec::new();
-    let mut f = Fixture::with_inference()?;
-    f.session.project_ids = vec![f.projects[2]];
-    f.session.index_ids = Some(vec![f.indexes[2]]);
+async fn retention_migration_preserves_scoped_lexical_evidence() -> Result<()> {
+    let f = Fixture::new(true)?;
     let registration = &f.registrations[2];
-    let setup = airk_kernel::Kernel::open_service_collection(
-        &registration.root,
-        Some(registration.data_root.clone().into()),
-        &registration.collection,
-    )?;
-    setup.configure_vectors(true)?;
-    setup.configure_usage(airk_core::usage::RecordingMode::AggregatesOnly)?;
-    drop(setup);
     let sources = ["api", "impl", "private", "api-other"]
         .map(|directory| {
             let path = Path::new(&registration.root)
@@ -300,247 +94,106 @@ async fn actual_helper_retention_migration_rebinds_evidence_without_new_embeddin
         })
         .into_iter()
         .collect::<Result<Vec<_>>>()?;
-    let model = f.owner.path().join("retention-model");
-    fs::create_dir(&model)?;
-    fs::write(
-        model.join("vocabulary.json"),
-        br#"{"boundaryneedle":[1.0,0.0],"original":[0.0,1.0]}"#,
-    )?;
-    fs::write(
-        model.join("model.json"),
-        serde_json::to_vec(
-            &json!({"schema":1,"name":"original-retention-helper-fixture","license":"Apache-2.0","dimensions":2,"sha256":airk_cli::runtime_pair::digest_file(&model.join("vocabulary.json"))?}),
-        )?,
-    )?;
     let _service = f.start().await?;
-    let phase_started = Instant::now();
-    fixture_pause(&f, 2, false).await?;
-    fixture_install_model(&f, 2, &model).await?;
-    fixture_job(&f, 2, airk_core::service::JobKind::Index).await?;
-    fixture_job(&f, 2, airk_core::service::JobKind::Vectors).await?;
-    pause_quiescent_original(&f, 2).await?;
-    let helper =
-        crate::common::registry::request(&f.control, ControlMethod::EmbeddingStatus).await?;
-    ensure!(
-        matches!(
-            helper,
-            ControlResponse::EmbeddingStatus {
-                available: true,
-                process_id: None,
-                provider: Some(airk_core::inference_provider::ProviderStatus {
-                    kind: airk_core::inference_provider::ProviderKind::InProcess,
-                    ..
-                }),
-                worker: Some(_),
-                loads: 1..,
-                ..
-            }
-        ),
-        "actual in-process provider was not observed: {}",
-        serde_json::to_string(&helper)?
-    );
-    let original = graph(&f)?;
-    let mut before = counters(&f).await?;
-    record_helper_retention(
-        &mut observations,
-        "baseline_model_build",
-        phase_started,
-        &f,
-        &before,
-        &original,
-    )?;
-    ensure!(
-        metric(&before.index_work, IndexMetric::EmbeddingInputs)? > 0,
-        "warm fixture did not record actual model input work"
-    );
-    for (name, target) in [
-        ("lean", RetainedProfile::Lean),
-        ("rich", RetainedProfile::Rich),
-    ] {
-        let phase_started = Instant::now();
+    for (nonce, target) in [(161, RetainedProfile::Lean), (162, RetainedProfile::Rich)] {
         fixture_pause(&f, 2, false).await?;
         configure(
             &f,
-            name,
+            nonce,
             json!({"operation":"retained_profile","target":target}),
         )
         .await?;
-        // Existing real jobs, not synthetic completed results, finish source and retained semantic work.
         fixture_job(&f, 2, airk_core::service::JobKind::Index).await?;
-        fixture_job(&f, 2, airk_core::service::JobKind::Vectors).await?;
         pause_quiescent_original(&f, 2).await?;
-        let after = graph(&f)?;
-        ensure!(
-            after["model"] == original["model"] && after["selection"] == original["selection"],
-            "retention changed configured model/pipeline or vector eligibility"
-        );
-        ensure!(
-            after["vectors"] == original["vectors"],
-            "retention changed exact embedding keys/physical node IDs/vector data"
-        );
-        ensure!(
-            after["target"] == json!(target),
-            "native migration was not applied"
-        );
-        let usage = counters(&f).await?;
-        record_helper_retention(&mut observations, name, phase_started, &f, &usage, &after)?;
-        ensure!(
-            metric(&usage.index_work, IndexMetric::EmbeddingInputs)?
-                == metric(&before.index_work, IndexMetric::EmbeddingInputs)?
-                && metric(&usage.index_work, IndexMetric::EmbeddingCacheMisses)?
-                    == metric(&before.index_work, IndexMetric::EmbeddingCacheMisses)?,
-            "retention-only migration sent new inputs to model or lost exact cache identity"
-        );
-        ensure!(
-            metric(&usage.index_work, IndexMetric::VectorReusedInputs)?
-                > metric(&before.index_work, IndexMetric::VectorReusedInputs)?,
-            "migration did not demonstrate actual graph-input reuse"
-        );
-        before = usage;
-        let backend = f.resolve(&f.session).await?;
-        let args = json!({"query":"boundaryneedle","mode":"vector","limit":8,"max_bytes":8192,"verification":"off","response_mode":"full"});
-        let native = native_read(backend.as_ref(), "airk_search", &args).await?;
-        retained_body(&native, f.indexes[2], "retention native vector")?;
-        // U110: MCP reads the session's index whole as an open read and
-        // compares in full with the same open read through the pipe.
-        let mut mcp = McpSession::start(&f)?;
-        let wire = super::open_read_support::mcp_matches_open_pipe(
-            &f,
-            &mut mcp,
-            10,
-            "airk_search",
-            &args,
-            "retention actual in-process provider MCP",
+        at_rest(&f, &[2]).await?;
+        let scope = f.indexes[2].to_string();
+        let arguments = json!({"query":"boundaryneedle","limit":8,"sort":"path"});
+        let owner = common::native::owner_evidence(
+            &f.control,
+            &scope,
+            json!({"op":"search","input":{"query":"boundaryneedle","limit":8,"order":"path"}}),
+            None,
+            None,
         )
-        .await?;
-        retained_mcp_body(&wire, f.indexes[2], "retention MCP vector")?;
-        // The same real migrated provider must expose the new per-file report
-        // through native, actual CLI call and actual stdio MCP, with full data.
-        let mut reported: Option<Value> = None;
-        for (call_id, reply_detail) in [(11, "lean"), (12, "rich")] {
-            let info_args = json!({"path":"api/policy.md","reply_detail":reply_detail,"include_profile_families":true,"project_ids":[f.projects[2]],"index_ids":[f.indexes[2]],"member_availability":"require","verification":"off","response_mode":"full"});
-            let info = native_read(backend.as_ref(), "airk_file_info", &info_args).await?;
-            let cli = f.cli("airk_file_info", &info_args).await?;
-            let wire = super::open_read_support::mcp_matches_open_pipe(
-                &f,
-                &mut mcp,
-                call_id,
-                "file_info",
-                &info_args,
-                "selected FileInfo actual MCP",
-            )
-            .await?;
-            // The MCP read carries the same migrated per-file report.
-            let file = retained_mcp_body(&wire, f.indexes[2], "retention MCP FileInfo")?;
-            let report = file
-                .get("profile_families")
-                .with_context(|| format!("MCP FileInfo report absent; complete result: {file}"))?;
-            ensure!(
-                report["applied_file"]["applied_retention"]["profile"] == json!(target)
-                    && report["applied_file"].get("legacy_detail").is_none()
-                    && report["families"]
-                        .as_array()
-                        .is_some_and(|rows| rows.len() == 18)
-                    && report["live_source_checked"] == false
-                    && report["configured_collection_policy"]["revision"]["retained_profile"]
-                        == json!(target)
-                    && report["published_collection_policy"]["revision"]["retained_profile"]
-                        == json!(target),
-                "MCP FileInfo lost the migrated retention report: {report}"
+        .await?
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        let mut mcp = McpSession::start_configured(&f, &scope)?;
+        let agent = agent_parity_body(&mcp.call_mcp(10, "search", arguments.clone())?["result"])?;
+        let agent_rows = agent["result"]["output"]["results"]
+            .as_array()
+            .context("agent search rows")?;
+        let airk_core::evidence_read::EvidenceResult::Search(search) = owner.result else {
+            anyhow::bail!("owner search returned another operation");
+        };
+        assert_eq!(
+            agent_rows,
+            serde_json::to_value(&search.results)?.as_array().unwrap()
+        );
+        assert_eq!(search.results.len(), 4, "{search:?}");
+        let expected = [
+            "api/policy.md",
+            "api-other/policy.md",
+            "impl/policy.md",
+            "private/policy.md",
+        ];
+        let mut paths = search
+            .results
+            .iter()
+            .map(|row| row.path.as_str())
+            .collect::<Vec<_>>();
+        paths.sort_unstable();
+        let mut ordered = expected;
+        ordered.sort_unstable();
+        assert_eq!(paths, ordered);
+        for row in &search.results {
+            assert_eq!(row.at.index_id, f.indexes[2]);
+            let matched = sources
+                .iter()
+                .find(|(path, _)| path.ends_with(Path::new(&row.path)))
+                .context("result is tied to a fixture source")?;
+            assert_eq!(
+                row.content_hash,
+                Sha256Digest::from_bytes(<sha2::Sha256 as sha2::Digest>::digest(&matched.1).into())
             );
-            let complete = retained_body(&info, f.indexes[2], "retention native FileInfo")?;
-            assert_parity(
-                "selected FileInfo actual CLI",
-                &complete,
-                &retained_body(&cli, f.indexes[2], "retention CLI FileInfo")?,
-            )?;
-            let members = complete["members"]
-                .as_array()
-                .context("selected FileInfo members absent")?;
-            ensure!(
-                members.len() == 1
-                    && members[0]["index_id"] == json!(f.indexes[2])
-                    && members[0]["outcome"] == "complete"
-                    && members[0]["is_error"] == false,
-                "selected FileInfo returned wrong member"
-            );
-            let file = member_body(&complete, &members[0])?;
-            // ConditionalRead flattens the serialized FileInfo payload. Typed
-            // Rust .content remains an Option<T>; this is the actual JSON wire.
-            let report = file.get("profile_families").with_context(|| {
-                format!("flat selected FileInfo report absent; complete member: {file}")
-            })?;
-            ensure!(
-                report["applied_file"]["applied_retention"]["profile"] == json!(target)
-                    && report["applied_file"].get("legacy_detail").is_none(),
-                "new retention was omitted or reinterpreted as legacy: {report}"
-            );
-            ensure!(
-                report["families"]
-                    .as_array()
-                    .is_some_and(|rows| rows.len() == 18)
-                    && report["live_source_checked"] == false,
-                "selected report lost bounded family/saved-source basis"
-            );
-            ensure!(
-                report["configured_collection_policy"]["revision"]["retained_profile"]
-                    == json!(target)
-                    && report["published_collection_policy"]["revision"]["retained_profile"]
-                        == json!(target),
-                "collection and applied selected profiles differ: {report}"
-            );
-            if let Some(previous) = &reported {
-                assert_eq!(
-                    report, previous,
-                    "reply projection changed effective retained profile metadata"
-                );
-            } else {
-                reported = Some(report.clone());
-            }
         }
-        drop(mcp);
-        backend.close();
-        backend.shutdown().await?;
-    }
-    // A repeated selected profile completes Configure but does not schedule source/model work.
-    let phase_started = Instant::now();
-    fixture_pause(&f, 2, false).await?;
-    configure(
-        &f,
-        "rich-noop",
-        json!({"operation":"retained_profile","target":"rich"}),
-    )
-    .await?;
-    pause_quiescent_original(&f, 2).await?;
-    let noop = counters(&f).await?;
-    if std::env::var_os("AIRK_P11B_RESOURCE_OUTPUT_DIR").is_some() {
-        record_helper_retention(
-            &mut observations,
-            "rich_noop",
-            phase_started,
-            &f,
-            &noop,
-            &graph(&f)?,
+        assert_eq!(
+            agent["status"]["members"][0]["index_id"],
+            json!(f.indexes[2])
+        );
+        assert_eq!(owner.context.publications.len(), 1);
+        assert_eq!(
+            agent["status"]["members"][0]["revision"],
+            json!(owner.context.publications[0].revision)
+        );
+        let unoffered = mcp.call_mcp(11, "file_info", json!({"path":"api/policy.md"}))?;
+        http::assert_open_read_refused(&unoffered)?;
+
+        // The per-file report remains a kernel metadata read used to qualify the
+        // migration. The retired generic tool no longer projects that report.
+        let kernel = airk_kernel::Kernel::open_service_collection(
+            &registration.root,
+            Some(PathBuf::from(&registration.data_root)),
+            &registration.collection,
         )?;
+        let file = kernel.file_info_with_profile_families("api/policy.md", true)?;
+        let report = serde_json::to_value(file.profile_families.context("profile family report")?)?;
+        assert_eq!(report["families"].as_array().context("families")?.len(), 18);
+        assert_eq!(report["live_source_checked"], false);
+        assert!(report["applied_file"].get("legacy_detail").is_none());
+        for pointer in [
+            "/applied_file/applied_retention/profile",
+            "/configured_collection_policy/revision/retained_profile",
+            "/published_collection_policy/revision/retained_profile",
+        ] {
+            assert_eq!(report.pointer(pointer), Some(&json!(target)), "{report}");
+        }
     }
-    ensure!(
-        metric(&noop.index_work, IndexMetric::EmbeddingInputs)?
-            == metric(&before.index_work, IndexMetric::EmbeddingInputs)?
-            && metric(&noop.index_work, IndexMetric::VectorReusedInputs)?
-                == metric(&before.index_work, IndexMetric::VectorReusedInputs)?,
-        "no-op profile selection scheduled native index/model work"
-    );
     for (path, bytes) in sources {
         ensure!(
             fs::read(path)? == bytes,
             "retention migration modified source bytes"
         );
     }
-    write_retention_observations(
-        "helper-retention.json",
-        &observations,
-        "Native operation counters are cumulative; subtract only observed adjacent phases. Existing native resource counter semantics exclude overlapped intervals and may omit CPU counters; absent is unknown, not zero. Wall time covers existing Configure/Index/Vectors/idle work, excluding quota observation. Logical quota includes retained history, not physical disk or service peak RSS. This measurement covers the tiny word-vector provider.",
-    )?;
     Ok(())
 }
 

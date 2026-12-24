@@ -44,13 +44,13 @@ fn reader_observes_committed_snapshot_while_writer_is_inside_commit() -> Result<
 }
 
 #[test]
-fn upgrade_from_1_8_delete_switches_once_and_retains_saved_rows() -> Result<()> {
+fn the_first_service_open_switches_to_wal_once_and_keeps_saved_rows() -> Result<()> {
     let (root, lease, namespace) = fixture()?;
-    let legacy = ServiceRegistry::open(root.path(), namespace)?;
-    legacy
+    let stopped = ServiceRegistry::open(root.path(), namespace)?;
+    stopped
         .connection
         .execute("UPDATE service_meta SET revision=41 WHERE id=1", [])?;
-    drop(legacy);
+    drop(stopped);
     let database = root.path().join(DATABASE);
     let delete_bytes = fs::read(&database)?;
     assert!(mode(&database)? == Mode::Delete);
@@ -187,55 +187,6 @@ fn sidecar_sharing_violation_keeps_windows_code_and_guidance() -> Result<()> {
         ServiceRegistry::open_saved(root.path())?.incarnation()?,
         namespace
     );
-    Ok(())
-}
-
-#[test]
-fn backup_keeps_committed_wal_pages_in_one_portable_delete_file() -> Result<()> {
-    let (root, lease, namespace) = fixture()?;
-    let writer = ServiceRegistry::open_for_service(&lease, namespace)?;
-    writer
-        .connection
-        .execute("UPDATE service_meta SET revision=42 WHERE id=1", [])?;
-    assert!(fs::metadata(root.path().join(LOG))?.len() > 0);
-    let saved = ServiceRegistry::open_saved(root.path())?;
-    let portable = root.path().join("portable-verify.sqlite3");
-    let mut destination = Connection::open(&portable)?;
-    catalog::backup::copy_snapshot(&saved.connection, &mut destination)?;
-    catalog::backup::integrity(&destination)?;
-    drop(destination);
-    let destination = Connection::open_with_flags(&portable, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let copied: i64 =
-        destination.query_row("SELECT revision FROM service_meta WHERE id=1", [], |row| {
-            row.get(0)
-        })?;
-    assert_eq!(copied, 42);
-    let mode: String = destination.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
-    assert_eq!(mode, "delete");
-    for suffix in ["-wal", "-shm", "-journal"] {
-        assert!(
-            !root
-                .path()
-                .join(format!("portable-verify.sqlite3{suffix}"))
-                .exists()
-        );
-    }
-    // Restore the portable database into a separate already owned fixture
-    // through the same snapshot API. The exported file stays immutable.
-    let import_root = root.path().join("import-control");
-    fs::create_dir(&import_root)?;
-    drop(ServiceRegistry::open(&import_root, namespace)?);
-    let import_file = import_root.join(DATABASE);
-    let portable_before = fs::read(&portable)?;
-    let mut imported = Connection::open(&import_file)?;
-    catalog::backup::copy_snapshot(&destination, &mut imported)?;
-    drop(imported);
-    validate_stopped_registry_files(&import_file)?;
-    assert_eq!(fs::read(portable)?, portable_before);
-    let mut restored = ServiceRegistry::open_saved(&import_root)?;
-    assert_eq!(restored.incarnation()?, namespace);
-    assert_eq!(restored.list(None, None, 16)?.revision, 42);
-
     Ok(())
 }
 

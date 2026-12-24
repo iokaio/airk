@@ -1,36 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The window's `airk session --owner-watch` child, session protocol 2
-//! (contracts §3.7–§3.8; native owner crates/airkctl/src/cli/session.rs).
+//! The window's `airk session --owner-watch` child, session protocol 2 (native
+//! owner crates/airkctl/src/cli/session.rs). It carries two things: control
+//! methods, among them the evidence reads, and the reviewed Admin operations.
 //!
 //! Frames are a 4-byte big-endian length followed by UTF-8 JSON. Replies are
-//! `{id, outcome}`; unsolicited events are `{event}` (disjoint keys). The
-//! window lease, its renewal and re-opening after a service restart live in
-//! the child; this client sees only `hello.window_id` and `resync` events.
-//! Rules kept from protocol 1: `hello` first; at most eight requests in
-//! flight; `session_busy` alone is retried within the caller's deadline; a
-//! deadline or abort sends `cancel` and keeps the slot until the child
-//! answers; replies above 16 MiB are refused by the child, never truncated.
+//! `{id, outcome}`; unsolicited events are `{event}` (disjoint keys). `hello`
+//! comes first; at most eight requests are in flight; `session_busy` alone is
+//! retried within the caller's deadline; a deadline or abort sends `cancel` and
+//! keeps the slot until the child answers; replies above 16 MiB are refused by
+//! the child, never truncated.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
-import type {
-    ErrorLine, ExitClass, SessionCursor, SessionEvent, SessionMethod, SessionOutcome, WindowSelection, EventTopic,
-    ProjectDispositionOutcome, ProjectDispositionRequest, WorkbenchOwnerOutcome, WorkbenchOwnerRequest,
-} from '../generated/i2';
-import { airkctlEnvironment, EXIT_CLASSES, parseErrorLine } from './runner';
+import type { SessionEvent, SessionMethod, SessionOutcome } from '../generated/i2';
+import { airkctlEnvironment } from './runner';
 import { createAdminChunks } from './adminChunks';
 import { READ_TRANSPORT_DEADLINE_MS } from '../generated/readBudget';
 
+export const SEARCH_EXPRESSION_OPERATION = 'airk.search-expression/1';
 export const SESSION_PROTOCOL = 2;
 export const CLIENT_NAME = 'airk-vscode';
 export const MAX_REQUEST_FRAME_BYTES = 192 * 1024;
-export const MAX_INVOKE_STDIN_BYTES = 64 * 1024;
-export const MAX_INVOKE_ARGS = 64;
-export const MAX_INVOKE_ARG_BYTES = 32 * 1024;
 export const MAX_RESPONSE_FRAME_BYTES = 16 * 1024 * 1024;
 export const MAX_IN_FLIGHT = 8;
-export const MAX_INVOKE_DEADLINE_MS = READ_TRANSPORT_DEADLINE_MS;
+/** The native service runs two Admin calls at once and refuses a third before it starts (`admin_native_busy`
+ * in crates/airk-https/src/admin_plane/native.rs). Later calls of this window wait for a place instead. */
+export const MAX_ADMIN_CALLS = 2;
 const HEALTHY_MS = 60_000;
 const ID = /^[0-9a-f]{32}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -45,8 +41,12 @@ export class SessionError extends Error {
         super(code); this.name = 'SessionError';
     }
 }
-/** Session refusals that cannot have started the command. */
-const NO_EFFECT = new Set(['session_invalid_request', 'session_protocol_mismatch', 'session_command_refused', 'session_busy', 'event_cursor_scope_mismatch']);
+/** The request is over `MAX_REQUEST_FRAME_BYTES` and was not sent. */
+export class RequestOversizeError extends SessionError {
+    constructor(readonly bytes: number) { super('session_request_oversize', false); this.name = 'RequestOversizeError'; }
+}
+/** Session refusals that cannot have started the request. */
+const NO_EFFECT = new Set(['session_invalid_request', 'session_protocol_mismatch', 'session_busy']);
 
 /** The verified image the session runs (from ./verify.ts). */
 export interface SessionImage { readonly path: string; readonly sha256: string; readonly version: string; readonly installId?: string }
@@ -69,6 +69,8 @@ export interface Greeting {
 }
 /** Host-local identity only; the native session keeps all Admin credentials. */
 export type AdminIdentity = Readonly<{ serviceInstance: string }>;
+/** An Admin call that waits for a place. Nothing of it has been sent. */
+type AdminTurn = { start(): void; fail(code: string): void };
 type AdminOwner = { child: SessionChild; greeting: Greeting; closed: boolean; ended: boolean; confirmed: boolean; closing: Promise<void> | null };
 export interface SessionOptions {
     readonly clientVersion: string;
@@ -96,9 +98,7 @@ const isRec = (value: unknown): value is Rec => !!value && typeof value === 'obj
 const keys = (value: unknown, required: string[], optional: string[] = []): value is Rec => isRec(value)
     && required.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => required.includes(key) || optional.includes(key));
 const u64 = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
-const cursorValid = (value: unknown) => keys(value, ['service_instance', 'window_id', 'native'])
-    && typeof value.service_instance === 'string' && ID.test(value.service_instance) && typeof value.window_id === 'string' && ID.test(value.window_id);
-/** The request shapes `SessionMethod` accepts (contract/mod.rs), checked before sending. */
+/** The request shapes this client sends, as `SessionMethod` (contract/mod.rs) accepts them. */
 function requestShapeValid(request: unknown): boolean {
     if (!isRec(request)) { return false; }
     const [kind, ...rest] = Object.keys(request);
@@ -108,36 +108,18 @@ function requestShapeValid(request: unknown): boolean {
         case 'hello': return keys(body, ['protocol', 'client', 'i2_contracts']) && body.protocol === SESSION_PROTOCOL
             && keys(body.client, ['name', 'version']) && typeof body.client.name === 'string' && typeof body.client.version === 'string'
             && Array.isArray(body.i2_contracts) && body.i2_contracts.every(u64);
-        case 'invoke': {
-            if (!keys(body, ['argv', 'deadline_ms'], ['stdin'])) { return false; }
-            const argv = body.argv, deadline = body.deadline_ms;
-            return Array.isArray(argv) && argv.length <= MAX_INVOKE_ARGS && argv.every(arg => typeof arg === 'string' && utf8(arg) <= MAX_INVOKE_ARG_BYTES)
-                && (body.stdin === undefined || typeof body.stdin === 'string' && utf8(body.stdin) <= MAX_INVOKE_STDIN_BYTES)
-                && Number.isSafeInteger(deadline) && (deadline as number) >= 1 && (deadline as number) <= READ_TRANSPORT_DEADLINE_MS;
-        }
         case 'cancel': return keys(body, ['target']) && typeof body.target === 'string' && ID.test(body.target);
         case 'control': return keys(body, ['method']);
         case 'admin_call': {
             if (!keys(body, ['operation', 'body', 'deadline_ms']) || typeof body.operation !== 'string'
                 || !/^[a-z][a-z0-9_.]{0,127}$/.test(body.operation) || !Number.isSafeInteger(body.deadline_ms)
-                || (body.deadline_ms as number) < 1 || (body.deadline_ms as number) > MAX_INVOKE_DEADLINE_MS) return false;
+                || (body.deadline_ms as number) < 1 || (body.deadline_ms as number) > READ_TRANSPORT_DEADLINE_MS) return false;
             try { const encoded = JSON.stringify(body.body); return typeof encoded === 'string' && utf8(encoded) <= 64 * 1024; }
             catch { return false; }
         }
         case 'admin_read': return keys(body, ['target', 'offset']) && typeof body.target === 'string' && ID.test(body.target) && u64(body.offset);
         case 'admin_cancel': return keys(body, ['target']) && typeof body.target === 'string' && ID.test(body.target);
         case 'admin_close': return keys(body, []);
-        case 'subscribe': return keys(body, ['topics'], ['cursor']) && Array.isArray(body.topics)
-            && body.topics.every(topic => (topic === 'status' || topic === 'jobs')) && (body.cursor === undefined || cursorValid(body.cursor));
-        case 'unsubscribe': case 'scope_release': return keys(body, []);
-        case 'scope_select': {
-            if (!keys(body, ['selection'])) { return false; }
-            const selection = body.selection;
-            return keys(selection, ['namespace', 'expected_catalog_revision', 'index_ids', 'project_ids'])
-                && typeof selection.namespace === 'string' && ID.test(selection.namespace) && u64(selection.expected_catalog_revision)
-                && Array.isArray(selection.index_ids) && selection.index_ids.every(item => typeof item === 'string')
-                && Array.isArray(selection.project_ids) && selection.project_ids.every(item => typeof item === 'string');
-        }
         default: return false;
     }
 }
@@ -151,26 +133,15 @@ export function encodeRequest(id: string, request: SessionMethod): Buffer {
     return encodeBody(id, request);
 }
 
-function encodeBody(id: string, request: SessionMethod | WorkbenchOwnerRequest): Buffer {
+function encodeBody(id: string, request: SessionMethod): Buffer {
     const body = Buffer.from(JSON.stringify({ id, request }), 'utf8');
-    if (body.length > MAX_REQUEST_FRAME_BYTES) { throw new SessionError('session_request_oversize', false); }
+    if (body.length > MAX_REQUEST_FRAME_BYTES) { throw new RequestOversizeError(body.length); }
     const frame = Buffer.alloc(4 + body.length); frame.writeUInt32BE(body.length); body.copy(frame, 4);
     return frame;
 }
 
-const OUTCOMES = new Set(['hello', 'control', 'invoked', 'subscribed', 'unsubscribed', 'scope', 'scope_released', 'refused', 'failed', 'cancelled', 'admin_chunk', 'admin_closed']);
+const OUTCOMES = new Set(['hello', 'control', 'search_expression', 'refused', 'failed', 'cancelled', 'admin_chunk', 'admin_closed']);
 const EVENTS = new Set(['status', 'job', 'resync', 'closing']);
-const WORKBENCH_REPLIES: Readonly<Record<string, readonly string[]>> = {
-    hello: ['hello'], capabilities: ['capabilities'], renew_owner: ['owner_renewed'],
-    project_disposition: ['project_disposition'],
-    review_skills: ['skills_reviewed'], change_skill: ['skills_reviewed'],
-    review_permission: ['permission_reviewed'], update_permission: ['permission_reviewed'],
-    prepare_turn: ['turn_prepared'], workbench_admission_claim: ['workbench_admission_held', 'workbench_admission_revoked', 'snapshot_warning'],
-    send: ['turn'], read: ['turn_read'], stop: ['turn', 'child'],
-    decide_permission: ['permission_relayed'], close_owner: ['owner_closed'],
-    feedback_form: ['feedback_form'], feedback_prepare: ['feedback_prepared'],
-    feedback_submit: ['feedback_submitted'], feedback_discard: ['feedback_discarded'],
-};
 export type Frame = { kind: 'reply'; id: string; outcome: SessionOutcome } | { kind: 'event'; event: SessionEvent };
 /** Decode one reply or event frame; anything else is a protocol violation. */
 export function decodeFrame(input: unknown): Frame {
@@ -191,11 +162,6 @@ export function decodeFrame(input: unknown): Frame {
             if (!Number.isSafeInteger(outcome.protocol) || typeof outcome.version !== 'string' || outcome.version.length > 64
                 || !Number.isSafeInteger(outcome.i2_contract) || !Array.isArray(outcome.capabilities)
                 || typeof outcome.executable_sha256 !== 'string' || !SHA256.test(outcome.executable_sha256)) { throw invalid(); }
-            break;
-        case 'invoked':
-            if (!Number.isInteger(outcome.exit_code) || !EXIT_CLASSES.includes(outcome.class as ExitClass)
-                || typeof outcome.stdout !== 'string' || typeof outcome.stderr !== 'string') { throw invalid(); }
-            if (outcome.error !== undefined && outcome.error !== null && !parseErrorLine(outcome.error)) { throw invalid(); }
             break;
         case 'failed': case 'refused':
             if (typeof outcome.code !== 'string' || !/^[a-z0-9_]{1,128}$/.test(outcome.code) || typeof outcome.retryable !== 'boolean') { throw invalid(); }
@@ -235,24 +201,10 @@ export class FrameReader {
 
 // ---- Client ----------------------------------------------------------------
 
-export interface InvokeResult {
-    readonly exitCode: number; readonly class: ExitClass; readonly stdout: string; readonly stderr: string; readonly error?: ErrorLine;
-}
-/** A non-success `invoked` result, carried complete (I2 read-parity rule). */
-export class AirkctlCommandError extends Error {
-    constructor(readonly argv: readonly string[], readonly result: InvokeResult) {
-        super(result.error?.message ?? `airk ${argv[0] ?? ''} exited with ${result.class}`);
-        this.name = 'AirkctlCommandError';
-    }
-    get code(): string { return this.result.error?.code ?? this.result.class; }
-    get retryable(): boolean { return this.result.error?.retryable === true; }
-}
-
-type Kind = 'invoke' | 'control' | 'window' | 'admin';
+type Kind = 'control' | 'expression' | 'admin';
 const ALLOWED: Record<Kind, readonly string[]> = {
-    invoke: ['invoked', 'failed', 'cancelled'],
     control: ['control', 'failed', 'cancelled'],
-    window: ['subscribed', 'unsubscribed', 'scope', 'scope_released', 'refused', 'failed', 'cancelled'],
+    expression: ['search_expression', 'control', 'failed', 'cancelled'],
     admin: ['admin_chunk', 'admin_closed', 'refused', 'failed', 'cancelled'],
 };
 interface Exchange {
@@ -262,16 +214,6 @@ interface Exchange {
     resolve(outcome: SessionOutcome): void; reject(error: Error): void;
     owner?: SessionChild; originalId?: string; adminTarget?: string; admit?: () => boolean;
 }
-export interface WorkbenchOwnerChannel {
-    readonly hello: WorkbenchOwnerOutcome;
-    current(): boolean;
-    request(request: WorkbenchOwnerRequest, timeoutMs: number): Promise<WorkbenchOwnerOutcome>;
-}
-type WorkbenchBinding = { child: SessionChild; greeting: Greeting; epoch: number };
-type WorkbenchExchange = {
-    id: string; method: string; frame: Buffer; binding?: WorkbenchBinding; timer: unknown;
-    resolve(outcome: WorkbenchOwnerOutcome, binding: WorkbenchBinding): void; reject(error: Error): void;
-};
 /** Native events, plus `session_lost` when the child ended (not a native event). */
 export type ClientEvent = SessionEvent | { kind: 'session_lost'; code: string };
 export type EventListener = (event: ClientEvent) => void;
@@ -281,8 +223,7 @@ const restartDelay = (failures: number) => Math.min(30_000, 500 * 2 ** Math.max(
 /**
  * One `airk session` child per window. It starts lazily on first use,
  * multiplexes up to eight requests by id and restarts after an unexpected
- * exit only on the next use, with backoff. It never sees a bearer token:
- * `agents credential` and `admin url` or `open` are one-shots (contracts §3.8).
+ * exit only on the next use, with backoff. It never sees a bearer token.
  */
 export class AirkctlSession {
     private image?: SessionImage;
@@ -306,9 +247,8 @@ export class AirkctlSession {
     private greeting?: Greeting;
     private readonly adminOwners = new WeakMap<AdminIdentity, AdminOwner>();
     private currentAdmin?: AdminIdentity;
-    private workbenchEpoch = 0;
-    private readonly workbenchSent = new Map<string, WorkbenchExchange>();
-    private readonly workbenchQueue: WorkbenchExchange[] = [];
+    private adminPlaces = 0;
+    private readonly adminTurns: AdminTurn[] = [];
     private readonly timers: SessionTimers;
     private readonly launch: (image: SessionImage, label: string | undefined) => SessionChild;
     constructor(private readonly options: SessionOptions, private readonly gate: SessionGate = () => {}) {
@@ -342,26 +282,13 @@ export class AirkctlSession {
         return { dispose: () => { this.listeners.delete(listener); } };
     }
 
-    /** Run one allowlisted `airk` command; the complete three channels return. */
-    async invoke(argv: readonly string[], options: { stdin?: string; deadlineMs?: number; signal?: AbortSignal } = {}): Promise<InvokeResult> {
-        const deadline = Math.max(1, Math.min(options.deadlineMs ?? 60_000, READ_TRANSPORT_DEADLINE_MS));
-        const outcome = await this.exchange({ invoke: { argv: [...argv], ...(options.stdin === undefined ? {} : { stdin: options.stdin }), deadline_ms: deadline } }, 'invoke', deadline, options.signal);
-        if (outcome.status === 'invoked') {
-            return { exitCode: outcome.exit_code, class: outcome.class, stdout: outcome.stdout, stderr: outcome.stderr, ...(outcome.error ? { error: outcome.error } : {}) };
-        }
-        throw this.failure(outcome);
-    }
-    /** `invoke` with `--output json`; a non-success class throws the complete result. */
-    async json(argv: readonly string[], options: { stdin?: string; deadlineMs?: number; signal?: AbortSignal } = {}): Promise<unknown> {
-        const full = [...argv, '--output', 'json'];
-        const result = await this.invoke(full, options);
-        if (result.class !== 'success') { throw new AirkctlCommandError(full, result); }
-        try { return JSON.parse(result.stdout); } catch { throw new AirkctlCommandError(full, { ...result, class: 'internal' }); }
-    }
-    /** I1 metadata relay; the installation's service, no control directory named. */
+    /** One relayed control method of the installation's service. An evidence read names its
+     * base; the session process adds the client name and the read attempt itself. */
     async control(method: unknown, timeoutMs = 20_000, signal?: AbortSignal): Promise<Record<string, unknown>> {
-        const outcome = await this.exchange({ control: { method } }, 'control', timeoutMs, signal);
+        const kind = isRec(method) && Object.hasOwn(method, SEARCH_EXPRESSION_OPERATION) ? 'expression' : 'control';
+        const outcome = await this.exchange({ control: { method } }, kind, timeoutMs, signal);
         if (outcome.status === 'control') { return outcome.response as Record<string, unknown>; }
+        if (kind === 'expression' && outcome.status === 'search_expression') return outcome;
         throw this.failure(outcome);
     }
     /** Retire a stale Admin transport. A fresh greeting and Admin call must establish new authority. */
@@ -401,9 +328,57 @@ export class AirkctlSession {
         deadlineMs?: number; signal?: AbortSignal; onStatus?: (status: number) => void; admit?: () => boolean;
     } = {}): Promise<{ httpStatus: number; body: string }> {
         if (!this.adminCurrent(identity)) throw new SessionError('admin_context_changed', false);
+        const deadlineAt = this.timers.now() + Math.max(1, Math.min(options.deadlineMs ?? 60_000, READ_TRANSPORT_DEADLINE_MS));
+        const turn = this.adminTurn(deadlineAt, options.signal);
+        if (turn) await turn;
+        // The place is held until the last chunk, a failure or a cancellation.
+        try {
+            if (turn) {
+                // The wait can outlast the reason for the call. It has not been sent, so each of these is a definite failure.
+                if (options.signal?.aborted) throw new SessionError('session_aborted', false);
+                let admitted = false;
+                try { admitted = this.adminCurrent(identity) && options.admit?.() !== false; } catch { /* Not admitted. */ }
+                if (!admitted) throw new SessionError('admin_context_changed', false);
+                if (deadlineAt - this.timers.now() < 1) throw new SessionError('session_deadline_exceeded', false);
+            }
+            return await this.sendAdminCall(identity, operation, body, options, deadlineAt);
+        } finally {
+            this.adminPlaces--;
+            this.startAdminTurns();
+        }
+    }
+    /** Take a place at once, or wait in order of arrival for at most the call's own time. */
+    private adminTurn(deadlineAt: number, signal?: AbortSignal): Promise<void> | undefined {
+        if (this.adminPlaces < MAX_ADMIN_CALLS && !this.adminTurns.length) { this.adminPlaces++; return undefined; }
+        if (this.adminTurns.length >= (this.options.maxQueued ?? 64)) return Promise.reject(new SessionError('session_queue_full', false));
+        if (signal?.aborted) return Promise.reject(new SessionError('session_aborted', false));
+        return new Promise((resolve, reject) => {
+            const leave = (): void => {
+                this.timers.clear(timer); signal?.removeEventListener('abort', aborted);
+                const at = this.adminTurns.indexOf(turn);
+                if (at >= 0) this.adminTurns.splice(at, 1);
+            };
+            const turn: AdminTurn = {
+                start: () => { leave(); this.adminPlaces++; resolve(); },
+                fail: code => { leave(); reject(new SessionError(code, false)); },
+            };
+            const aborted = () => turn.fail('session_aborted');
+            const timer = this.timers.set(() => turn.fail('session_deadline_exceeded'), Math.max(1, deadlineAt - this.timers.now()));
+            signal?.addEventListener('abort', aborted, { once: true });
+            this.adminTurns.push(turn);
+        });
+    }
+    private startAdminTurns(): void {
+        while (this.adminPlaces < MAX_ADMIN_CALLS && this.adminTurns.length) this.adminTurns[0].start();
+    }
+    private failAdminTurns(code: string): void {
+        while (this.adminTurns.length) this.adminTurns[0].fail(code);
+    }
+    private async sendAdminCall(identity: AdminIdentity, operation: string, body: unknown, options: {
+        signal?: AbortSignal; onStatus?: (status: number) => void; admit?: () => boolean;
+    }, deadlineAt: number): Promise<{ httpStatus: number; body: string }> {
         const owner = this.adminOwners.get(identity)!, child = owner.child, target = newId();
-        const deadline = Math.max(1, Math.min(options.deadlineMs ?? 60_000, MAX_INVOKE_DEADLINE_MS));
-        const deadlineAt = this.timers.now() + deadline;
+        const deadline = Math.max(1, Math.floor(deadlineAt - this.timers.now()));
         const chunks = createAdminChunks(status => {
             if (status === 401) { owner.closed = true; owner.ended = true; }
             options.onStatus?.(status);
@@ -446,123 +421,6 @@ export class AirkctlSession {
         });
         return owner.closing;
     }
-    async projectDisposition(project: string, request: ProjectDispositionRequest): Promise<ProjectDispositionOutcome> {
-        const { outcome } = await this.exchangeWorkbench({ project_disposition: { project, request } }, 20_000);
-        if (outcome.status === 'refused') throw new SessionError(outcome.code, false);
-        if (outcome.status !== 'project_disposition') throw new SessionError('session_invalid_response', false);
-        return outcome.result;
-    }
-    async connectWorkbench(timeoutMs: number): Promise<WorkbenchOwnerChannel> {
-        const { outcome: hello, binding } = await this.exchangeWorkbench(
-            { hello: { protocol: 1, owner_kind: 'vscode_panel' } }, timeoutMs,
-        );
-        return {
-            hello,
-            current: () => this.workbenchCurrent(binding),
-            request: async (request, ms) => {
-                if ('hello' in request) throw new SessionError('workbench_protocol_mismatch', false);
-                return (await this.exchangeWorkbench(request, ms, binding)).outcome;
-            },
-        };
-    }
-    private workbenchCurrent(binding: WorkbenchBinding): boolean {
-        return !this.disposed && this.ready && this.child === binding.child
-            && this.greeting === binding.greeting && this.workbenchEpoch === binding.epoch;
-    }
-    private exchangeWorkbench(request: WorkbenchOwnerRequest, timeoutMs: number, binding?: WorkbenchBinding):
-        Promise<{ outcome: WorkbenchOwnerOutcome; binding: WorkbenchBinding }> {
-        if (this.disposed || binding && !this.workbenchCurrent(binding))
-            return Promise.reject(new SessionError('workbench_owner_closed', false));
-        if (!binding || !('close_owner' in request)) {
-            try { this.gate(); } catch (error) { return Promise.reject(error); }
-        }
-        if (this.workbenchQueue.length >= MAX_IN_FLIGHT)
-            return Promise.reject(new SessionError('workbench_admission_capacity', false));
-        const id = newId(), method = Object.keys(request)[0];
-        let frame: Buffer;
-        try { frame = encodeBody(id, request); } catch (error) { return Promise.reject(error); }
-        return new Promise((resolve, reject) => {
-            const timer = this.timers.set(() => {
-                const index = this.workbenchQueue.indexOf(entry);
-                if (index >= 0) {
-                    this.workbenchQueue.splice(index, 1);
-                    reject(new SessionError('workbench_owner_timeout', false));
-                } else if (this.workbenchSent.get(entry.id) === entry && entry.binding) {
-                    if (entry.method === 'feedback_submit') {
-                        // Keep correlation for a late receipt. Observation expiry cannot cancel delivery.
-                        reject(new SessionError('feedback_outcome_unknown', true));
-                    } else {
-                        this.lost(entry.binding.child, 'workbench_owner_timeout');
-                    }
-                }
-            }, timeoutMs);
-            const entry: WorkbenchExchange = {
-                id, frame, method, timer, ...(binding ? { binding } : {}),
-                reject, resolve: (outcome, current) => resolve({ outcome, binding: current }),
-            };
-            this.workbenchQueue.push(entry);
-            this.start(); this.pump();
-        });
-    }
-    private pumpWorkbench(child: SessionChild): void {
-        if (!this.greeting || !this.ready || this.child !== child) return;
-        while (this.workbenchQueue.length && this.sent.size + this.workbenchSent.size < MAX_IN_FLIGHT) {
-            const busy = [...this.workbenchSent.values()].map(entry => entry.method === 'feedback_submit');
-            const at = this.workbenchQueue.findIndex(entry => !busy.includes(entry.method === 'feedback_submit'));
-            if (at < 0) return;
-            const [entry] = this.workbenchQueue.splice(at, 1);
-            const binding = entry.binding ?? { child, greeting: this.greeting, epoch: this.workbenchEpoch };
-            if (!this.workbenchCurrent(binding) || !binding.greeting.windowId
-                || !binding.greeting.capabilities.includes('workbench-owner-broker/1')) {
-                this.timers.clear(entry.timer);
-                entry.reject(new SessionError('workbench_owner_unverified', false));
-                continue;
-            }
-            entry.binding = binding;
-            this.workbenchSent.set(entry.id, entry);
-            child.stdin.write(entry.frame, error => { if (error) this.lost(child, 'session_closed'); });
-            if (this.child !== child || !this.ready) return;
-        }
-    }
-    private dispatchWorkbench(child: SessionChild, value: Rec, entry: WorkbenchExchange): void {
-        const outcome = value.outcome;
-        if (!keys(value, ['id', 'outcome']) || !isRec(outcome) || typeof outcome.status !== 'string'
-            || !(outcome.status === 'refused' ? keys(outcome, ['status', 'code', 'retryable'])
-                && typeof outcome.code === 'string' && /^[a-z0-9_]{1,128}$/.test(outcome.code)
-                && typeof outcome.retryable === 'boolean'
-                : WORKBENCH_REPLIES[entry.method]?.includes(outcome.status))
-            || (outcome.status === 'hello' && (!keys(outcome, ['status', 'protocol', 'owner_id', 'lease_ms'])
-                || outcome.protocol !== 1 || typeof outcome.owner_id !== 'string' || !ID.test(outcome.owner_id)
-                || !u64(outcome.lease_ms)))) {
-            this.lost(child, 'session_invalid_response');
-            return;
-        }
-        this.workbenchSent.delete(entry.id);
-        this.timers.clear(entry.timer);
-        if (!entry.binding || !this.workbenchCurrent(entry.binding))
-            entry.reject(new SessionError('workbench_owner_closed', true));
-        else
-            entry.resolve(outcome as unknown as WorkbenchOwnerOutcome, entry.binding);
-        this.pump();
-    }
-    private failWorkbenchQueued(code: string): void {
-        for (const entry of this.workbenchQueue.splice(0)) {
-            this.timers.clear(entry.timer);
-            entry.reject(new SessionError(code, false));
-        }
-    }
-
-    subscribe(topics: EventTopic[], cursor?: SessionCursor): Promise<SessionOutcome> {
-        return this.window({ subscribe: { topics, ...(cursor ? { cursor } : {}) } });
-    }
-    unsubscribe(): Promise<SessionOutcome> { return this.window({ unsubscribe: {} }); }
-    scopeSelect(selection: WindowSelection): Promise<SessionOutcome> { return this.window({ scope_select: { selection } }); }
-    scopeRelease(): Promise<SessionOutcome> { return this.window({ scope_release: {} }); }
-    private async window(request: SessionMethod, timeoutMs = 20_000): Promise<SessionOutcome> {
-        const outcome = await this.exchange(request, 'window', timeoutMs);
-        if (outcome.status === 'failed' || outcome.status === 'cancelled') { throw this.failure(outcome); }
-        return outcome;
-    }
     private failure(outcome: SessionOutcome): SessionError {
         if (outcome.status === 'failed') { return new SessionError(outcome.code, true, outcome.retryable, !NO_EFFECT.has(outcome.code)); }
         return new SessionError('session_cancelled', true);
@@ -593,7 +451,7 @@ export class AirkctlSession {
         if (this.startTimer !== undefined) { this.timers.clear(this.startTimer); this.startTimer = undefined; }
         for (const entry of [...this.live]) { const sent = entry.state === 'sent'; this.settle(entry); entry.reject(new SessionError('session_disposed', sent)); }
         this.queue.splice(0);
-        this.failWorkbenchQueued('session_disposed');
+        this.failAdminTurns('session_disposed');
         if (this.child) { this.retire(this.child, 'session_disposed'); }
         this.listeners.clear();
     }
@@ -632,7 +490,7 @@ export class AirkctlSession {
         child.stdin.write(encodeRequest(id, { admin_cancel: { target } }), error => { if (error) this.lost(child, 'session_closed'); });
     }
     private start(): void {
-        if (this.disposed || this.child || this.startTimer !== undefined || !(this.queue.length || this.workbenchQueue.length)) { return; }
+        if (this.disposed || this.child || this.startTimer !== undefined || !this.queue.length) { return; }
         const wait = this.notBefore - this.timers.now();
         if (wait > 0) { this.startTimer = this.timers.set(() => { this.startTimer = undefined; this.start(); this.pump(); }, wait); return; }
         const image = this.image;
@@ -659,8 +517,7 @@ export class AirkctlSession {
     private pump(): void {
         const child = this.child;
         if (!child || !this.ready || this.disposed) { return; }
-        this.pumpWorkbench(child);
-        while (this.queue.length && this.sent.size + this.workbenchSent.size < MAX_IN_FLIGHT) {
+        while (this.queue.length && this.sent.size < MAX_IN_FLIGHT) {
             const entry = this.queue.shift()!;
             if (entry.owner && entry.owner !== child || entry.admit && !entry.admit()) {
                 this.settle(entry); entry.reject(new SessionError('admin_context_changed', false)); continue;
@@ -669,9 +526,6 @@ export class AirkctlSession {
             // grant a new minimum millisecond after the caller's allowance.
             const remaining = Math.floor(entry.deadlineAt - this.timers.now());
             if (remaining <= 0) { this.abandon(entry, 'session_deadline_exceeded'); continue; }
-            if ('invoke' in entry.request) {
-                entry.request = { invoke: { ...entry.request.invoke, deadline_ms: Math.min(entry.request.invoke.deadline_ms, remaining) } };
-            }
             if ('admin_call' in entry.request) entry.request = { admin_call: { ...entry.request.admin_call,
                 deadline_ms: Math.min(entry.request.admin_call.deadline_ms, remaining) } };
             entry.id = entry.originalId ?? newId(); entry.state = 'sent'; this.sent.set(entry.id, entry);
@@ -686,20 +540,13 @@ export class AirkctlSession {
             if (child !== this.child) { return; }
             let decoded: Frame;
             try {
-                const value: unknown = JSON.parse(frame.toString('utf8'));
-                const owner = isRec(value) && typeof value.id === 'string' ? this.workbenchSent.get(value.id) : undefined;
-                if (owner && isRec(value)) { this.dispatchWorkbench(child, value, owner); continue; }
-                decoded = decodeFrame(value);
+                decoded = decodeFrame(JSON.parse(frame.toString('utf8')));
             } catch { this.lost(child, 'session_invalid_response'); return; }
             if (decoded.kind === 'event') { this.event(decoded.event); continue; }
             this.dispatch(child, decoded.id, decoded.outcome);
         }
     }
     private event(event: ClientEvent): void {
-        if (event.kind === 'resync' && event.reason === 'service_restarted') {
-            this.workbenchEpoch++;
-            this.failWorkbenchQueued('workbench_owner_closed');
-        }
         if (event.kind === 'resync' && event.reason === 'service_restarted' && this.currentAdmin) {
             const owner = this.adminOwners.get(this.currentAdmin);
             if (owner) { owner.closed = true; owner.ended = true; }
@@ -748,19 +595,13 @@ export class AirkctlSession {
     private detach(child: SessionChild, code: string): void {
         if (child !== this.child) { return; }
         this.child = undefined; this.ready = false; this.helloId = undefined; this.greeting = undefined;
-        this.workbenchEpoch++;
-        this.failWorkbenchQueued('workbench_owner_closed');
-        for (const owner of this.workbenchSent.values()) {
-            this.timers.clear(owner.timer);
-            owner.reject(new SessionError(code === 'workbench_owner_timeout' ? code : 'workbench_owner_closed', true));
-        }
-        this.workbenchSent.clear();
         if (this.helloTimer !== undefined) { this.timers.clear(this.helloTimer); this.helloTimer = undefined; }
         // Captured Admin work cannot cause a replacement process to start just
         // so its owner fence can subsequently refuse the queued request.
         for (const entry of [...this.live]) if (entry.state === 'queued' && entry.owner === child) {
             this.settle(entry); entry.reject(new SessionError('admin_context_changed', false));
         }
+        this.failAdminTurns('admin_context_changed');
         for (const entry of this.sent.values()) {
             if (entry.cancelTimer !== undefined) { this.timers.clear(entry.cancelTimer); entry.cancelTimer = undefined; }
             if (entry.state === 'sent') { this.settle(entry); entry.reject(new SessionError(code, true)); }
@@ -790,10 +631,6 @@ export class AirkctlSession {
         child.stdin.end();
     }
     private failQueued(error: () => Error): void {
-        for (const entry of this.workbenchQueue.splice(0)) {
-            this.timers.clear(entry.timer);
-            entry.reject(error());
-        }
         for (const entry of [...this.live]) {
             if (entry.state === 'queued') { this.settle(entry); entry.reject(error()); }
         }

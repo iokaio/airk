@@ -1,0 +1,1075 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Reviewed changes: `--preview`, then `--apply <request_id>`.
+//!
+//! A `request_id` holds everything the apply needs, so the CLI stores
+//! nothing: the request key and caller of the preview, the catalog revision it
+//! was reviewed at, a digest of the change as it was typed, and digests of
+//! the native request and of the service's review. The apply
+//!
+//! 1. refuses an ID that was made for another command or other arguments;
+//! 2. returns the saved receipt when this exact request was already applied,
+//!    sends it once more when it was accepted and is not finished, and refuses
+//!    a receipt of any other request (`request_mismatch`);
+//! 3. asks for the same review again under the same key and refuses when
+//!    anything in it differs (`review_changed`);
+//! 4. sends the change with the native digest of that review, which the
+//!    service checks once more before it writes.
+//!
+//! A key belongs to one folder library and one request epoch of its service.
+//! The service drops old receipts only when it starts a new epoch, so a key of
+//! the present epoch without a receipt was not applied, and an older one may
+//! have been.
+use super::{
+    super::printed::{Shell, line, option, unrepeatable, visible_json},
+    Answer, Catalog, Native, Outcome, Pages, internal, refusal, refused, shown_path, uncertain,
+    value,
+};
+use crate::contract::{
+    ExitClass,
+    literal::{printable, quoted},
+    reply::{CliError, CliFailure},
+};
+use airk_core::{
+    catalog_fences::FenceObservation,
+    catalog_management::{
+        CatalogKind, CatalogOperation, CatalogPreview, CatalogRequest, CatalogRevisionChanged,
+        CatalogSource, ConfirmationTarget, RetainedIndex,
+    },
+    catalog_setup::{IndexSetupDraft, SetupStage, SetupStorageAction},
+    catalog_source_draft::{SourceMutationDraftSelection, SourceMutationSelection},
+    group_rules::GroupRuleDraft,
+    identity::{Incarnation, Sha256Digest, framed_digest},
+    index_catalog::{CatalogRevision, IndexId, PathScope, SourceRootId},
+    location_selection::Location,
+    location_tree::TreeRoot,
+    service::{CatalogOutcomeObservation, ControlMethod, ControlResponse, RequestKey},
+    source_policy::PolicyChange,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    str::FromStr,
+    time::{Duration, Instant},
+};
+
+/// The review options of a changing command.
+#[derive(Clone, Debug, Default, clap::Args)]
+pub(in crate::cli) struct ReviewOptions {
+    /// Print the proposal and its request ID. Changes nothing.
+    #[arg(long, conflicts_with_all = ["apply", "confirm"])]
+    pub preview: bool,
+    /// Apply the proposal with this request ID, if it is still the same.
+    #[arg(long, value_name = "REQUEST-ID")]
+    pub apply: Option<String>,
+    /// The current name, when the proposal asks for it.
+    #[arg(long, value_name = "NAME", requires = "apply")]
+    pub confirm: Option<String>,
+}
+
+/// What a command does with its proposal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::cli) enum Step {
+    Preview,
+    Apply {
+        id: Box<RequestId>,
+        confirm: Option<String>,
+    },
+    /// Show the proposal and ask at the terminal.
+    Ask,
+}
+
+impl ReviewOptions {
+    pub fn given(&self) -> bool {
+        self.preview || self.apply.is_some()
+    }
+
+    /// Decide the step before any service contact. Without a terminal, or
+    /// with `--json`, nothing may be asked.
+    pub fn step(&self, can_ask: bool) -> Result<Step, CliFailure> {
+        if let Some(id) = &self.apply {
+            return Ok(Step::Apply {
+                id: Box::new(id.parse()?),
+                confirm: self.confirm.clone(),
+            });
+        }
+        if self.preview {
+            return Ok(Step::Preview);
+        }
+        if can_ask {
+            return Ok(Step::Ask);
+        }
+        Err(review_required())
+    }
+}
+
+pub(super) fn review_required() -> CliFailure {
+    refused(
+        "review_required",
+        "This change needs a review. Run the command with --preview, then again with --apply and the request ID.",
+    )
+}
+
+/// Which saved receipt an ID reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::cli) enum Kind {
+    Catalog = 1,
+    Setup = 2,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::cli) struct RequestId {
+    pub kind: Kind,
+    pub key: RequestKey,
+    pub caller: Incarnation,
+    pub revision: CatalogRevision,
+    /// The command and its arguments as typed, without the review options.
+    pub change: Incarnation,
+    /// The native request, which the service's receipt names as well.
+    pub request: Incarnation,
+    /// The service's review.
+    pub review: Incarnation,
+}
+
+/// The first half of a digest: enough to tell two requests of one key apart.
+pub(in crate::cli) fn short(digest: &Sha256Digest) -> Incarnation {
+    let mut short = [0; 16];
+    short.copy_from_slice(&digest.as_bytes()[..16]);
+    Incarnation::from_bytes(short)
+}
+
+const PREFIX: &str = "req_";
+/// Kind, namespace, epoch, nonce, caller, revision, change, request and
+/// review.
+const REQUEST_ID_BYTES: usize = 1 + 16 + 8 + 16 + 16 + 8 + 16 + 16 + 16;
+
+impl fmt::Display for RequestId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{PREFIX}{:02x}{}{:016x}{}{}{:016x}{}{}{}",
+            self.kind as u8,
+            self.key.namespace,
+            self.key.epoch,
+            self.key.nonce,
+            self.caller,
+            self.revision.get(),
+            self.change,
+            self.request,
+            self.review,
+        )
+    }
+}
+
+impl FromStr for RequestId {
+    type Err = CliFailure;
+
+    fn from_str(text: &str) -> Result<Self, CliFailure> {
+        decode(text).ok_or_else(|| {
+            CliFailure::usage(
+                "invalid_request_id",
+                "This is not a request ID. Copy the request_id that --preview printed.",
+            )
+        })
+    }
+}
+
+fn decode(text: &str) -> Option<RequestId> {
+    let mut rest = text.strip_prefix(PREFIX)?;
+    if rest.len() != 2 * REQUEST_ID_BYTES
+        || !rest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return None;
+    }
+    let mut take = |bytes: usize| {
+        let (part, tail) = rest.split_at(2 * bytes);
+        rest = tail;
+        part
+    };
+    let number = |part: &str| u64::from_str_radix(part, 16).ok();
+    Some(RequestId {
+        kind: match take(1) {
+            "01" => Kind::Catalog,
+            "02" => Kind::Setup,
+            _ => return None,
+        },
+        key: RequestKey {
+            namespace: take(16).parse().ok()?,
+            epoch: number(take(8))?,
+            nonce: take(16).parse().ok()?,
+        },
+        caller: take(16).parse().ok()?,
+        revision: CatalogRevision::try_from(number(take(8))?).ok()?,
+        change: take(16).parse().ok()?,
+        request: take(16).parse().ok()?,
+        review: take(16).parse().ok()?,
+    })
+}
+
+/// One change as the user typed it. `typed` holds every argument that shapes
+/// the change, so an ID never applies to a different command line.
+pub(in crate::cli) struct Change {
+    pub command: &'static str,
+    pub typed: Value,
+}
+
+impl Change {
+    fn digest(&self) -> Incarnation {
+        short(&framed_digest(
+            b"airk.cli/change/1",
+            &[self.command.as_bytes(), self.typed.to_string().as_bytes()],
+        ))
+    }
+
+    /// Refuse an ID that another command or other arguments produced.
+    fn owns(&self, id: &RequestId, kind: Kind) -> Result<(), CliFailure> {
+        if id.kind == kind && id.change == self.digest() {
+            return Ok(());
+        }
+        Err(refused(
+            "request_mismatch",
+            "This request ID belongs to another change. Use the same command and arguments that were previewed.",
+        ))
+    }
+}
+
+pub(super) fn mint(native: &dyn Native) -> Result<RequestKey, CliFailure> {
+    let (namespace, epoch) =
+        crate::journal::epoch_with(|| native.ask(ControlMethod::RequestEpoch))?;
+    Ok(RequestKey {
+        namespace,
+        epoch,
+        nonce: crate::journal::mint()?,
+    })
+}
+
+pub(super) fn review_changed() -> CliFailure {
+    refused(
+        "review_changed",
+        "The folder library changed after this preview. Nothing was changed. Preview the change again.",
+    )
+}
+
+/// How the native review of an operation is obtained.
+pub(in crate::cli) enum Edit {
+    /// Reviewed as sent, for the caller this client chose.
+    Operation(CatalogOperation),
+    /// The service completes it from its own observations and names the
+    /// authenticated caller.
+    Source(IndexId, SourceMutationSelection),
+}
+
+struct Reviewed {
+    request: CatalogRequest,
+    preview: CatalogPreview,
+    digest: Sha256Digest,
+}
+
+fn review(
+    native: &dyn Native,
+    edit: Edit,
+    key: &RequestKey,
+    caller: Incarnation,
+    revision: CatalogRevision,
+) -> Result<Reviewed, CliFailure> {
+    match edit {
+        Edit::Operation(operation) => {
+            let request = CatalogRequest {
+                caller,
+                key: key.clone(),
+                expected_catalog_revision: revision,
+                operation,
+            };
+            let response = native.ask(ControlMethod::CatalogPreview {
+                request: request.clone(),
+            })?;
+            match response {
+                ControlResponse::CatalogPreview {
+                    preview,
+                    preview_digest,
+                } if preview.operation == request.operation => Ok(Reviewed {
+                    request,
+                    preview,
+                    digest: preview_digest,
+                }),
+                ControlResponse::CatalogPreview { .. } => Err(review_changed()),
+                other => Err(refusal(&other)),
+            }
+        }
+        Edit::Source(index_id, change) => {
+            let response = native.ask(ControlMethod::CatalogSourceMutationDraft {
+                selection: SourceMutationDraftSelection {
+                    key: key.clone(),
+                    expected_catalog_revision: revision,
+                    index_id,
+                    change,
+                },
+            })?;
+            let ControlResponse::CatalogSourceMutationDraft { draft } = response else {
+                return Err(refusal(&response));
+            };
+            if draft.validate().is_err()
+                || draft.request.key != *key
+                || draft.request.expected_catalog_revision != revision
+            {
+                return Err(review_changed());
+            }
+            Ok(Reviewed {
+                request: draft.request,
+                preview: draft.preview,
+                digest: draft.preview_digest,
+            })
+        }
+    }
+}
+
+/// The name a destructive change must be confirmed with. The rule is the core
+/// one that Admin also applies.
+fn confirmation(library: &Catalog, operation: &CatalogOperation) -> Option<String> {
+    Some(match operation.confirmation_target()? {
+        ConfirmationTarget::ProjectName(id) => group_name(library, id),
+        ConfirmationTarget::IndexName(id) => library.name_of(id),
+        ConfirmationTarget::Id(id) => id,
+    })
+}
+
+fn group_name(library: &Catalog, id: airk_core::index_catalog::QueryProjectId) -> String {
+    library
+        .groups()
+        .iter()
+        .find(|group| group.id == id)
+        .map_or_else(|| id.to_string(), |group| group.name.clone())
+}
+
+/// Where an interactive command shows its proposal and reads the answer.
+pub(in crate::cli) struct Terminal<'a> {
+    pub input: &'a mut dyn std::io::Read,
+    pub output: &'a mut dyn std::io::Write,
+}
+
+impl Terminal<'_> {
+    /// One complete line of at most 4 KiB, or nothing. A longer line is read
+    /// to its end, so that the shell does not get the rest as a command.
+    fn line(&mut self) -> std::io::Result<Option<String>> {
+        const LIMIT: usize = 4096;
+        let (mut line, mut byte) = (Vec::new(), [0]);
+        loop {
+            if self.input.read(&mut byte)? == 0 {
+                return Ok(None);
+            }
+            if byte[0] == b'\n' {
+                break;
+            }
+            if line.len() <= LIMIT {
+                line.push(byte[0]);
+            }
+        }
+        if line.len() > LIMIT {
+            return Ok(None);
+        }
+        // Only the line ending: a name may begin or end with a space.
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        Ok(String::from_utf8(line).ok())
+    }
+
+    /// Show `proposal` and ask. A destructive change asks for the name.
+    pub fn agrees(&mut self, proposal: &str, name: Option<&str>) -> Result<(), CliFailure> {
+        let question = match name {
+            Some(name) => {
+                let shown = quoted(name);
+                let escapes = if shown == format!("\"{name}\"") {
+                    ""
+                } else {
+                    ", with the character itself for each escape,"
+                };
+                format!("Type {shown}{escapes} to apply this change: ")
+            }
+            None => "Apply this change? [y/N] ".into(),
+        };
+        let answer = write!(self.output, "{}{question}", printable(proposal))
+            .and_then(|()| self.output.flush())
+            .and_then(|()| self.line())
+            .map_err(|error| internal(&format!("terminal: {error}")))?
+            .ok_or_else(|| {
+                refused(
+                    "review_declined",
+                    "The answer was not one complete line of at most 4096 bytes. Nothing was changed.",
+                )
+            })?;
+        let agreed = match name {
+            Some(name) => answer == name,
+            None => matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes"),
+        };
+        agreed
+            .then_some(())
+            .ok_or_else(|| refused("review_declined", "Nothing was changed."))
+    }
+}
+
+/// Preview or apply one catalog change. `edit` builds it from the current
+/// library, so an apply reviews the state as it is now. It gets the request
+/// nonce, from which a new group takes its ID.
+pub(in crate::cli) fn catalog(
+    native: &dyn Native,
+    change: &Change,
+    step: Step,
+    terminal: &mut Terminal,
+    edit: impl FnOnce(&Catalog, Incarnation) -> Result<Edit, CliFailure>,
+) -> Outcome {
+    if let Step::Apply { id, .. } = &step {
+        change.owns(id, Kind::Catalog)?;
+        if let Some(outcome) = settled(native, id) {
+            return outcome;
+        }
+    }
+    let library = Catalog::read(native)?;
+    let (key, caller) = match &step {
+        Step::Apply { id, .. } if library.revision != id.revision => return Err(review_changed()),
+        Step::Apply { id, .. } => (id.key.clone(), id.caller),
+        Step::Preview | Step::Ask => (mint(native)?, crate::journal::mint()?),
+    };
+    let edit = edit(&library, key.nonce)?;
+    let reviewed = review(native, edit, &key, caller, library.revision)?;
+    let name = confirmation(&library, &reviewed.request.operation);
+    let id = RequestId {
+        kind: Kind::Catalog,
+        key,
+        caller: reviewed.request.caller,
+        revision: library.revision,
+        change: change.digest(),
+        request: short(&reviewed.preview.request_digest),
+        review: short(&reviewed.digest),
+    };
+    match step {
+        Step::Preview => {
+            return Answer::new(
+                json!({
+                    "request_id": id.to_string(),
+                    "preview": value(&reviewed.preview)?,
+                    "preview_digest": reviewed.digest,
+                    "confirm": name,
+                }),
+                proposal(native, &reviewed.preview, &library)?
+                    + &next(&id, name.as_deref(), Shell::host()),
+            );
+        }
+        Step::Apply { id: expected, .. } if *expected != id => return Err(review_changed()),
+        Step::Apply { confirm, .. } => match &name {
+            Some(name) if confirm.as_ref() != Some(name) => {
+                return Err(refused(
+                    "confirmation_mismatch",
+                    &unconfirmed(name, Shell::host()),
+                ));
+            }
+            _ => {}
+        },
+        Step::Ask => terminal.agrees(
+            &proposal(native, &reviewed.preview, &library)?,
+            name.as_deref(),
+        )?,
+    }
+    let method = ControlMethod::CatalogApply {
+        request: reviewed.request,
+        preview_digest: reviewed.digest,
+    };
+    apply(native, &method, &id, APPLY_REPLAY_BUDGET)
+}
+
+const APPLY_REPLAY_BUDGET: Duration = Duration::from_secs(15);
+const RESPONSE_UNKNOWN: &str = "registry_response_unknown_retry_with_key";
+
+/// Send an accepted or reviewed change. The service finishes a change that it
+/// accepted only when it gets the identical request again, for example an
+/// exclusion that waits for a worker to stop. So the CLI repeats it for
+/// `budget`, which changes nothing a second time.
+fn apply(native: &dyn Native, method: &ControlMethod, id: &RequestId, budget: Duration) -> Outcome {
+    let response = replay_unknown_apply(
+        |until| native.ask_until(method.clone(), until),
+        Instant::now() + budget,
+        Instant::now,
+        std::thread::sleep,
+    )
+    .map_err(|failure| lost(failure, id))?;
+    match &response {
+        ControlResponse::CatalogApplied {
+            receipt,
+            fenced_receipt,
+        } => {
+            let mut document = json!({"request_id": id.to_string(), "receipt": value(receipt)?});
+            if let Some(fenced) = fenced_receipt {
+                document["fenced_receipt"] = value(fenced)?;
+            }
+            Answer::new(document, "Applied.")
+        }
+        ControlResponse::CatalogIndexSetupApplied { receipt } => Answer::new(
+            json!({"request_id": id.to_string(), "receipt": value(receipt)?}),
+            match &receipt.request.moves {
+                None => format!(
+                    "Added {} ({}). Indexing starts in the background.\nCheck it with: airk index status --in {}",
+                    receipt.request.name, receipt.index_id, receipt.index_id
+                ),
+                Some(_) => format!(
+                    "The index of {} ({}) moves to {}. AIRK builds it there in the background. The old index stays until the new one is ready.\nCheck it with: airk index status --in {}",
+                    receipt.request.name,
+                    receipt.index_id,
+                    shown_path(&receipt.request.registration.data_root),
+                    receipt.index_id
+                ),
+            },
+        ),
+        ControlResponse::CatalogOutcomeUnknown {
+            observation: Some(accepted),
+            ..
+        } if unfinished(accepted) => Err(pending(id)),
+        other => Err(lost(refusal(other), id)),
+    }
+}
+
+/// Whether the service holds this change as accepted and not finished.
+fn unfinished(accepted: &CatalogOutcomeObservation) -> bool {
+    match accepted {
+        CatalogOutcomeObservation::AuthorityFence { fence } => {
+            matches!(**fence, FenceObservation::Pending(_))
+        }
+        CatalogOutcomeObservation::IndexSetup { receipt } => receipt.stage != SetupStage::Ready,
+    }
+}
+
+fn pending(id: &RequestId) -> CliFailure {
+    let mut failure = CliFailure::new(
+        ExitClass::OutcomeUnknown,
+        CliError::new(
+            "change_pending",
+            true,
+            "The service accepted this change and has not finished it. To finish it, run the same command with --apply and the request ID.",
+        ),
+    )
+    .with_hint(&format!("airk doctor --request {id}"));
+    failure.error.request_id = Some(id.to_string());
+    failure
+}
+
+/// Replays the identical keyed apply while only its outcome is unknown. The
+/// first send is unbounded. A replay starts only while the clock reads before
+/// `deadline`, checked again after each pause, and its own wait ends at
+/// `deadline`. A replay that ends in error once the deadline has passed leaves
+/// the outcome unknown, so the last unknown answer is returned.
+fn replay_unknown_apply<E>(
+    mut send: impl FnMut(Option<Instant>) -> Result<ControlResponse, E>,
+    deadline: Instant,
+    mut clock: impl FnMut() -> Instant,
+    mut pause: impl FnMut(Duration),
+) -> Result<ControlResponse, E> {
+    const PAUSE: Duration = Duration::from_millis(200);
+    let unknown = |response: &ControlResponse| match response {
+        ControlResponse::Failure { code } => code == RESPONSE_UNKNOWN,
+        ControlResponse::CatalogOutcomeUnknown { .. } => true,
+        _ => false,
+    };
+    let mut response = send(None)?;
+    while unknown(&response) && clock() + PAUSE < deadline {
+        pause(PAUSE);
+        if clock() >= deadline {
+            break;
+        }
+        match send(Some(deadline)) {
+            Ok(next) => response = next,
+            Err(_) if clock() >= deadline => break,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(response)
+}
+
+/// Name the request in a failure whose change may have been applied.
+fn lost(mut failure: CliFailure, id: &RequestId) -> CliFailure {
+    if failure.error.code == RESPONSE_UNKNOWN {
+        failure.class = ExitClass::OutcomeUnknown;
+        failure.error.message =
+            "The service did not confirm whether the change was applied.".into();
+    }
+    let mut failure = uncertain(failure, &format!("airk doctor --request {id}"));
+    if failure.class == ExitClass::OutcomeUnknown {
+        failure.error.request_id = Some(id.to_string());
+    }
+    failure
+}
+
+/// The outcome of a request that the service accepted before: the first answer
+/// when it was applied, and otherwise that of finishing it now. Nothing when it
+/// was not accepted.
+fn settled(native: &dyn Native, id: &RequestId) -> Option<Outcome> {
+    let saved = match receipt(native, id) {
+        Ok(saved) => saved,
+        Err(failure) => return Some(Err(failure)),
+    };
+    if let Some(method) = &saved.unfinished {
+        return Some(apply(native, method, id, APPLY_REPLAY_BUDGET));
+    }
+    (saved.state() == State::Applied).then(|| {
+        let mut document = saved.document;
+        document["request_id"] = json!(id.to_string());
+        Answer::new(document, "Already applied.")
+    })
+}
+
+/// What became of a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::cli) enum State {
+    Applied,
+    Running,
+    NotApplied,
+}
+
+/// What the service saved for a request: `receipt`, null when it was not
+/// applied, the `fenced_receipt` of a change that closed running reads, and
+/// the `fence` of a change that is not finished. The receipt of a new folder
+/// names its own `stage`.
+pub(in crate::cli) struct Saved {
+    pub document: Value,
+    /// The accepted request that finishes the change when it is sent again.
+    unfinished: Option<ControlMethod>,
+}
+
+impl Saved {
+    pub fn state(&self) -> State {
+        if self.unfinished.is_some() {
+            State::Running
+        } else if self.document["receipt"].is_null() {
+            State::NotApplied
+        } else {
+            State::Applied
+        }
+    }
+}
+
+/// The codes with which the service answers a lookup that finds no receipt
+/// for a key of an earlier epoch.
+const NO_READABLE_RECEIPT: [&str; 2] = [
+    "catalog_receipt_outcome_unknown",
+    "invalid_registry_request",
+];
+
+/// Read what the service saved for `id`. A receipt of any other request, an ID
+/// of another folder library and an expired ID without a receipt are refused.
+pub(in crate::cli) fn receipt(native: &dyn Native, id: &RequestId) -> Result<Saved, CliFailure> {
+    let (namespace, epoch) =
+        crate::journal::epoch_with(|| native.ask(ControlMethod::RequestEpoch))?;
+    if namespace != id.key.namespace {
+        return Err(refused(
+            "review_changed",
+            "This request ID belongs to another folder library. Nothing was changed. Preview the change again.",
+        ));
+    }
+    let expired = id.key.epoch < epoch;
+    let (caller, key) = (id.caller, id.key.clone());
+    let response = native.ask(match id.kind {
+        Kind::Catalog => ControlMethod::CatalogReceipt { caller, key },
+        Kind::Setup => ControlMethod::CatalogIndexSetupReceipt { caller, key },
+    })?;
+    let owned = |digest: &Sha256Digest| {
+        if short(digest) == id.request {
+            return Ok(());
+        }
+        Err(refused(
+            "request_mismatch",
+            "The service saved another request under this ID. Copy the request_id that --preview printed, or preview the change again.",
+        ))
+    };
+    let mut unfinished = None;
+    let document = match &response {
+        ControlResponse::CatalogReceipt { receipt, fence } => {
+            if let Some(receipt) = receipt {
+                owned(&receipt.request_digest)?;
+            }
+            let mut saved = json!({"receipt": value(receipt)?});
+            match fence {
+                Some(FenceObservation::Applied(fenced)) => {
+                    owned(&fenced.metadata.request_digest)?;
+                    saved["receipt"] = value(&fenced.metadata)?;
+                    saved["fenced_receipt"] = value(fenced)?;
+                }
+                Some(FenceObservation::Pending(intent)) => {
+                    let digest = intent.request.identity();
+                    owned(&digest.map_err(|error| internal(&error.to_string()))?)?;
+                    saved["fence"] = value(fence)?;
+                    unfinished = Some(ControlMethod::CatalogApply {
+                        request: intent.request.clone(),
+                        preview_digest: intent.preview_digest,
+                    });
+                }
+                None => {}
+            }
+            saved
+        }
+        ControlResponse::CatalogReceiptUnprepared { request_digest, .. } => {
+            owned(request_digest)?;
+            json!({"receipt": null})
+        }
+        ControlResponse::CatalogIndexSetupReceipt { receipt } => {
+            if let Some(receipt) = receipt {
+                owned(&receipt.request_digest)?;
+                if receipt.stage != SetupStage::Ready {
+                    // The service matches a retry by its request. It checked
+                    // the reviewed storage when it accepted the first one.
+                    let draft = IndexSetupDraft::new(
+                        receipt.request.clone(),
+                        SetupStorageAction::ResumeReservedStorageClaim,
+                        receipt.request_digest,
+                    )
+                    .map_err(|error| internal(&error.to_string()))?;
+                    unfinished = Some(ControlMethod::CatalogIndexSetupApply { draft });
+                }
+            }
+            json!({"receipt": value(receipt)?})
+        }
+        ControlResponse::Failure { code }
+            if expired && NO_READABLE_RECEIPT.contains(&code.as_str()) =>
+        {
+            json!({"receipt": null})
+        }
+        other => return Err(refusal(other)),
+    };
+    let saved = Saved {
+        document,
+        unfinished,
+    };
+    if expired && saved.state() == State::NotApplied {
+        return Err(refused(
+            "request_epoch_expired",
+            "This request ID has expired, and AIRK has no saved result for it any more. The change may have been applied before. Look at the folder library, then preview the change again if you still need it.",
+        )
+        .with_hint("airk folder list"));
+    }
+    Ok(saved)
+}
+
+/// The setup that one command asks the service to review.
+pub(in crate::cli) struct SetupChange {
+    pub method: ControlMethod,
+    /// The storage that the index of an existing folder leaves.
+    pub from: Option<String>,
+}
+
+/// Preview or apply a new folder, or new storage for an existing one.
+pub(in crate::cli) fn setup(
+    native: &dyn Native,
+    change: &Change,
+    step: Step,
+    terminal: &mut Terminal,
+    select: impl FnOnce(RequestKey, CatalogRevision) -> Result<SetupChange, CliFailure>,
+) -> Outcome {
+    let applying = matches!(step, Step::Apply { .. });
+    let (key, revision) = match &step {
+        Step::Apply { id, .. } => {
+            change.owns(id, Kind::Setup)?;
+            if let Some(outcome) = settled(native, id) {
+                return outcome;
+            }
+            (id.key.clone(), id.revision)
+        }
+        Step::Preview | Step::Ask => {
+            let mut pages = Pages::new(native);
+            pages.all(CatalogKind::Indexes, None)?;
+            let revision = pages.revision.ok_or_else(review_changed)?;
+            (mint(native)?, revision)
+        }
+    };
+    let SetupChange { method, from } = select(key.clone(), revision)?;
+    let from = from.as_deref();
+    let response = native.ask(method)?;
+    let ControlResponse::CatalogIndexSetupDraft {
+        draft,
+        request_digest,
+        likely_omitted,
+    } = &response
+    else {
+        let failure = refusal(&response);
+        return Err(
+            if applying && failure.error.code == CatalogRevisionChanged::CODE {
+                review_changed()
+            } else {
+                failure
+            },
+        );
+    };
+    let id = RequestId {
+        kind: Kind::Setup,
+        key,
+        caller: draft.request.caller,
+        revision,
+        change: change.digest(),
+        request: short(request_digest),
+        review: short(&framed_digest(
+            b"airk.cli/setup-review/1",
+            &[value(draft)?.to_string().as_bytes()],
+        )),
+    };
+    match step {
+        Step::Preview => {
+            let mut document = json!({
+                "request_id": id.to_string(),
+                "draft": value(draft)?,
+                "request_digest": request_digest,
+            });
+            if let Some(omitted) = likely_omitted {
+                document["likely_omitted"] = value(omitted)?;
+            }
+            return Answer::new(
+                document,
+                setup_proposal(draft, from) + &next(&id, None, Shell::host()),
+            );
+        }
+        Step::Apply { id: expected, .. } if *expected != id => return Err(review_changed()),
+        Step::Apply { .. } => {}
+        Step::Ask => terminal.agrees(&setup_proposal(draft, from), None)?,
+    }
+    let method = ControlMethod::CatalogIndexSetupApply {
+        draft: draft.clone(),
+    };
+    apply(native, &method, &id, APPLY_REPLAY_BUDGET)
+}
+
+/// What an apply without the exact name says.
+fn unconfirmed(name: &str, shell: Shell) -> String {
+    match line(&option("--confirm", name), shell) {
+        Ok(words) => format!("To apply this change, add {words}."),
+        Err(reason) => format!(
+            "To apply this change, run the command without --apply and type the name when it asks. With --apply, {}",
+            unrepeatable(reason, &visible_json(&json!({"confirm": name}).to_string()))
+        ),
+    }
+}
+
+/// How to apply a previewed change. The question at the terminal takes a name
+/// that no command line can carry.
+fn next(id: &RequestId, confirm: Option<&str>, shell: Shell) -> String {
+    let id = id.to_string();
+    let mut words = option("--apply", &id);
+    let mut request = json!({"apply": id});
+    if let Some(name) = confirm {
+        words.extend(option("--confirm", name));
+        request["confirm"] = name.into();
+    }
+    match line(&words, shell) {
+        Ok(words) => {
+            format!("Nothing was changed. To apply it, run the same command with:\n  {words}\n")
+        }
+        Err(reason) => format!(
+            "Nothing was changed. To apply it, run the same command without --preview and type the name when it asks.\nWith --apply, {}\n",
+            unrepeatable(reason, &visible_json(&request.to_string()))
+        ),
+    }
+}
+
+fn setup_proposal(draft: &IndexSetupDraft, from: Option<&str>) -> String {
+    let request = &draft.request;
+    let to = shown_path(&request.registration.data_root);
+    if let Some(from) = from {
+        return format!(
+            "Move the index of folder {}\n  From: {}\n  To: {to}\n  AIRK builds the index again there. Until it is ready, searches and the Workbench cannot read the folder.\n  AIRK then deletes the old index.\n  Limits that were set only for this folder return to the default.\n  Your files stay.\n",
+            request.name,
+            shown_path(from),
+        );
+    }
+    let mut text = format!(
+        "Add folder {}\n  Path: {}\n  Storage: {to}\n  Watching: {}\n",
+        request.name,
+        shown_path(&request.registration.root),
+        if request.setup_watch { "on" } else { "off" },
+    );
+    for exclusion in &request.exclusions {
+        text.push_str(&format!(
+            "  Left out: {}{}\n",
+            exclusion.path,
+            match exclusion.kind {
+                PathScope::Exact => "",
+                PathScope::Subtree => " and everything below it",
+            }
+        ));
+    }
+    text
+}
+
+/// One stored index and its size. A count that stopped early is a lower bound.
+pub(super) fn stored_text(kept: &RetainedIndex) -> String {
+    let bytes = match kept.bytes {
+        bytes @ 0..1024 => format!("{bytes} bytes"),
+        bytes => {
+            let mut size = bytes as f64 / 1024.0;
+            let mut unit = "KiB";
+            for larger in ["MiB", "GiB", "TiB"] {
+                if size < 1024.0 {
+                    break;
+                }
+                (size, unit) = (size / 1024.0, larger);
+            }
+            format!("{size:.1} {unit}")
+        }
+    };
+    format!(
+        "{} ({}{bytes} in {} {})",
+        shown_path(&kept.data_root),
+        if kept.complete { "" } else { "at least " },
+        kept.files,
+        if kept.files == 1 { "file" } else { "files" },
+    )
+}
+
+/// The source roots of the folders that a proposal names.
+struct Places(BTreeMap<SourceRootId, CatalogSource>);
+
+impl Places {
+    fn read(
+        native: &dyn Native,
+        library: &Catalog,
+        folders: impl IntoIterator<Item = IndexId>,
+    ) -> Result<Self, CliFailure> {
+        let mut pages = Pages::at(native, library.revision);
+        let mut roots = BTreeMap::new();
+        for folder in folders.into_iter().collect::<BTreeSet<_>>() {
+            for source in pages.sources(folder)? {
+                roots.insert(source.id, source);
+            }
+        }
+        Ok(Self(roots))
+    }
+
+    /// A path as the index spells it: `.`, `docs` or `@shared/docs`.
+    fn spell(&self, root: SourceRootId, path: &str) -> String {
+        let aliases = match self.0.get(&root) {
+            Some(source) if source.owner => Vec::new(),
+            Some(source) => source.aliases.clone(),
+            None => vec![root.to_string()],
+        };
+        TreeRoot {
+            source_root_id: root,
+            aliases,
+        }
+        .spell(path)
+    }
+
+    /// The directory on disk of a source root.
+    fn directory(&self, root: SourceRootId) -> String {
+        self.0.get(&root).map_or_else(
+            || root.to_string(),
+            |source| shown_path(&source.canonical_path),
+        )
+    }
+
+    fn rules(&self, library: &Catalog, rules: &[GroupRuleDraft]) -> String {
+        rules
+            .iter()
+            .map(|rule| {
+                format!(
+                    "  {} {}:{}\n",
+                    rule.mode.as_str(),
+                    library.name_of(rule.at.index_id),
+                    self.spell(rule.at.source_root_id, &rule.at.path)
+                )
+            })
+            .collect()
+    }
+
+    /// Every withheld location also withholds what is below it.
+    fn withheld(&self, exclusions: &[Location]) -> String {
+        exclusions
+            .iter()
+            .map(|at| {
+                format!(
+                    "  Withheld: {} and everything below it, in {}\n",
+                    self.spell(at.source_root_id, &at.path),
+                    self.directory(at.source_root_id)
+                )
+            })
+            .collect()
+    }
+}
+
+/// The change in words, from the operation the service reviewed.
+fn proposal(
+    native: &dyn Native,
+    preview: &CatalogPreview,
+    library: &Catalog,
+) -> Result<String, CliFailure> {
+    let places = |folders: Vec<IndexId>| Places::read(native, library, folders);
+    let of_rules =
+        |rules: &[GroupRuleDraft]| places(rules.iter().map(|rule| rule.at.index_id).collect());
+    let mut text = match &preview.operation {
+        CatalogOperation::CreateGroup { name, rules, .. } => {
+            format!(
+                "Create group {name}\n{}",
+                of_rules(rules)?.rules(library, rules)
+            )
+        }
+        CatalogOperation::SetGroupRules { id, rules, .. } => format!(
+            "Change group {} to\n{}",
+            group_name(library, *id),
+            of_rules(rules)?.rules(library, rules)
+        ),
+        CatalogOperation::RenameProject { id, name, .. } => {
+            format!("Rename group {} to {name}\n", group_name(library, *id))
+        }
+        CatalogOperation::DeleteProject { id, .. } => format!(
+            "Remove group {}. Its folders stay in the library.\n",
+            group_name(library, *id)
+        ),
+        CatalogOperation::RenameIndex { id, name, .. } => {
+            format!("Rename folder {} to {name}\n", library.name_of(*id))
+        }
+        CatalogOperation::RetireIndex { id, .. } => format!(
+            "Remove folder {} from the library. AIRK stops indexing and searching it.\n  Your files stay.\n  The stored index stays on disk until you delete it with airk index purge.\n",
+            library.name_of(*id)
+        ),
+        CatalogOperation::PurgeIndex { id, .. } => {
+            let mut text = format!(
+                "Delete the index and the usage counts of the removed folder {}\n",
+                library.name_of(*id)
+            );
+            for kept in &preview.retained_index {
+                text.push_str(&format!("  Stored in: {}\n", stored_text(kept)));
+            }
+            text + "  Your files stay. To search the folder again, add it, and AIRK builds a new index.\n"
+        }
+        CatalogOperation::ChangeIndexPolicy {
+            id,
+            change: PolicyChange::Trim { selector, .. },
+            ..
+        } => {
+            let places = places(vec![*id])?;
+            let (what, reach) = match selector.kind {
+                PathScope::Exact => ("one file", "this file only"),
+                PathScope::Subtree => ("a directory", "this directory and everything below it"),
+            };
+            format!(
+                "Leave {what} out of folder {} and delete what AIRK indexed there. Your files stay.\n  Source root: {}\n  Path: {} ({reach})\n",
+                library.name_of(*id),
+                places.directory(selector.source_root_id),
+                places.spell(selector.source_root_id, &selector.path),
+            )
+        }
+        CatalogOperation::SetAgentAvailability {
+            id,
+            enabled,
+            exclusions,
+            ..
+        } => format!(
+            "Turn MCP access {} for folder {}\n{}",
+            if *enabled { "on" } else { "off" },
+            library.name_of(*id),
+            places(vec![*id])?.withheld(exclusions)
+        ),
+        _ => "Change the folder library\n".into(),
+    };
+    if preview.authority_fence_required {
+        text.push_str("  Reads that are running may stop.\n");
+    }
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests;

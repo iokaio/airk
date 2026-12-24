@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Node 24+: read AIRK's local JSON API from the native endpoint record.
-// Plain HTTP on 127.0.0.1 with no token (U110); reads need a scope:
-// --index/--set (repeatable) or --workspace.
+// Plain HTTP on 127.0.0.1. Set --scope to the index or group selected for agent reads.
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -26,24 +25,7 @@ async function privateBytes(filename, maximum) {
     } finally { await file.close(); }
 }
 
-function scoped(arguments_, indexes = [], sets = [], workspace) {
-    // U110: merge per-call scope selectors into the tool arguments.
-    if (!arguments_ || typeof arguments_ !== 'object' || Array.isArray(arguments_)) throw new Error('Use a JSON argument object');
-    const merged = { ...arguments_ };
-    for (const [key, values] of [['index_ids', indexes], ['index_set_ids', sets]]) {
-        if (!values.length) continue;
-        const existing = merged[key] ?? [];
-        if (!Array.isArray(existing)) throw new Error(key + ' must be a list');
-        merged[key] = [...existing, ...values.filter(value => !existing.includes(value))];
-    }
-    if (workspace !== undefined) {
-        if (!path.isAbsolute(workspace) || (merged.workspace !== undefined && merged.workspace !== workspace)) throw new Error('Use one absolute workspace folder');
-        merged.workspace = workspace;
-    }
-    return merged;
-}
-
-async function query(controlDir, tool, arguments_ = {}) {
+async function query(controlDir, tool, arguments_ = {}, scope) {
     if (typeof controlDir !== 'string' || !path.isAbsolute(controlDir)) throw new Error('Expected the absolute service control directory');
     const native = path.join(controlDir, 'http-1');
     const endpoint = JSON.parse((await privateBytes(path.join(native, 'endpoint.json'), 64 * 1024)).toString('utf8'));
@@ -51,18 +33,22 @@ async function query(controlDir, tool, arguments_ = {}) {
     const match = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/mcp$/.exec(endpoint.url);
     if (!match || Number(match[1]) > 65535) throw new Error('Invalid loopback endpoint');
     let route = '/api/v1/tools', body;
+    const headers = {};
     if (tool !== undefined) {
         if (!/^[A-Za-z0-9_]{1,64}$/.test(tool) || !arguments_ || typeof arguments_ !== 'object' || Array.isArray(arguments_)) throw new Error('Use an advertised tool and JSON argument object');
         route += '/' + tool;
         body = Buffer.from(JSON.stringify(arguments_), 'utf8');
         if (body.length > 65536) throw new Error('Request exceeds transport budget');
+        headers['Content-Type'] = 'application/json';
+        headers['Content-Length'] = body.length;
+        if (scope !== undefined) headers['X-AIRK-Scope'] = Buffer.from(scope, 'utf8').toString('latin1');
     }
     return new Promise((resolve, reject) => {
         // Plain HTTP straight to the literal loopback address. agent:false
         // keeps one owned connection and no environment proxy is consulted.
         const request = http.request({ hostname: '127.0.0.1', port: Number(match[1]), path: route, method: body ? 'POST' : 'GET',
             agent: false, maxHeaderSize: 65536,
-            headers: body ? { 'Content-Type': 'application/json', 'Content-Length': body.length } : {} }); // U110: no Authorization header.
+            headers });
         const timer = setTimeout(() => request.destroy(new Error('Request deadline exhausted')), 125000);
         const done = (error, result) => { clearTimeout(timer); if (error) reject(error); else resolve(result); };
         request.once('error', error => done(error));
@@ -78,25 +64,21 @@ async function query(controlDir, tool, arguments_ = {}) {
 }
 
 async function main(argv) {
-    const options = {}, indexes = [], sets = [];
+    const options = {};
     for (let i = 0; i < argv.length; i += 2) {
         const [flag, value] = [argv[i], argv[i + 1]];
         if (value === undefined) throw new Error('Invalid arguments');
-        if (flag === '--index') indexes.push(value);
-        else if (flag === '--set') sets.push(value);
-        else if (['--control-dir', '--tool', '--arguments', '--arguments-file', '--workspace'].includes(flag) && options[flag] === undefined) options[flag] = value;
+        if (['--control-dir', '--tool', '--arguments', '--arguments-file', '--scope'].includes(flag) && options[flag] === undefined) options[flag] = value;
         else throw new Error('Invalid arguments');
     }
     if (!options['--control-dir']) throw new Error('Expected --control-dir <absolute service control directory>');
     if (options['--arguments'] && options['--arguments-file']) throw new Error('Choose one argument input');
-    const scope = indexes.length || sets.length || options['--workspace'] !== undefined;
-    if (scope && options['--tool'] === undefined) throw new Error('Scope options need --tool');
+    const scope = options['--scope'];
+    if (scope !== undefined && options['--tool'] === undefined) throw new Error('--scope needs --tool');
     const arguments_ = options['--arguments-file'] ? (await privateBytes(options['--arguments-file'], 65536)).toString('utf8') : options['--arguments'] || '{}';
-    const parsed = JSON.parse(arguments_);
-    const sent = options['--tool'] === undefined ? parsed : scoped(parsed, indexes, sets, options['--workspace']);
-    const { status, result } = await query(options['--control-dir'], options['--tool'], sent);
+    const { status, result } = await query(options['--control-dir'], options['--tool'], JSON.parse(arguments_), scope);
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     return status === 200 && !result?.isError ? 0 : 1;
 }
-module.exports = { query, scoped };
+module.exports = { query };
 if (require.main === module) main(process.argv.slice(2)).then(code => { process.exitCode = code; }, () => { process.stderr.write('AIRK local HTTP read failed; check the service control directory and native status.\n'); process.exitCode = 1; });

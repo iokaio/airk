@@ -107,6 +107,7 @@ fn refused_project_cleanup_keeps_the_guard_and_allows_another_retirement_draft()
     let lease = airk_store::service::ServiceLease::acquire(&runtime)?;
     let mut registry = ServiceRegistry::open_for_service(&lease, service)?;
     let mut setup = |name: &str, seed| -> Result<(ProjectRegistration, IndexId)> {
+        std::fs::create_dir(base.join(format!("{name}-source")))?;
         let registration = ProjectRegistration::new(
             base.join(format!("{name}-source")).to_str().unwrap().into(),
             base.join(format!("{name}-data")).to_str().unwrap().into(),
@@ -144,6 +145,9 @@ fn refused_project_cleanup_keeps_the_guard_and_allows_another_retirement_draft()
     };
 
     let binding = registration.binding;
+    let approved = registry
+        .catalog_index_for_binding(binding)?
+        .context("approved folder")?;
     let review = selection(&registry, retired, 61)?;
     let reviewed = draft(&mut registry, &runtime, &review)?;
     let request = &reviewed.request;
@@ -166,6 +170,18 @@ fn refused_project_cleanup_keeps_the_guard_and_allows_another_retirement_draft()
         &[],
     )?;
     registry.catalog_apply_fenced(request, reviewed.preview_digest, intent.prepared_digest)?;
+    // The user removed the folder. Its files wait for a reviewed purge.
+    assert!(registry.pending_project_removals(None, 1)?.is_empty());
+    let mut purge = request.clone();
+    (purge.key.namespace, purge.key.epoch) = registry.saved_request_epoch()?;
+    purge.key.nonce = Incarnation::from_bytes([63; 16]);
+    purge.expected_catalog_revision = registry.catalog_state()?.context("catalog state")?.revision;
+    purge.operation = airk_core::catalog_management::CatalogOperation::PurgeIndex {
+        id: retired,
+        expected_definition_revision: approved.definition_revision.next()?,
+    };
+    let preview = registry.catalog_preview(&purge)?.identity()?;
+    registry.catalog_apply(&purge, preview)?;
 
     let data = std::path::Path::new(&registration.data_root);
     let collections = data.join("collections-1.4");

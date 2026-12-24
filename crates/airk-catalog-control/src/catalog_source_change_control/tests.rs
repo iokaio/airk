@@ -309,6 +309,29 @@ fn native_unblock_review_recovers_terminal_pending_trim_without_requalifying_rem
     );
     assert_eq!(std::fs::read(preserved_path)?, b"original source bytes");
     assert!(original_path.is_dir());
+
+    // The rule is gone, but the policy still binds the folders of the index. The person is told so (UT-029).
+    registry.cancel_pending(after.job)?;
+    for change in [
+        SourceMutationSelection::RemoveRoot {
+            alias: "support".into(),
+        },
+        SourceMutationSelection::AddRoot {
+            alias: "extra".into(),
+            path: control.with_file_name("extra").to_str().unwrap().into(),
+        },
+    ] {
+        selection.key.nonce = Incarnation::from_bytes([88; 16]);
+        selection.expected_catalog_revision = registry.catalog_state()?.unwrap().revision;
+        selection.change = change;
+        let refused = draft_native(&mut registry, &control, &selection, caller, engine)
+            .expect_err("an index with an exclusion policy keeps its source folders");
+        assert!(
+            refused
+                .is::<airk_store::service::registry::catalog::source_change::SourceFoldersFixed>(),
+            "{refused:#}"
+        );
+    }
     Ok(())
 }
 
@@ -623,7 +646,9 @@ fn native_retirement_draft_remains_available_after_accepted_source_change() -> R
         instance,
         Sha256Digest::from_bytes([2; 32]),
     )?;
+    // Removing a folder keeps its files and its index, so nothing on the disk changes.
     assert!(!retirement.preview.file_data_changes);
+    assert_wrong_file_change_flag_refused(&retirement)?;
     assert_wrong_file_change_flag_refused(&retirement)?;
     assert!(
         matches!(retirement.request.operation,CatalogOperation::RetireIndex {expected_source_revision,..} if expected_source_revision==index.source_revision.next()?)
@@ -678,6 +703,7 @@ fn fixture() -> Result<(tempfile::TempDir, PathBuf, IndexReview)> {
         tombstone: false,
         source_import: SourceImportState::Complete,
         description: None,
+        index_data: None,
     };
     let sources = vec![
         CatalogSource {

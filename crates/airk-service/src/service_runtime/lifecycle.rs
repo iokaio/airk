@@ -17,10 +17,12 @@ use airk_core::{
     identity::Incarnation,
     install_record::StartMode,
     service::RequestKey,
-    service_lifecycle::{LifecycleAction, LifecyclePhase, LifecycleRecord, LifecycleRequest},
+    service_lifecycle::{
+        KeepRunningChange, LifecycleAction, LifecyclePhase, LifecycleRecord, LifecycleRequest,
+    },
 };
 use airk_store::service::registry::ServiceRegistry;
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use std::path::Path;
 
 const REGISTRY: &str = "service-1.4.sqlite3";
@@ -101,15 +103,28 @@ pub(super) fn admit_start(root: &Path, mode: StartMode) -> Result<()> {
     })
 }
 
+#[derive(Debug)]
+pub(super) struct ServiceExplicitlyStopped;
+
+impl std::fmt::Display for ServiceExplicitlyStopped {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("service_explicitly_stopped")
+    }
+}
+
 /// Honor the saved Stop after startup recovery and lifecycle admission.
 pub(super) fn require_saved_start(root: &Path) -> Result<()> {
     if root.join(REGISTRY).try_exists()? {
         match ServiceRegistry::open_saved(root)
             .and_then(|registry| registry.service_explicitly_stopped())
         {
-            Ok(stopped) => ensure!(!stopped, "service_explicitly_stopped"),
+            Ok(true) => return Err(anyhow::Error::msg(ServiceExplicitlyStopped)),
+            Ok(false) => {}
             Err(error)
-                if error.is::<airk_store::service::registry::catalog::AdmissionPending>() =>
+                if error.is::<airk_store::service::registry::catalog::AdmissionPending>()
+                    || error
+                        .is::<airk_store::service::registry::catalog::RegistrySchemaUnsupported>(
+                        ) =>
             {
                 return Err(error);
             }
@@ -152,6 +167,25 @@ pub(super) fn status(root: &Path) -> Result<(bool, Option<LifecycleRecord>)> {
         saved.service_explicitly_stopped()?,
         saved.pending_lifecycle()?,
     ))
+}
+
+/// The saved choice at a start. Without a readable registry the service stays
+/// running, as it does when the user chose nothing.
+pub(super) fn keep_running(root: &Path) -> bool {
+    ServiceRegistry::open_saved(root)
+        .and_then(|registry| registry.keep_running())
+        .unwrap_or(true)
+}
+
+pub(super) fn set_keep_running(
+    root: &Path,
+    change: KeepRunningChange,
+    check: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    ServiceRegistry::with_existing_lifecycle(root, namespace(root)?, |ledger| {
+        check()?;
+        ledger.set_keep_running(change)
+    })
 }
 
 /// The typed failure code for a refused lifecycle request: the ledger's own

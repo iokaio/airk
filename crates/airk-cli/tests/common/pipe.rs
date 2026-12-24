@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A test-side `RemoteTools` that reads through the service pipe (M3
-//! `ToolsCall`) with one fixed remaining read authority: a window selection
-//! (W1 `WindowOpen`, then W4 `WindowScopeGrant`) or a U105 open read. It is a
-//! transport adapter only: every result is the service's own envelope, and a
-//! refusal before a result is an error carrying the complete native response.
+//! Window lifecycle and configured agent reads through the protected service pipe.
 #![allow(dead_code)]
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
     index_catalog::{CatalogRevision, IndexId, QueryProjectId},
-    service::{ControlMethod, ControlResponse, ToolSelection, WindowLease, WindowScopeSelection},
+    service::{ControlMethod, ControlResponse, WindowLease, WindowScopeSelection},
 };
 use airk_mcp::remote::{RemoteFuture, RemoteTools};
 use anyhow::{Context, Result, bail, ensure};
@@ -54,23 +50,6 @@ impl Window {
             catalog_revision: self.catalog_revision,
         }
     }
-    pub fn tool_selection(&self) -> ToolSelection {
-        ToolSelection::Window {
-            window_id: self.window_id,
-            lease: self.lease.clone(),
-        }
-    }
-    /// The in-process `airk` session route reading through this window.
-    pub fn route(&self) -> airkctl::cli::WindowRoute {
-        airkctl::cli::WindowRoute {
-            window_id: self.window_id,
-            lease: self.lease.clone(),
-            instance: self.service_instance,
-            selection: Some(self.selection.clone()),
-            grant_anchor: Some(self.scope_identity),
-            refused: None,
-        }
-    }
 }
 
 pub async fn clock(control: &Path) -> Result<airk_core::service::CatalogClock> {
@@ -88,7 +67,6 @@ pub async fn clock(control: &Path) -> Result<airk_core::service::CatalogClock> {
         .context("service has no catalog clock")
 }
 
-/// W1 then W4 at the service's current catalog revision.
 pub async fn open_window(
     control: &Path,
     label: &str,
@@ -98,6 +76,24 @@ pub async fn open_window(
     let clock = clock(control)
         .await
         .context("window open: reading the service catalog clock (Health)")?;
+    open_window_for(
+        control,
+        label,
+        WindowScopeSelection {
+            namespace: clock.namespace,
+            expected_catalog_revision: clock.revision,
+            index_ids,
+            project_ids,
+        },
+    )
+    .await
+}
+
+pub async fn open_window_for(
+    control: &Path,
+    label: &str,
+    selection: WindowScopeSelection,
+) -> Result<Window> {
     let opened = super::registry::request(
         control,
         ControlMethod::WindowOpen {
@@ -120,20 +116,18 @@ pub async fn open_window(
         window_id,
         lease,
         service_instance,
-        selection: WindowScopeSelection {
-            namespace: clock.namespace,
-            expected_catalog_revision: clock.revision,
-            index_ids,
-            project_ids,
-        },
         scope_identity: Sha256Digest::from_bytes([0; 32]),
-        catalog_revision: clock.revision,
+        catalog_revision: selection.expected_catalog_revision,
+        selection,
         open_ttl_ms: ttl_ms,
         last_lease_ack: Arc::new(Mutex::new(Instant::now())),
     };
-    grant(control, &mut window)
-        .await
-        .context("window open: W4 WindowScopeGrant at the observed catalog revision")?;
+    if let Err(error) = grant(control, &mut window).await {
+        close_window(control, &window).await?;
+        return Err(
+            error.context("window open: W4 WindowScopeGrant at the observed catalog revision")
+        );
+    }
     Ok(window)
 }
 
@@ -343,86 +337,35 @@ pub async fn close_window(control: &Path, window: &Window) -> Result<()> {
     Ok(())
 }
 
-enum Authority {
-    Window(Mutex<Window>),
-    Open(ToolSelection),
-}
-
-/// Pipe reads under one fixed authority.
 pub struct PipeTools {
     control: PathBuf,
-    authority: Authority,
+    scope: IndexId,
 }
 
 impl PipeTools {
-    pub fn window(control: &Path, window: Window) -> Arc<Self> {
+    pub fn open(control: &Path, scope: IndexId) -> Arc<Self> {
         Arc::new(Self {
             control: control.into(),
-            authority: Authority::Window(Mutex::new(window)),
+            scope,
         })
     }
-    pub fn open(control: &Path, index_ids: &[IndexId]) -> Arc<Self> {
-        Arc::new(Self {
-            control: control.into(),
-            authority: Authority::Open(ToolSelection::Open {
-                index_ids: index_ids.iter().map(ToString::to_string).collect(),
-                index_set_ids: Vec::new(),
-                workspace: None,
-            }),
-        })
-    }
-    pub async fn open_window(
-        control: &Path,
-        label: &str,
-        index_ids: Vec<IndexId>,
-        project_ids: Vec<QueryProjectId>,
-    ) -> Result<Arc<Self>> {
-        Ok(Self::window(
-            control,
-            open_window(control, label, index_ids, project_ids).await?,
-        ))
-    }
-    /// The window this adapter reads through, if any.
-    pub fn current_window(&self) -> Option<Window> {
-        match &self.authority {
-            Authority::Window(window) => Some(window.lock().unwrap().clone()),
-            Authority::Open(_) => None,
-        }
-    }
-    /// Re-grant the window at the current catalog revision.
-    pub async fn regrant(&self) -> Result<()> {
-        let Authority::Window(window) = &self.authority else {
-            bail!("only a window selection is re-granted");
-        };
-        let mut current = window.lock().unwrap().clone();
-        regrant(&self.control, &mut current).await?;
-        *window.lock().unwrap() = current;
-        Ok(())
-    }
-    pub fn tool_selection(&self) -> ToolSelection {
-        match &self.authority {
-            Authority::Window(window) => window.lock().unwrap().tool_selection(),
-            Authority::Open(selection) => selection.clone(),
-        }
-    }
+
     async fn forward(
         &self,
         tool: String,
         arguments: serde_json::Map<String, serde_json::Value>,
-        read_attempt: Option<airk_core::read_attempt::ReadAttemptBudget>,
     ) -> Result<serde_json::Value> {
-        if let Some(window) = self.current_window() {
-            renew(&self.control, &window).await?;
-        }
         let response = super::registry::request(
             &self.control,
-            ControlMethod::ToolsCall {
-                tool,
+            ControlMethod::AgentTool {
+                read_attempt: super::registry::read_attempt(
+                    Instant::now() + airk_core::read_attempt::read_budget_for_tool(&tool),
+                )?,
+                name: tool,
                 arguments,
-                selection: self.tool_selection(),
-                response_mode: airk_core::service::ToolResponseMode::Full,
+                scope: Some(self.scope.to_string()),
+                workspace: None,
                 usage_client: airk_core::usage::ClientFamily::Unknown,
-                read_attempt,
             },
         )
         .await?;
@@ -435,16 +378,15 @@ impl PipeTools {
         }
     }
 }
-
 impl RemoteTools for PipeTools {
     fn call(
         &self,
         tool: String,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> RemoteFuture<'_> {
-        // As `airk tools call` sends it: no caller read allowance, so the
+        // No caller read allowance, so the
         // service owns the read's lifetime and retry credit.
-        Box::pin(self.forward(tool, arguments, None))
+        Box::pin(self.forward(tool, arguments))
     }
     fn close(&self) {}
 }

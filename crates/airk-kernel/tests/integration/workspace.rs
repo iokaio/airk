@@ -340,21 +340,6 @@ fn collections_share_one_disk_root_without_cross_retrieval() -> anyhow::Result<(
     let usage = ka.collections()?;
     assert_eq!(usage.len(), 2);
     assert!(usage.iter().all(|c| c.disk_bytes > 0));
-    let store = FileStore::new(state.path().join("collections-1.2/project-b"));
-    let lock = store.lock()?;
-    assert!(ka.remove_collection("project-b").is_err());
-    assert!(kb.status().is_ok());
-    drop(lock);
-    let removed = ka.remove_collection("project-b")?;
-    assert_eq!(removed.status, "removed-derived-index");
-    assert!(b.path().join("same.rs").exists());
-    assert!(
-        Kernel::open_collection(b.path(), Some(state.path().into()), "project-b")?
-            .status()
-            .is_err()
-    );
-    assert!(ka.status().is_ok());
-    assert!(ka.remove_collection("../project-a").is_err());
     Ok(())
 }
 
@@ -464,26 +449,6 @@ fn document_categories_roundtrip_with_metadata_budgets_and_extractor_refresh() -
     assert_eq!(
         kernel.facts(&fact_query("requirement", 8192))?.facts.len(),
         1
-    );
-    Ok(())
-}
-
-#[test]
-fn removed_and_rebuilt_collection_cannot_reuse_old_worker_candidates() -> anyhow::Result<()> {
-    let root = tempfile::tempdir()?;
-    fs::write(root.path().join("old.rs"), "fn old_symbol() {}")?;
-    let worker = Kernel::open(root.path(), None)?;
-    worker.index()?;
-    assert_eq!(worker.search(&query("old_symbol"))?.hits.len(), 1);
-    worker.remove_collection("default")?;
-    fs::remove_file(root.path().join("old.rs"))?;
-    fs::write(root.path().join("new.rs"), "fn new_symbol() {}")?;
-    let writer = Kernel::open(root.path(), None)?;
-    assert_eq!(writer.index()?.generation, 2);
-    assert!(worker.search(&query("old_symbol"))?.hits.is_empty());
-    assert_eq!(
-        worker.search(&query("new_symbol"))?.hits[0].citation.path,
-        "new.rs"
     );
     Ok(())
 }

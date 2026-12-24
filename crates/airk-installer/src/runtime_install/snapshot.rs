@@ -225,9 +225,7 @@ mod tests {
                     prepare: false,
                     incarnation: caller,
                     settings: Sha256Digest::from_bytes([2; 32]),
-                    configuration: ProjectConfiguration::Usage {
-                        mode: airk_core::usage::RecordingMode::Disabled,
-                    },
+                    configuration: ProjectConfiguration::ResetScanLimits,
                 },
                 Sha256Digest::from_bytes([3; 32]),
             )?;

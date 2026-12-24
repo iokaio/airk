@@ -122,6 +122,6 @@ async function main(): Promise<void> {
     const platform = (process.platform === 'win32' || process.platform === 'darwin' ? process.platform : 'linux') as Platform;
     const result = await editorUninstall(extensionsDir, os.userInfo().homedir, platform, process.env.APPDATA);
     if (result === 'unsupported') { process.stdout.write('AIRK: editor storage location not recognized; nothing was removed.\n'); return; }
-    process.stdout.write(`AIRK: editor storage ${result}. AIRK Service, its indexes and agent configuration were not changed.\n`);
+    process.stdout.write(`AIRK: editor storage ${result}. The AIRK service, its indexes and agent settings were not changed.\n`);
 }
 if (require.main === module) { void main().catch(error => { process.stderr.write(String(error) + '\n'); process.exitCode = 1; }); }

@@ -75,56 +75,42 @@ fn require_single_link(path: &Path, links: u64) -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
 fn reject_opened_file_aliases(path: &Path, file: &std::fs::File) -> Result<()> {
-    let metadata = file.metadata()?;
-    require_regular_leaf(&metadata)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        require_single_link(path, metadata.nlink())
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::{
-            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-        };
-        let mut information = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
-        // SAFETY: the owned file handle and correctly sized output live through
-        // the native call. No file content is read by this observation.
-        ensure!(
-            unsafe {
-                GetFileInformationByHandle(file.as_raw_handle().cast(), information.as_mut_ptr())
-            } != 0,
-            "managed file identity inspection failed"
-        );
-        let information = unsafe { information.assume_init() };
-        require_single_link(path, u64::from(information.nNumberOfLinks))
-    }
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    require_regular_leaf(&file.metadata()?)?;
+    let mut information = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+    // SAFETY: the owned file handle and correctly sized output live through
+    // the native call. No file content is read by this observation.
+    ensure!(
+        unsafe {
+            GetFileInformationByHandle(file.as_raw_handle().cast(), information.as_mut_ptr())
+        } != 0,
+        "managed file identity inspection failed"
+    );
+    let information = unsafe { information.assume_init() };
+    require_single_link(path, u64::from(information.nNumberOfLinks))
 }
 
+#[cfg(windows)]
 fn open_nofollow(path: &Path, write: bool) -> Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true).write(write);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::{
-            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        };
-        options
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
-    }
-    Ok(options.open(path)?)
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    Ok(std::fs::OpenOptions::new()
+        .read(true)
+        .write(write)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(path)?)
 }
 
 /// Authenticate the exact open file. Reads and appends must retain this handle.
+#[cfg(windows)]
 pub(crate) fn open_owned_unaliased(path: &Path, write: bool) -> Result<std::fs::File> {
     require_regular_leaf(&std::fs::symlink_metadata(path)?)?;
     let file = open_nofollow(path, write)?;

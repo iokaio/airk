@@ -41,26 +41,20 @@ def manifest_bytes(encoded, version):
                 or not all(isinstance(alias, str) for alias in topic['aliases'])):
             raise ValueError('Help manifest has an invalid or duplicate topic')
         seen.add(topic['id'])
-    verify_workbench_guide_sources(value)
+    verify_guide_sources(value)
     return value
 
 
-def verify_workbench_guide_sources(manifest):
-    """Keep the published Workbench citation ID and body bound to the native guide."""
-    published = {topic['id']: topic for topic in manifest['topics']
-                 if topic['id'].startswith('workbench-')}
-    native = {
-        topic['id']: topic for topic in manifest['native'].get('topics', ())
-        if topic['id'].startswith('workbench-') and topic['id'] != 'workbench-what'
-    }
-    if published.keys() != native.keys():
-        raise ValueError('Published Workbench guide IDs differ from native Help')
-    for identifier, article in published.items():
-        source = native[identifier]
-        if (article['title'] != source['title'] or article['area'] != 'guidance'
+def verify_guide_sources(manifest):
+    """Keep the ID, title and body of every published guide bound to the native guide."""
+    published = {topic['id']: topic for topic in manifest['topics']}
+    for source in manifest['native'].get('topics', ()):
+        identifier = source['id']
+        article = published.get(identifier)
+        if (article is None or article['title'] != source['title'] or article['area'] != 'guidance'
                 or article['body'] != f"# {source['title']}\n\n{source['text']}"
                 or article.get('relatedAirkHelp') != [identifier]):
-            raise ValueError(f'Published Workbench citation source differs: {identifier}')
+            raise ValueError(f'Published Help guide differs from its source: {identifier}')
 
 
 def topic_url(identifier):
@@ -237,13 +231,94 @@ def page(title, body, version, channel):
 STYLE = '''/* SPDX-License-Identifier: Apache-2.0 */
 :root{color-scheme:light dark;font:17px/1.6 system-ui,sans-serif;background:#f8fafb;color:#172f3c}body{margin:auto;max-width:75rem;padding:1.2rem}header,main{max-width:70ch;margin:auto}a{color:#08648a}a:focus-visible,input:focus-visible,summary:focus-visible,pre:focus-visible,.table-scroll:focus-visible{outline:3px solid #d17e00;outline-offset:3px}header{border-bottom:1px solid #75939e;padding-bottom:1rem}h1,h2,h3{line-height:1.25;scroll-margin-top:1rem}input{box-sizing:border-box;width:100%;padding:.7rem;font:inherit}pre,.table-scroll{overflow:auto;max-width:100%}pre{padding:1rem;background:#e8eef2}code{font-size:.9em;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%}th,td{border:1px solid #75939e;padding:.5rem;text-align:left;vertical-align:top}li{margin:.3rem 0}.topics{padding-left:1.2rem}.topics small{display:block}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.skip:not(:focus){position:absolute;left:-10000px}.metadata{font-size:.9rem}details{border:1px solid #75939e;padding:.6rem;margin:1rem 0}summary{cursor:pointer}@media(prefers-color-scheme:dark){:root{background:#111e27;color:#e5edf2}a{color:#7ad8f1}pre{background:#1e303b}}@media(max-width:40rem){body{padding:.8rem}h1{font-size:1.8rem}}
 '''
-SEARCH = '''// SPDX-License-Identifier: Apache-2.0
+SEARCH = r'''// SPDX-License-Identifier: Apache-2.0
 'use strict';
-const article=document.querySelector('article h1');
-if(article){article.tabIndex=-1;article.focus({preventScroll:true});document.querySelector('#help-announcement').textContent=`Opened ${article.textContent}`;}
-const input=document.querySelector('#help-search');
-if(input){const rows=[...document.querySelectorAll('[data-search]')];const count=document.querySelector('#search-count');input.addEventListener('input',()=>{const terms=input.value.toLocaleLowerCase().trim().split(/\\s+/).filter(Boolean);let found=0;for(const row of rows){row.hidden=!terms.every(term=>row.dataset.search.includes(term));if(!row.hidden)found++;}count.textContent=`${found} of ${rows.length} topics`;});}
+const article = document.querySelector('article h1');
+if (article) {
+  article.tabIndex = -1;
+  article.focus({preventScroll: true});
+  document.querySelector('#help-announcement').textContent = `Opened ${article.textContent}`;
+}
+
+function bindHelpSearch(rules) {
+  const input = document.querySelector('#help-search');
+  if (!input) return;
+  const stopWords = new Set(rules?.stopWords);
+  const utf8 = new TextEncoder();
+  const terms = text => (text.match(/[\p{Alphabetic}\p{Number}_]+/gu) ?? [])
+    .map(word => word.toLowerCase())
+    .filter(word => !stopWords.has(word))
+    .map(word => {
+      const suffix = rules.stemSuffixes.find(ending => word.endsWith(ending)
+        && utf8.encode(word.slice(0, -ending.length)).length >= rules.minimumStemBytes);
+      return suffix === undefined ? word : word.slice(0, -suffix.length);
+    });
+  const rows = [...document.querySelectorAll('[data-search]')];
+  const guides = rules === null ? [] : rows.flatMap(row => {
+    const guide = JSON.parse(row.dataset.search);
+    if (guide === null) return [];
+    const phrases = guide.aliases.map(terms);
+    const body = new Map();
+    for (const term of terms(guide.text)) body.set(term, (body.get(term) ?? 0) + 1);
+    return [{ row, id: guide.id, title: new Set(terms(guide.title)),
+      aliases: new Set(phrases.flat()), phrases, body }];
+  });
+  const list = document.querySelector('.topics');
+  const count = document.querySelector('#search-count');
+  input.addEventListener('input', () => {
+    const question = input.value.trim();
+    let matches = rows;
+    if (question !== '') {
+      matches = rules === null
+        ? rows.filter(row => question.toLocaleLowerCase().split(/\s+/)
+          .every(term => row.dataset.search.includes(term)))
+        : nativeHelpMatches(terms(question), guides);
+    }
+    const visible = new Set(matches);
+    for (const row of rows) row.hidden = !visible.has(row);
+    if (rules !== null) list.append(...matches);
+    count.textContent = `${matches.length} of ${rows.length} topics`;
+  });
+}
+
+// Match airk_core::help_search::rank and the native Help default of three documents.
+function nativeHelpMatches(query, guides) {
+  if (!query.length) return [];
+  const weights = [...new Set(query)].sort().map(term => {
+    const holders = guides.filter(guide => guide.title.has(term)
+      || guide.aliases.has(term) || guide.body.has(term)).length;
+    return [term, Math.log(1 + guides.length / Math.max(1, holders))];
+  });
+  return guides.map(guide => {
+    let score = 0;
+    for (const [term, rarity] of weights) {
+      const title = guide.title.has(term) ? 4 : 0;
+      const alias = guide.aliases.has(term) ? 3 : 0;
+      const body = 0.5 * Math.min(3, guide.body.get(term) ?? 0);
+      score += rarity * (title + alias + body);
+    }
+    let phraseBonus = 0;
+    for (const phrase of guide.phrases) {
+      if (phrase.length && query.some((_, start) =>
+        phrase.every((term, offset) => query[start + offset] === term))) {
+        const bonus = phrase.length === query.length ? 14 : phrase.length > 1 ? 4 : 0;
+        phraseBonus = Math.max(phraseBonus, bonus);
+      }
+    }
+    return { guide, score: score + phraseBonus };
+  }).filter(result => result.score > 0)
+    .sort((a, b) => b.score - a.score
+      || Number(a.guide.id > b.guide.id) - Number(a.guide.id < b.guide.id))
+    .slice(0, 3).map(result => result.guide.row);
+}
 '''
+
+
+def search_script(rules):
+    # Legacy manifests without native search data retain the substring filter.
+    if rules is not None:
+        rules = {key: rules[key] for key in ('stopWords', 'stemSuffixes', 'minimumStemBytes')}
+    return SEARCH + f'bindHelpSearch({json.dumps(rules)});\n'
 
 
 def build(encoded, output, version, channel):
@@ -252,8 +327,18 @@ def build(encoded, output, version, channel):
     manifest = manifest_bytes(encoded, version); renderer = Markdown(manifest['topics'])
     output.mkdir(parents=True, exist_ok=False); (output/'topics').mkdir(); (output/'html.index').mkdir()
     entries = []
+    search_rules = manifest['native'].get('presentation', {}).get('search')
+    native_topics = {topic['id']: topic for topic in manifest['native'].get('topics', ())}
     for topic in manifest['topics']:
-        identifier = topic['id']; searchable = ' '.join([topic['title'],topic['area'],topic['applicability'],*topic['aliases'],topic['body']]).lower()
+        identifier = topic['id']
+        if search_rules is None:
+            searchable = ' '.join([topic['title'], topic['area'], topic['applicability'],
+                                   *topic['aliases'], topic['body']]).lower()
+        else:
+            # The native alias map lists the authored guides that participate in ranking.
+            aliases = search_rules['aliases']
+            guide = dict(native_topics[identifier], aliases=aliases[identifier]) if identifier in aliases else None
+            searchable = json.dumps(guide)
         excerpt = re.sub(r'\s+', ' ', topic['body']).strip()[:240]
         entries.append('<li data-search="' + escape(searchable, quote=True) + '"><a href="' + topic_url(identifier) + '">' + escape(topic['title']) + '</a><small>' + escape(topic['area'] + ' · ' + topic['applicability']) + '</small><p class="excerpt">' + escape(excerpt) + '</p></li>')
         article = '<article><h1>' + escape(topic['title']) + '</h1><p class="metadata">' + escape(topic['area'] + ' · ' + topic['applicability']) + '</p>' + renderer.render(topic['body'], identifier) + '</article>'
@@ -280,7 +365,8 @@ def build(encoded, output, version, channel):
         reference += '<details id="tool-' + str(index + 1) + '"><summary>' + escape(str(title)) + '</summary><pre tabindex="0"><code>' + escape(json.dumps(tool, ensure_ascii=False, indent=2)) + '</code></pre></details>'
     (output/'reference.html').write_text(page('Reference',reference,version,channel),encoding='utf-8')
     (output/'manifest.json').write_bytes(encoded)
-    (output/'help.css').write_text(STYLE,encoding='utf-8'); (output/'search.js').write_text(SEARCH,encoding='utf-8')
+    (output/'help.css').write_text(STYLE,encoding='utf-8')
+    (output/'search.js').write_text(search_script(search_rules),encoding='utf-8')
     return {'schema':'airk.help-site/1','product_version':version,'channel':channel,
             'manifest_sha256':hashlib.sha256(encoded).hexdigest(),
             'files':{path.relative_to(output).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()

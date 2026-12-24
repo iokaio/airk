@@ -12,10 +12,11 @@
 //! [`MAX_SELECTION`] indexes.
 use crate::{
     catalog_management::CatalogSource,
+    group_rules::{self, GroupMember},
     identity::Incarnation,
     index_catalog::{
         CatalogRevision, IndexDefinition, IndexId, MAX_DESCRIPTION_BYTES, MAX_SELECTION,
-        Membership, QueryProject, QueryProjectId, SourceImportState,
+        QueryProject, QueryProjectId, SourceImportState,
     },
     service_http::open_refusal,
 };
@@ -36,8 +37,18 @@ pub struct CatalogListing {
     pub revision: Option<CatalogRevision>,
     pub indexes: Vec<IndexDefinition>,
     pub projects: Vec<QueryProject>,
-    pub memberships: Vec<Membership>,
+    pub memberships: Vec<GroupMember>,
     pub sources: Vec<CatalogSource>,
+}
+
+impl CatalogListing {
+    /// The live folder that stands behind a registration.
+    pub fn folder_of(&self, binding: crate::service::ProjectBinding) -> Option<IndexId> {
+        self.indexes
+            .iter()
+            .find(|index| !index.tombstone && index.backing.binding == binding)
+            .map(|index| index.id)
+    }
 }
 
 /// What one call asks to read before names are resolved.
@@ -151,7 +162,7 @@ fn members(listing: &CatalogListing, set: &QueryProjectId) -> BTreeSet<IndexId> 
     listing
         .memberships
         .iter()
-        .filter(|membership| membership.project_id == *set && membership.has_read_scope())
+        .filter(|membership| membership.project_id == *set && membership.includes())
         .filter(|membership| live_index(listing, &membership.index_id).is_some())
         .map(|membership| membership.index_id)
         .collect()
@@ -171,13 +182,23 @@ impl ResolvedOpenScope {
     }
 }
 
-/// Resolve all members, retaining which are reached through a Project.
-pub fn resolve_scope(
+/// The folders and groups that a call names, each once and in ID order.
+/// Nothing is decided about them here: no group is checked for review, no
+/// member is expanded, and a group stays even when every folder it holds is
+/// also named, because its saved exclusions still apply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedScope {
+    pub index_ids: Vec<IndexId>,
+    pub project_ids: Vec<QueryProjectId>,
+}
+
+/// The IDs behind the names of one call, or its stored default.
+pub fn named_scope(
     listing: &CatalogListing,
     requested: Requested<'_>,
-) -> Result<ResolvedOpenScope, &'static str> {
+) -> Result<NamedScope, &'static str> {
     let mut indexes = BTreeSet::new();
-    let mut sets = Vec::new();
+    let mut sets = BTreeSet::new();
     match requested {
         Requested::Named {
             indexes: names,
@@ -187,7 +208,7 @@ pub fn resolve_scope(
                 indexes.insert(index_by_name(listing, name)?);
             }
             for name in set_names {
-                sets.push(set_by_name(listing, name)?);
+                sets.insert(set_by_name(listing, name)?);
             }
         }
         Requested::Defaults {
@@ -205,13 +226,38 @@ pub fn resolve_scope(
                 if !listing.projects.iter().any(|project| project.id == *id) {
                     return Err(open_refusal::SCOPE_NAME_UNKNOWN);
                 }
-                sets.push(*id);
+                sets.insert(*id);
             }
         }
     }
-    let direct_index_ids = indexes.iter().copied().collect::<Vec<_>>();
+    Ok(NamedScope {
+        index_ids: indexes.into_iter().collect(),
+        project_ids: sets.into_iter().collect(),
+    })
+}
+
+/// Resolve all members, retaining which are reached through a Project.
+pub fn resolve_scope(
+    listing: &CatalogListing,
+    requested: Requested<'_>,
+) -> Result<ResolvedOpenScope, &'static str> {
+    let NamedScope {
+        index_ids: direct_index_ids,
+        project_ids: sets,
+    } = named_scope(listing, requested)?;
+    let mut indexes: BTreeSet<_> = direct_index_ids.iter().copied().collect();
     let mut projects = BTreeSet::new();
     for set in sets {
+        // A group in review is refused as a whole. It never falls back to the
+        // members that are still ready.
+        if let Some(error) = listing
+            .projects
+            .iter()
+            .find(|project| project.id == set)
+            .and_then(|project| project.require_ready().err())
+        {
+            return Err(group_rules::refusal_code(&error).unwrap_or(SCOPE_UNAVAILABLE));
+        }
         let members = members(listing, &set);
         if members.iter().any(|id| !direct_index_ids.contains(id)) {
             projects.insert(set);

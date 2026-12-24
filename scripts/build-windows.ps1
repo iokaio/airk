@@ -5,13 +5,15 @@ param(
     [switch]$SkipChecks,
     [switch]$OpenReview,
     [switch]$RunEditorTests,
-    [string]$ModelSourceDirectory,
     [string]$Airk,
-    [ValidatePattern('^[a-f0-9]{32}$')][string]$DisposableInstallId
+    [ValidatePattern('^[a-f0-9]{32}$')][string]$DisposableInstallId,
+    [string]$Journey
 )
 $ErrorActionPreference = 'Stop'
-if ($RunEditorTests -and ([string]::IsNullOrWhiteSpace($Airk) -or !$DisposableInstallId)) {
-    throw 'disposable_install_input_required: -RunEditorTests requires -Airk and -DisposableInstallId from the seed setup receipt.'
+# The cases setup and update need no AIRK. The others need all three inputs.
+$airkEditorInputs = @($Airk, $DisposableInstallId, $Journey | Where-Object { $_ }).Count
+if ($airkEditorInputs -and ($airkEditorInputs -ne 3 -or !$RunEditorTests)) {
+    throw 'disposable_install_input_required: -Airk, -DisposableInstallId and -Journey belong together with -RunEditorTests.'
 }
 if (-not $IsWindows -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') { throw 'This script builds Windows x64. Use hosted CI for the other native platforms.' }
 $airkRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -28,17 +30,11 @@ $airkPython = if (Get-Command py -ErrorAction SilentlyContinue) { 'py' } else { 
 foreach ($airkTool in @('git', 'cargo', 'rustup', 'node', 'npm.cmd', $airkPython)) { Get-Command $airkTool -ErrorAction Stop | Out-Null }
 Push-Location $airkRoot
 $airkPreviousBinary = $env:AIRK_TEST_BINARY
-$airkPreviousModels = $env:AIRK_BUNDLED_MODEL_DIR
 try {
     Start-Transcript -LiteralPath (Join-Path $airkOutput 'build.log') | Out-Null
     Invoke-AirkTool rustup @('show')
     Invoke-AirkTool node @('--version')
     Invoke-AirkTool npm.cmd @('ci', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', 'packages/vscode')
-    $airkModelDirectory = if ($env:AIRK_BUNDLED_MODEL_DIR) { $env:AIRK_BUNDLED_MODEL_DIR } else { Join-Path $airkRoot 'target/local-vector-model' }
-    $airkModelArgs = @('-I', '-B', 'scripts/provision-local-model.py', '--destination', $airkModelDirectory)
-    if ($ModelSourceDirectory) { $airkModelArgs += @('--source-directory', (Resolve-Path -LiteralPath $ModelSourceDirectory).Path) }
-    Invoke-AirkTool $airkPython $airkModelArgs
-    $env:AIRK_BUNDLED_MODEL_DIR = $airkModelDirectory
     if (-not $SkipChecks) {
         Invoke-AirkTool cargo @('fmt', '--all', '--check')
         Invoke-AirkTool cargo @('clippy', '--timings', '--workspace', '--all-targets', '--all-features', '--locked', '--target', $airkTarget, '--', '-D', 'warnings')
@@ -46,16 +42,16 @@ try {
         Invoke-AirkTool cargo @('test', '--timings', '--doc', '--workspace', '--locked', '--target', $airkTarget)
     }
     $airkRuntime = Join-Path $airkOutput 'runtime'
-    Invoke-AirkTool $airkPython @('scripts/build-service-runtime.py', '--profile', 'release', '--destination', $airkRuntime)
+    $airkInventory = Join-Path $airkOutput 'admin-assets.json'
+    Invoke-AirkTool $airkPython @('scripts/build-admin-assets.py', '--output', $airkInventory)
+    Invoke-AirkTool $airkPython @('scripts/build-service-runtime.py', '--profile', 'release', '--destination', $airkRuntime, '--admin-inventory', $airkInventory)
     $env:AIRK_TEST_BINARY = Join-Path $airkRuntime 'airk.exe'
-    # Default retrieval is hybrid: even a quick build must prove the real model/graph works.
-    $airkVectorReport = Join-Path $airkOutput 'vector-check.json'
-    Invoke-AirkTool $airkPython @('scripts/check-transformer-model.py', '--binary', $env:AIRK_TEST_BINARY, '--report', $airkVectorReport)
+    $airkClientReport = Join-Path $airkOutput 'client-check.json'
+    Invoke-AirkTool $airkPython @('scripts/check-service-clients.py', '--runtime-dir', $airkRuntime, '--files', '16', '--preserve-pair-metadata', '--report', $airkClientReport)
     if (-not $SkipChecks) {
         Invoke-AirkTool $airkPython @('scripts/benchmark-code.py', '--binary', $env:AIRK_TEST_BINARY, '--files', '64', '--output', (Join-Path $airkOutput 'code-benchmark.json'))
-        Invoke-AirkTool $airkPython @('scripts/check-document-tables.py', '--binary', $env:AIRK_TEST_BINARY)
+        Invoke-AirkTool $airkPython @('scripts/check-document-tables.py', '--binary', (Join-Path $airkRuntime 'airksvc.exe'))
         Invoke-AirkTool $airkPython @('scripts/check-storage-lifecycle.py', '--binary', $env:AIRK_TEST_BINARY)
-        Invoke-AirkTool $airkPython @('scripts/check-usage-inputs.py', '--binary', $env:AIRK_TEST_BINARY)
     }
     if ($SkipChecks) { Invoke-AirkTool npm.cmd @('run', 'compile', '--prefix', 'packages/vscode') }
     else { Invoke-AirkTool npm.cmd @('test', '--prefix', 'packages/vscode') }
@@ -72,8 +68,12 @@ try {
     $airkReceipt = Get-Content (Join-Path $airkOutput 'vscode/publish/manifest.json') -Raw | ConvertFrom-Json
     $airkVsix = Join-Path $airkOutput "vscode/publish/$($airkReceipt.archive)"
     if ($RunEditorTests) {
-        & (Join-Path $PSScriptRoot 'integrated-suite/Invoke-ExtensionSuite.ps1') -Airk $Airk -DisposableInstallId $DisposableInstallId `
-            -Vsix $airkVsix -VsixSha256 $airkReceipt.archive_sha256 -Case '13.1','13.2','13.3','13.6'
+        $airkEditorCases = @{ Vsix = $airkVsix; VsixSha256 = $airkReceipt.archive_sha256; Case = @('setup', 'update') }
+        if ($airkEditorInputs) {
+            $airkEditorCases += @{ Airk = $Airk; DisposableInstallId = $DisposableInstallId; Journey = $Journey }
+            $airkEditorCases.Case += 'views', 'investigation', 'map-change'
+        }
+        & (Join-Path $PSScriptRoot 'integrated-suite/Invoke-ExtensionSuite.ps1') @airkEditorCases
         if ($LASTEXITCODE -ne 0) { throw "Installed editor checks failed with exit code $LASTEXITCODE" }
     }
     if ($OpenReview) {
@@ -82,9 +82,6 @@ try {
         $airkExtensions = Join-Path $airkOutput 'review-extensions'
         $airkWorkspace = Join-Path $airkOutput 'review-workspace'
         Copy-Item -LiteralPath (Join-Path $airkRoot 'examples/workspaces/project-a') -Destination $airkWorkspace -Recurse
-        New-Item -ItemType Directory -Path (Join-Path $airkProfile 'User') -Force | Out-Null
-        @{'airk.service.installDir' = (Join-Path $airkOutput 'review-native-service'); 'airk.storage.path' = (Join-Path $airkOutput 'review-index-data')} |
-            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $airkProfile 'User/settings.json') -Encoding utf8NoBOM
         Invoke-AirkTool $airkCode @('--user-data-dir', $airkProfile, '--extensions-dir', $airkExtensions, '--install-extension', $airkVsix, '--force')
         Invoke-AirkTool $airkCode @('--user-data-dir', $airkProfile, '--extensions-dir', $airkExtensions, '--new-window', $airkWorkspace)
     }
@@ -96,7 +93,6 @@ try {
     Write-Output "Review VSIX: $airkVsix"
     Write-Output "Build record: $airkOutput"
 } finally {
-    $env:AIRK_BUNDLED_MODEL_DIR = $airkPreviousModels
     $env:AIRK_TEST_BINARY = $airkPreviousBinary
     Stop-Transcript -ErrorAction SilentlyContinue | Out-Null
     Pop-Location

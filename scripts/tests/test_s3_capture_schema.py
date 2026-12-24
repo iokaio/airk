@@ -90,7 +90,7 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual((manifest["source_revision"], manifest["source_version"], manifest["producer_sqlite_version"]),
                          (REVISION, "1.8.16", "3.50.0"))
         self.assertEqual(manifest["groups"], groups)
-        self.assertEqual(json.loads(files["service-1.4.policy1-armed.meta.json"]),
+        self.assertEqual(json.loads(files["current.service.meta.json"]),
                          {"application_id": 1095324235, "user_version": 12})
 
     def test_render_refuses_missing_extra_mislabelled_or_mixed_sqlite_dumps(self):
@@ -140,8 +140,8 @@ class ArgumentAndPlanTests(unittest.TestCase):
         self.assertEqual(args.groups, list(S3.GROUP_ORDER))
         self.assertFalse(args.check)
         self.assertIsNone(args.target_dir)
-        args = S3.parse_args(["--groups", "collection, registry", "--check", "--target-dir", "t", "--revision", "HEAD"])
-        self.assertEqual(args.groups, ["registry", "collection"])
+        args = S3.parse_args(["--groups", "collection, current", "--check", "--target-dir", "t", "--revision", "HEAD"])
+        self.assertEqual(args.groups, ["current", "collection"])
         self.assertTrue(args.check)
         self.assertEqual(args.target_dir, Path("t"))
         for argv in (["--groups", "nope"], ["--groups", ","], ["--check", "--print-container-entries"]):
@@ -168,14 +168,12 @@ class ArgumentAndPlanTests(unittest.TestCase):
     def test_driver_plan_uses_the_single_existing_layout_and_refuses_ambiguity(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for group in ("registry", "adopted", "current"):
-                path = root / S3.TARGETS[group][0]
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(b"// existing\n")
+            path = root / S3.TARGETS["current"][0]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"// existing\n")
             (root / "crates/airk-store/tests").mkdir(parents=True)
             plan = S3.driver_plan(root, list(S3.GROUP_ORDER))
             self.assertEqual([(path, mode) for path, mode, _ in plan], [
-                (S3.TARGETS["registry"][0], "append"), (S3.TARGETS["adopted"][0], "append"),
                 (S3.TARGETS["current"][0], "append"), ("crates/airk-store/tests/s3_capture_schema.rs", "create")])
             for path, _, text in plan:
                 self.assertEqual(text.count("fn s3_dump("), 1, path)
@@ -183,10 +181,10 @@ class ArgumentAndPlanTests(unittest.TestCase):
                 self.assertIn("fn %s()" % test, S3.DRIVERS[group])
                 self.assertTrue(test.startswith(S3.TEST_PREFIX))
             S3.apply_plan(root, plan)
-            appended = (root / S3.TARGETS["registry"][0]).read_bytes()
+            appended = (root / S3.TARGETS["current"][0]).read_bytes()
             self.assertTrue(appended.startswith(b"// existing\n"))
             self.assertNotIn(b"\r\n", appended)
-            self.assertIn(b"fn s3_capture_registry_layers()", appended)
+            self.assertIn(b"fn s3_capture_current_layouts()", appended)
             with self.assertRaises(S3.CaptureError):
                 S3.driver_plan(root, ["collection"])
             second = root / S3.TARGETS["current"][1]
@@ -196,15 +194,15 @@ class ArgumentAndPlanTests(unittest.TestCase):
                 S3.driver_plan(root, ["current"])
 
     def test_container_entries_list_each_fixture_file_in_every_location(self):
-        entries = S3.container_entries(["registry"])
-        files = 2 * len(S3.GROUPS["registry"])
+        entries = S3.container_entries(["current"])
+        files = 2 * len(S3.GROUPS["current"])
         ordered = list(entries.values())
         self.assertEqual(ordered[0], ["!fixtures/schema/", "fixtures/schema/**",
                                       "!fixtures/schema/airk-state-1/", "fixtures/schema/airk-state-1/**"])
         self.assertEqual([len(lines) for lines in ordered[1:]], [files, files, files])
         self.assertEqual(ordered[1], sorted(ordered[1]))
-        self.assertIn("COPY fixtures/schema/airk-state-1/service-1.4.schema11.meta.json "
-                      "./fixtures/schema/airk-state-1/service-1.4.schema11.meta.json", ordered[2])
+        self.assertIn("COPY fixtures/schema/airk-state-1/current.service.meta.json "
+                      "./fixtures/schema/airk-state-1/current.service.meta.json", ordered[2])
 
 
 if __name__ == "__main__":

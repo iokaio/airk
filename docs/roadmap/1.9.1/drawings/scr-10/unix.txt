@@ -1,0 +1,175 @@
+SCR-10 Unix installer drawings
+Baseline 88c2813e2d437e249cfc466c8f1b9b8e46c38625
+The paths are fictional. The native completion output and saved CLI alias
+report still precede these endings when applicable.
+
+07 · Linux, a link was made and is available on PATH
+
+TODAY
+Canonical CLI: /home/example/.local/lib/airk-service/bin/airk
+If these commands are not found, add ~/.local/bin to PATH; no profile was edited.
+For this shell: export PATH="$HOME/.local/bin:$PATH"
+AIRK Service 1.9.0 is installed. Use the canonical CLI path above with the open command
+
+FINISHED
+AIRK Service 1.9.1 is installed.
+Command link: /home/example/.local/bin/airk
+
+Next: run airk open to add your first folder in AIRK Management.
+When your folder is indexed, go to it and run airk workbench --web to open the browser Workbench.
+For VS Code, install the AIRK extension from the Marketplace.
+
+08 · Linux, the installed airk already resolves on PATH and no link was made
+
+TODAY
+airk is /home/example/.local/lib/airk-service/bin/airk (add its folder to PATH yourself; no shell startup file was changed).
+Canonical CLI: /home/example/.local/lib/airk-service/bin/airk
+If these commands are not found, add ~/.local/bin to PATH; no profile was edited.
+For this shell: export PATH="$HOME/.local/bin:$PATH"
+AIRK Service 1.9.0 is installed. Use the canonical CLI path above with the open command
+
+FINISHED
+AIRK Service 1.9.1 is installed.
+airk is already on PATH.
+
+Next: run airk open to add your first folder in AIRK Management.
+When your folder is indexed, go to it and run airk workbench --web to open the browser Workbench.
+For VS Code, install the AIRK extension from the Marketplace.
+
+09 · Linux, no link and the installed airk is absent from PATH
+
+TODAY
+airk is /home/example/.local/lib/airk-service/bin/airk (add its folder to PATH yourself; no shell startup file was changed).
+Canonical CLI: /home/example/.local/lib/airk-service/bin/airk
+If these commands are not found, add ~/.local/bin to PATH; no profile was edited.
+For this shell: export PATH="$HOME/.local/bin:$PATH"
+AIRK Service 1.9.0 is installed. Use the canonical CLI path above with the open command
+
+FINISHED
+AIRK Service 1.9.1 is installed.
+
+Add the folder that holds airk to PATH for this shell:
+  export PATH='/home/example/.local/lib/airk-service/bin':"$PATH"
+
+Next: add your first folder in AIRK Management:
+  '/home/example/.local/lib/airk-service/bin/airk' open
+When your folder is indexed, go to it and open the browser Workbench:
+  '/home/example/.local/lib/airk-service/bin/airk' workbench --web
+For VS Code, install the AIRK extension from the Marketplace.
+
+10 · macOS, a link was made and is available on PATH
+
+TODAY
+Canonical CLI: /Users/example/Library/Application Support/AIRK/program/AIRK.app/Contents/MacOS/airk
+If these commands are not found, add ~/.local/bin to PATH; no profile was edited.
+For this shell: export PATH="$HOME/.local/bin:$PATH"
+AIRK Service 1.9.0 is installed. Use the canonical CLI path above with service status or service start.
+
+FINISHED
+AIRK Service 1.9.1 is installed.
+Command link: /Users/example/.local/bin/airk
+
+Next: run airk open to add your first folder in AIRK Management.
+When your folder is indexed, go to it and run airk workbench --web to open the browser Workbench.
+For VS Code, install the AIRK extension from the Marketplace.
+
+11 · macOS, the installed airk already resolves on PATH and no link was made
+
+TODAY
+airk is /Users/example/Applications/AIRK.app/Contents/MacOS/airk (add its folder to PATH yourself; no shell startup file was changed).
+Canonical CLI: /Users/example/Applications/AIRK.app/Contents/MacOS/airk
+If these commands are not found, add ~/.local/bin to PATH; no profile was edited.
+For this shell: export PATH="$HOME/.local/bin:$PATH"
+AIRK Service 1.9.0 is installed. Use the canonical CLI path above with service status or service start.
+
+FINISHED
+AIRK Service 1.9.1 is installed.
+airk is already on PATH.
+
+Next: run airk open to add your first folder in AIRK Management.
+When your folder is indexed, go to it and run airk workbench --web to open the browser Workbench.
+For VS Code, install the AIRK extension from the Marketplace.
+
+12 · macOS, no link and the installed airk is absent from PATH
+
+TODAY
+airk is /Users/example/Library/Application Support/AIRK/program/AIRK.app/Contents/MacOS/airk (add its folder to PATH yourself; no shell startup file was changed).
+Canonical CLI: /Users/example/Library/Application Support/AIRK/program/AIRK.app/Contents/MacOS/airk
+If these commands are not found, add ~/.local/bin to PATH; no profile was edited.
+For this shell: export PATH="$HOME/.local/bin:$PATH"
+AIRK Service 1.9.0 is installed. Use the canonical CLI path above with service status or service start.
+
+FINISHED
+AIRK Service 1.9.1 is installed.
+
+Add the folder that holds airk to PATH for this shell:
+  export PATH='/Users/example/Library/Application Support/AIRK/program/AIRK.app/Contents/MacOS':"$PATH"
+
+Next: add your first folder in AIRK Management:
+  '/Users/example/Library/Application Support/AIRK/program/AIRK.app/Contents/MacOS/airk' open
+When your folder is indexed, go to it and open the browser Workbench:
+  '/Users/example/Library/Application Support/AIRK/program/AIRK.app/Contents/MacOS/airk' workbench --web
+For VS Code, install the AIRK extension from the Marketplace.
+
+13 · Link made off PATH (both Unix installers)
+
+TODAY
+The same unconditional PATH lines as 07 or 10.
+
+FINISHED (Linux example)
+AIRK Service 1.9.1 is installed.
+Command link: /home/example/.local/bin/airk
+
+Add the command link folder to PATH for this shell:
+  export PATH='/home/example/.local/bin':"$PATH"
+
+Next: add your first folder in AIRK Management:
+  '/home/example/.local/lib/airk-service/bin/airk' open
+When your folder is indexed, go to it and open the browser Workbench:
+  '/home/example/.local/lib/airk-service/bin/airk' workbench --web
+For VS Code, install the AIRK extension from the Marketplace.
+
+14 · macOS login consent is needed
+
+TODAY
+Approve AIRK in System Settings Login Items, then resume the original setup
+AIRK installer: AIRK Service files are installed, but setup did not complete.
+Run "airk service status"; preserve the reported recovery folder and check
+service status before recovery.
+
+FINISHED
+AIRK Service files are installed. Setup needs permission to start AIRK at login.
+
+Open System Settings, choose General, then Login Items, and allow AIRK.
+Resume the original setup from the same disk image:
+  '/Volumes/AIRK 1.9.1/Install AIRK.command' --resume '/Users/example/AIRK Setup/operation-request.json'
+
+Keep the recovery request and verified setup image.
+
+The native diagnostic still records login_consent_required. Setup exits
+nonzero. It reaches the normal success block only after the original
+request completes.
+
+07–13 · Installation after the earlier indexes were removed
+
+Show the same ending as on a fresh installation, with the actual PATH
+and link conditions shown above. Both installers render these endings in
+installers/unix-finish.sh.in.
+
+If the user chose --no-start, setup first prints the service start
+command using the same verified command path.
+
+Commands and controls
+
+- export PATH=... updates the current shell only, with an existing folder
+  that holds the verified client or a link to it. No profile is edited.
+- airk open or the same client's absolute-path invocation opens AIRK
+  Management so the person can add a folder.
+- airk workbench --web opens the browser Workbench for an available project.
+- The Marketplace instruction asks the reader to install the extension.
+  Setup has not started VS Code or installed an extension.
+- System Settings allows the AIRK login item. The panel name on a Mac
+  remains unverified. The resume command continues the retained request.
+- If an existing unrelated airk link occupies ~/.local/bin/airk, the
+  installer still preserves it and prints the current collision notice.
+  The selected PATH advice depends on what the original PATH resolves.

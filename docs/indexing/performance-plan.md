@@ -127,7 +127,7 @@ Three readings of these figures:
 - Each publication is three SQL commits: prepared, applying and ready.
 
 **Vectors pass**
-([enrichment.rs](../../crates/airk-kernel/src/current/enrichment.rs#L1043)).
+(`enrichment.rs`).
 
 - Publications hold 32 files each, with at most 8 in a service turn, and each
   goes through the same journal.

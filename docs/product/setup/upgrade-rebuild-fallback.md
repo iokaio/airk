@@ -1,6 +1,6 @@
 # Clean break and rebuild at the 1.8.16 baseline
 
-> **Historical rebuild record, November 2026.** In 1.9.0 Windows Setup upgrades compatible current-format installations in place, including same-build installs, after verifying the retained state. Schema-1 installations (1.8.213 or earlier) require uninstall and a consented reset of verified leftovers. Original source files survive. [1.9.0 upgrade and compatibility](../../releases/release-1.9.0.md#upgrade-and-compatibility)
+> **Historical rebuild record, November 2026.** In 1.9.0 Windows Setup upgrades compatible current-format installations in place, including same-build installs, after verifying the retained state. Schema-1 installations (1.8.213 or earlier) required uninstall and a consented reset of verified leftovers. From 1.10 Setup no longer resets them: it keeps the old files and starts with new storage. Original source files survive. [1.9.0 upgrade and compatibility](../../releases/release-1.9.0.md#upgrade-and-compatibility)
 
 **Approved 8 November 2026 after the installed upgrade failures.** The user
 approved replacing all pre-1.8.16 index migration with a forced clean break. The

@@ -11,17 +11,13 @@ use std::{sync::Arc, time::Duration};
 
 #[derive(Clone, Copy)]
 pub(super) enum Read {
-    Quota,
     Health,
-    Workers,
     Progress,
 }
 impl Read {
     fn operation(self) -> &'static str {
         match self {
-            Self::Quota => "usage.document",
             Self::Health => "service.health",
-            Self::Workers => "service.workers",
             Self::Progress => "indexes.progress",
         }
     }
@@ -45,6 +41,7 @@ pub(super) fn retained(
     let instance = observation.instance;
     let sample = Arc::new(envelope["result"].clone());
     let expected = Arc::new(input.clone());
+    let expected_dispatch = expected.clone();
     let fixture = tempfile::tempdir()?;
     let control = fixture.path().join("sample");
     prepare_root(&control)?;
@@ -57,14 +54,14 @@ pub(super) fn retained(
             instance,
         );
         let dispatch: NativeDispatch = Arc::new({
-            let expected = expected.clone();
+            let expected = expected_dispatch;
             let sample = sample.clone();
             move |method, check| {
                 let response = (|| -> Result<ControlResponse> {
                     check().map_err(anyhow::Error::msg)?;
                     ensure!(
                         serde_json::to_value(method)? == *expected,
-                        "editor requested another observation"
+                        "editor {op} dispatched a different native request"
                     );
                     Ok(serde_json::from_value((*sample).clone())?)
                 })();
@@ -78,35 +75,16 @@ pub(super) fn retained(
             let (status, editor_view) = editor.call(op, &input)?;
             ensure!(
                 status == 200 && editor_view == envelope,
-                "editor changed the frozen HTTP envelope"
+                "editor changed the frozen HTTP {op} envelope"
             );
-            let (args, projection): (Vec<&str>, &Value) = match read {
-                Read::Health => (vec!["service", "health"], &envelope["result"]),
-                Read::Workers => (vec!["service", "rpc", "--stdin"], &envelope["result"]),
-                Read::Progress => (
-                    vec![
-                        "--service-project",
-                        input["progress"]["project"].as_str().context("project")?,
-                        "progress",
-                    ],
-                    &envelope["result"],
-                ),
-                Read::Quota => (
-                    vec![
-                        "--service-project",
-                        input["usage_document"]["project"]
-                            .as_str()
-                            .context("project")?,
-                        "settings",
-                        "project",
-                        "quota_status",
-                    ],
-                    &envelope["result"]["document"],
-                ),
+            // Both are private commands that print the native document.
+            let args: &[&str] = match read {
+                Read::Health => &["service", "health"],
+                Read::Progress => &["service", "rpc", "--stdin"],
             };
-            let (code, rows) = cli(&control, discovery, &args, &input)?;
+            let (code, rows) = cli(&control, discovery, args, &input)?;
             ensure!(
-                code == 0 && rows == [projection.clone()],
+                code == 0 && rows == [envelope["result"].clone()],
                 "operator CLI changed the retained {op} response"
             );
             Ok(())

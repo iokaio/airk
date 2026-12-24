@@ -1,17 +1,18 @@
-# Catalog management transport qualification
+# Catalog management in the editor and the command line
 
-The `admin_plane` target creates private source, data, control and installation roots. It compares authenticated Admin HTTP, the editor’s framed I2 Admin session and operator CLI output. The browser client drives the sealed Index Library in headless Edge, including its source, setup and split-review forms. The editor client runs the shipped management webview and controller with an actual `airk session` process. Its VS Code shell supplies a trusted window, host messages, dialogs and an in-memory clipboard.
+These cases belong to the `admin_plane` test target. Each one creates private source, data, control and installation folders and starts its own service. They compare the private Admin session of the editor with the operator CLI and the native reply. The browser has its own test: `browser_journey.rs` drives the pages against a real private service.
 
-The primary case registers a ready index and a second index, pages the catalog one item at a time and compares all seven settings views. It creates an index set, checks setup and its receipt, adds and removes a source, and confirms that the original catalog revision becomes stale. The split fixture qualifies recovery through the shipped browser confirmation when a headless client is supplied. In native-only runs it uses the framed editor preparation. Both paths wait for private registry change notifications and check the saved finalization state before preparing recovery. A Complete split receipt can precede the final acknowledgment. Both paths read the original recovery acknowledgment. Host health, worker, progress and physical free-space samples use one recorded HTTP observation when the clients examine different instants. The retained-sample path uses the real named pipe, I2 framing and CLI projection.
+- `catalog_pages_and_reviewed_changes_match_across_transports` registers two indexes and pages the catalog one item at a time. It creates a group, checks the reviewed setup and its receipt, adds and removes a source, and confirms that the first catalog revision is then stale.
+- `authenticated_admin_reads_new_index_status_without_reopening_the_session` adds an index while an Admin session is open.
+- `a_review_of_an_older_catalog_says_that_the_catalog_changed` compares `fixtures/split/i3/stale_review_answers.json` with a running service.
+- `projected_catalog_receipt_settles_only_its_original_review` checks the receipt helper that the other cases use.
 
-On Windows, build the embedded-inference `airk` test image and `target/debug/airk.exe` with `AIRK_BUNDLED_MODEL_DIR` set to the verified two-model cache. Set `TEMP`, `TMP`, `CARGO_HOME` and `CARGO_TARGET_DIR` to the worktree’s checked private directories. After building the Admin assets and VS Code package, run the following command from the worktree root.
+`actions.rs` holds the reviewed changes. `snapshot.rs` compares two reads of the same instant: health, worker, progress and free space change by themselves, so such a read is taken once and projected through the other transport.
+
+Run them with the feature `airk-cli/test-i4-fixture`, for example:
 
 ```powershell
-python -B crates/airk-cli/tests/catalog_management/run_windows.py ../wb-install/scripts/check-windows-installer-wrapper.py
+cargo nextest run -p airk-cli --no-default-features --features airk-cli/test-i4-fixture --test admin_plane --locked -E 'test(catalog_management::)'
 ```
 
-The runner probes the private installer-fixture desktop and launches a separate headless client. Each Edge process tree uses its own Windows job and disposable profile. `temp/wb-mgmt-catalog/catalog-nextest.log` contains the native results. `browser-client.log` records profile removal and job drainage.
-
-Append `--framed-split` to qualify split recovery through a separate framed Admin session and record `framed-split-nextest.log`.
-
-Append `--exports` to compare two-page catalog exports through the Rust Workbench projector. The fixture compares the authenticated browser’s downloaded UTF-8 bytes, the VS Code management clipboard and native CLI output for complete and filtered JSON and Markdown. It repeats after a failed reload, a typed stale revision and source movement. It also checks the editor’s separate original management observation export. All clients use this worktree’s sealed Admin assets and compiled extension.
+`TEMP`, `TMP`, `CARGO_HOME` and `CARGO_TARGET_DIR` name private folders of the checkout, as [the combined read tests](../combined_reads/README.md) describe.

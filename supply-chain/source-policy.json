@@ -11,7 +11,6 @@
     "airk-frontend": "crates/airk-frontend/Cargo.toml",
     "airk-host": "crates/airk-host/Cargo.toml",
     "airk-https": "crates/airk-https/Cargo.toml",
-    "airk-inference": "crates/airk-inference/Cargo.toml",
     "airk-ingest": "crates/airk-ingest/Cargo.toml",
     "airk-installer": "crates/airk-installer/Cargo.toml",
     "airk-ipc": "crates/airk-ipc/Cargo.toml",
@@ -25,12 +24,6 @@
     "airkctl": "crates/airkctl/Cargo.toml"
   },
   "packages": [
-    {
-      "name": "adler2",
-      "version": "2.0.1",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "checksum": "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
-    },
     {
       "name": "adobe-cmap-parser",
       "version": "0.4.1",
@@ -1152,12 +1145,6 @@
       "version": "0.2.1",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
-    },
-    {
-      "name": "miniz_oxide",
-      "version": "0.9.1",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "checksum": "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
     },
     {
       "name": "mio",

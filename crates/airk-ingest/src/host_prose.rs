@@ -9,7 +9,7 @@ use airk_core::{
     location::{ByteSpan, HostBudget},
 };
 use anyhow::{Result, ensure};
-use pulldown_cmark::{Event, Options, Parser as Markdown, Tag, TagEnd};
+use pulldown_cmark::{Event, Options, Tag, TagEnd};
 use tree_sitter::{Node, Parser};
 
 pub(crate) struct ProseDiscovery {
@@ -50,7 +50,7 @@ fn empty() -> ProseDiscovery {
 fn astro(path: &str, text: &str, budget: &mut HostBudget) -> Result<ProseDiscovery> {
     let mut result = empty();
     let mut suffix = 0;
-    let initial = usize::from(text.starts_with('\u{feff}')) * '\u{feff}'.len_utf8();
+    let initial = crate::source_text::bom_len(text);
     let first_end = text[initial..]
         .find('\n')
         .map_or(text.len(), |offset| initial + offset + 1);
@@ -159,7 +159,7 @@ fn mdx(path: &str, text: &str, budget: &mut HostBudget) -> Result<ProseDiscovery
     let mut result = empty();
     let mut ignored = Vec::new();
     let mut block_start = None;
-    for (event, range) in Markdown::new_ext(text, Options::all()).into_offset_iter() {
+    for (event, range) in crate::source_text::markdown_events(text, Options::all()) {
         budget.charge(1, 0, 0, 0)?;
         match event {
             Event::Start(Tag::CodeBlock(_)) => block_start = Some(range.start),
@@ -218,7 +218,7 @@ fn mdx(path: &str, text: &str, budget: &mut HostBudget) -> Result<ProseDiscovery
     ignored.extend(comments);
     let ignored = merge_spans(ignored);
     let mut output = Facts::new(path, text, "mdx")?;
-    let mut at = 0;
+    let mut at = crate::source_text::bom_len(text);
     while at < text.len() {
         budget.charge(1, 0, 0, 0)?;
         let end = line_end(text, at);

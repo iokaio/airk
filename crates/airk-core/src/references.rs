@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Additive, publication-bound textual-reference navigation contracts.
-use crate::{discovery::MatchCount, search_filters::SearchFilters};
+use crate::{discovery::MatchCount, result_page::ResultFilters};
 use serde::{Deserialize, Serialize};
 
 /// `index` orders by stable candidate identity. Omitting all additive options
@@ -25,7 +25,7 @@ pub struct ReferenceOptions {
     #[serde(default)]
     pub include_count: bool,
     #[serde(flatten)]
-    pub filters: SearchFilters,
+    pub filters: ResultFilters,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

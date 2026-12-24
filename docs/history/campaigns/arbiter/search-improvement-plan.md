@@ -345,7 +345,7 @@ passages to use.
 - Change set 1 evaluation report and retained Search session coverage
 - [Plain-store retrieval and private Search v2 contract](../../../../crates/airk-kernel/src/current/search/CONTRACT.md)
 - [Current Search, fusion, snippets and native definition lookup](../../../../crates/airk-kernel/src/current/search.rs)
-- [Vector passage construction](../../../../crates/airk-retrieval/src/vector_units.rs)
+- [Vector passage construction](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airk-retrieval/src/vector_units.rs)
 
 ## Search quality from an AI agent’s perspective
 

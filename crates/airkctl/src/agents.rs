@@ -4,12 +4,14 @@
 //! `config` (3e.6) classifies and edits agent MCP configuration files. The
 //! connection commands (`info`, `credential`, `revoke`, `verify`, `launch`,
 //! `default`) were removed with the credential (local trust plan B).
-use crate::contract::{ErrorLine, ExitClass};
+use crate::{
+    contract::{ErrorLine, ExitClass},
+    service::Target,
+};
 
-pub(crate) mod config;
 pub(crate) mod manage;
-pub(crate) mod skills;
 use airk_core::service::{ControlMethod, ControlResponse};
+pub(crate) use airk_ipc::agent_clients as config;
 use serde_json::Value;
 use std::path::Path;
 
@@ -43,7 +45,7 @@ pub fn endpoint(control: &Path, version: &str) -> Result<Value, ErrorLine> {
 /// The current index and index set pages at one catalog revision, for name
 /// resolution by the shared rule (`airk_core::agent_scope`).
 fn catalog_listing(
-    control: &Path,
+    control: Target<'_>,
     version: &str,
 ) -> Result<airk_core::agent_scope::CatalogListing, ErrorLine> {
     use airk_core::catalog_management::{
@@ -117,8 +119,8 @@ fn workspace_document(response: ControlResponse) -> Result<Value, ErrorLine> {
 
 /// `scope default` (U110): resolve names by the shared rule, then set (or,
 /// naming nothing, clear) the default of each workspace folder.
-pub fn workspace_default(
-    control: &Path,
+pub fn workspace_default<'a>(
+    control: impl Into<Target<'a>>,
     version: &str,
     folders: Vec<String>,
     index_names: &[String],
@@ -128,6 +130,7 @@ pub fn workspace_default(
         airk_core::agent_workspace::validate_path(folder)
             .map_err(|error| refused(&format!("{error:#}: {folder}")))?;
     }
+    let control = control.into();
     let (mut indexes, mut sets) = (Vec::new(), Vec::new());
     if !index_names.is_empty() || !set_names.is_empty() {
         let listing = catalog_listing(control, version)?;
@@ -160,18 +163,13 @@ pub fn workspace_default(
 }
 
 /// `scope defaults` (U110): every stored workspace default.
-pub fn workspace_defaults(control: &Path, version: &str) -> Result<Value, ErrorLine> {
+pub fn workspace_defaults<'a>(
+    control: impl Into<Target<'a>>,
+    version: &str,
+) -> Result<Value, ErrorLine> {
     workspace_document(crate::service::request(
         control,
         ControlMethod::WorkspaceScopeDefaults {},
         version,
     )?)
-}
-
-/// The qualified clients (U91).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum Client {
-    Claude,
-    Codex,
-    Vscode,
 }

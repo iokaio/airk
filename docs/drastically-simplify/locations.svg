@@ -1,0 +1,174 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Workbench results</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, locations view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#141a21" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1440" height="44" rx="0" fill="#171b21" stroke="none" stroke-width="1"/>
+<path fill="#278dda" d="M14 15l5-4 11 9V9l6-2 7 4v22l-7 4-6-2V24L19 33l-5-4 8-7Zm16 7 6 5V17Z"/>
+<text x="66" y="28" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">File    Edit    Selection    View    Go    Run    Terminal</text>
+<rect x="496" y="6" width="490" height="32" rx="7" fill="#1e2731" stroke="#394653" stroke-width="1"/>
+<path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 7 7" transform="translate(618 14) scale(0.6250)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="754" y="28" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="400" fill="#b0bfcc" text-anchor="middle" xml:space="preserve">Payments — Visual Studio Code</text>
+<path d="M2 4h20v16H2ZM16 4v16" transform="translate(1175 13) scale(0.7500)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M2 4h20v16H2ZM16 4v16" transform="translate(1207 13) scale(0.7500)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M2 4h20v16H2ZM16 4v16" transform="translate(1239 13) scale(0.7500)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1300" y="28" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">─       □       ×</text>
+<rect x="0" y="44" width="56" height="888" rx="0" fill="#171b21" stroke="none" stroke-width="1"/>
+<path d="M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6m-6 4h6" transform="translate(15 62) scale(1.0833)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 7 7" transform="translate(15 117) scale(1.0833)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M5 8v8M5 16c0-5 14 0 14-8M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" transform="translate(15 172) scale(1.0833)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z" transform="translate(15 227) scale(1.0833)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="0" y="267" width="3" height="52" rx="0" fill="#82e5ca" stroke="none" stroke-width="1"/>
+<path transform="translate(14 278) scale(1)" d="M0 28 14 0l14 28H17l-3-7-3 7Z" fill="#82e5ca"/>
+<path d="M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21q0-7 8-7t8 7" transform="translate(14 875) scale(1.1250)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="56" y="44" width="1384" height="44" rx="0" fill="#171b21" stroke="none" stroke-width="1"/>
+<rect x="56" y="44" width="204" height="44" rx="0" fill="#1e232b" stroke="none" stroke-width="1"/>
+<rect x="56" y="44" width="204" height="3" rx="0" fill="#91c4ff" stroke="none" stroke-width="1"/>
+<text x="72" y="72" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700" fill="#ffcb7d" text-anchor="start" xml:space="preserve">R</text>
+<text x="102" y="72" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">csv.rs</text>
+<path d="M6 6l12 12M18 6 6 18" transform="translate(228 57) scale(0.7500)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="288" y="72" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">payments-spec.md</text>
+<rect x="0" y="932" width="1440" height="28" rx="0" fill="#171b21" stroke="none" stroke-width="1"/>
+<rect x="0" y="932" width="1440" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<path d="M5 8v8M5 16c0-5 14 0 14-8M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" transform="translate(17 938) scale(0.6667)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="41" y="952" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">main      •      Payments</text>
+<text x="1414" y="952" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">UTF-8      LF      Rust          AIRK</text>
+<rect x="56" y="88" width="784" height="844" rx="0" fill="#1e232b" stroke="none" stroke-width="1"/>
+<text x="84" y="119" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">exporter    ›    src    ›    csv.rs    ›    write_payout_row</text>
+<rect x="56" y="136" width="784" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<text x="107" y="183" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#93a4b5" text-anchor="end" xml:space="preserve">81</text>
+<text x="122" y="183" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#c7aeff" text-anchor="start" xml:space="preserve">pub fn</text>
+<text x="188" y="183" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#91c4ff" text-anchor="start" xml:space="preserve">write_payout_row</text>
+<text x="338" y="183" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">(payout: &amp;Payout) -&gt; Vec&lt;String&gt; {</text>
+<text x="107" y="219" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#93a4b5" text-anchor="end" xml:space="preserve">82</text>
+<text x="160" y="219" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#c7aeff" text-anchor="start" xml:space="preserve">let</text>
+<text x="199" y="219" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">mut row = Vec::new();</text>
+<text x="107" y="255" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#93a4b5" text-anchor="end" xml:space="preserve">83</text>
+<text x="122" y="255" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">    // v1 writes three columns. The settlement date is the</text>
+<text x="122" y="285" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">        submission date.</text>
+<text x="107" y="321" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#93a4b5" text-anchor="end" xml:space="preserve">84</text>
+<text x="122" y="321" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">    // The bank posting date is defined at Payments.xlsx cell</text>
+<text x="122" y="351" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">        Payouts!D18.</text>
+<text x="107" y="387" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#93a4b5" text-anchor="end" xml:space="preserve">85</text>
+<text x="122" y="387" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">    // This function does not read that cell.</text>
+<text x="107" y="423" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#93a4b5" text-anchor="end" xml:space="preserve">86</text>
+<text x="122" y="423" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">    // Column order is id, submission date, amount.</text>
+<rect x="57" y="434" width="783" height="36" rx="0" fill="#153d3b" stroke="none" stroke-width="1"/>
+<rect x="199" y="436" width="161" height="31" rx="3" fill="#285e61" stroke="none" stroke-width="1"/>
+<rect x="60" y="434" width="3" height="36" rx="0" fill="#82e5ca" stroke="none" stroke-width="1"/>
+<text x="107" y="459" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#82e5ca" text-anchor="end" xml:space="preserve">87</text>
+<text x="160" y="459" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#c7aeff" text-anchor="start" xml:space="preserve">let</text>
+<text x="199" y="459" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">settlement_date = payout.submitted_at.date();</text>
+<text x="107" y="495" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#93a4b5" text-anchor="end" xml:space="preserve">88</text>
+<text x="122" y="495" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">    row.push(payout.id.to_string());</text>
+<text x="107" y="531" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#93a4b5" text-anchor="end" xml:space="preserve">89</text>
+<text x="122" y="531" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">    row.push(payout.submitted_at.date().to_string());</text>
+<text x="107" y="567" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#93a4b5" text-anchor="end" xml:space="preserve">90</text>
+<text x="122" y="567" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">    // Lines 88-89 are the id and the submission date.</text>
+<text x="107" y="603" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#93a4b5" text-anchor="end" xml:space="preserve">91</text>
+<text x="122" y="603" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">    // The amount column follows this excerpt.</text>
+<text x="107" y="639" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#93a4b5" text-anchor="end" xml:space="preserve">92</text>
+<text x="122" y="639" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">    // A trim of this span still shows the submission date.</text>
+<text x="107" y="675" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#93a4b5" text-anchor="end" xml:space="preserve">93</text>
+<text x="160" y="675" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#c7aeff" text-anchor="start" xml:space="preserve">let</text>
+<text x="199" y="675" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">_ = settlement_date;</text>
+<text x="107" y="711" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#93a4b5" text-anchor="end" xml:space="preserve">94</text>
+<text x="122" y="711" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">    row.push(payout.amount.clone());</text>
+<text x="107" y="747" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#93a4b5" text-anchor="end" xml:space="preserve">95</text>
+<text x="122" y="747" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">    debug_assert_eq!(row.len(), 3);</text>
+<text x="107" y="783" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#93a4b5" text-anchor="end" xml:space="preserve">96</text>
+<text x="122" y="783" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">    row</text>
+<text x="107" y="819" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#93a4b5" text-anchor="end" xml:space="preserve">97</text>
+<text x="122" y="819" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">}</text>
+<rect x="840" y="44" width="600" height="888" rx="0" fill="#141a21" stroke="none" stroke-width="1"/>
+<rect x="840" y="44" width="1" height="888" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<text x="865" y="78" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="600" fill="#b0bfcc" text-anchor="start" xml:space="preserve">AIRK WORKBENCH</text>
+<path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2" transform="translate(1299 59) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1341 59) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M6 6l12 12M18 6 6 18" transform="translate(1391 59) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="864" y="133" font-family="Segoe UI, Arial, sans-serif" font-size="25" font-weight="700" fill="#ecf2fa" text-anchor="start" xml:space="preserve">Where to search</text>
+<rect x="1158" y="104" width="258" height="40" rx="6" fill="#1e2731" stroke="#394653" stroke-width="1"/>
+<text x="1171" y="130.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">Work   ·   Indexed folder</text>
+<path d="M6 9l6 6 6-6" transform="translate(1387 115.0) scale(0.7500)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M5 8v8M5 16c0-5 14 0 14-8M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" transform="translate(864 173) scale(0.7500)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="889" y="188" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">This repository</text>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(1052 173) scale(0.7500)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1077" y="188" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">This folder</text>
+<path d="M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z" transform="translate(1268 173) scale(0.7500)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1293" y="188" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Saved groups</text>
+<rect x="864" y="216" width="552" height="503" rx="11" fill="#1e2731" stroke="#394653" stroke-width="1"/>
+<rect x="880" y="232" width="520" height="40" rx="7" fill="#141a21" stroke="#394653" stroke-width="1"/>
+<path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 7 7" transform="translate(893 243) scale(0.7500)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="924" y="258" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Filter locations by name or path</text>
+<text x="883" y="306" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">All folders</text>
+<text x="1012" y="306" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Repositories</text>
+<rect x="880" y="318" width="520" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<rect x="882" y="316" width="81" height="3" rx="0" fill="#82e5ca" stroke="none" stroke-width="1"/>
+<text x="1265" y="306" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Entire selection</text>
+<path d="M6 9l6 6 6-6" transform="translate(888 343.0) scale(0.6667)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="912" y="342.0" width="18" height="18" rx="4" fill="#1e2731" stroke="#82e5ca" stroke-width="1"/>
+<rect x="916" y="350.0" width="10" height="2" rx="0" fill="#82e5ca" stroke="none" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(944 341.0) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="976" y="357.0" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">apps</text>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1370 342.0) scale(0.7500)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="880" y="373.0" width="520" height="40" rx="6" fill="#153d3b" stroke="none" stroke-width="1"/>
+<path d="M6 9l6 6 6-6" transform="translate(915 385.0) scale(0.6667)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="939" y="384.0" width="18" height="18" rx="4" fill="#80e4c8" stroke="#80e4c8" stroke-width="1"/>
+<path d="M4 12l5 5L20 6" transform="translate(940 385.0) scale(0.6667)" fill="none" stroke="#0e302c" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="967" y="399.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve"></text>
+<path d="M5 8v8M5 16c0-5 14 0 14-8M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" transform="translate(971 383.0) scale(0.8333)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1003" y="399.0" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#ecf2fa" text-anchor="start" xml:space="preserve">payments-api</text>
+<text x="1362" y="398.0" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="600" fill="#82e5ca" text-anchor="end" xml:space="preserve">This repository</text>
+<path d="M6 9l6 6 6-6" transform="translate(1370 385.0) scale(0.7083)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="966" y="426.0" width="18" height="18" rx="4" fill="#1e2731" stroke="#93a4b5" stroke-width="1"/>
+<text x="994" y="441.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve"></text>
+<path d="M5 8v8M5 16c0-5 14 0 14-8M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" transform="translate(998 425.0) scale(0.8333)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1030" y="441.0" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">fixtures/demo</text>
+<text x="1362" y="440.0" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">Nested repository</text>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1370 427.0) scale(0.7083)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="939" y="468.0" width="18" height="18" rx="4" fill="#1e2731" stroke="#93a4b5" stroke-width="1"/>
+<text x="967" y="483.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve"></text>
+<path d="M5 8v8M5 16c0-5 14 0 14-8M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" transform="translate(971 467.0) scale(0.8333)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1003" y="483.0" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">payments-ui</text>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1370 468.0) scale(0.7500)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="939" y="510.0" width="18" height="18" rx="4" fill="#1e2731" stroke="#93a4b5" stroke-width="1"/>
+<text x="967" y="525.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve"></text>
+<path d="M5 8v8M5 16c0-5 14 0 14-8M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" transform="translate(971 509.0) scale(0.8333)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1003" y="525.0" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">payments-api-old</text>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1370 510.0) scale(0.7500)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M6 9l6 6 6-6" transform="translate(888 553.0) scale(0.6667)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="912" y="552.0" width="18" height="18" rx="4" fill="#1e2731" stroke="#82e5ca" stroke-width="1"/>
+<rect x="916" y="560.0" width="10" height="2" rx="0" fill="#82e5ca" stroke="none" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(944 551.0) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="976" y="567.0" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">specs</text>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1370 552.0) scale(0.7500)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="880" y="583.0" width="520" height="40" rx="6" fill="#153d3b" stroke="none" stroke-width="1"/>
+<path d="M6 9l6 6 6-6" transform="translate(915 595.0) scale(0.6667)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="939" y="594.0" width="18" height="18" rx="4" fill="#80e4c8" stroke="#80e4c8" stroke-width="1"/>
+<path d="M4 12l5 5L20 6" transform="translate(940 595.0) scale(0.6667)" fill="none" stroke="#0e302c" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="967" y="609.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve"></text>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(971 593.0) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1003" y="609.0" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#ecf2fa" text-anchor="start" xml:space="preserve">Payments</text>
+<text x="1362" y="608.0" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="600" fill="#82e5ca" text-anchor="end" xml:space="preserve">Include subtree</text>
+<path d="M6 9l6 6 6-6" transform="translate(1370 595.0) scale(0.7083)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="880" y="625.0" width="520" height="40" rx="6" fill="#423321" stroke="none" stroke-width="1"/>
+<circle cx="975" cy="645.0" r="9" fill="#ffcb7d"/>
+<rect x="970" y="644.0" width="10" height="2" rx="0" fill="#423321" stroke="none" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(998 635.0) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1030" y="651.0" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">Drafts</text>
+<text x="1362" y="650.0" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffcb7d" text-anchor="end" xml:space="preserve">Excluded</text>
+<path d="M6 6l12 12M18 6 6 18" transform="translate(1370 637.0) scale(0.7083)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="912" y="678.0" width="18" height="18" rx="4" fill="#1e2731" stroke="#93a4b5" stroke-width="1"/>
+<text x="940" y="693.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve"></text>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(944 677.0) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="976" y="693.0" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">archive</text>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1370 678.0) scale(0.7500)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="865" y="761" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#ecf2fa" text-anchor="start" xml:space="preserve">1 repository   +   1 folder   ·   1 exclusion</text>
+<text x="865" y="793" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Nested repositories stay out unless selected.</text>
+<rect x="864" y="831" width="552" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<path d="M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z" transform="translate(865 869) scale(0.7500)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="890" y="884" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Save as group</text>
+<rect x="1139" y="855" width="107" height="44" rx="7" fill="#1e2731" stroke="#394653" stroke-width="1"/>
+<text x="1192.5" y="883.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#ecf2fa" text-anchor="middle" xml:space="preserve">Cancel</text>
+<rect x="1260" y="855" width="156" height="44" rx="7" fill="#80e4c8" stroke="#80e4c8" stroke-width="1"/>
+<text x="1338.0" y="883.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#0e302c" text-anchor="middle" xml:space="preserve">Apply</text>
+</svg>

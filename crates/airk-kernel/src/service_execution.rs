@@ -31,7 +31,6 @@ struct Owner {
     active: Mutex<Option<airk_core::identity::Incarnation>>,
     paused: AtomicBool,
     canceled: AtomicBool,
-    yield_to_source: AtomicBool,
     progress: Mutex<Option<progress::Tracker>>,
     stalled: AtomicBool,
     waiting: Mutex<Option<airk_core::service_resources::WaitReason>>,
@@ -174,7 +173,7 @@ pub fn progress() -> Option<airk_core::service_progress::WorkProgress> {
             .lock()
             .ok()?
             .as_ref()
-            .map(|progress| progress.snapshot(Instant::now()))
+            .map(|tracker| tracker.snapshot(Instant::now()))
     })
     .flatten()
 }
@@ -215,10 +214,6 @@ pub(crate) fn progress_extracted() {
 pub(crate) fn progress_prepared(changes: u64) {
     observe(|progress, now| progress.prepared(changes, now));
 }
-#[allow(dead_code)] // Embedding into the plain index (a later step) reports it again.
-pub(crate) fn progress_semantic_prepared() {
-    observe(|progress, now| progress.semantic_prepared(now));
-}
 pub(crate) fn progress_committed(changes: u64) {
     observe(|progress, now| progress.committed(changes, now));
 }
@@ -232,9 +227,6 @@ struct Work {
     grant: WorkAllowance,
     started: Instant,
     bytes: u64,
-    /// Set when this work ended its batches on a pause: its remaining
-    /// bookkeeping no longer parks, so the job returns admission.
-    pause_released: bool,
 }
 thread_local! { static WORK: RefCell<Option<Work>> = const { RefCell::new(None) }; }
 impl Owner {
@@ -247,7 +239,6 @@ impl Owner {
             active: Mutex::new(None),
             paused: AtomicBool::new(false),
             canceled: AtomicBool::new(false),
-            yield_to_source: AtomicBool::new(false),
             progress: Mutex::new(None),
             stalled: AtomicBool::new(false),
             waiting: Mutex::new(None),
@@ -273,7 +264,6 @@ pub fn activate(grant: &WorkAllowance) -> Result<()> {
         *active = Some(grant.id);
         owner.paused.store(false, Ordering::Release);
         owner.canceled.store(false, Ordering::Release);
-        owner.yield_to_source.store(false, Ordering::Release);
         owner.stalled.store(false, Ordering::Release);
         *owner
             .waiting
@@ -305,7 +295,6 @@ pub fn control(
     id: airk_core::identity::Incarnation,
     paused: bool,
     canceled: bool,
-    yield_to_source: bool,
 ) -> Result<()> {
     with_owner(|owner| -> Result<()> {
         let active = owner
@@ -322,29 +311,11 @@ pub fn control(
         if canceled {
             owner.canceled.store(true, Ordering::Release);
         }
-        // Admission is recomputed by the owner. Unlike cancellation, a source hint
-        // can be withdrawn without changing this exact accepted grant.
-        owner
-            .yield_to_source
-            .store(yield_to_source, Ordering::Release);
         Ok(())
     })
     .context("service execution not installed")?
 }
 
-/// A process-owned metadata hint for this thread's exact active work grant.
-/// This never inspects sources, databases, model state or another worker.
-pub fn source_yield_requested() -> bool {
-    with_owner(|owner| {
-        let Some(id) = WORK.with(|slot| slot.borrow().as_ref().map(|work| work.grant.id)) else {
-            return false;
-        };
-        owner.active.lock().is_ok_and(|active| {
-            *active == Some(id) && owner.yield_to_source.load(Ordering::Acquire)
-        })
-    })
-    .unwrap_or(false)
-}
 #[derive(Debug)]
 pub struct Canceled;
 impl std::fmt::Display for Canceled {
@@ -387,6 +358,31 @@ pub fn watchdog() -> bool {
     })
     .unwrap_or(false)
 }
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+pub(crate) fn refresh_test_rendezvous(point: u8) {
+    use std::{
+        io::{Read, Write},
+        net::{Ipv4Addr, SocketAddrV4, TcpStream},
+        time::Duration,
+    };
+
+    let Some(port) = std::env::var("AIRK_TEST_REFRESH_RENDEZVOUS_PORT")
+        .ok()
+        .and_then(|value| value.parse().ok())
+    else {
+        return;
+    };
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+    let limit = Duration::from_secs(20);
+    if let Ok(mut stream) = TcpStream::connect_timeout(&address.into(), limit)
+        && stream.set_read_timeout(Some(limit)).is_ok()
+        && stream.set_write_timeout(Some(limit)).is_ok()
+        && stream.write_all(&[point]).is_ok()
+    {
+        let _ = stream.read_exact(&mut [0]);
+    }
+}
+
 pub fn checkpoint() -> Result<()> {
     // A drained in-process owner stops at every safe point: inside a work
     // grant, and equally in its startup, activation and reads, which run
@@ -396,11 +392,8 @@ pub fn checkpoint() -> Result<()> {
         let Some(ttl) = grant_ttl_ms() else {
             return Ok(());
         };
-        let released = WORK.with(|slot| {
-            slot.borrow()
-                .as_ref()
-                .is_some_and(|work| work.pause_released)
-        });
+        #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+        let mut reported_pause = false;
         loop {
             ensure!(!bound_scope_draining(), Draining);
             ensure!(!owner.canceled.load(Ordering::Acquire), Canceled);
@@ -410,69 +403,18 @@ pub fn checkpoint() -> Result<()> {
                 elapsed.saturating_sub(owner.renewed.load(Ordering::Acquire)) < ttl,
                 "service work allowance expired"
             );
-            if released || !owner.paused.load(Ordering::Acquire) {
+            if !owner.paused.load(Ordering::Acquire) {
                 return Ok(());
+            }
+            #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+            if !reported_pause {
+                refresh_test_rendezvous(b'p');
+                reported_pause = true;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
     })
     .unwrap_or(Ok(()))
-}
-/// Non-blocking: accepted work is paused and not also draining, canceled or
-/// stalled, which [`checkpoint`] reports first. A multi-batch service turn ends
-/// at a batch boundary instead of parking there with its writer and model.
-pub(crate) fn paused_at_boundary() -> bool {
-    if bound_scope_draining() || grant_ttl_ms().is_none() {
-        return false;
-    }
-    with_owner(|owner| {
-        owner.paused.load(Ordering::Acquire)
-            && !owner.canceled.load(Ordering::Acquire)
-            && !owner.stalled.load(Ordering::Acquire)
-    })
-    .unwrap_or(false)
-}
-/// After [`paused_at_boundary`] ended a turn's batches, the rest of that turn's
-/// checkpoints still stop for drain, cancel, stall and expiry but no longer park
-/// for the pause, so the turn finishes its report and returns admission. The
-/// release lasts only until the enclosing [`PauseTurn`] guard drops.
-pub(crate) fn release_pause_wait() {
-    set_pause_released(true);
-}
-/// Whether this grant's current turn already ended on a pause.
-pub(crate) fn pause_released() -> bool {
-    WORK.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .is_some_and(|work| work.pause_released)
-    })
-}
-fn set_pause_released(released: bool) {
-    WORK.with(|slot| {
-        if let Some(work) = slot.borrow_mut().as_mut() {
-            work.pause_released = released;
-        }
-    });
-}
-/// Scopes a [`release_pause_wait`] to one service turn. A grant may run several
-/// turns (a split destination build does); a later turn must park on the pause
-/// again, so the release is cleared when the turn starts and when it returns.
-#[must_use]
-pub(crate) struct PauseTurn(());
-impl Drop for PauseTurn {
-    fn drop(&mut self) {
-        let _ = WORK.try_with(|slot| {
-            if let Ok(mut slot) = slot.try_borrow_mut()
-                && let Some(work) = slot.as_mut()
-            {
-                work.pause_released = false;
-            }
-        });
-    }
-}
-pub(crate) fn pause_turn() -> PauseTurn {
-    set_pause_released(false);
-    PauseTurn(())
 }
 pub(crate) fn installed() -> bool {
     with_owner(|_| ()).is_some()
@@ -489,7 +431,6 @@ pub fn run<T>(grant: WorkAllowance, work: impl FnOnce() -> Result<T>) -> Result<
             grant,
             started: Instant::now(),
             bytes: 0,
-            pause_released: false,
         });
         Ok::<_, anyhow::Error>(())
     })?;
@@ -500,64 +441,16 @@ pub fn run<T>(grant: WorkAllowance, work: impl FnOnce() -> Result<T>) -> Result<
         }
     }
     let _reset = Reset;
-    // Owner work outside a request: a usage span that overlaps it is reported
-    // as overlapped, except spans this job opens on this same thread.
-    let _activity = crate::OwnerActivity::enter();
-    // Extraction helpers waiting for the one PDF parser slot stop when this
-    // owner drains, is canceled or stalls; they never start a parser then.
-    let scope = ExecutionScope::current();
-    let probe = scope.clone();
-    let interruption: airk_ingest::pdf_slot::Interruption =
-        Arc::new(move || owner_interrupted(probe.as_ref()));
-    let result = airk_ingest::pdf_slot::with_interruption(interruption, || {
-        airk_store::quota::with_lock_admission(
-            Duration::from_secs(30),
-            checkpoint,
-            |waiting| {
-                progress_waiting(
-                    waiting.then_some(airk_core::service_resources::WaitReason::NativeLock),
-                )
-            },
-            || with_database_admission(work),
-        )
-    });
-    result.map_err(|error| interrupted_stop(scope.as_ref(), error))
-}
-/// An interrupted PDF slot wait is this owner's own stop, reported with the
-/// same precedence as [`checkpoint`]: draining, then canceled, then stalled.
-/// Owner flags are read directly because `checkpoint` waits while paused.
-fn interrupted_stop(scope: Option<&ExecutionScope>, error: anyhow::Error) -> anyhow::Error {
-    if !error
-        .chain()
-        .any(|cause| cause.is::<airk_ingest::pdf_slot::PdfSlotInterrupted>())
-    {
-        return error;
-    }
-    let owner = match scope {
-        Some(scope) => scope.0.owner.get(),
-        None => OWNER.get(),
-    };
-    let stop = if scope.is_some_and(ExecutionScope::draining) {
-        anyhow::Error::new(Draining)
-    } else if owner.is_some_and(|owner| owner.canceled.load(Ordering::Acquire)) {
-        anyhow::Error::new(Canceled)
-    } else if owner.is_some_and(|owner| owner.stalled.load(Ordering::Acquire)) {
-        anyhow::Error::new(WorkStalled)
-    } else {
-        // The extraction pool interrupted itself: keep the original error.
-        return error;
-    };
-    stop.context(format!("{error:#}"))
-}
-/// The owner of `scope` (or the process owner) must stop its accepted work.
-fn owner_interrupted(scope: Option<&ExecutionScope>) -> bool {
-    let stop = |owner: &Owner| {
-        owner.canceled.load(Ordering::Acquire) || owner.stalled.load(Ordering::Acquire)
-    };
-    match scope {
-        Some(scope) => scope.draining() || scope.0.owner.get().is_some_and(stop),
-        None => OWNER.get().is_some_and(stop),
-    }
+    airk_store::quota::with_lock_admission(
+        Duration::from_secs(30),
+        checkpoint,
+        |waiting| {
+            progress_waiting(
+                waiting.then_some(airk_core::service_resources::WaitReason::NativeLock),
+            )
+        },
+        || with_database_admission(work),
+    )
 }
 pub(crate) fn plan(root: &Path) -> Result<Option<ExecutionPlan>> {
     checkpoint()?;
@@ -577,13 +470,12 @@ pub(crate) fn plan(root: &Path) -> Result<Option<ExecutionPlan>> {
 }
 fn make_plan(grant: &WorkAllowance) -> ExecutionPlan {
     ExecutionPlan {
+        schema: airk_core::execution::ExecutionPlanSchema::V2,
         mode: ExecutionMode::Automatic,
         logical_cpus: std::thread::available_parallelism().map_or(1, usize::from),
         detected_memory_bytes: crate::limits::machine::memory_bytes(),
         requested_extraction_workers: grant.extraction_threads as usize,
         extraction_workers: grant.extraction_threads as usize,
-        requested_inference_workers: grant.inference_threads as usize,
-        inference_workers: grant.inference_threads as usize,
         working_memory_bytes: grant.working_memory_bytes as usize,
         resource_slots: 0,
         coordination: "service-wide finite work grant; retained until completion or confirmed exit"
@@ -623,13 +515,12 @@ pub(crate) fn status(root: &Path) -> Result<Option<ExecutionPlan>> {
     );
     let active = WORK.with(|slot| slot.borrow().as_ref().map(|work| make_plan(&work.grant)));
     Ok(Some(active.unwrap_or(ExecutionPlan {
+        schema: airk_core::execution::ExecutionPlanSchema::V2,
         mode: ExecutionMode::Automatic,
         logical_cpus: std::thread::available_parallelism().map_or(1, usize::from),
         detected_memory_bytes: crate::limits::machine::memory_bytes(),
         requested_extraction_workers: 0,
         extraction_workers: 0,
-        requested_inference_workers: 0,
-        inference_workers: 0,
         working_memory_bytes: 0,
         resource_slots: 0,
         coordination:

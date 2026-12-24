@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Exercise original DOCX/XLSX table evidence through the built public CLI."""
+"""Exercise original Office evidence and unsupported PDF handling through the built public CLI."""
 import argparse
 import contextlib
 import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import time
 import zipfile
 
 
@@ -24,6 +25,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True, help="The runtime's airk service image")
     parser.add_argument("--airkctl", type=Path, help="A split pair's own airkctl (verified; derived from the pair when omitted)")
+    parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     with clients.owned_client_fixture() as temporary, contextlib.ExitStack() as resources:
@@ -40,7 +42,17 @@ def main():
         write_package(docx, {
             "word/document.xml": '<w:document xmlns:w="w"><w:body><w:tbl><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:t>ID</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Requirement</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>REQ-8</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>The cache must hold at least 8 MiB.</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t>Ordinary background information.</w:t></w:r></w:p></w:body></w:document>',
         })
-        originals = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in [xlsx, docx]}
+        slides = root / "requirements.pptx"
+        write_package(slides, {
+            "ppt/presentation.xml": '<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId r:id="r2"/><p:sldId r:id="r1"/></p:sldIdLst></p:presentation>',
+            "ppt/_rels/presentation.xml.rels": '<Relationships><Relationship Id="r1" Type="p/slide" Target="slides/slide1.xml"/><Relationship Id="r2" Type="p/slide" Target="slides/slide2.xml"/></Relationships>',
+            "ppt/slides/slide1.xml": '<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>secondorderwitness</a:t></a:r></a:p></p:sld>',
+            "ppt/slides/slide2.xml": '<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>firstorderwitness</a:t></a:r></a:p></p:sld>',
+        })
+        pdf = root / "unsupported.pdf"
+        pdf.write_bytes((Path(__file__).resolve().parents[1] / "fixtures/split/agent_document/policy.pdf").read_bytes())
+        documents = (xlsx, docx, slides, pdf)
+        originals = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in documents}
         state = base / "index-data"
         state.mkdir()
         fixture = clients.Fixture(binary.parent, base, cli=args.airkctl)
@@ -48,68 +60,66 @@ def main():
         resources.callback(fixture.close)
         fixture.start()
         fixture.register("tables", root, state)
-        fixture.configure("tables", {"operation": "vectors", "enabled": False})
 
-        def run(*command):
-            if command == ("collections", "extraction", "show"):
-                # A current pair reads project settings through its registration.
-                return fixture.project_setting("tables", "extraction_policy")
-            if command[:3] == ("collections", "extraction", "detail"):
-                return fixture.configure("tables", {"operation": "detail", "level": command[3]})
-            if command == ("index",):
-                fixture.job("tables", "index")
-                return fixture.published_status("tables")
-            if command == ("usage", "report"):
-                return json.loads(fixture.run(*fixture.management_arguments("tables"), "usage", "report").stdout)
-            if command[0] == "facts":
-                arguments = {"path_prefix": command[1], "compact": False, "response_mode": "full"}
-                for option, value in zip(command[2::2], command[3::2]):
-                    assert option in ("--kind", "--name")
-                    arguments[option[2:]] = value
-                return fixture.tool("tables", "airk_document_facts", arguments)
-            assert command[:3] == ("search", "--mode", "lexical")
-            arguments = {"query": command[3], "mode": "lexical", "response_mode": "full"}
-            for option, value in zip(command[4::2], command[5::2]):
-                assert option in ("--path-prefix", "--max-bytes")
-                arguments[option[2:].replace("-", "_")] = int(value) if option == "--max-bytes" else value
-            return fixture.tool("tables", "airk_search", arguments)
+        def index():
+            fixture.job("tables", "index")
+            return fixture.published_status("tables")
 
-        assert run("collections", "extraction", "show")["configured_detail"] == "agent_lean"
-        indexed = run("index")
-        assert indexed["files"] == 2, indexed
-        for filename, location in [
-            (xlsx.name, {"WorksheetRow": {"sheet": "Requirements", "row": 14}}),
-            (docx.name, {"TableRow": {"table": 1, "row": 2}}),
+        def search(query, **arguments):
+            data = fixture.agent_read("tables", "search", {"query": query, **arguments})
+            return data, data["result"]["output"]["results"]
+
+        def passage(path, **selectors):
+            data = fixture.agent_read("tables", "read_source", {"path": path, **selectors})
+            value = data["result"]["output"]
+            assert value["path"] == path and value["outcome"] == "found", value
+            return value["locations"]
+
+        indexed = index()
+        # The completed publication settles setup before settings pagination.
+        assert fixture.project_setting("tables", "extraction_policy")["configured_detail"] == "agent_lean"
+        assert indexed["files"] == 3, indexed
+        fixture.make_available_to_agents("tables")
+        for filename, marker, location in [
+            (xlsx.name, "REQ-9", {"WorksheetRow": {"sheet": "Requirements", "row": 14}}),
+            (docx.name, "REQ-8", {"TableRow": {"table": 1, "row": 2}}),
         ]:
-            facts = run("facts", filename, "--kind", "requirement")["items"]
-            table_fact = next(fact for fact in facts if fact["citation"]["location"] == location)
-            assert table_fact["citation"]["content_hash"] == originals[filename]
-            assert table_fact["document"]["table"]["cells"][1]["header"] == "Requirement"
-            assert table_fact["document"]["quantities"]
-        # Agent Lean preserves useful requirement rows above. The optional
-        # individual-cell/header inventory requires Rich Structure.
-        run("collections", "extraction", "detail", "balanced")
-        indexed = run("index")
-        assert indexed["files"] == 2, indexed
-        formula = run("facts", xlsx.name, "--kind", "table_cell", "--name", "C14")["items"][0]
-        assert formula["document"]["table"]["cells"][0]["formula"] == "1+1"
-        assert formula["document"]["table"]["cells"][0]["cached_value"] is True
-        for address, present in [("D14", True), ("E14", False), ("F14", False)]:
-            cell = run("facts", xlsx.name, "--kind", "table_cell", "--name", address)["items"][0]
-            assert cell["document"]["table"]["cells"][0]["cached_value"] is present
-        continuation = run("facts", xlsx.name, "--kind", "table_cell", "--name", "B21")["items"][0]
-        assert continuation["document"]["table"]["cells"][0]["address"] == "B21"
-        assert continuation["document"]["table"]["cells"][0]["column_span"] == 1
-        assert continuation["document"]["table"]["cells"][0]["merged_range"] == "A20:C21"
-        docx_requirements = run("facts", docx.name, "--kind", "requirement")["items"]
-        assert len(docx_requirements) == 1, "Header/body paragraphs must not become duplicate requirements"
-        header = next(fact for fact in run("facts", docx.name, "--kind", "table_row")["items"]
-                      if fact["citation"]["location"]["TableRow"]["row"] == 1)
-        assert header["document"]["table"]["is_header"] is True
-        search = run("search", "--mode", "lexical", "200", "--path-prefix", xlsx.name)
-        assert search["hits"][0]["citation"]["location"]["WorksheetRow"]["row"] == 14
-        assert sum(len(hit["text"].encode()) for hit in run("search", "--mode", "lexical", "200", "--max-bytes", "17")["hits"]) <= 17
-        for path in [xlsx, docx]:
+            _, hits = search(marker, path=[filename])
+            hit, = [row for row in hits if row["citation"]["location"] == location]
+            assert hit["content_hash"] == originals[filename], hit
+
+        # Rich extraction retains saved formula text and cache observations.
+        fixture.configure("tables", {"operation": "detail", "level": "balanced"})
+        indexed = index()
+        assert indexed["files"] == 3, indexed
+        for number, witness in enumerate(("firstorderwitness", "secondorderwitness"), 1):
+            _, hits = search(witness, path=[slides.name])
+            assert len(hits) == 1 and hits[0]["citation"]["location"] == {"Slide": {"number": number}}, hits
+
+        for address, text, present in [("C14", "1+1", True), ("D14", '""', True),
+                                       ("E14", "1=1", False), ("F14", "2+2", False)]:
+            cell, = passage(xlsx.name, sheet="Requirements", range=address)
+            assert cell["cell"] == address and cell["formula"] == {"text": text, "cached": present}, cell
+        continuation, = passage(xlsx.name, sheet="Requirements", range="B21")
+        assert continuation["cell"] == "B21" and continuation["text"] == "Stored continuation", continuation
+
+        header, = passage(docx.name, table=1, row=1)
+        requirement, = passage(docx.name, table=1, row=2)
+        assert header["location"] == {"TableRow": {"table": 1, "row": 1}} and "Requirement" in header["text"]
+        assert requirement["location"] == {"TableRow": {"table": 1, "row": 2}} and "8 MiB" in requirement["text"]
+        if fixture.named_index_scope:
+            below_budget = fixture.agent_call(
+                "tables", "search", {"query": "200", "path": [xlsx.name], "max_bytes": 4096},
+                time.monotonic() + 90,
+            )
+            assert below_budget["error"]["code"] == "invalid_arguments", below_budget
+        search_reply, hits = search(
+            "200", path=[xlsx.name], max_bytes=16 * 1024 if fixture.named_index_scope else 4096,
+        )
+        assert hits[0]["citation"]["location"]["WorksheetRow"]["row"] == 14, hits
+        assert len(json.dumps(search_reply, separators=(",", ":"), ensure_ascii=False).encode()) <= 4096
+        revision = hits[0]["revision"]
+        for path in documents:
             assert hashlib.sha256(path.read_bytes()).hexdigest() == originals[path.name], "Source file was modified"
         # Retrieval stays on indexed bytes until a successful new generation.
         xlsx.write_bytes(b"not a valid workbook")
@@ -122,21 +132,22 @@ def main():
                 "xl/_rels/workbook.xml.rels": '<Relationships><Relationship Id="r1" Type="o/worksheet" Target="worksheets/spec.xml"/></Relationships>',
                 "xl/worksheets/spec.xml": worksheet,
             })
-        assert run("search", "--mode", "lexical", "200", "--path-prefix", xlsx.name)["generation"] == search["generation"]
-        changed = run("index")
-        assert changed["generation"] > indexed["generation"]
-        assert not run("facts", xlsx.name)["items"], "Failed replacement must not retain stale evidence"
-        for name in ("wrong-part.xlsx", "duplicate-values.xlsx"):
-            assert not run("facts", name)["items"], "Malformed input must not publish table evidence"
-        # Native source jobs expose numeric work separately from acceptance.
-        work = run("usage", "report")["report"]["operations"]["index"]["index_work"]
-        assert int(work["skipped"]) >= 3, work
-        assert run("facts", docx.name, "--kind", "table_row")["items"], "Unrelated document lost"
-        report = run("usage", "report")["report"]
-        assert report["missing_baseline_calls"] == 0, report
-        assert report["comparisons"]["full_returned_sources"]["compared_calls"] == report["eligible_evidence_calls"]
-        assert report["content_kinds"]["docx"] > 0 and report["content_kinds"]["xlsx"] > 0
-    print("DOCX/XLSX public CLI smoke passed: facts, headers, original coordinates/hashes, formula caches, merges, malformed inputs, budgets and retained revision.")
+        _, retained = search("200", path=[xlsx.name])
+        assert retained[0]["revision"] == revision, retained
+        changed = index()
+        assert changed["publication"]["token"] != indexed["publication"]["token"], changed
+        assert changed["files"] == 2, changed
+        for marker in ("REQ-9", "Fabricated wrong-part evidence", "duplicate-values.xlsx"):
+            _, replacement = search(marker)
+            assert replacement == [], replacement
+        _, unrelated = search("REQ-8", path=[docx.name])
+        assert unrelated and unrelated[0]["path"] == docx.name, unrelated
+    summary = {"schema": 1, "indexed_office_files": 3, "unsupported_files": 1,
+               "source_bytes_preserved_before_replacement": True}
+    if args.report:
+        with args.report.open("x", encoding="utf-8") as destination:
+            json.dump(summary, destination, indent=2)
+    print("Office CLI smoke passed: original coordinates and bytes, formula caches, slide order, unsupported PDF and malformed workbooks.")
 
 
 if __name__ == "__main__":

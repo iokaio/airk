@@ -17,7 +17,7 @@ use airk_store::{
 use anyhow::Result;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, fs};
 
 fn digest(bytes: &[u8]) -> Sha256Digest {
     Sha256Digest::from_bytes(Sha256::digest(bytes).into())
@@ -968,27 +968,5 @@ fn retirement_admission_failure_preserves_all_evidence_until_retry() -> Result<(
             .catalog_at(&current.token, 16 * 1024 * 1024)?
             .is_some()
     );
-    Ok(())
-}
-
-#[test]
-fn relocation_preserves_v2_receipts_and_source_bindings() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let source = root.path().join("state");
-    let store = FileStore::new(source.join("collections-1.2/fixture"));
-    let writer = store.lock()?;
-    let (inventory, receipt, reservation) = prepare(&store, "Relocated evidence.\n", 1, None)?;
-    store.publish_catalog_v2(&inventory, &receipt, &ExpectedHead::Empty, &reservation)?;
-    drop(reservation);
-    drop(writer);
-    let destination = root.path().join("destination");
-    airk_store::relocation::relocate(&source, &destination)?;
-    let moved = FileStore::new(destination.join("collections-1.2/fixture"));
-    assert_eq!(moved.receipt(&receipt.token)?, Some(receipt));
-    assert_eq!(
-        moved.catalog()?.unwrap().inventory.unwrap().root,
-        "/original"
-    );
-    assert!(Path::new(&source).exists());
     Ok(())
 }

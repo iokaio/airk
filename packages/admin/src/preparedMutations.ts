@@ -12,10 +12,7 @@ function freezeJSON(value: unknown): unknown {
   if (value && typeof value === 'object') { for (const child of Object.values(value)) freezeJSON(child); Object.freeze(value); }
   return value;
 }
-const PREPARED_OPERATIONS = new Set<Operation>([
-  'jobs.retry', 'catalog.policy_resume',
-  'recovery.plan_create', 'service.stop', 'service.restart',
-]);
+const PREPARED_OPERATIONS = new Set<Operation>(['recovery.plan_create', 'service.stop', 'service.restart']);
 export const preparesMutation = (operation: Operation): boolean => PREPARED_OPERATIONS.has(operation);
 export type PreparationState = 'ready' | 'unknown' | 'known';
 type Entry = { operation: Operation; body: unknown; acknowledgment: ApiResult; preparation: MutationPreparation;
@@ -50,8 +47,7 @@ export function recoverPreparedResult(result: ApiResult, observe?: ObserveRecove
 export function mutationPreparation(result: ApiResult): MutationPreparation | null {
   if (result.kind !== 'ok' || !result.envelope.result || typeof result.envelope.result !== 'object') return null;
   const value = result.envelope.result as Record<string, unknown>;
-  return Object.keys(value).length === 2 && typeof value.preparation === 'string' && TOKEN.test(value.preparation)
-    && (value.receipt_operation === null || typeof value.receipt_operation === 'string')
+  return Object.keys(value).length === 1 && typeof value.preparation === 'string' && TOKEN.test(value.preparation)
     ? value as MutationPreparation : null;
 }
 

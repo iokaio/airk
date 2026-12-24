@@ -775,22 +775,6 @@ pub(crate) fn prepare(
             }
             super::ArtifactChange::Delete(_) => None,
         };
-        let measurement = materialized
-            .as_ref()
-            .map(|artifact| {
-                Ok::<_, anyhow::Error>(serde_json::to_vec(
-                    &airk_core::usage::SourceContextSize::measure(artifact)?,
-                )?)
-            })
-            .transpose()?;
-        let measured = map::MapChange::new(
-            scope,
-            MapDomain::SourceMeasurement,
-            path.as_bytes(),
-            measurement,
-        )?;
-        plan.put(measured.key(), measured.value())?;
-        changes.push(measured);
         let reference = if refs.peek().is_some_and(|r| r.path == path) {
             refs.next()
         } else {

@@ -16,27 +16,33 @@ pub const DOCUMENT_READ_BUDGET: Duration = Duration::from_secs(5);
 #[cfg(test)]
 mod budget_cases;
 
+/// Operation used for the owner's index status read.
+pub const INDEX_STATUS_OPERATION: &str = "status";
+
 /// The native read allowance for a tool. An exact document read has its own deadline.
 pub fn read_budget_for_tool(tool: &str) -> Duration {
-    if crate::tool_names::operation(tool) == crate::tool_names::READ_DOCUMENT {
+    if matches!(
+        crate::tool_names::operation(tool),
+        crate::tool_names::READ_DOCUMENT | crate::tool_names::AGENT_READ_SOURCE
+    ) {
         DOCUMENT_READ_BUDGET
     } else {
         MAX_READ_BUDGET
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ReadClock {
     UnixMonotonic,
     WindowsPerformanceCounter,
 }
 
-/// Worker Query budgets use their existing peer feature-version gate. M3
-/// ToolsCall budgets instead require strict refusal by older closed readers,
+/// Worker Query budgets use their existing peer feature-version gate. The
+/// owner IPC reads require strict refusal by older closed readers,
 /// with no missing-budget fallback after sending a supplied parent. Existing
 /// service/grant identities still fence the same-machine, same-boot connection.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadAttemptBudget {
     pub schema: u32,
@@ -89,6 +95,3 @@ impl ReadAttemptBudget {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod tools_call_tests;

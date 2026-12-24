@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Agent integration and Help</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, agents view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#f3f7f8" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1440" height="68" rx="0" fill="#112e3b" stroke="none" stroke-width="1"/>
+<path transform="translate(30 20) scale(1)" d="M0 28 14 0l14 28H17l-3-7-3 7Z" fill="#78e1c4"/>
+<text x="68" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start" xml:space="preserve">AIRK</text>
+<text x="174" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Folders</text>
+<text x="292" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Groups</text>
+<text x="410" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Diagnostics</text>
+<text x="564" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#91ebd4" text-anchor="start" xml:space="preserve">Agent setup</text>
+<rect x="563" y="64" width="101" height="4" rx="2" fill="#81e7cf" stroke="none" stroke-width="1"/>
+<path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2" transform="translate(1223 24) scale(0.8333)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1253" y="41" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ffffff" text-anchor="start" xml:space="preserve">Follow system</text>
+<path d="M6 9l6 6 6-6" transform="translate(1364 25) scale(0.7500)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1398 23) scale(0.9167)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="108" y="136" font-family="Segoe UI, Arial, sans-serif" font-size="31" font-weight="700" fill="#142f3c" text-anchor="start" xml:space="preserve">Connect your agent</text>
+<text x="108" y="168" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">The default sets where this client starts. All clients can search any folder enabled for MCP.</text>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(1090 152) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1115" y="167" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Shared availability</text>
+<rect x="108" y="207" width="1224" height="251" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="140" y="246" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#4c6471" text-anchor="start" xml:space="preserve">Client</text>
+<text x="489" y="246" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#4c6471" text-anchor="start" xml:space="preserve">Default search location</text>
+<rect x="140" y="262" width="317" height="44" rx="6" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="153" y="290.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Codex</text>
+<path d="M6 9l6 6 6-6" transform="translate(428 275.0) scale(0.7500)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="489" y="262" width="384" height="44" rx="6" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="502" y="290.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Payments  ·  3 folders</text>
+<path d="M6 9l6 6 6-6" transform="translate(844 275.0) scale(0.7500)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="907" y="262" width="190" height="44" rx="7" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<path d="M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6m-6 4h6" transform="translate(921 275.0) scale(0.7500)" fill="none" stroke="#142f3c" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1014.0" y="290.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#142f3c" text-anchor="middle" xml:space="preserve">View config</text>
+<rect x="1110" y="262" width="190" height="44" rx="7" fill="#006c60" stroke="#006c60" stroke-width="1"/>
+<text x="1205.0" y="290.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle" xml:space="preserve">Test connection</text>
+<rect x="140" y="329" width="738" height="101" rx="7" fill="#f3f7f8" stroke="none" stroke-width="1"/>
+<text x="161" y="357" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Endpoint        Local HTTP  ·  port 48210</text>
+<text x="161" y="384" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Response mode   Terse</text>
+<text x="161" y="410" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Default         Payments</text>
+<path d="M4 12l5 5L20 6" transform="translate(916 345) scale(0.9583)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="948" y="364" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Default search verified</text>
+<text x="918" y="402" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">3 folders    ·    6 tools available</text>
+<text x="108" y="527" font-family="Segoe UI, Arial, sans-serif" font-size="25" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">AIRK skills</text>
+<rect x="248" y="505" width="100" height="28" rx="14" fill="#e6eef1" stroke="none" stroke-width="1"/>
+<text x="298.0" y="524" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#4c6471" text-anchor="middle" xml:space="preserve">Optional</text>
+<path d="M3 3h18v7H3ZM3 14h18v7H3ZM7 6v1m0 10v1" transform="translate(800 510) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="825" y="525" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Startup and connection test</text>
+<path d="M12 6Q6 3 2 5v14q4-2 10 1 6-3 10-1V5q-4-2-10 1ZM12 6v14" transform="translate(1135 510) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1160" y="525" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Setup examples</text>
+<rect x="108" y="555" width="1224" height="306" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="142" y="608" font-family="Segoe UI, Arial, sans-serif" font-size="23" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">11 skills for Codex</text>
+<text x="142" y="646" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Use one guide at a time or keep a collection for future tasks.</text>
+<rect x="900" y="587" width="186" height="46" rx="7" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="993.0" y="616.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#142f3c" text-anchor="middle" xml:space="preserve">Choose skills</text>
+<rect x="1102" y="587" width="194" height="46" rx="7" fill="#006c60" stroke="#006c60" stroke-width="1"/>
+<path d="M3 12h18m-7-7 7 7-7 7" transform="translate(1116 601.0) scale(0.7500)" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1211.0" y="616.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle" xml:space="preserve">Install all 11</text>
+<rect x="142" y="675" width="1154" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="142" y="716" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#4c6471" text-anchor="start" xml:space="preserve">Recommended</text>
+<path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 7 7" transform="translate(142 744) scale(0.8750)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="173" y="761" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Navigate</text>
+<path d="M5 8v8M5 16c0-5 14 0 14-8M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" transform="translate(307 744) scale(0.8750)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="338" y="761" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Map change</text>
+<path d="M2 4h20v16H2ZM2 9h20M9 9v11M2 15h20" transform="translate(507 744) scale(0.8750)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="538" y="761" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Requirements</text>
+<path d="M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6m-6 4h6" transform="translate(732 744) scale(0.8750)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="763" y="761" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Plan</text>
+<path d="M4 12l5 5L20 6" transform="translate(865 744) scale(0.8750)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="896" y="761" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Review</text>
+<path d="M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z" transform="translate(1113 746) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1138" y="761" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">View 6 more</text>
+<rect x="109" y="793" width="1222" height="67" rx="9" fill="#d9f4ed" stroke="none" stroke-width="1"/>
+<path d="M12 6Q6 3 2 5v14q4-2 10 1 6-3 10-1V5q-4-2-10 1ZM12 6v14" transform="translate(142 819) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="167" y="834" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Use a guide once</text>
+<text x="349" y="834" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">No installation needed.</text>
+<path d="M8 8h13v13H8ZM16 5V3H3v13h2" transform="translate(875 819) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="900" y="834" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Copy CLI command</text>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(1113 819) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1138" y="834" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Manual setup</text>
+<text x="109" y="910" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Review the destination before installing. Connecting to MCP never adds skills.</text>
+</svg>

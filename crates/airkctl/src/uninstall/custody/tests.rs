@@ -76,6 +76,27 @@ fn only_the_unique_bound_exe_and_finalized_dat_pass_native_handoff_selection() {
     assert_eq!(*observed.borrow(), vec![f.program.join("unins000.exe")]);
 }
 
+#[cfg(windows)]
+#[test]
+fn original_pair_can_be_probed_for_delete_sharing_before_cli_launch() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_GENERIC_READ, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    };
+    let f = fixture();
+    let selected = inno(&f.program, &image(&f), |_, _| Ok(())).unwrap();
+    let path = selected.path.clone();
+    let preflight = || {
+        OpenOptions::new()
+            .access_mode(DELETE | FILE_GENERIC_READ)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+            .open(&path)
+    };
+    assert_eq!(preflight().unwrap_err().raw_os_error(), Some(32));
+    drop(selected);
+    assert!(preflight().is_ok());
+}
+
 #[test]
 fn changed_dat_or_duplicate_uninstaller_refuses_before_signature_or_launch() {
     let f = fixture();

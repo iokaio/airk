@@ -3,7 +3,9 @@
 use super::ServiceRegistry;
 use airk_core::{
     identity::{Sha256Digest, framed_digest},
-    service_lifecycle::{LifecycleAction, LifecyclePhase, LifecycleRecord, LifecycleRequest},
+    service_lifecycle::{
+        KeepRunningChange, LifecycleAction, LifecyclePhase, LifecycleRecord, LifecycleRequest,
+    },
 };
 use anyhow::{Context, Result, ensure};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -31,11 +33,14 @@ impl ExistingLifecycleLedger {
     pub fn clear_service_stop(&mut self) -> Result<()> {
         self.registry.clear_service_stop()
     }
+    pub fn set_keep_running(&mut self, change: KeepRunningChange) -> Result<()> {
+        self.registry.set_keep_running(change)
+    }
 }
 
 impl ServiceRegistry {
     /// The caller holds the installation lock. Opens an authenticated existing
-    /// schema 11..13 only. Opening never creates, migrates or prunes state.
+    /// registry only. Opening never creates, migrates or prunes state.
     /// A live service owner remains held while its exact Stop intent is accepted.
     pub fn with_existing_lifecycle<T>(
         root: &std::path::Path,
@@ -53,17 +58,6 @@ impl ServiceRegistry {
 
 #[cfg(test)]
 mod existing_tests;
-
-pub(super) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS service_lifecycle_state(
-        id INTEGER PRIMARY KEY CHECK(id=1), stopped INTEGER NOT NULL CHECK(stopped IN(0,1)),
-        instance TEXT CHECK(instance IS NULL OR length(instance)=32));
-    INSERT OR IGNORE INTO service_lifecycle_state VALUES(1,0,NULL);
-    CREATE TABLE IF NOT EXISTS service_lifecycle(
-        seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
-        request BLOB NOT NULL CHECK(length(request)<=2048),
-        phase TEXT NOT NULL CHECK(phase IN('draining','starting','complete','abandoned')));
-    CREATE UNIQUE INDEX IF NOT EXISTS service_lifecycle_active ON service_lifecycle((1)) WHERE phase NOT IN('complete','abandoned');";
 
 fn id(request: &LifecycleRequest) -> Sha256Digest {
     framed_digest(
@@ -93,6 +87,32 @@ fn decode(id: Sha256Digest, bytes: Vec<u8>, phase: String) -> Result<LifecycleRe
     Ok(LifecycleRecord { id, request, phase })
 }
 
+/// A registry without its saved stop policy is damaged. Opened anyway, a Stop
+/// would change no row, and nobody would learn that it was not saved.
+pub(super) fn require_policy(connection: &rusqlite::Connection) -> Result<()> {
+    let saved: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM service_lifecycle_state WHERE id=1)",
+        [],
+        |row| row.get(0),
+    )?;
+    ensure!(saved, "the service registry lost its saved stop policy");
+    Ok(())
+}
+
+/// Change the saved stop policy. Changing no row would report as saved what
+/// nobody saved, so that is an error.
+fn update_policy(
+    connection: &rusqlite::Connection,
+    sql: &str,
+    values: impl rusqlite::Params,
+) -> Result<()> {
+    ensure!(
+        connection.execute(sql, values)? == 1,
+        "the service registry lost its saved stop policy"
+    );
+    Ok(())
+}
+
 /// Upgrade admission must not bypass a saved Stop or interrupted lifecycle.
 /// Keep this predicate beside the canonical lifecycle schema and transitions.
 pub(super) fn require_catalog_admission(connection: &rusqlite::Connection) -> Result<()> {
@@ -114,11 +134,12 @@ impl ServiceRegistry {
     /// Accepted lifecycle watermark survives receipt pruning. A newly accepted
     /// Stop remains distinguishable even if the saved stopped flag was true.
     pub fn lifecycle_sequence(&self) -> Result<u64> {
-        let sequence: Option<i64> = self.connection.query_row(
-            "SELECT CASE WHEN EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='service_lifecycle') THEN coalesce((SELECT seq FROM sqlite_sequence WHERE name='service_lifecycle'),0) END",
-            [], |row| row.get(0))?;
-        u64::try_from(sequence.context("lifecycle receipt table is unavailable")?)
-            .context("invalid accepted lifecycle watermark")
+        let sequence: i64 = self.connection.query_row(
+            "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='service_lifecycle'),0)",
+            [],
+            |row| row.get(0),
+        )?;
+        u64::try_from(sequence).context("invalid accepted lifecycle watermark")
     }
 
     pub fn lifecycle_by_id(&self, identity: Sha256Digest) -> Result<Option<LifecycleRecord>> {
@@ -145,11 +166,11 @@ impl ServiceRegistry {
             !self.service_explicitly_stopped()?,
             "service_explicitly_stopped"
         );
-        self.connection.execute(
+        update_policy(
+            &self.connection,
             "UPDATE service_lifecycle_state SET instance=?1 WHERE id=1",
             [instance.to_string()],
-        )?;
-        Ok(())
+        )
     }
     pub fn recorded_service_instance(&self) -> Result<Option<airk_core::identity::Incarnation>> {
         let value: Option<String> = self.connection.query_row(
@@ -241,7 +262,8 @@ impl ServiceRegistry {
             "INSERT INTO service_lifecycle(id,request,phase) VALUES(?1,?2,'draining')",
             params![identity.to_string(), bytes],
         )?;
-        transaction.execute(
+        update_policy(
+            &transaction,
             "UPDATE service_lifecycle_state SET stopped=1 WHERE id=1",
             [],
         )?;
@@ -306,12 +328,14 @@ impl ServiceRegistry {
             params![phase, record.id.to_string()],
         )?;
         if abandon {
-            transaction.execute(
+            update_policy(
+                &transaction,
                 "UPDATE service_lifecycle_state SET stopped=1 WHERE id=1",
                 [],
             )?;
         } else if current.request.action == LifecycleAction::Restart {
-            transaction.execute(
+            update_policy(
+                &transaction,
                 "UPDATE service_lifecycle_state SET stopped=0 WHERE id=1",
                 [],
             )?;
@@ -329,6 +353,33 @@ impl ServiceRegistry {
             |row| row.get(0),
         )?)
     }
+    /// Whether the service stays running while nothing needs it.
+    pub fn keep_running(&self) -> Result<bool> {
+        Ok(self.connection.query_row(
+            "SELECT keep_running FROM service_lifecycle_state WHERE id=1",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+    /// The saved Stop is another setting: this neither sets nor clears it.
+    pub fn set_keep_running(&mut self, change: KeepRunningChange) -> Result<()> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let saved: bool = transaction.query_row(
+            "SELECT keep_running FROM service_lifecycle_state WHERE id=1",
+            [],
+            |row| row.get(0),
+        )?;
+        ensure!(saved == change.from, "settings_changed");
+        update_policy(
+            &transaction,
+            "UPDATE service_lifecycle_state SET keep_running=?1 WHERE id=1",
+            [change.to],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
     pub fn clear_service_stop(&mut self) -> Result<()> {
         let transaction = self
             .connection
@@ -339,7 +390,8 @@ impl ServiceRegistry {
             |row| row.get(0),
         )?;
         ensure!(!active, "resume pending lifecycle before explicit start");
-        transaction.execute(
+        update_policy(
+            &transaction,
             "UPDATE service_lifecycle_state SET stopped=0 WHERE id=1",
             [],
         )?;
@@ -446,6 +498,40 @@ mod tests {
         assert!(!registry.service_explicitly_stopped()?);
         Ok(())
     }
+    /// The two settings are separate: a Stop and a start keep the choice, and
+    /// the choice neither stops nor starts.
+    #[test]
+    fn keep_running_is_on_until_changed_and_is_independent_of_a_saved_stop() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let open =
+            |byte| ServiceRegistry::open(directory.path(), Incarnation::from_bytes([byte; 16]));
+        let mut registry = open(1)?;
+        assert!(registry.keep_running()?);
+        let off = KeepRunningChange {
+            from: true,
+            to: false,
+        };
+        registry.set_keep_running(off)?;
+        assert!(!registry.keep_running()? && !registry.service_explicitly_stopped()?);
+        assert_eq!(
+            registry.set_keep_running(off).unwrap_err().to_string(),
+            "settings_changed"
+        );
+        let stop = request(&mut registry, 1, LifecycleAction::Stop)?;
+        let record = registry.begin_lifecycle(&stop)?;
+        registry.advance_lifecycle(&record, LifecyclePhase::Complete)?;
+        drop(registry);
+        let mut registry = open(2)?;
+        assert!(!registry.keep_running()? && registry.service_explicitly_stopped()?);
+        registry.set_keep_running(KeepRunningChange {
+            from: false,
+            to: true,
+        })?;
+        assert!(registry.keep_running()? && registry.service_explicitly_stopped()?);
+        registry.clear_service_stop()?;
+        assert!(registry.keep_running()?);
+        Ok(())
+    }
     #[test]
     fn restart_phase_recovery_preserves_owner_and_prevents_overlapping_requests() -> Result<()> {
         let directory = tempfile::tempdir()?;
@@ -510,6 +596,29 @@ mod tests {
         }
         Ok(())
     }
+    /// The row can also vanish while the registry is open. No change of the stop
+    /// policy may then report success, and the request leaves no receipt.
+    #[test]
+    fn a_policy_change_that_reaches_no_row_is_an_error() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let instance = Incarnation::from_bytes([1; 16]);
+        let mut registry = ServiceRegistry::open(directory.path(), instance)?;
+        let stop = request(&mut registry, 1, LifecycleAction::Stop)?;
+        let restart = request(&mut registry, 2, LifecycleAction::Restart)?;
+        registry
+            .connection
+            .execute("DELETE FROM service_lifecycle_state", [])?;
+        assert!(registry.begin_lifecycle(&stop).is_err());
+        assert!(registry.begin_lifecycle(&restart).is_err());
+        assert!(registry.clear_service_stop().is_err());
+        let receipts: i64 = (registry.connection).query_row(
+            "SELECT count(*) FROM service_lifecycle",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(receipts, 0);
+        Ok(())
+    }
     #[test]
     fn abandoning_recovery_preserves_stop_policy_and_never_replays_the_request() -> Result<()> {
         let directory = tempfile::tempdir()?;
@@ -531,38 +640,6 @@ mod tests {
                 .is_err()
         );
         registry.clear_service_stop()?;
-        assert!(!registry.service_explicitly_stopped()?);
-        Ok(())
-    }
-    #[test]
-    fn version_one_upgrade_preserves_accepted_keys_projects_and_fences() -> Result<()> {
-        use airk_core::service::{JobKind, ProjectRegistration};
-        let directory = tempfile::tempdir()?;
-        let first = Incarnation::from_bytes([1; 16]);
-        let mut registry = ServiceRegistry::open(directory.path(), first)?;
-        let project = ProjectRegistration::new(
-            "/original/migration".into(),
-            "/derived/migration".into(),
-            "migration".into(),
-        )?;
-        registry.register(&project)?;
-        let mut lease = crate::service::ProjectLease::acquire(directory.path(), project.binding)?;
-        let fence = registry.admit_worker(&mut lease)?;
-        drop(lease);
-        let input = request(&mut registry, 1, LifecycleAction::Stop)?;
-        let job = registry.enqueue(project.binding, input.caller, &input.key, JobKind::Index)?;
-        registry.connection.execute_batch("DROP TABLE service_lifecycle; DROP TABLE service_lifecycle_state; DROP TABLE service_configuration; DROP TABLE service_watch_traversal; ALTER TABLE projects DROP COLUMN cleanup_guard; ALTER TABLE projects DROP COLUMN registered; PRAGMA user_version=1;")?;
-        drop(registry);
-        let mut registry =
-            ServiceRegistry::open(directory.path(), Incarnation::from_bytes([9; 16]))?;
-        assert_eq!(registry.incarnation()?, first);
-        assert_eq!(registry.get(project.binding)?.fencing_generation, fence);
-        assert_eq!(
-            registry
-                .enqueue(project.binding, input.caller, &input.key, JobKind::Index)?
-                .id,
-            job.id
-        );
         assert!(!registry.service_explicitly_stopped()?);
         Ok(())
     }

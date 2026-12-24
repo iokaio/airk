@@ -113,17 +113,31 @@ impl OpenedDirectory {
         #[cfg(windows)]
         let file = {
             use std::os::windows::fs::OpenOptionsExt;
-            use windows_sys::Win32::Storage::FileSystem::{
-                FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+            use windows_sys::Win32::{
+                Foundation::{GENERIC_READ, GENERIC_WRITE},
+                Storage::FileSystem::{DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ},
+            };
+            let access = if create {
+                GENERIC_READ | GENERIC_WRITE | DELETE
+            } else {
+                GENERIC_READ
             };
             std::fs::OpenOptions::new()
-                .read(true)
+                .access_mode(access)
                 .write(create)
                 .create_new(create)
                 .share_mode(FILE_SHARE_READ)
                 .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
                 .open(self.path.join(name))?
         };
+        #[cfg(windows)]
+        if let Err(error) = require_file(&file) {
+            if create {
+                super::discard_created_file(&file)?;
+            }
+            return Err(error);
+        }
+        #[cfg(not(windows))]
         require_file(&file)?;
         Ok(file)
     }
@@ -143,7 +157,10 @@ impl OpenedDirectory {
         #[cfg(windows)]
         {
             let file = initialize_windows(&self.path.join(name))?;
-            require_file(&file)?;
+            if let Err(error) = require_file(&file) {
+                super::discard_created_file(&file)?;
+                return Err(error);
+            }
             Ok(file)
         }
     }

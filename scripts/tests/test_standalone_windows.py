@@ -77,7 +77,7 @@ class WindowsInstallerContracts(unittest.TestCase):
         p1, p2 = self.context_patches(runtime, native, compiler)
         with p1, p2, patch.object(windows, "verified_signature", side_effect=self.signature), \
                 patch.object(windows, "compile_installer", side_effect=compile), \
-                patch.object(windows, "verify_compiled_model"):
+                patch.object(windows, "verify_compiled_payload"):
             windows.build(output)
         return output, runtime, native, compiler
 
@@ -88,7 +88,7 @@ class WindowsInstallerContracts(unittest.TestCase):
             self.assertIn(required, script)
         for forbidden in ("[UninstallDelete]", ".vsix", "code --install"):
             self.assertNotIn(forbidden.lower(), script.lower())
-        initialize = script[script.index("function InitializeUninstall"):script.index("function PreviousRoot")]
+        initialize = script[script.index("function InitializeUninstall"):script.index("function InstalledLocationSnapshot")]
         self.assertIn("Verified := UninstallSourceImage;", initialize)
         self.assertIn("Result := False;", initialize)
         for command in ("RunSetup(", "RemoveOwnedUserPath;", "WriteOperation("):
@@ -98,12 +98,23 @@ class WindowsInstallerContracts(unittest.TestCase):
         script = windows.SERVICE_SCRIPT.read_text()
         self.assertIn("ChangesEnvironment=yes", script)
         setup = script[script.index("procedure CurStepChanged"):script.index("function InitializeUninstall")]
-        completion = setup.index("(RunSetup(PreflightImage(SetupOperation), SetupOperation, '') <> 0) then")
+        completion = setup.index("if CompleteSetup(PreflightImage(SetupOperation), SetupOperation) <> 0 then")
         failure = setup.index("SetupCompletionFailure(SetupOperation));")
         self.assertLess(completion, failure)
         self.assertLess(failure, setup.index("AddOwnedUserPath;"))
         uninstall = script[script.index("procedure CurUninstallStepChanged"):]
-        self.assertLess(uninstall.index("SetupFailure(Operation));"), uninstall.index("RemoveOwnedUserPath;"))
+        removal = uninstall.index("(RunSetup(Image, Operation, '') <> 0) then begin")
+        hooks = uninstall.index("RemoveAgentHooks;")
+        failure = uninstall[removal:hooks]
+        self.assertIn("Failure := SetupFailure(Operation);", failure)
+        self.assertEqual(failure.count("RaiseException("), 2)
+        self.assertRegex(
+            failure,
+            r"if Pos\('removal_not_started:', Failure\) = 1 then begin\s+"
+            r"RemovalMayNeedResume := False;\s+RaiseException\([^\n]+\);\s+end;\s+"
+            r"RaiseException\([^\n]+\);\s+end;\s*$",
+        )
+        self.assertLess(hooks, uninstall.index("RemoveOwnedUserPath;"))
         self.assertIn("Abort;", uninstall[uninstall.index("except"):])
 
     def test_user_path_uses_the_user_registry_value_and_exact_ownership(self):
@@ -122,12 +133,26 @@ class WindowsInstallerContracts(unittest.TestCase):
         add = script[script.index("procedure AddOwnedUserPath;"):script.index("procedure RemoveOwnedUserPath;")]
         manual = add[add.index("else if HasPathEntry(Before, Entry)"):add.index("SetArrayLength(Lines, 6)")]
         self.assertIn("Exit;", manual)
-        self.assertLess(add.index("Lines[1] := 'pending'"), add.index("WriteUserPath("))
-        self.assertLess(add.index("WriteUserPath("), add.index("Lines[1] := 'owned'"))
+        # A pending receipt may become owned without a write only when the PATH
+        # already equals its exact recorded result.
+        resumed, written = add.split("SetArrayLength(Lines, 6)")
+        self.assertEqual(resumed.count("Lines[1] := 'owned'"), 1)
+        self.assertLess(resumed.index("else if HadValue and (Before = Lines[5]) then begin"), resumed.index("Lines[1] := 'owned'"))
+        self.assertNotIn("WriteUserPath(", resumed)
+        self.assertLess(written.index("Lines[1] := 'pending'"), written.index("WriteUserPath("))
+        self.assertLess(written.index("WriteUserPath("), written.index("Lines[1] := 'owned'"))
         start = script.index("procedure RemoveOwnedUserPath;")
         remove = script[start:script.index("function InstalledBinary", start)]
         self.assertIn("(Lines[3] = '0') and (Kept = 0)", remove)
-        self.assertLess(remove.index("Lines[1] <> 'owned'"), remove.index("WriteUserPath("))
+        # An interrupted update counts only when the PATH still equals one of its
+        # two exact recorded values. Anything else is refused before any write.
+        pending = remove[remove.index("if Lines[1] = 'pending' then begin"):remove.index("Parts := PathParts(Before);")]
+        unapplied, applied = pending.split("if (not HadValue) or (Before <> Lines[5]) then")
+        self.assertIn("if (Before = Lines[4]) and (HadValue = (Lines[3] = '1')) then begin", unapplied)
+        self.assertIn("Exit;", unapplied)
+        self.assertIn("RaiseException(", applied)
+        self.assertLess(remove.index("CheckOwnedUserPathRemoval;"), remove.index("WriteUserPath("))
+        self.assertLess(remove.index("Parts := PathParts(Before);"), remove.index("WriteUserPath("))
         self.assertLess(remove.index("ExactCount <> 1"), remove.index("WriteUserPath("))
         self.assertIn("manually edited entries were preserved", remove)
 
@@ -136,12 +161,47 @@ class WindowsInstallerContracts(unittest.TestCase):
         hook = "procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);"
         confirmed = script[script.index(hook):]
         self.assertIn("if CurUninstallStep = usUninstall then begin", confirmed)
-        for guard in ("if Purge <> UninstallFlag('/ACKNOWLEDGE-RESET')", "if not ChooseUninstallData(Purge) then Abort;"):
-            for action in ("WriteOperation('uninstall'", "AcquireWrapperLease(", "MaintainHookEntries('remove')",
-                           "RunSetup(Image, Operation", "RemoveOwnedUserPath;"):
-                self.assertLess(confirmed.index(guard), confirmed.index(action))
-        failure = confirmed[confirmed.index("except"):]
-        self.assertLess(failure.index("MsgBox("), failure.index("Abort;"))
+        prepare = confirmed.index(r"Operation := WriteOperationAt(ProbeFolder + '\operation-preview.json'")
+        silent = confirmed[:prepare]
+        self.assertRegex(
+            silent,
+            r"if UninstallSilent then begin\s+Purge := UninstallFlag\('/PURGE'\);\s+"
+            r"if Purge <> UninstallFlag\('/ACKNOWLEDGE-RESET'\) then\s+RaiseException",
+        )
+
+        # Read-only discovery uses a private request to tell a fresh uninstall
+        # from a saved one. Only the chosen branch may reach native removal.
+        discovery = confirmed.index("'--recovery-field ' + Field")
+        fresh = confirmed.index("if not ChooseUninstallData(Purge) then begin")
+        lease = confirmed.index("AcquireWrapperLease(Image, Operation)")
+        resume = confirmed.index("if Handoff and not UninstallSilent then")
+        self.assertLess(prepare, discovery)
+        self.assertLess(discovery, fresh)
+        projected = confirmed.index("Locations := InstalledLocationSnapshot(Image, Operation)")
+        accepted = confirmed.index(r"Operation := WriteOperationAt(ProbeFolder + '\operation.json'")
+        self.assertLess(fresh, projected)
+        self.assertLess(projected, accepted)
+        self.assertLess(accepted, lease)
+        self.assertLess(lease, resume)
+        self.assertRegex(
+            confirmed[fresh:lease],
+            r"if not ChooseUninstallData\(Purge\) then begin\s+Cancelled := True;\s+Abort;\s+end;",
+        )
+        self.assertRegex(
+            confirmed[resume:],
+            r"if Handoff and not UninstallSilent then\s+"
+            r"if not ConfirmSavedUninstall\(Image, Operation\) then begin\s+Cancelled := True;\s+Abort;\s+end;",
+        )
+        actions = [confirmed.index(action) for action in (
+            "CheckOwnedUserPathRemoval;", "RunSetup(Image, Operation, '')",
+            "RemoveAgentHooks;", "RemoveOwnedUserPath;", "'--finish-inno-removal'",
+        )]
+        self.assertEqual(actions, sorted(actions))
+        self.assertLess(resume, actions[0])
+
+        failure = confirmed[confirmed.index("if Cancelled then begin"):confirmed.index("if CurUninstallStep = usDone")]
+        self.assertRegex(failure, r"if Cancelled then begin\s+DiscardCancelledUninstallFolder;\s+Abort;\s+end;")
+        self.assertLess(failure.index("MsgBox(RecoveryDialogText(Failure)"), failure.rindex("Abort;"))
 
     def test_path_dedup_does_not_expand_untyped_registry_values(self):
         script = windows.SERVICE_SCRIPT.read_text()
@@ -199,7 +259,7 @@ class WindowsInstallerContracts(unittest.TestCase):
                 stream.write(b" fictional outer signature")
             p1, p2 = self.context_patches(runtime, native, compiler)
             with p1, p2, patch.object(windows, "verified_signature", side_effect=self.signature), \
-                    patch.object(windows, "verify_compiled_model") as verify:
+                    patch.object(windows, "verify_compiled_payload") as verify:
                 windows.record(output)
             self.assertEqual(verify.call_args.kwargs["expected"], context["layout_files"])
             receipt = json.loads((output / "publish/installer.json").read_text())
@@ -262,26 +322,32 @@ class WindowsInstallerContracts(unittest.TestCase):
         names = [step.splitlines()[0] for step in steps]
         verify = names.index("name: Verify complete signed platform set and stage public downloads")
         vsix = names.index("name: Attest the final GitHub-hosted VSIX bytes")
-        linux = names.index("name: Attest the final standalone Linux installer bytes")
+        installers = names.index("name: Attest the final standalone installer bytes")
         portable = names.index("name: Attest the final portable archives and manifests")
         bundles = names.index("name: Retain the verification bundles separately from the immutable release asset set")
         assets = len(steps) - 1
-        self.assertTrue(verify < vsix < linux < portable < bundles < assets)
+        self.assertTrue(verify < vsix < installers < portable < bundles < assets)
 
         attest = "actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26"
         self.assertEqual(workflow.count("uses: actions/attest@"), 3)
         for index, step_id, subject in (
-            (vsix, "vsix_attestation", "artifacts/github-release/*.vsix"),
-            (linux, "linux_attestation",
-             "artifacts/github-release/airk-${{ needs.preflight.outputs.version }}-x86_64-unknown-linux-gnu-installer.tar.gz"),
-            (portable, "portable_attestation", "artifacts/github-release/*-portable.*"),
+            (vsix, "vsix_attestation", ["          subject-path: artifacts/github-release/*.vsix"]),
+            # The packages only: the extension checks each manifest by its digest in release.json.
+            (installers, "installer_attestation", ["          subject-path: |", *(
+                "            artifacts/github-release/airk-${{ needs.preflight.outputs.version }}-" + name for name in (
+                    "x86_64-pc-windows-msvc-installer.exe",
+                    "aarch64-apple-darwin-installer.dmg",
+                    "x86_64-apple-darwin-installer.dmg",
+                    "x86_64-unknown-linux-gnu-installer.tar.gz",
+                ))]),
+            (portable, "portable_attestation", ["          subject-path: artifacts/github-release/*-portable.*"]),
         ):
             with self.subTest(attestation=step_id):
                 action, inputs = steps[index].split("\n        with:\n", 1)
                 self.assertIn(f"        uses: {attest}", [line.partition(" #")[0] for line in action.splitlines()])
                 self.assertIn(f"        id: {step_id}", action.splitlines())
                 self.assertEqual(inputs.splitlines(), [
-                    f"          subject-path: {subject}",
+                    *subject,
                     "          create-storage-record: false",
                 ])
 
@@ -292,7 +358,7 @@ class WindowsInstallerContracts(unittest.TestCase):
             "          name: airk-release-attestations-${{ needs.preflight.outputs.source_commit }}-${{ github.run_id }}",
             "          path: |",
             "            ${{ steps.vsix_attestation.outputs.bundle-path }}",
-            "            ${{ steps.linux_attestation.outputs.bundle-path }}",
+            "            ${{ steps.installer_attestation.outputs.bundle-path }}",
             "            ${{ steps.portable_attestation.outputs.bundle-path }}",
             "          if-no-files-found: error",
             "          retention-days: 90",
@@ -316,11 +382,11 @@ class WindowsInstallerContracts(unittest.TestCase):
         for label, target in (("Windows or Mac", "${{ matrix.target }}"),
                               ("Linux", "x86_64-unknown-linux-gnu")):
             with self.subTest(target=target):
-                start = workflow.index(f"- name: Verify the built-in gte scorer in the packaged {label} runtime")
+                start = workflow.index(f"- name: Verify cold client startup on the packaged {label} runtime")
                 end = workflow.index("- name: Retain the same-run", start)
                 step = workflow[start:end]
-                self.assertIn("if: ${{ needs.preflight.outputs.portable == 'true' }}", step)
-                self.assertIn(f"run: python -B scripts/package-workbench-model.py --verify-portable-runtime artifacts/portable/{target}/stage", step)
+                self.assertNotIn("if:", step)
+                self.assertIn(f"run: python -B scripts/check-service-clients.py --runtime-dir artifacts/portable/{target}/stage/runtime --cold-clients-only --preserve-pair-metadata", step)
                 self.assertIn(f"--output artifacts/portable/{target}", workflow[:start])
 
 
@@ -403,8 +469,11 @@ class SplitWindowsInstaller(unittest.TestCase):
             command = execute.call_args.args[0]
             self.assertEqual(command[1], "/Qp")
             self.assertEqual(Path(command[-1]).name, "airk-service.iss")
+            shown = (output / "work/guide.txt").read_text(encoding="ascii")
+            self.assertIn("AIRK 1.8.24", shown)
+            self.assertIn("If you already installed the VS Code extension", shown)
             self.assertEqual(set(command[2:-1]), {
-                "/DAirkVersion=1.8.24", "/DAirkBuildMetadata=1",
+                "/DAirkVersion=1.8.24", "/DAirkBuildMetadata=1", f"/DAirkGuide={output / 'work/guide.txt'}",
                 f"/DAirkOutput={output / 'work/compiled'}",
                 "/DAirkArtifact=airk-1.8.24-x86_64-pc-windows-msvc-installer",
                 f"/DAirkUninstallers={output / 'work/uninstallers'}", f"/DAirkPayload={context['layout']}",
@@ -441,11 +510,11 @@ class SplitWindowsInstaller(unittest.TestCase):
                           patch.object(windows.subprocess, "run", side_effect=extract),
                           patch.object(windows, "verify_compiled_build") as observe):
                         if mutation == "none":
-                            windows.verify_compiled_model(artifact, iscc, "1.9.0", expected=expected)
+                            windows.verify_compiled_payload(artifact, iscc, "1.9.0", expected=expected)
                             observe.assert_called_once()
                         else:
                             with self.assertRaisesRegex(ValueError, "inventory differs"):
-                                windows.verify_compiled_model(artifact, iscc, "1.9.0", expected=expected)
+                                windows.verify_compiled_payload(artifact, iscc, "1.9.0", expected=expected)
                             observe.assert_not_called()
                     verified_extractor.assert_called_once_with(
                         base / "innounp.exe", windows.inno.EXTRACTOR_BYTES, windows.inno.EXTRACTOR_SHA256)
@@ -492,12 +561,12 @@ class SplitWindowsInstaller(unittest.TestCase):
                     with patch.object(windows.inno, "read_exact"), patch.object(windows.subprocess, "run", side_effect=run):
                         if mutation == "lost_receipt":
                             with self.assertRaisesRegex(ValueError, "inventory differs"):
-                                windows.verify_compiled_model(artifact, iscc, "1.8.24", expected=expected)
+                                windows.verify_compiled_payload(artifact, iscc, "1.8.24", expected=expected)
                         elif mutation:
                             with self.assertRaisesRegex(ValueError, "service build health differs"):
-                                windows.verify_compiled_model(artifact, iscc, "1.8.24", expected=expected)
+                                windows.verify_compiled_payload(artifact, iscc, "1.8.24", expected=expected)
                         else:
-                            windows.verify_compiled_model(artifact, iscc, "1.8.24", expected=expected)
+                            windows.verify_compiled_payload(artifact, iscc, "1.8.24", expected=expected)
 
     @unittest.skipUnless(os.environ.get("AIRK_TEST_ISCC"), "reviewed Inno compiler fixture is unavailable")
     def test_real_iss_compiles_and_extracts_the_sealed_service_payload(self):
@@ -508,7 +577,9 @@ class SplitWindowsInstaller(unittest.TestCase):
             runtime, native, _, _ = self.fixture(root)
             layout = root / "payload"
             files = windows.stage_service(runtime, native, root / "license.txt", layout)
+            (root / "guide.txt").write_bytes(windows.guide.plain("1.8.213").encode("ascii"))
             command = [iscc, "/Qp", "/DAirkVersion=1.8.213", "/DAirkBuildMetadata=1", f"/DAirkPayload={layout}",
+                       f"/DAirkGuide={root / 'guide.txt'}",
                        f"/DAirkOutput={root}", f"/DAirkInventorySHA={files['payload-inventory.json']}",
                        f"/DAirkBinarySHA={files['service/airksvc.exe']}",
                        f"/DAirkCtlBinarySHA={files['bin/airk.exe']}"]
@@ -519,7 +590,7 @@ class SplitWindowsInstaller(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             with patch.object(windows, "verify_compiled_build") as observe:
-                windows.verify_compiled_model(artifact, iscc, "1.8.213", expected=files)
+                windows.verify_compiled_payload(artifact, iscc, "1.8.213", expected=files)
             observe.assert_called_once()
 
     def test_record_publishes_the_payload_roster_and_refuses_a_changed_layout(self):
@@ -530,7 +601,7 @@ class SplitWindowsInstaller(unittest.TestCase):
                 stream.write(b" fictional outer signature")
             p1, p2 = self.context_patches(runtime, native, compiler)
             with p1, p2, patch.object(windows, "verified_signature", side_effect=self.signature), \
-                    patch.object(windows, "verify_compiled_model") as verify:
+                    patch.object(windows, "verify_compiled_payload") as verify:
                 windows.record(output)
             self.assertEqual(verify.call_args.kwargs["expected"], context["layout_files"])
             receipt = json.loads((output / "publish/installer.json").read_text())

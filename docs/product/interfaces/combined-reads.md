@@ -85,15 +85,16 @@ JSON paths. Copies and exports retain both the references and their complete
 shared table, including when the user explicitly selects a subset. Display
 materialization does not replace or modify the retained response.
 
-Ordinary combined reads can use `airk.shared-native-header-templates/1` in the
+Ordinary combined reads can use `airk.shared-native-header-templates/2` in the
 same shared table. Only enumerated native metadata headers participate:
-collection, discovery observations/readiness, semantic readiness, execution,
+collection, discovery observations and readiness, execution,
 freshness, generation, publication, request ID, scope observation and truncation.
 Each template has a fixed object/array shape and bounded paths to typed primitive
 slots. A member retains its own slot values, including observation dates and
 scope identities. Missing fields stay missing. Template digests, paths, primitive
-types, counts and collisions are checked before materialization; slot values
-cannot inject objects, evidence rows or arbitrary patches. Unprofitable groups
+types, counts and collisions are checked before materialization. The digest
+domain is `airk/shared-native-header-template/2`. Slot values cannot inject
+objects, evidence rows or arbitrary patches. Unprofitable groups
 and unsupported values remain inline.
 
 Exact publication references use a bounded member offset in the complete
@@ -152,37 +153,28 @@ captured session.
 
 ## Workbench Find and Related
 
-Combined `find_code` and `related_code` retain the native result of each
-index. Qualified evidence ties a returned location to its index, registered
-root, source-relative path and indexed revision. Live relocation carries
-its own range. Two indexes can deliver the same relative path from distinct
-roots without merging their evidence. A relative target that could name
-more than one admitted source requires its qualified origin.
+In AIRK 1.10, `search` reads the selected scope and returns ranked results.
+Each result names its index, registered root, path and indexed revision, and
+the reply states its coverage and the freshness of each index. When more
+results follow, its `continuation` gets the next page of the same request.
+A change to the selection or to an index ends the sequence with
+`stale_continuation`, so pages never mix two states.
 
-Every admitted index has a coverage disposition and its original result or
-error. Report mode can deliver available evidence alongside an unavailable
-member. Require mode identifies the unavailable member in a typed failure.
-A selector outside the authorized catalog is refused during admission.
-When a cutoff or an unavailable member leaves the result incomplete, the
-agent result reports that continuation is unavailable. Find and Related
-accept no cursor.
+`map_change` considers the selected scope, including producers and consumers in different folders. Each relationship names its rule, what
+proves it and its original places. Something a selected folder could not answer
+is named in the coverage and is never counted as absent.
 
-A Workbench conversation keeps its captured read scope as the active file
-changes. Its intended write folder and any observed client enforcement are
-separate. Switching the editor file never supplies approval to change either
-binding.
-[Core evidence contract](../../../crates/airk-core/src/combined_reads/CONTRACT.md#workbench-agent-code-evidence) ·
-[Kernel composition contract](../../../crates/airk-kernel/src/combined_reads/CONTRACT.md#workbench-combined-agent-code-reads)
+[Map contract](../../../crates/airk-core/src/change_map/CONTRACT.md)
 
 ## Native read path
 
-Catalog control resolves membership once per index in each snapshot. Window and Admin children narrow the observed Project rows, while an explicit Open index uses its enabled roots. A separate live check guards worker admission and final delivery. [Request plan and verification](../../campaigns/workbench-v2/combined-read-phase-3.md)
+One service executor resolves the current scope and brings together the
+published evidence returned by each selected worker. It rechecks scope and
+publication before delivery. [Evidence read contract](../../../crates/airk-service/src/service_runtime/CONTRACT.md)
 
 | Caller or operation | Native owner |
 | --- | --- |
-| CLI and MCP reads, Workbench reads, and reads under an Admin selection | The service admits the caller and selects the open or Window/Admin backend. Both use the same combined invocation. [Service admission](../../../crates/airk-service/src/service_runtime/tools_call.rs) · [Invocation](../../../crates/airk-frontend/src/combined_frontend/invocation.rs) |
-| Selection discovery, Workbench plans and saved-source verification | The backend resolves the catalog snapshot, serves discovery, and runs each plan step under its captured selection. The verification callback receives that selection and snapshot. [Snapshot builders](../../../crates/airk-frontend/src/combined_frontend/snapshot.rs) · [Discovery, plans and verification](../../../crates/airk-frontend/src/combined_frontend.rs) |
-| Member reads and resumed pages | The executor applies the original budgets, runs admitted members, and passes outcomes to the kernel in canonical order. Resume checks the saved cursor against the ordered member list and the current scope identity. [Member execution](../../../crates/airk-frontend/src/combined_frontend/execution.rs) · [Ordered runner](../../../crates/airk-frontend/src/combined_frontend/member_runner.rs) · [Cursor](../../../crates/airk-frontend/src/combined_frontend/cursor.rs) |
-| Find, Related and document reads | The executor dispatches the selected operation with its snapshot and read attempt. The agent and document handlers retain their native result and publication checks. [Agent code](../../../crates/airk-frontend/src/combined_frontend/agent.rs) · [Document reads](../../../crates/airk-frontend/src/combined_frontend/document.rs) |
-| Combined result delivery | The backend rechecks scope identity and revision, verifies the native receipt and checks the final encoded budget. [Delivery](../../../crates/airk-frontend/src/combined_frontend/delivery.rs) |
-| Admin `indexes.status` | `admin_index_status` reads one whole index through its request-local lease. The original Admin grant guards HTTP delivery, including when the index belongs to several sets. [Admin status owner](../../../crates/airk-service/src/service_runtime/tools_call.rs) |
+| CLI `search`, `read`, `overview` and map reads | The protected pipe admits a typed EvidenceRead request. [Service executor](../../../crates/airk-service/src/service_runtime/evidence_read.rs) |
+| MCP, JSON API and CLI `mcp call` | The agent plane resolves the configured folder or group and executes the canonical evidence request with agent visibility. [Agent read adapter](../../../crates/airk-service/src/service_runtime/evidence_read/agent.rs) |
+| Member reads and continuations | Each worker checks its own captured member authority. The service checks the original scope and published member revisions for a continuation and for final delivery. [Worker evidence reads](../../../crates/airk-kernel/src/agent_assist/evidence.rs) |
+| Admin `indexes.status` and CLI `index status` | The same private worker reader returns the index status document. Each caller holds its own request authority. [Status owner](../../../crates/airk-service/src/service_runtime/tools_call.rs) |

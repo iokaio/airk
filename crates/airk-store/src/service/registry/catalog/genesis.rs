@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Empty-registry genesis and separately qualified authority-1 activation.
-//! This never fabricates P5 predecessor readiness, grants access or scans sources.
-use super::{backup, upgrade};
+//! Empty-registry genesis: fresh setup writes the schema-15 catalog with
+//! authority contract 1 in one owned transaction, then separately qualifies and
+//! activates it. No registry is backed up, migrated or promoted. This never
+//! grants access or scans sources.
+use super::{registry_rows, upgrade};
 use crate::service::{EmbeddingLease, ProjectLease, ServiceLease, SourceWatchLease};
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
@@ -20,6 +22,7 @@ use std::{
 const DATABASE: &str = "service-1.4.sqlite3";
 const INTENT: &str = "index-catalog-genesis.json";
 const MAX_RECEIPT_BYTES: usize = 16384;
+const RECEIPT_SCHEMA: u32 = 4;
 
 pub mod activation;
 pub use activation::observe_authority_v1;
@@ -30,11 +33,8 @@ pub use origin::{ManagedGenesisOrigin, preflight_managed_origin};
 #[serde(rename_all = "snake_case")]
 pub enum GenesisStage {
     Admitted,
-    BackedUp,
-    Migrating,
-    Migrated,
-    Promoting,
-    Promoted,
+    /// The inactive catalog with authority contract 1 is committed.
+    Initialized,
     Qualified,
     Activating,
     Settled,
@@ -48,15 +48,36 @@ pub struct GenesisReceipt {
     pub namespace: Incarnation,
     pub operation: Incarnation,
     pub installer_identity: Sha256Digest,
-    pub legacy_schema_digest: Sha256Digest,
-    pub legacy_data_digest: Sha256Digest,
+    pub schema_digest: Sha256Digest,
+    pub data_digest: Sha256Digest,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinator_origin: Option<ManagedGenesisOrigin>,
     pub stage: GenesisStage,
-    pub backups: Vec<backup::BackupAttempt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authority_v1: Option<activation::AuthorityV1ActivationRecord>,
 }
+
+/// Why no start can ever give this state its catalog. Every other failure of
+/// genesis is an attempt that a later start can take up again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GenesisRefused {
+    /// The registry has rows or a history. An earlier service used it.
+    Used,
+    /// The saved intent has another form or names another directory.
+    ForeignIntent,
+    /// The saved intent is that of another operation or installer.
+    AnotherOperation,
+}
+impl std::fmt::Display for GenesisRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Used => "genesis requires a registry that no service has used",
+            Self::ForeignIntent => "foreign catalog genesis intent",
+            Self::AnotherOperation => "genesis belongs to another operation or installer",
+        })
+    }
+}
+impl std::error::Error for GenesisRefused {}
 
 impl GenesisReceipt {
     fn validate(&self, root: &Path) -> Result<()> {
@@ -69,26 +90,8 @@ impl GenesisReceipt {
             )?;
         }
         ensure!(
-            self.schema == 1 && self.root == root && root.is_absolute(),
-            "foreign catalog genesis intent"
-        );
-        ensure!(
-            self.backups.len() <= backup::MAX_ATTEMPTS,
-            "genesis backup capacity exceeded"
-        );
-        let mut complete = 0;
-        for (slot, attempt) in self.backups.iter().enumerate() {
-            attempt.validate()?;
-            ensure!(
-                usize::from(attempt.slot) == slot,
-                "noncanonical genesis backup slot"
-            );
-            complete += usize::from(attempt.complete);
-        }
-        ensure!(complete <= 1, "ambiguous genesis backup selection");
-        ensure!(
-            self.stage == GenesisStage::Admitted || complete == 1,
-            "genesis stage lacks a qualified backup"
+            self.schema == RECEIPT_SCHEMA && self.root == root && root.is_absolute(),
+            GenesisRefused::ForeignIntent
         );
         encoded_size(self, MAX_RECEIPT_BYTES)?;
         if let Some(record) = &self.authority_v1 {
@@ -110,8 +113,8 @@ impl GenesisReceipt {
             && self.namespace == other.namespace
             && self.operation == other.operation
             && self.installer_identity == other.installer_identity
-            && self.legacy_schema_digest == other.legacy_schema_digest
-            && self.legacy_data_digest == other.legacy_data_digest
+            && self.schema_digest == other.schema_digest
+            && self.data_digest == other.data_digest
             && self.coordinator_origin == other.coordinator_origin
     }
 }
@@ -136,6 +139,25 @@ pub fn require_managed_settled(root: &Path, origin: &ManagedGenesisOrigin) -> Re
     activation::validate_live_completed_genesis(root, &receipt)
 }
 
+/// Refuse a predecessor's pending in-place upgrade without opening its
+/// journal or registry. An unclaimed journal is inert, and current Genesis
+/// keeps its own admission and recovery path.
+pub fn refuse_retired_upgrade(root: &Path) -> Result<()> {
+    if !exists(&root.join("index-catalog-upgrade.json"))?
+        || exists(&root.join(INTENT))?
+        || !exists(&root.join("service-1.4.owner.json"))?
+    {
+        return Ok(());
+    }
+    let root = root.canonicalize()?;
+    let owner = super::super::owner_record(&root, true, Incarnation::from_bytes([0; 16]))?;
+    ensure!(
+        owner.catalog_upgrade.is_none(),
+        "index catalog upgrade is pending from an older AIRK installation. Run fresh setup and rebuild every index."
+    );
+    Ok(())
+}
+
 /// Read only the bounded saved intent. This neither acquires ownership nor
 /// opens/initializes SQLite; callers still need the owned genesis adapter.
 pub fn pending(root: &Path) -> Result<Option<GenesisReceipt>> {
@@ -151,6 +173,11 @@ pub fn pending(root: &Path) -> Result<Option<GenesisReceipt>> {
         metadata.len() <= MAX_RECEIPT_BYTES as u64,
         "genesis intent exceeds bound"
     );
+    // The intent of another registry format is never decoded.
+    let database = root.join(DATABASE);
+    if exists(&database)? {
+        super::super::live_wal::mode(&database)?;
+    }
     let file = fs::File::open(&path)?;
     crate::managed_collection::reject_file_aliases(&path, &file.metadata()?)?;
     let mut bytes = Vec::new();
@@ -159,6 +186,16 @@ pub fn pending(root: &Path) -> Result<Option<GenesisReceipt>> {
     ensure!(
         bytes.len() <= MAX_RECEIPT_BYTES,
         "genesis intent grew beyond bound"
+    );
+    // A receipt of another schema, such as one that recorded a backup, is never
+    // decoded or resumed.
+    #[derive(Deserialize)]
+    struct Schema {
+        schema: u32,
+    }
+    ensure!(
+        serde_json::from_slice::<Schema>(&bytes)?.schema == RECEIPT_SCHEMA,
+        GenesisRefused::ForeignIntent
     );
     let receipt: GenesisReceipt = serde_json::from_slice(&bytes)?;
     receipt.validate(&root)?;
@@ -190,38 +227,6 @@ fn persist(receipt: &GenesisReceipt, initial: bool) -> Result<()> {
     }
 }
 
-/// The in-place catalog upgrade journal of a predecessor. AIRK no longer
-/// upgrades a registry in place, and nothing writes or reads this file.
-const DEAD_UPGRADE_JOURNAL: &str = "index-catalog-upgrade.json";
-
-fn no_competing_upgrade(root: &Path) -> Result<()> {
-    super::super::data_relocation::require_settled(root)
-}
-
-/// Delete a leftover in-place upgrade journal (the user's record cleanups of
-/// 23 November 2026, item 5). It is evidence of nothing once no owner fence
-/// names an upgrade: only the owner receipt's `catalog_upgrade` fence ever
-/// admitted one, and that fence still refuses on its own. A journal under a
-/// fence, or an entry that is not a regular file, is left in place. Run by the
-/// read-write registry open and by Genesis admission; a concurrent removal is
-/// not an error.
-pub(in crate::service::registry) fn retire_dead_upgrade_journal(root: &Path) -> Result<()> {
-    let path = root.join(DEAD_UPGRADE_JOURNAL);
-    let metadata = match fs::symlink_metadata(&path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    if !metadata.file_type().is_file() || super::super::owner_catalog_fence(root)?.is_some() {
-        return Ok(());
-    }
-    match fs::remove_file(&path) {
-        Ok(()) => crate::store_fs::sync_parent(root),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.into()),
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GenesisAdmission {
     Fenced,
@@ -229,10 +234,9 @@ enum GenesisAdmission {
 }
 
 fn admission(root: &Path, receipt: &GenesisReceipt) -> Result<GenesisAdmission> {
-    no_competing_upgrade(root)?;
     let owner = super::super::owner_record(root, true, receipt.namespace)?;
     ensure!(
-        owner.ready && owner.format == 2 && owner.incarnation == receipt.namespace,
+        owner.ready && owner.incarnation == receipt.namespace,
         "genesis native owner identity changed"
     );
     if owner.catalog_upgrade == Some(receipt.operation) {
@@ -271,6 +275,9 @@ fn refuse_overlays(root: &Path) -> Result<()> {
 fn registry(root: &Path, write: bool) -> Result<Connection> {
     refuse_overlays(root)?;
     let path = upgrade::validate_registry_files(root)?;
+    // The registry version is read from the header before SQLite opens the
+    // file, so another schema is refused and left unchanged.
+    super::super::live_wal::mode(&path)?;
     let connection = Connection::open_with_flags(
         path,
         if write {
@@ -286,53 +293,47 @@ fn registry(root: &Path, write: bool) -> Result<Connection> {
     } else {
         connection.execute_batch("PRAGMA query_only=ON;")?;
     }
-    let application: i64 =
-        connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
-    ensure!(
-        application == super::super::APPLICATION,
-        "foreign genesis registry"
-    );
+    super::require_schema(&connection)?;
     Ok(connection)
 }
 
 /// An empty catalog is not inferred from an empty projects list: history,
 /// requests, lifecycle changes and consumed AUTOINCREMENT sequences also refuse.
-fn empty_legacy(connection: &Connection, namespace: Incarnation) -> Result<()> {
-    for object in super::expected(11)?
-        .iter()
-        .filter(|object| object.kind == "table")
-    {
+fn require_empty(connection: &Connection, namespace: Incarnation) -> Result<()> {
+    for table in super::tables()? {
         if matches!(
-            object.name.as_str(),
-            "service_meta" | "service_lifecycle_state"
+            table,
+            "service_meta"
+                | "service_lifecycle_state"
+                | "agent_availability_fence"
+                | "index_catalog_meta"
         ) {
             continue;
         }
         let empty: bool = connection.query_row(
-            &format!(
-                "SELECT NOT EXISTS(SELECT 1 FROM \"{}\" LIMIT 1)",
-                object.name
-            ),
+            &format!("SELECT NOT EXISTS(SELECT 1 FROM \"{table}\" LIMIT 1)"),
             [],
             |row| row.get(0),
         )?;
-        ensure!(
-            empty,
-            "populated registry requires the real catalog upgrade"
-        );
+        ensure!(empty, GenesisRefused::Used);
     }
     let meta: (i64, String, i64, i64) = connection.query_row(
         "SELECT id,incarnation,revision,request_epoch FROM service_meta",
         [],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
-    let lifecycle: (i64, i64, Option<String>) = connection.query_row(
-        "SELECT id,stopped,instance FROM service_lifecycle_state",
+    let lifecycle: (i64, i64, Option<String>, i64) = connection.query_row(
+        "SELECT id,stopped,instance,keep_running FROM service_lifecycle_state",
         [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
     let singleton_counts: (i64, i64) = connection.query_row(
         "SELECT (SELECT count(*) FROM service_meta),(SELECT count(*) FROM service_lifecycle_state)",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let fence: (i64, i64) = connection.query_row(
+        "SELECT count(*),coalesce(max(revision),0) FROM agent_availability_fence",
         [],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
@@ -340,35 +341,31 @@ fn empty_legacy(connection: &Connection, namespace: Incarnation) -> Result<()> {
         connection.query_row("SELECT count(*) FROM sqlite_sequence", [], |row| row.get(0))?;
     ensure!(
         meta == (1, namespace.to_string(), 0, 0)
-            && lifecycle == (1, 0, None)
+            && lifecycle == (1, 0, None, 1)
             && singleton_counts == (1, 1)
+            && fence == (1, 1)
             && sequences == 0,
-        "changed registry singleton/history requires the real catalog upgrade"
+        GenesisRefused::Used
     );
     Ok(())
 }
 
-fn verify_legacy(connection: &Connection, receipt: &GenesisReceipt) -> Result<()> {
-    let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+fn verify_source(connection: &Connection, receipt: &GenesisReceipt) -> Result<()> {
+    super::validate_format(connection)?;
     ensure!(
-        version == 11
-            && matches!(
-                receipt.stage,
-                GenesisStage::Admitted | GenesisStage::BackedUp | GenesisStage::Migrating
-            ),
-        "genesis requires its canonical schema 11 source"
+        !super::admitted(connection)? && receipt.stage == GenesisStage::Admitted,
+        "genesis requires its registry before catalog admission"
     );
-    super::validate_shape(connection, 11)?;
-    empty_legacy(connection, receipt.namespace)?;
+    require_empty(connection, receipt.namespace)?;
     ensure!(
-        super::schema_digest(connection)? == receipt.legacy_schema_digest
-            && backup::legacy_data_digest(connection)? == receipt.legacy_data_digest,
+        super::schema_digest(connection)? == receipt.schema_digest
+            && registry_rows::data_digest(connection)? == receipt.data_digest,
         "genesis source changed after admission"
     );
     Ok(())
 }
 
-/// Owns the same exclusion order as legacy upgrades. Dropping this adapter does
+/// Owns every native exclusion. Dropping this adapter does
 /// not clear its durable admission fence. Ordinary runtime admission requires
 /// the separate native producer qualification and authority-1 settlement.
 pub struct CatalogGenesis {
@@ -417,8 +414,6 @@ impl CatalogGenesis {
             root.canonicalize()? == root,
             "redirected genesis control root"
         );
-        retire_dead_upgrade_journal(&root)?;
-        no_competing_upgrade(&root)?;
         let embedding = EmbeddingLease::acquire(&root)?;
         let watcher = SourceWatchLease::acquire(&root)?;
         let workers = upgrade::genesis_worker_leases(&root)?;
@@ -426,7 +421,7 @@ impl CatalogGenesis {
         let intent = if let Some(receipt) = saved {
             ensure!(
                 receipt.operation == operation && receipt.installer_identity == installer,
-                "genesis belongs to another operation or installer"
+                GenesisRefused::AnotherOperation
             );
             ensure!(
                 receipt.coordinator_origin == coordinator_origin,
@@ -434,10 +429,14 @@ impl CatalogGenesis {
             );
             receipt
         } else {
-            refuse_overlays(&root)?;
+            // The registry version is read before anything else looks at the
+            // registry files, so another schema is refused and left unchanged.
             let existing = exists(&root.join(DATABASE))?;
+            if existing {
+                super::super::live_wal::mode(&root.join(DATABASE))?;
+            }
+            refuse_overlays(&root)?;
             let registry = if existing {
-                // Never migrate an existing registry merely to ask if it is empty.
                 super::super::ServiceRegistry::open_saved(&root)?
             } else {
                 // Existing ready/protected owner with a missing database refuses
@@ -448,32 +447,27 @@ impl CatalogGenesis {
             if let Some(origin) = &coordinator_origin {
                 origin.require_binding(&root, namespace, installer, operation)?;
             }
-            let version: u32 =
-                registry
-                    .connection
-                    .pragma_query_value(None, "user_version", |row| row.get(0))?;
+            super::validate_format(&registry.connection)?;
             ensure!(
-                version == 11,
-                "fresh genesis refuses an existing catalog or earlier registry format"
+                !super::admitted(&registry.connection)?,
+                "fresh genesis refuses an existing catalog"
             );
-            super::validate_shape(&registry.connection, 11)?;
-            empty_legacy(&registry.connection, namespace)?;
+            require_empty(&registry.connection, namespace)?;
             let owner = super::super::owner_record(&root, true, namespace)?;
             ensure!(
-                owner.ready && owner.format == 2 && owner.catalog_upgrade.is_none(),
+                owner.ready && owner.catalog_upgrade.is_none(),
                 "unexplained genesis admission fence"
             );
             let receipt = GenesisReceipt {
-                schema: 1,
+                schema: RECEIPT_SCHEMA,
                 root: root.clone(),
                 namespace,
                 operation,
                 installer_identity: installer,
-                legacy_schema_digest: super::schema_digest(&registry.connection)?,
-                legacy_data_digest: backup::legacy_data_digest(&registry.connection)?,
+                schema_digest: super::schema_digest(&registry.connection)?,
+                data_digest: registry_rows::data_digest(&registry.connection)?,
                 coordinator_origin,
                 stage: GenesisStage::Admitted,
-                backups: Vec::new(),
                 authority_v1: None,
             };
             persist(&receipt, true)?;
@@ -481,36 +475,17 @@ impl CatalogGenesis {
         };
         let mut owner = super::super::owner_record(&root, true, intent.namespace)?;
         ensure!(
-            owner.ready && owner.format == 2 && owner.incarnation == intent.namespace,
+            owner.ready && owner.incarnation == intent.namespace,
             "genesis namespace changed"
         );
         if owner.catalog_upgrade.is_none() && intent.stage == GenesisStage::Admitted {
             let read = registry(&root, false)?;
-            verify_legacy(&read, &intent)?;
+            verify_source(&read, &intent)?;
             owner.catalog_upgrade = Some(intent.operation);
             owner.complete(&root)?;
         }
-        let admitted = admission(&root, &intent)?;
-        if admitted == GenesisAdmission::Fenced
-            && matches!(
-                intent.stage,
-                GenesisStage::Promoting
-                    | GenesisStage::Promoted
-                    | GenesisStage::Qualified
-                    | GenesisStage::Activating
-                    | GenesisStage::Settled
-            )
-        {
-            activation::recover_genesis_v1(&root, &intent)?;
-        } else if admitted == GenesisAdmission::Fenced {
-            upgrade::recover_owned_registry(
-                &root,
-                intent.operation,
-                intent.namespace,
-                Some(intent.legacy_data_digest),
-                &intent.backups,
-                intent.stage == GenesisStage::Migrating,
-            )?;
+        if admission(&root, &intent)? == GenesisAdmission::Fenced {
+            activation::recover_genesis(&root, &intent)?;
         }
         let result = Self {
             root,
@@ -533,200 +508,69 @@ impl CatalogGenesis {
 
     fn validate_current(&self) -> Result<()> {
         let receipt = self.receipt()?;
-        if matches!(
-            receipt.stage,
-            GenesisStage::Promoting
-                | GenesisStage::Promoted
-                | GenesisStage::Qualified
-                | GenesisStage::Activating
-                | GenesisStage::Settled
-        ) {
+        if receipt.stage != GenesisStage::Admitted {
             return activation::validate_owned_genesis(&self.root, &receipt);
         }
         let read = registry(&self.root, false)?;
-        let version: u32 = read.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version == 11 {
-            verify_legacy(&read, &receipt)?;
+        if super::admitted(&read)? {
+            // Committed before the stage was saved.
+            activation::verify_fresh_inactive(&read, &receipt)?;
         } else {
-            self.verify_migrated(&read, &receipt)?;
-        }
-        if let Some(attempt) = receipt.backups.iter().find(|attempt| attempt.complete) {
-            backup::validate(&self.root, receipt.operation, attempt)?;
+            verify_source(&read, &receipt)?;
         }
         Ok(())
     }
 
-    fn verify_migrated(&self, read: &Connection, receipt: &GenesisReceipt) -> Result<()> {
+    /// Write the inactive schema-15 catalog with authority contract 1 in one
+    /// transaction under the exact fence. Resuming after the commit only saves
+    /// the stage.
+    pub fn initialize(&mut self) -> Result<GenesisReceipt> {
         ensure!(
-            matches!(
-                receipt.stage,
-                GenesisStage::Migrating | GenesisStage::Migrated | GenesisStage::Promoting
-            ),
-            "unexpected catalog before genesis migration"
+            super::capabilities().supports(airk_core::index_catalog::REGISTRY_SCHEMA, 1, 0),
+            "native authority contract 1 is not qualified"
         );
-        super::validate_existing(read)?;
-        let state = super::state(read)?;
-        let attempt = receipt
-            .backups
-            .iter()
-            .find(|attempt| attempt.complete)
-            .context("qualified genesis backup missing")?;
-        ensure!(
-            state.namespace == receipt.namespace
-                && state.upgrade_id == receipt.operation
-                && state.revision == airk_core::index_catalog::CatalogRevision::INITIAL
-                && !state.activated
-                && !state.accepted_new_writes
-                && state.authority_contract == 0
-                && state.policy_contract == 0
-                && state.legacy_schema_digest == receipt.legacy_schema_digest
-                && Some(state.backup_digest) == attempt.sha256,
-            "genesis catalog identity or admission changed"
-        );
-        empty_legacy(read, receipt.namespace)?;
-        ensure!(
-            backup::legacy_data_digest(read)? == receipt.legacy_data_digest,
-            "genesis changed legacy rows"
-        );
-        for object in super::expected(12)?
-            .iter()
-            .filter(|object| object.kind == "table")
-        {
-            if object.name == "index_catalog_meta"
-                || super::expected(11)?
-                    .iter()
-                    .any(|old| old.kind == "table" && old.name == object.name)
-            {
-                continue;
-            }
-            let empty: bool = read.query_row(
-                &format!(
-                    "SELECT NOT EXISTS(SELECT 1 FROM \"{}\" LIMIT 1)",
-                    object.name
-                ),
-                [],
-                |row| row.get(0),
-            )?;
-            ensure!(empty, "genesis catalog has accepted user metadata");
-        }
-        Ok(())
+        self.initialize_at(|_, _| Ok(()))
     }
 
-    pub fn backup(&mut self) -> Result<GenesisReceipt> {
-        self.validate_current()?;
-        let mut receipt = self.receipt()?;
-        if receipt.backups.iter().any(|attempt| attempt.complete) {
-            if receipt.stage == GenesisStage::Admitted {
-                receipt.stage = GenesisStage::BackedUp;
-                persist(&receipt, false)?;
-            }
-            return Ok(receipt);
-        }
-        ensure!(
-            receipt.stage == GenesisStage::Admitted,
-            "genesis backup is not admitted"
-        );
-        let read = registry(&self.root, false)?;
-        read.execute_batch("BEGIN;")?;
-        verify_legacy(&read, &receipt)?;
-        loop {
-            let slot = if let Some(slot) = receipt
-                .backups
-                .iter()
-                .position(|attempt| !attempt.abandoned)
-            {
-                slot
-            } else {
-                ensure!(
-                    receipt.backups.len() < backup::MAX_ATTEMPTS,
-                    "genesis backup attempts exhausted; unknown files preserved"
-                );
-                receipt
-                    .backups
-                    .push(backup::BackupAttempt::reserved(receipt.backups.len() as u8));
-                persist(&receipt, false)?;
-                receipt.backups.len() - 1
-            };
-            let mut attempt = receipt.backups[slot].clone();
-            let captured = backup::capture(
-                &self.root,
-                receipt.operation,
-                &read,
-                receipt.legacy_data_digest,
-                &mut attempt,
-                |current| {
-                    receipt.backups[slot] = current.clone();
-                    persist(&receipt, false)
-                },
-            )?;
-            if captured {
-                receipt.stage = GenesisStage::BackedUp;
-                persist(&receipt, false)?;
-                return Ok(receipt);
-            }
-            receipt.backups[slot].abandoned = true;
-            persist(&receipt, false)?;
-        }
-    }
-
-    pub fn migrate(&mut self) -> Result<GenesisReceipt> {
-        self.migrate_at(|_, _| Ok(()))
-    }
-
-    fn migrate_at(
+    fn initialize_at(
         &mut self,
         mut checkpoint: impl FnMut(&Connection, &str) -> Result<()>,
     ) -> Result<GenesisReceipt> {
         self.validate_current()?;
         let mut receipt = self.receipt()?;
-        let mut write = registry(&self.root, true)?;
-        let version: u32 = write.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if matches!(version, 12 | 13) {
-            self.verify_migrated(&write, &receipt)?;
-            receipt.stage = GenesisStage::Migrated;
-            persist(&receipt, false)?;
+        if receipt.stage != GenesisStage::Admitted {
             return Ok(receipt);
         }
-        ensure!(
-            matches!(
-                receipt.stage,
-                GenesisStage::BackedUp | GenesisStage::Migrating
-            ),
-            "genesis migration requires its qualified backup"
-        );
-        let attempt = receipt
-            .backups
-            .iter()
-            .find(|attempt| attempt.complete)
-            .context("qualified genesis backup missing")?;
-        backup::validate(&self.root, receipt.operation, attempt)?;
-        let digest = attempt.sha256.context("genesis backup digest missing")?;
-        receipt.stage = GenesisStage::Migrating;
-        persist(&receipt, false)?;
-        checkpoint(&write, "before_transaction")?;
-        let tx = write.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        require_fence(&self.root, &receipt)?;
-        verify_legacy(&tx, &receipt)?;
-        super::install_schema(&tx)?;
-        tx.execute(
-            "INSERT INTO index_catalog_meta VALUES(1,1,0,0,0,0,?1,?2,?3)",
-            params![
-                receipt.operation.to_string(),
-                receipt.legacy_schema_digest.to_string(),
-                digest.to_string()
-            ],
-        )?;
-        tx.pragma_update(None, "user_version", 12)?;
-        checkpoint(&tx, "before_commit")?;
-        require_fence(&self.root, &receipt)?;
-        ensure!(
-            backup::legacy_data_digest(&tx)? == receipt.legacy_data_digest,
-            "genesis transaction changed legacy rows"
-        );
-        self.verify_migrated(&tx, &receipt)?;
-        tx.commit()?;
-        checkpoint(&write, "after_commit")?;
-        receipt.stage = GenesisStage::Migrated;
+        let read = registry(&self.root, false)?;
+        let committed = super::admitted(&read)?;
+        drop(read);
+        if !committed {
+            crate::capacity::require_growth(&self.root, super::super::MAX_DATABASE_BYTES)?;
+            let mut write = registry(&self.root, true)?;
+            checkpoint(&write, "before_transaction")?;
+            let tx = write.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            require_fence(&self.root, &receipt)?;
+            verify_source(&tx, &receipt)?;
+            tx.execute(
+                "INSERT INTO index_catalog_meta VALUES(1,?1,0,0,1,0,?2,?3,?4)",
+                params![
+                    i64::try_from(
+                        airk_core::index_catalog::CatalogRevision::INITIAL
+                            .next()?
+                            .get()
+                    )?,
+                    receipt.operation.to_string(),
+                    receipt.schema_digest.to_string(),
+                    receipt.data_digest.to_string()
+                ],
+            )?;
+            checkpoint(&tx, "before_commit")?;
+            require_fence(&self.root, &receipt)?;
+            activation::verify_fresh_inactive(&tx, &receipt)?;
+            tx.commit()?;
+            checkpoint(&write, "after_commit")?;
+        }
+        receipt.stage = GenesisStage::Initialized;
         persist(&receipt, false)?;
         Ok(receipt)
     }

@@ -10,6 +10,8 @@ fn request(mode: SetupMode) -> SetupRequest {
         wrapper_silent: false,
         cli_alias: None,
         cli_alias_search_path: None,
+        managed_placement: None,
+        wait_until: None,
     }
 }
 

@@ -185,7 +185,7 @@ fn permanent_deny_searches_the_whole_retained_corpus_not_a_first_path_page() -> 
     fs::write(root.join("zz-late.txt"), "beacon\n")?;
     let kernel = Kernel::open(&root, Some(data))?;
     kernel.index()?;
-    let search = |kernel: &Kernel| -> Result<[Vec<String>; 3]> {
+    let search = |kernel: &Kernel| -> Result<[Vec<String>; 2]> {
         let query = SearchQuery {
             text: "beacon".into(),
             path_prefix: None,
@@ -193,7 +193,6 @@ fn permanent_deny_searches_the_whole_retained_corpus_not_a_first_path_page() -> 
             max_bytes: 4096,
         };
         Ok([
-            kernel.semantic_search(&query)?.hits,
             kernel.default_search(&query)?.hits,
             kernel.search(&query)?.hits,
         ]
@@ -207,10 +206,7 @@ fn permanent_deny_searches_the_whole_retained_corpus_not_a_first_path_page() -> 
     }
     let denied = policy(&kernel, "private.txt", PathScope::Exact)?;
     kernel.apply_source_policy(&denied, Incarnation::from_bytes([71; 16]))?;
-    for (family, after) in ["vector", "hybrid", "lexical"]
-        .into_iter()
-        .zip(search(&kernel)?)
-    {
+    for (family, after) in ["default", "lexical"].into_iter().zip(search(&kernel)?) {
         ensure!(
             after.first().map(String::as_str) == Some("zz-late.txt"),
             "{family} search lost a retained path after a permanent deny: {after:?}"
@@ -1370,8 +1366,7 @@ fn reopened_policy_receipt_hides_retained_cleanup_path_before_apply() -> Result<
 }
 
 #[test]
-fn service_policy_cleanup_releases_only_its_own_pin_and_preserves_actual_error_reports()
--> Result<()> {
+fn service_policy_cleanup_waits_for_the_external_pin_and_records_completion() -> Result<()> {
     if !airk_ipc::test_support::enter_isolated_source_test() {
         return Ok(());
     }
@@ -1394,11 +1389,6 @@ fn service_policy_cleanup_releases_only_its_own_pin_and_preserves_actual_error_r
         "default",
     )?;
     let external = collection.select()?;
-    let slot = external.store.directory().to_path_buf();
-    let objects = slot.join("objects/models");
-    fs::create_dir_all(&objects)?;
-    let orphan = objects.join("0".repeat(64));
-    fs::write(&orphan, b"owned abandoned model capture")?;
     let policy = policy(&kernel, "private.md", PathScope::Exact)?;
     let operation = Incarnation::from_bytes([103; 16]);
     let blocked = kernel.apply_source_policy(&policy, operation).unwrap_err();
@@ -1410,61 +1400,21 @@ fn service_policy_cleanup_releases_only_its_own_pin_and_preserves_actual_error_r
         kernel.source_policy_observation()?.unwrap()["removal_pending"],
         true
     );
-    assert!(orphan.exists());
     drop(external);
-    // An unreferenced vector generation is eligible for cleanup, but an alias
-    // is refused before unlinking either name.
-    let generation = slot.join("vectors-9.f32");
-    let alias = base.join("vector-alias");
-    fs::write(&generation, b"standalone retired generation")?;
-    fs::hard_link(&generation, &alias)?;
-    let private = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let observed = private.clone();
-    let failed = airk_kernel::diagnostics::with_private_index_maintenance_log(
-        move |error| observed.borrow_mut().push(format!("{error:#}")),
-        || kernel.apply_source_policy(&policy, operation),
-    )?;
-    assert!(failed.physical_cleanup_pending);
-    assert_eq!(failed.removed_artifacts, 1);
-    assert_eq!(
-        failed.cleanup_error.as_deref(),
-        Some("current_object_cleanup_failed")
-    );
-    assert_eq!(kernel.source_policy_status()?, Some(failed.clone()));
-    let log = private.borrow();
-    assert_eq!(log.len(), 1);
-    assert!(
-        log[0].contains(generation.to_str().context("fixture generation path")?),
-        "{log:?}"
-    );
-
+    let complete = kernel.apply_source_policy(&policy, operation)?;
+    assert_eq!(complete.removed_artifacts, 1);
+    assert!(!complete.physical_cleanup_pending);
+    assert!(complete.cleanup_error.is_none());
+    assert_eq!(kernel.source_policy_status()?, Some(complete.clone()));
     let receipt: serde_json::Value = serde_json::from_slice(&fs::read(
         data.join("collections-1.4/default/source-policy.json"),
     )?)?;
     let status = kernel
         .source_policy_observation()?
         .context("missing policy status")?;
-    let public = serde_json::to_value(&failed)?;
-    assert_eq!(receipt["application"], public);
-    assert_eq!(status["application"], public);
-    let private_path = serde_json::to_string(generation.to_str().unwrap())?;
-    for serialized in [
-        serde_json::to_string(&receipt)?,
-        serde_json::to_string(&status)?,
-        serde_json::to_string(&public)?,
-    ] {
-        assert!(!serialized.contains(&private_path[1..private_path.len() - 1]));
-        assert!(!serialized.contains("vectors-9.f32"));
-    }
-    assert_eq!(fs::read(&generation)?, b"standalone retired generation");
-    assert_eq!(fs::read(&alias)?, b"standalone retired generation");
-    fs::remove_file(alias)?;
-    let complete = kernel.apply_source_policy(&policy, operation)?;
-    assert!(!complete.physical_cleanup_pending);
-    assert!(complete.cleanup_error.is_none());
-    assert_eq!(kernel.source_policy_status()?, Some(complete));
-    assert!(!orphan.exists());
-    assert!(!generation.exists());
+    assert_eq!(receipt["application"], serde_json::to_value(&complete)?);
+    assert_eq!(status["application"], receipt["application"]);
+    assert!(kernel.read_file("private.md", 1, 1, 4096).is_err());
     assert_eq!(
         fs::read(root.join("private.md"))?,
         b"private source remains unchanged\n"

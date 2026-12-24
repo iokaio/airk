@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Delete contents relative to the pinned Unix directory object. No receipt,
 //! pathname authority or native identity implementation is duplicated here.
+use airk_core::install_record::Locations;
+use airk_process::directory::OpenedDirectory;
 use anyhow::{Context, Result, ensure};
 use std::{
     ffi::{CStr, CString, OsStr},
@@ -9,7 +11,62 @@ use std::{
         fd::{AsRawFd, FromRawFd},
         unix::ffi::OsStrExt,
     },
+    path::{Path, PathBuf},
 };
+
+/// The saved operation owns the selected root objects. Its staging parent
+/// identity does not prove who created the parent.
+pub(in crate::setup_role) fn empty_default_parents(locations: &Locations) -> Vec<PathBuf> {
+    let Ok(home) = airk_host::user_paths::home() else {
+        return Vec::new();
+    };
+    #[cfg(target_os = "linux")]
+    let defaults = [
+        (
+            &locations.data,
+            airk_host::user_paths::xdg(std::env::var_os("XDG_DATA_HOME"), &home, ".local/share")
+                .ok()
+                .map(|base| base.join("airk/indexes")),
+        ),
+        (
+            &locations.cache,
+            airk_host::user_paths::xdg(std::env::var_os("XDG_CACHE_HOME"), &home, ".cache")
+                .ok()
+                .map(|base| base.join("airk/service")),
+        ),
+    ];
+    #[cfg(target_os = "macos")]
+    let defaults = [
+        (
+            &locations.data,
+            Some(home.join("Library/Application Support/AIRK/data/indexes")),
+        ),
+        (
+            &locations.cache,
+            Some(home.join("Library/Caches/AIRK/service")),
+        ),
+        (
+            &locations.logs,
+            Some(home.join("Library/Logs/AIRK/service")),
+        ),
+    ];
+
+    let mut empty = Vec::new();
+    for (selected, default) in defaults {
+        if !default.is_some_and(|path| path == Path::new(selected)) {
+            continue;
+        }
+        let Some(parent) = Path::new(selected).parent() else {
+            continue;
+        };
+        if let Ok(directory) = OpenedDirectory::open(parent)
+            && names(directory.as_file()).is_ok_and(|mut entries| entries.next().is_none())
+        {
+            empty.push(parent.to_path_buf());
+        }
+    }
+    empty
+}
 
 struct Entries(*mut libc::DIR, bool);
 impl Drop for Entries {

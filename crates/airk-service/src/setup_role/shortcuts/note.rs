@@ -4,36 +4,7 @@ use super::*;
 use airk_ipc::private_record;
 use airk_process::directory::OpenedDirectory;
 
-const NOTE: &str = "airkctl-aliases.txt";
-const OWNER: &str = "cli-alias-note-owner.json";
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Note {
-    schema: String,
-    install_id: Incarnation,
-    target: PathBuf,
-    alias: Option<String>,
-    note_sha256: Sha256Digest,
-}
-
-fn body(home: &Path, target: &Path, id: Incarnation, alias: Option<&str>) -> Result<Vec<u8>> {
-    let shortcut = match alias {
-        Some(alias) => expected(home, target, id, alias)?
-            .launcher_path
-            .display()
-            .to_string(),
-        None => "none".into(),
-    };
-    let text = format!(
-        "AIRK command-line client\nCanonical executable: {}\nSelected alias: {}\nShortcut: {}\nThe running native client remains airk.\nFor bare commands, add the executable/shortcut directory to your PATH if needed.\nNo shell profile was edited. Existing shell aliases/functions can shadow executable lookup.\n",
-        target.display(),
-        alias.unwrap_or("none"),
-        shortcut
-    );
-    ensure!(text.len() <= LIMIT, "alias note exceeds bound");
-    Ok(text.into_bytes())
-}
+use airk_ipc::install_shortcut::{NOTE, NOTE_OWNER as OWNER, Note, decode_note, note_body as body};
 
 fn saved(
     root: &OpenedDirectory,
@@ -44,16 +15,7 @@ fn saved(
     let Some(raw) = intent::read_owner(root, OWNER)? else {
         return Ok(None);
     };
-    let note: Note = serde_json::from_slice(&raw)?;
-    ensure!(
-        note.schema == "airk-cli-alias-note/1" && note.install_id == id && note.target == target,
-        "alias note ownership changed"
-    );
-    let expected = body(home, target, id, note.alias.as_deref())?;
-    ensure!(
-        files::digest_bytes(&expected) == note.note_sha256,
-        "alias note hash changed"
-    );
+    let (_, expected) = decode_note(&raw, home, target, id)?;
     Ok(Some((raw, expected)))
 }
 
@@ -100,6 +62,25 @@ pub(in crate::setup_role) fn write_note(
     };
     private_record::write_owner_at(root, OWNER, &serde_json::to_vec(&note)?, LIMIT, false)?;
     private_record::write_owner_at(root, NOTE, &text, LIMIT, false)
+}
+
+#[cfg(windows)]
+pub(in crate::setup_role) fn removal_files(
+    root: &OpenedDirectory,
+    home: &Path,
+    target: &Path,
+    id: Incarnation,
+) -> Result<Vec<String>> {
+    let Some((_, expected)) = saved(root, home, target, id)? else {
+        return Ok(Vec::new());
+    };
+    let mut files = vec![OWNER.into()];
+    if intent::read_owner(root, NOTE)
+        .is_ok_and(|actual| actual.as_deref() == Some(expected.as_slice()))
+    {
+        files.push(NOTE.into());
+    }
+    Ok(files)
 }
 
 pub(in crate::setup_role) fn remove_note(

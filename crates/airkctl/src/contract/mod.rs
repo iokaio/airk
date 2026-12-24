@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The I2 contract between `airk` and its callers (split plan §4.2 I2,
 //! `docs/split/contracts.md` §3): exit classes, the stderr error line, the
-//! version document and the editor session (protocol 2) frames.
+//! version document, the editor session (protocol 2) frames, and the
+//! `airk.cli/1` envelope of the public reads and batches ([`reply`]).
 //!
 //! Reviewed cases: `fixtures/split/i2/*.json` and
 //! `fixtures/wire/airkctl_session_frames.json`. Expectations there are written
@@ -14,14 +15,14 @@ use airk_core::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-mod agent_entry;
-pub(crate) use agent_entry::{Agent, Class, Entry, Scope, Transport};
-
+pub mod batch;
+pub mod literal;
+pub mod markdown;
+pub mod reads;
+pub mod reply;
+pub mod retired;
 mod schema;
-pub mod workbench_admission;
-pub mod workbench_agent;
-pub mod workbench_owner;
-pub use airk_core::service_events::workbench::WorkbenchTrailReadRequest;
+pub mod strict;
 pub use schema::document as schema_document;
 
 /// The I2 contract version this build implements. Bumped only with a reviewed
@@ -54,34 +55,6 @@ pub struct SetupReceiptObservation {
 /// The product this client belongs to (U31).
 pub const PRODUCT: &str = "AIRK Service";
 
-/// Compound one-shot catalog results. Native replies keep their I1 fields and tags.
-#[derive(Serialize)]
-#[serde(tag = "status")]
-pub(crate) enum LibraryDocument<'a> {
-    #[serde(rename = "catalog_index_setup")]
-    IndexSetup {
-        draft: &'a ControlResponse,
-        outcome: Option<&'a ControlResponse>,
-    },
-    #[serde(rename = "catalog_change")]
-    Change { steps: &'a [CatalogChangeStep] },
-    #[serde(rename = "catalog_list")]
-    List { pages: &'a [ControlResponse] },
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-pub(crate) enum CatalogChangeStep {
-    Control(Box<ControlResponse>),
-    Reused(IndexSetReused),
-}
-
-#[derive(Serialize)]
-#[serde(tag = "status", rename = "index_set_reused")]
-pub(crate) struct IndexSetReused {
-    pub id: airk_core::index_catalog::QueryProjectId,
-    pub name: String,
-}
 /// Editor session protocol. Version 1 stays with `airk service session` until
 /// that command retires.
 pub const SESSION_PROTOCOL: u32 = 2;
@@ -379,9 +352,12 @@ pub enum SessionMethod {
         stdin: Option<String>,
         deadline_ms: u64,
     },
-    /// Metadata relay to the installed service (found through the install
-    /// pointer; no control directory is named). Brokerage and token-returning
-    /// methods are refused.
+    /// Relay of one reviewed request to the installed service (found through
+    /// the install pointer; no control directory is named): the metadata
+    /// methods, `evidence_read` and `location_tree`. The session sets the
+    /// client and the time limit of a read. The session also handles
+    /// `airk.search-expression/1` for its open window. Brokerage and methods
+    /// that return a token are refused.
     Control {
         #[schemars(schema_with = "schema::native_value")]
         method: ControlMethod,
@@ -468,6 +444,9 @@ pub enum SessionOutcome {
     Control {
         #[schemars(schema_with = "schema::native_value")]
         response: ControlResponse,
+    },
+    SearchExpression {
+        reply: airk_core::search_expression::SearchExpressionReply,
     },
     /// The command ran; the three channels a one-shot would have produced.
     Invoked {

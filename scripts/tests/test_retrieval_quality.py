@@ -33,8 +33,7 @@ class RetrievalQualityTests(unittest.TestCase):
         sources = {key: {**sources[key], "virtual_path": "same.rs"}}
         value["partial"] = True
         body = value["members"][0]["result"]["structuredContent"]
-        body.update(execution={"requested": "hybrid", "served": "lexical", "fallback": {"reason": "partial_graph"}},
-                    semantic_readiness={"state": "partial", "selected_artifacts": 7, "completed_artifacts": 2})
+        body["discovery_readiness"] = {"state": "partial"}
         session = QUALITY.Session.__new__(QUALITY.Session)
         session.publication = None
         session.source_oracle = {"sources": sources, "virtual": {"same.rs": key}}
@@ -43,7 +42,7 @@ class RetrievalQualityTests(unittest.TestCase):
 
     def test_current_combined_scoring_retains_complete_native_result_and_static_sibling(self):
         session, value, _ = self.combined_session()
-        case = {"name": "qualified", "query": "needle", "mode": "hybrid", "expected": "same.rs",
+        case = {"name": "qualified", "query": "needle", "mode": "lexical", "expected": "same.rs",
                 "source_sha256": "a"*64, "grades": {"same.rs": 3}, "project_ids": ["prj_"+"03"*16]}
         graded = session.judged_search(case, {"same.rs": "a"*64})
         self.assertEqual(graded["recall_at_10"], 1)
@@ -71,7 +70,7 @@ class RetrievalQualityTests(unittest.TestCase):
         for mutation in ("root", "project", "hash", "scope", "unavailable", "missing-member"):
             with self.subTest(mutation=mutation):
                 session, value, _ = self.combined_session()
-                case = {"query": "needle", "mode": "vector", "grades": {"same.rs": 3}}
+                case = {"query": "needle", "mode": "lexical", "grades": {"same.rs": 3}}
                 if mutation == "root": value["ranking"][0]["origin"]["source_root_id"] = "src_"+"09"*16
                 if mutation == "project": value["ranking"][0]["origin"]["project_ids"] = ["prj_"+"09"*16]
                 if mutation == "hash": value["members"][0]["result"]["structuredContent"]["hits"][0]["citation"]["content_hash"] = "b"*64
@@ -82,15 +81,15 @@ class RetrievalQualityTests(unittest.TestCase):
                     session.judged_search(case, {"same.rs": "a"*64})
                 self.assertEqual(session.last_attempt["native_result"], value)
 
-    def test_historical_single_result_keeps_full_fallback_and_readiness(self):
+    def test_named_single_result_keeps_full_partial_and_readiness(self):
         session = self.session([self.hit("wanted.txt")])
         response = session.request()
         value = json.loads(response["content"][0]["text"])
-        value.update(partial=True, truncated=True, execution={"fallback": {"reason": "partial_vectors"}},
-                     semantic_readiness={"state": "partial"}, future_native_field={"bytes": [1, 2, 3]})
+        value.update(partial=True, truncated=True, discovery_readiness={"state": "partial"},
+                     future_native_field={"bytes": [1, 2, 3]})
         response = {"content": [{"text": json.dumps(value)}], "structuredContent": value}
         session.request = lambda *_: response
-        result = session.judged_search({"query": "needle", "mode": "hybrid", "grades": {"wanted.txt": 3}}, {"wanted.txt": "a"*64})
+        result = session.judged_search({"query": "needle", "mode": "lexical", "grades": {"wanted.txt": 3}}, {"wanted.txt": "a"*64})
         self.assertEqual(result["native_result"], value)
         self.assertTrue(result["partial"]); self.assertTrue(result["truncated"])
         self.assertEqual(session.last_attempt["responses"], [response])
@@ -101,11 +100,11 @@ class RetrievalQualityTests(unittest.TestCase):
             "code": "scope_refused", "retryable": False, "query_submitted": False,
             "readiness": {"state": "unavailable"}}})}], "structuredContent": {"future_refusal_field": 9}}
         session.request = lambda *_: refusal
-        with self.assertRaises(AssertionError): session.query({"query": "needle", "mode": "hybrid"}, 10)
+        with self.assertRaises(AssertionError): session.query({"query": "needle", "mode": "lexical"}, 10)
         self.assertEqual(session.last_attempt["responses"], [refusal])
         session.request = lambda *_: {"content": [{"text": json.dumps(value)}], "structuredContent": {"different": True}}
         with self.assertRaisesRegex(AssertionError, "text and structured"):
-            session.query({"query": "needle", "mode": "hybrid"}, 10)
+            session.query({"query": "needle", "mode": "lexical"}, 10)
         self.assertEqual(session.last_attempt["native_result"], value)
 
     def test_rust_emitted_deadline_has_no_python_fallback_or_mirror(self):
@@ -137,7 +136,7 @@ class RetrievalQualityTests(unittest.TestCase):
             page = {"namespace": "native", "revision": 7, "continuation": None, "items": [{"kind": "source", "value": {
                 "index_id": "idx_one", "id": "src_one", "canonical_path": str(root), "enabled": True}}]}
             service = SimpleNamespace(single_image=True, catalog_authority=True, scopes={"fixture": selected}, rpc=Mock(side_effect=[
-                {"descriptor": {"namespace": "native", "catalog_revision": 7}}, {"page": page}]))
+                {"observation": {"catalog_clock": {"namespace": "native", "revision": 7}}}, {"page": page}]))
             oracle = QUALITY.freeze_source_oracle(service, "fixture", [(root, "")])
             self.assertEqual(oracle["virtual"]["same.rs"], ("idx_one", "src_one", "same.rs"))
             self.assertEqual(oracle["sources"][("idx_one", "src_one", "same.rs")], {
@@ -147,13 +146,13 @@ class RetrievalQualityTests(unittest.TestCase):
             self.assertEqual(oracle["native_catalog"], {"page": page})
             self.assertEqual(service.rpc.call_args_list[1].args[0]["catalog_page"]["request"]["expected_catalog_revision"], 7)
             page["items"][0]["value"]["index_id"] = "foreign"
-            service.rpc.side_effect = [{"descriptor": {"namespace": "native", "catalog_revision": 7}}, {"page": page}]
+            service.rpc.side_effect = [{"observation": {"catalog_clock": {"namespace": "native", "revision": 7}}}, {"page": page}]
             with self.assertRaises(AssertionError): QUALITY.freeze_source_oracle(service, "fixture", [(root, "")])
 
     def test_static_sibling_retains_all_planned_slots_and_native_refusal_without_replay(self):
         measurement = QUALITY.static_measurement(32, 2)
-        self.assertEqual(measurement["scheduled_attempts"], 46)
-        self.assertEqual(len(measurement["attempts"]), 46)
+        self.assertEqual(measurement["scheduled_attempts"], 42)
+        self.assertEqual(len(measurement["attempts"]), 42)
         refusal = {"isError": True, "content": [{"text": "native refusal"}], "future": {"unknown": True}}
         session = SimpleNamespace(last_attempt=None)
         def fail(case):
@@ -164,53 +163,87 @@ class RetrievalQualityTests(unittest.TestCase):
         with self.assertRaises(AssertionError): QUALITY.capture_static_search(session, QUALITY.CASES[0], row)
         self.assertEqual(row["status"], "error")
         self.assertEqual(row["native_attempt"]["responses"], [refusal])
-        self.assertEqual(sum(item["status"] == "not_run" for item in measurement["attempts"]), 45)
+        self.assertEqual(sum(item["status"] == "not_run" for item in measurement["attempts"]), 41)
         session.search.assert_called_once()
         self.assertFalse(measurement["complete"])
 
-    def test_representative_keeps_native_refusals_and_all_original_mode_trial_rows(self):
+    def test_representative_keeps_native_refusals_and_every_lexical_trial(self):
         class Service:
             catalog_authority = False
             def __enter__(self): return self
             def __exit__(self, *_): return False
-            register = Mock(); job = Mock(); configure = Mock()
-            published_status = Mock(return_value={"full_native_readiness": {"future": True}})
+            register = Mock()
+            job = Mock()
+            configure = Mock()
+            make_available_to_agents = Mock()
+            published_status = Mock(return_value={"files": 1, "discovery_readiness": {"state": "ready"}})
+
         session = SimpleNamespace(publication="fixed", close=Mock(), last_attempt=None)
-        refusal = {"isError": True, "content": [{"text": "native scope refusal"}], "complete_retry_details": {"retryable": False}}
+        refusal = {"isError": True, "content": [{"text": "native scope refusal"}],
+                   "complete_retry_details": {"retryable": False}}
+
         def judge(case, _hashes):
             session.last_attempt = {"request": {"query": case["query"], "mode": case["mode"]}, "responses": [refusal]}
-            if case["mode"] == "vector": raise AssertionError("native refusal")
+            if case["id"] == "refused":
+                raise AssertionError("native refusal")
             return {"status": "ok", "latency_ms": 3, "ndcg_at_10": 0, "recall_at_10": 0, "negative_empty": None}
+
         session.judged_search = Mock(side_effect=judge)
         corpus = {"sources": {"source.txt": "original"}, "ranking_unit": "chunks", "judgment_scope": "original",
-                  "queries": [{"id": "first", "query": "one", "family": "code", "split": "development",
-                               "modes": ["lexical", "vector"], "grades": {"source.txt": 3}}]}
+                  "queries": [{"id": name, "query": name, "family": "code", "split": "development",
+                               "modes": ["lexical"], "grades": {"source.txt": 3}} for name in ("first", "refused")]}
         with tempfile.TemporaryDirectory() as temporary:
-            base = Path(temporary)/"fixture"; base.mkdir()
-            model = Path(temporary)/"model"; model.mkdir(); (model/"model.json").write_text('{"fixture":true}')
-            with patch.object(QUALITY.clients, "Fixture", return_value=Service()),                  patch.object(QUALITY.clients, "semantic_readiness", return_value={"state":"ready", "completed_artifacts":1}),                  patch.object(QUALITY, "open_session", return_value=session), contextlib.redirect_stdout(io.StringIO()):
-                result = QUALITY.representative_fixture(Path("airk"), base, corpus, "frozen", 2, "balanced", model)
-            self.assertEqual(result["scheduled_attempts"], 4)
-            self.assertEqual([row["status"] for row in result["attempts"]], ["ok", "error", "ok", "error"])
-            self.assertEqual(result["attempts"][1]["native_attempt"]["responses"], [refusal])
-            self.assertEqual(result["scores"]["vector/development"]["attempts"], 2)
-            self.assertEqual(result["scores"]["vector/development"]["failures"], 2)
-            self.assertEqual(result["semantic_status"], {"full_native_readiness": {"future": True}})
-            self.assertFalse(result["complete"])
-            session.close.assert_called_once()
+            with (patch.object(QUALITY.clients, "Fixture", return_value=Service()),
+                  patch.object(QUALITY, "open_session", return_value=session), contextlib.redirect_stdout(io.StringIO())):
+                result = QUALITY.representative_fixture(Path("airk"), Path(temporary), corpus, "frozen", 2, "balanced")
+        self.assertEqual(result["scheduled_attempts"], 4)
+        self.assertEqual([row["status"] for row in result["attempts"]], ["ok", "error", "ok", "error"])
+        self.assertEqual(result["attempts"][1]["native_attempt"]["responses"], [refusal])
+        self.assertEqual(result["scores"]["lexical/development"]["attempts"], 4)
+        self.assertEqual(result["scores"]["lexical/development"]["failures"], 2)
+        self.assertEqual(result["discovery_status"], Service.published_status.return_value)
+        self.assertFalse(result["complete"])
+        session.close.assert_called_once()
+        Service.make_available_to_agents.assert_called_once_with("relevance")
+
+    def test_source_draft_repeats_only_the_exact_typed_registry_observation(self):
+        reviewer = QUALITY.reviewed_source.SourceReview.__new__(QUALITY.reviewed_source.SourceReview)
+        selection = {"index_id": "exact-index", "key": {"nonce": "original"}}
+        method = {"catalog_source_mutation_draft": {"selection": selection}}
+        retry = {"status": "retry", "code": "registry_busy", "retry_after_ms": 100}
+        draft = {"request": selection}
+        reviewer.rpc = Mock(side_effect=[retry, {"status": "catalog_source_mutation_draft", "draft": draft}])
+        reviewer.pause = Mock()
+        self.assertEqual(reviewer.source_draft(selection), draft)
+        self.assertEqual([call.args for call in reviewer.rpc.call_args_list], [(method,), (method,)])
+        reviewer.pause.assert_called_once_with()
+
+        reviewer.rpc = Mock(return_value=retry)
+        reviewer.pause = Mock(side_effect=AssertionError("Native source review deadline exhausted"))
+        with self.assertRaisesRegex(AssertionError, "deadline exhausted"):
+            reviewer.source_draft(selection)
+        reviewer.rpc.assert_called_once_with(method)
+        for refused in ({**retry, "retry_after_ms": 200}, {"status": "failure", "code": "registry_busy"}):
+            with self.subTest(refused=refused):
+                reviewer.rpc = Mock(return_value=refused)
+                reviewer.pause = Mock()
+                with self.assertRaises(AssertionError):
+                    reviewer.source_draft(selection)
+                reviewer.rpc.assert_called_once_with(method)
+                reviewer.pause.assert_not_called()
 
     def test_setup_failure_retains_all_original_scheduled_task_mode_trial_rows(self):
         corpus = {"sources": {"source.txt": "original"}, "queries": [
-            {"id": "first", "query": "one", "family": "code", "split": "development", "modes": ["lexical", "vector"], "grades": {}},
-            {"id": "second", "query": "two", "family": "docs", "split": "held_out", "modes": ["hybrid"], "grades": {}}]}
+            {"id": "first", "query": "one", "family": "code", "split": "development", "modes": ["lexical"], "grades": {}},
+            {"id": "second", "query": "two", "family": "docs", "split": "held_out", "modes": ["lexical"], "grades": {}}]}
         with tempfile.TemporaryDirectory() as temporary:
             measurement = {}
             with patch.object(QUALITY.clients, "Fixture", side_effect=RuntimeError("native setup refusal")):
-                with self.assertRaises(RuntimeError): QUALITY.representative_fixture(Path("airk"), Path(temporary), corpus, "frozen", 2, "balanced", Path("model"), measurement)
-            self.assertEqual(measurement["scheduled_attempts"], 6)
-            self.assertEqual(len(measurement["attempts"]), 6)
+                with self.assertRaises(RuntimeError): QUALITY.representative_fixture(Path("airk"), Path(temporary), corpus, "frozen", 2, "balanced", measurement)
+            self.assertEqual(measurement["scheduled_attempts"], 4)
+            self.assertEqual(len(measurement["attempts"]), 4)
             self.assertTrue(all(row["status"] == "not_run" for row in measurement["attempts"]))
-            self.assertEqual([row["case"] for row in measurement["attempts"]], ["first", "first", "second"]*2)
+            self.assertEqual([row["case"] for row in measurement["attempts"]], ["first", "second"]*2)
             self.assertEqual(measurement["attempts"][0]["input"], corpus["queries"][0])
             self.assertFalse(measurement["complete"])
 
@@ -257,7 +290,7 @@ class RetrievalQualityTests(unittest.TestCase):
                 with patch.object(QUALITY.clients, "Fixture", side_effect=before_native_start) as start:
                     with self.assertRaisesRegex(RuntimeError, "verified separate roots"):
                         if representative:
-                            QUALITY.representative_fixture(binary, base, {"sources": {"file.txt": "original"}}, "fixture-hash", 2, "balanced", Path("model"))
+                            QUALITY.representative_fixture(binary, base, {"sources": {"file.txt": "original"}}, "fixture-hash", 2, "balanced")
                         else:
                             QUALITY.fixture(binary, base, 2, 2, Mock())
                     start.assert_called_once()
@@ -274,17 +307,52 @@ class RetrievalQualityTests(unittest.TestCase):
         network.connection = SimpleNamespace(timeout=None, sock=Mock())
         network.session = "actual-session"
         def receive(identifier):
-            return {"jsonrpc": "2.0", "id": identifier, "result": {"content": [{"text": json.dumps({"publication": {"token": "fixed"}, "hits": [self.hit("wanted.txt")]})}]}}
+            wanted = self.hit("wanted.txt")
+            body = {"status": {"members": [{"index_id": "one", "revision": "airk-r1:fixed"}]},
+                    "result": {"op": "search", "output": {"results": [
+                        {"path": "wanted.txt", "text": wanted["text"], "content_hash": wanted["citation"]["content_hash"]}]}}}
+            return {"jsonrpc": "2.0", "id": identifier, "result": {
+                "isError": False, "structuredContent": body, "content": [{"type": "text", "text": json.dumps(body)}]}}
         network.receive.side_effect = receive
         with patch.object(QUALITY.http_fixture, "McpClient", return_value=network) as constructor, patch.object(QUALITY.http_fixture, "validate_native_identity") as validate, patch.object(QUALITY.subprocess, "Popen", side_effect=AssertionError("no stdio child")):
             session = QUALITY.open_session(service, "fixture")
+            session.source_oracle = None
             self.assertEqual(session.search(self.case())["recall_at_5"], 1)
             session.close(); session.close()
-        constructor.assert_called_once_with(endpoint, service.control, scope={"index_ids": ["one"]})
+        constructor.assert_called_once_with(endpoint, service.control, configured="one")
         service.enroll_http.assert_not_called()
         validate.assert_called_once()
         network.close.assert_called_once()
-        self.assertTrue(all(call.args[0].get("params", {}).get("arguments", {}).get("response_mode", "full") == "full" for call in network.send.call_args_list))
+        self.assertEqual(network.send.call_args_list[-1].args[0]["params"],
+                         {"name": "search", "arguments": {"query": self.case()["query"],
+                                                          "limit": 5, "max_bytes": 65536}})
+
+    def test_named_long_line_checks_the_original_cited_passage_in_the_same_scope(self):
+        session = QUALITY.HttpSession.__new__(QUALITY.HttpSession)
+        session.index_id, session.publication = "owned", "airk-r1:fixed"
+        session.read_deadline = QUALITY.time.monotonic() + 60
+        session.last_attempt = {}
+        origin = {"index_id": "owned", "source_root_id": "exact", "path": "long.txt"}
+        citation = {"at": origin, "content_hash": "a" * 64, "location": {"Lines": {"start": 1, "end": 1}},
+                    "revision": session.publication}
+        hit = {"at": origin, "citation": citation, "path": "long.txt", "ref": "opaque", "text": "bounded excerpt"}
+        output = {k: hit[k] for k in ("at", "citation", "path")}
+        output.update(text="the original long line ends in tailmarker", truncated=False)
+        body = {"result": {"op": "read", "output": output},
+                "status": {"members": [{"index_id": session.index_id, "revision": session.publication}]}}
+        def response():
+            return {"isError": False, "structuredContent": body, "content": [{"type": "text", "text": json.dumps(body)}]}
+        session.request = Mock(side_effect=lambda *_: response())
+        self.assertTrue(session.has_expected_text(hit, {"expected_text": "tailmarker"}))
+        session.request.assert_called_once_with(
+            "tools/call", {"name": "read_source", "arguments": {"ref": "opaque", "max_bytes": 65536}},
+            session.read_deadline,
+        )
+        self.assertEqual(session.last_attempt["cited_reads"][0]["native_result"], body)
+        self.assertFalse(session.has_expected_text(hit, {"expected_text": "different text"}))
+        output["at"] = {**origin, "source_root_id": "wrong"}
+        with self.assertRaises(AssertionError):
+            session.has_expected_text(hit, {"expected_text": "tailmarker"})
 
     def test_http_endpoint_cannot_cross_the_owned_service(self):
         service = SimpleNamespace(scopes={"fixture": {"index_id": "one"}},
@@ -416,7 +484,7 @@ class RetrievalQualityTests(unittest.TestCase):
         return {"citation": {"path": path, "content_hash": source_hash}, "text": text}
 
     def case(self, **extra):
-        return {"name": "fixture", "query": "needle", "mode": "hybrid",
+        return {"name": "fixture", "query": "needle", "mode": "lexical",
                 "expected": "wanted.txt", "source_sha256": "a" * 64, **extra}
 
     def test_repeated_paths_keep_their_original_chunk_rank(self):

@@ -1,27 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Filters select authenticated metadata before lexical/vector candidate limits.
-use airk_core::{EvidenceKind, SearchFilters, SearchQuery};
+//! Filters select authenticated metadata before lexical candidate limits.
+use airk_core::{
+    SearchQuery,
+    result_page::{EvidenceKind, ResultFilters},
+};
 use airk_kernel::{Kernel, current::CurrentSearchMode};
 use anyhow::Result;
-use std::{fs, path::Path};
+use std::fs;
 
 fn tempdir() -> Result<tempfile::TempDir> {
     Ok(tempfile::Builder::new().tempdir_in(std::env::temp_dir().canonicalize()?)?)
-}
-
-fn model(directory: &Path) -> Result<()> {
-    use sha2::{Digest, Sha256};
-    fs::create_dir_all(directory)?;
-    let vocabulary = serde_json::to_vec(&serde_json::json!({"authenticate":[1.0,0.0]}))?;
-    fs::write(directory.join("vocabulary.json"), &vocabulary)?;
-    fs::write(
-        directory.join("model.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "schema":1,"name":"original-filter-fixture","license":"Apache-2.0",
-            "dimensions":2,"sha256":format!("{:x}", Sha256::digest(&vocabulary))
-        }))?,
-    )?;
-    Ok(())
 }
 
 fn query(limit: usize) -> SearchQuery {
@@ -34,10 +22,9 @@ fn query(limit: usize) -> SearchQuery {
 }
 
 #[test]
-fn metadata_filtering_precedes_both_branch_candidate_limits() -> Result<()> {
+fn metadata_filtering_precedes_the_candidate_limit() -> Result<()> {
     let root = tempdir()?;
     let data = tempdir()?;
-    model(&data.path().join("models/local"))?;
     fs::create_dir(root.path().join("docs"))?;
     fs::create_dir(root.path().join("src"))?;
     let mut ids = Vec::new();
@@ -57,17 +44,8 @@ fn metadata_filtering_precedes_both_branch_candidate_limits() -> Result<()> {
     kernel.index()?;
     let old = kernel.search(&query(1))?;
     assert!(old.hits[0].citation.path.starts_with("docs/"));
-    let filters = SearchFilters {
-        language: Some("rust".into()),
-        evidence_kind: Some(EvidenceKind::Code),
-        ..Default::default()
-    };
-    for mode in [
-        CurrentSearchMode::Lexical,
-        CurrentSearchMode::Vector,
-        CurrentSearchMode::Hybrid,
-        CurrentSearchMode::Default,
-    ] {
+    let filters = ResultFilters::from_recipe(Some("rust".into()), Some(EvidenceKind::Code), false)?;
+    for mode in [CurrentSearchMode::Lexical, CurrentSearchMode::Default] {
         let found = kernel.search_response_with_filters(&query(1), mode, None, &filters)?;
         assert_eq!(found.hits.len(), 1, "{}", serde_json::to_string(&found)?);
         assert_eq!(found.hits[0].citation.path, code);
@@ -85,10 +63,8 @@ fn combined_filters_use_metadata_and_preserve_empty_and_truncated_outcomes() -> 
     let root = tempdir()?;
     let data = tempdir()?;
     fs::create_dir(root.path().join("source"))?;
-    fs::create_dir(root.path().join("source/generated"))?;
     for (path, text) in [
         ("source/plain.rs", "pub fn authenticate() {}\n"),
-        ("source/generated/auto.rs", "pub fn authenticate() {}\n"),
         ("guide.md", "# authenticate\n"),
         ("policy.toml", "name = 'authenticate'\n"),
         ("unclassified.txt", "authenticate\n"),
@@ -97,11 +73,7 @@ fn combined_filters_use_metadata_and_preserve_empty_and_truncated_outcomes() -> 
     }
     let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
     kernel.index()?;
-    let filters = SearchFilters {
-        language: Some("rust".into()),
-        evidence_kind: Some(EvidenceKind::Code),
-        exclude_path_prefix: Some("source/generated/".into()),
-    };
+    let filters = ResultFilters::from_recipe(Some("rust".into()), Some(EvidenceKind::Code), false)?;
     let found = kernel.search_response_with_filters(
         &query(10),
         CurrentSearchMode::Lexical,
@@ -119,22 +91,17 @@ fn combined_filters_use_metadata_and_preserve_empty_and_truncated_outcomes() -> 
             &query(10),
             CurrentSearchMode::Lexical,
             None,
-            &SearchFilters {
-                evidence_kind: Some(kind),
-                ..Default::default()
-            },
+            &ResultFilters::from_recipe(None, Some(kind), false)?,
         )?;
         assert_eq!(found.hits.len(), 1, "{}", serde_json::to_string(&found)?);
         assert_eq!(found.hits[0].citation.path, expected);
     }
     for filters in [
-        SearchFilters {
-            language: Some("not-an-indexed-language".into()),
-            ..Default::default()
-        },
-        SearchFilters {
-            language: Some("rust".into()),
-            evidence_kind: Some(EvidenceKind::Document),
+        ResultFilters::from_recipe(Some("not-an-indexed-language".into()), None, false)?,
+        ResultFilters::from_recipe(Some("rust".into()), Some(EvidenceKind::Document), false)?,
+        // Two languages use the whole roster, not one language's postings.
+        ResultFilters {
+            languages: vec!["ruby".into(), "go".into()],
             ..Default::default()
         },
     ] {
@@ -171,36 +138,9 @@ fn default_filtering_preserves_wire_evidence_and_explicit_mode_policy() -> Resul
         &query(10),
         CurrentSearchMode::Lexical,
         Some(768),
-        &SearchFilters::default(),
+        &ResultFilters::default(),
     )?;
     assert_eq!(serde_json::to_value(old)?, serde_json::to_value(new)?);
-    // A filter cannot authorize hidden lexical fallback for explicit vectors.
-    assert!(
-        kernel
-            .search_response_with_filters(
-                &query(10),
-                CurrentSearchMode::Vector,
-                None,
-                &SearchFilters {
-                    language: Some("absent".into()),
-                    ..Default::default()
-                }
-            )
-            .is_err()
-    );
-    assert!(
-        kernel
-            .search_response_with_filters(
-                &query(10),
-                CurrentSearchMode::Lexical,
-                None,
-                &SearchFilters {
-                    exclude_path_prefix: Some(String::new()),
-                    ..Default::default()
-                }
-            )
-            .is_err()
-    );
     Ok(())
 }
 
@@ -226,7 +166,7 @@ fn definition_navigation_is_same_revision_bounded_and_does_not_rewrite_query() -
         &ask,
         CurrentSearchMode::Lexical,
         None,
-        &SearchFilters::default(),
+        &ResultFilters::default(),
     )?;
     assert_eq!(
         serde_json::to_value(&old)?,
@@ -250,17 +190,14 @@ fn definition_navigation_is_same_revision_bounded_and_does_not_rewrite_query() -
         &ask,
         CurrentSearchMode::Lexical,
         None,
-        &SearchFilters {
-            exclude_path_prefix: Some("src/".into()),
-            ..Default::default()
-        },
+        &ResultFilters::from_recipe(None, Some(EvidenceKind::Document), false)?,
     )?;
     assert!(excluded.definitions.is_empty());
     let missing = kernel.search_response_with_navigation(
         &query(10),
         CurrentSearchMode::Lexical,
         None,
-        &SearchFilters::default(),
+        &ResultFilters::default(),
     )?;
     assert!(
         !serde_json::to_value(missing)?
@@ -290,7 +227,7 @@ fn definition_navigation_reports_a_lower_bound_when_the_roster_is_larger() -> Re
         },
         CurrentSearchMode::Lexical,
         None,
-        &SearchFilters::default(),
+        &ResultFilters::default(),
     )?;
     let hint = &found.definitions[0];
     assert!(!hint.complete);

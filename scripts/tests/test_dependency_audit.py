@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
@@ -75,7 +76,9 @@ class AuditPolicyTests(unittest.TestCase):
 
     def test_checked_in_exceptions_are_complete_and_dated(self):
         exceptions = MODULE.load_exceptions(MODULE.EXCEPTIONS)
-        self.assertTrue(exceptions)
+        policy = tomllib.loads((MODULE.ROOT / "deny.toml").read_text(encoding="utf-8"))
+        ignored = {entry["id"] if isinstance(entry, dict) else entry for entry in policy["advisories"]["ignore"]}
+        self.assertEqual(ignored, {item["id"] for item in exceptions if item["ecosystem"] == "cargo"})
         for item in exceptions:
             self.assertLess(date.fromisoformat(item["reviewed"]), date.fromisoformat(item["review_by"]))
 

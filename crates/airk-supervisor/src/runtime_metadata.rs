@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Path-free observations of running native processes; never installer authority.
 use airk_core::service::{RuntimeBuild, RuntimeProcess};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, io::Read, path::Path, sync::OnceLock};
@@ -42,18 +42,6 @@ struct Inventory {
     schema: u32,
     version: String,
     files: BTreeMap<String, String>,
-}
-#[derive(Deserialize)]
-struct Receipt {
-    schema: u32,
-    source: Source,
-    profile: String,
-    rustc: String,
-}
-#[derive(Deserialize)]
-struct Source {
-    sha256: airk_core::identity::Sha256Digest,
-    files: u64,
 }
 
 // This is a path-free source observation, not a C7 release qualification.
@@ -129,36 +117,9 @@ fn build(
         inventory.files.get("airk-build.json") == Some(&hash),
         "build receipt differs from runtime inventory"
     );
-    let receipt: Receipt = serde_json::from_slice(&receipt_bytes)?;
-    let observed = match receipt.schema {
-        1 => {
-            let name = main
-                .strip_prefix(root)?
-                .to_str()
-                .context("runtime image name unavailable")?
-                .replace('\\', "/");
-            ensure!(
-                inventory.files.get(&name).map(String::as_str) == Some(executable),
-                "runtime inventory differs from this image"
-            );
-            ensure!(
-                receipt.profile.len() <= 32 && receipt.rustc.len() <= 2048,
-                "invalid build receipt"
-            );
-            RuntimeBuild {
-                source_sha256: receipt.source.sha256,
-                source_files: receipt.source.files,
-                profile: receipt.profile,
-                rustc: receipt.rustc,
-            }
-        }
-        3 => {
-            let receipt = split_build::decode(&receipt_bytes)?;
-            validate_split_build(root, main, executable, &inventory, &receipt)?;
-            receipt.observation()
-        }
-        _ => anyhow::bail!("invalid build receipt"),
-    };
+    let receipt = split_build::decode(&receipt_bytes)?;
+    validate_split_build(root, main, executable, &inventory, &receipt)?;
+    let observed = receipt.observation();
     Ok((payload, observed))
 }
 
@@ -222,115 +183,9 @@ pub fn observe_process() -> RuntimeProcess {
 /// itself does not depend on this module or installation.
 pub fn project_worker_hooks() -> crate::project_worker::Hooks {
     crate::project_worker::Hooks {
-        runtime_bundle: observe_runtime_bundle,
-        runtime_work: observe_runtime_work,
         rebuild_observation: airk_installer::runtime_install::rebuild_observation_for_control,
+        watch: Default::default(),
     }
-}
-
-fn observe_runtime_bundle(
-    control: &Path,
-    identity: airk_core::service::WorkerIdentity,
-    frontend: Option<RuntimeProcess>,
-) -> crate::project_worker::Observation<'_> {
-    Box::pin(bundle(control, identity, frontend))
-}
-
-fn observe_runtime_work(
-    control: &Path,
-    identity: airk_core::service::WorkerIdentity,
-) -> crate::project_worker::Observation<'_> {
-    Box::pin(work(control, identity))
-}
-
-pub(crate) async fn bundle(
-    control: &Path,
-    identity: airk_core::service::WorkerIdentity,
-    frontend: Option<RuntimeProcess>,
-) -> serde_json::Value {
-    use airk_core::service::{ControlMethod, ControlResponse};
-    let worker = Some(observe_process());
-    let health = airk_installer::control_client::request_for_version_and_instance(
-        control,
-        ControlMethod::Health,
-        env!("CARGO_PKG_VERSION"),
-        identity.service,
-    )
-    .await;
-    let service = match health {
-        Ok(ControlResponse::Health { observation }) if observation.instance == identity.service => {
-            Some(observation)
-        }
-        _ => None,
-    };
-    let frontend =
-        frontend.filter(|value| serde_json::to_vec(value).is_ok_and(|bytes| bytes.len() <= 4096));
-    let versions_match = frontend
-        .as_ref()
-        .zip(worker.as_ref())
-        .zip(service.as_ref())
-        .map(|((frontend, worker), service)| {
-            frontend.version == worker.version && worker.version == service.version
-        });
-    let payloads_match = frontend
-        .as_ref()
-        .and_then(|process| process.payload_sha256)
-        .zip(worker.as_ref().and_then(|process| process.payload_sha256))
-        .zip(
-            service
-                .as_ref()
-                .and_then(|service| service.runtime_sha256.as_deref()),
-        )
-        .map(|((frontend, worker), service)| frontend == worker && worker.to_string() == service);
-    let builds_match = frontend
-        .as_ref()
-        .and_then(|process| process.build.as_ref())
-        .zip(worker.as_ref().and_then(|process| process.build.as_ref()))
-        .zip(service.as_ref().and_then(|service| service.build.as_ref()))
-        .map(|((frontend, worker), service)| frontend == worker && worker == service);
-    let service = service.map(|health| serde_json::json!({"version":health.version,"protocol":health.protocol,
-        "responsive":true,"accepting":health.policy.accepting,"uptime_ms":health.uptime_ms,"diagnostics":health.logs,
-        "process_id":health.process_id,"instance":health.instance,"executable_sha256":health.executable_sha256,
-        "payload_sha256":health.runtime_sha256,"build":health.build,"metadata_error":health.build_error,
-        "basis":"instance_bound_service_health"}));
-    serde_json::json!({"schema":1,"observed_unix_ms":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|time| time.as_millis() as u64),
-        "mcp_frontend":{"basis":"client_reported","process":frontend},
-        "index_worker":{"basis":"running_process","identity":identity,"process":worker},
-        "service":service,"service_error":service.is_none().then_some("service_health_unavailable"),
-        "versions_match":versions_match,"payloads_match":payloads_match,"builds_match":builds_match})
-}
-
-pub(crate) async fn work(
-    control: &Path,
-    identity: airk_core::service::WorkerIdentity,
-) -> serde_json::Value {
-    use airk_core::service::ControlMethod;
-    let request = |method| {
-        airk_installer::control_client::request_for_version_and_instance(
-            control,
-            method,
-            env!("CARGO_PKG_VERSION"),
-            identity.service,
-        )
-    };
-    let (progress, watch, worker) = tokio::join!(
-        request(ControlMethod::Progress {
-            project: identity.project
-        }),
-        request(ControlMethod::Watch {
-            project: identity.project
-        }),
-        request(ControlMethod::Worker {
-            project: identity.project
-        }),
-    );
-    work_observation(
-        Some(identity),
-        identity.project,
-        progress.ok(),
-        watch.ok(),
-        worker.ok(),
-    )
 }
 
 fn work_observation(
@@ -349,6 +204,7 @@ fn work_observation(
     let (progress, pending, queued, queue_truncated, paused, pending_paused, progress_sampled) =
         match progress_reply {
             Some(ControlResponse::Progress {
+                schema: airk_core::service_progress::ProgressSchema::V2,
                 project,
                 observation,
                 pending_job,
@@ -460,7 +316,7 @@ fn work_observation(
     {
         counters.remove("grant");
     }
-    serde_json::json!({"schema":1,"basis":"instance_bound_service_metadata","observed_unix_ms":now,
+    serde_json::json!({"schema":2,"basis":"instance_bound_service_metadata","observed_unix_ms":now,
         "serving_worker":identity,"project_paused":paused,"pending_job":pending,"pending_paused":pending_paused,
         "queued_jobs":queued,"queue_truncated":queue_truncated,
         "progress_sampled_unix_ms":progress_sampled,"progress_current_worker":current,
@@ -560,6 +416,7 @@ mod tests {
         };
         let progress = || {
             Some(ControlResponse::Progress {
+                schema: airk_core::service_progress::ProgressSchema::V2,
                 project: identity.project,
                 observation: None,
                 pending_job: Some(job.clone()),
@@ -628,6 +485,7 @@ mod tests {
             Some(identity),
             identity.project,
             Some(ControlResponse::Progress {
+                schema: airk_core::service_progress::ProgressSchema::V2,
                 project: identity.project,
                 observation: None,
                 pending_job: Some(foreign),
@@ -660,28 +518,14 @@ mod tests {
     #[test]
     fn build_metadata_requires_bounded_receipt_and_inventory_bound_to_this_executable() -> Result<()>
     {
-        let root = airk_host::test_support::tempdir()?;
-        let main = root.path().join("airk.exe");
-        fs::write(&main, b"original fictional executable")?;
-        let executable = airk_host::runtime_pair::digest_file(&main)?;
-        let receipt = serde_json::to_vec(
-            &serde_json::json!({"schema":1,"source":{"sha256":"a".repeat(64),"files":42},
-            "profile":"debug","rustc":"rustc original fixture"}),
-        )?;
-        let save = |receipt: &[u8]| -> Result<()> {
-            fs::write(root.path().join("airk-build.json"), receipt)?;
-            fs::write(
-                root.path().join("airk-install.json"),
-                serde_json::to_vec(&serde_json::json!({"schema":1,
-                "version":env!("CARGO_PKG_VERSION"),"files":{"airk.exe":executable,"airk-build.json":format!("{:x}",Sha256::digest(receipt))}}))?,
-            )?;
-            Ok(())
-        };
-        save(&receipt)?;
-        let (_, observed) = build(&main, &executable)?;
-        assert_eq!(observed.source_files, 42);
-        assert_eq!(observed.profile, "debug");
-        let inventory_path = root.path().join("airk-install.json");
+        let fixture = super::build_tests::Fixture::new()?;
+        let main = &fixture.main;
+        let executable = &fixture.executable;
+        let save = |bytes: &[u8]| fixture.save_bytes(bytes, &fixture.metadata, None);
+        let (_, observed) = build(main, executable)?;
+        assert_eq!(observed.source_files, 1834);
+        assert_eq!(observed.profile, "release");
+        let inventory_path = fixture.root.path().join("airk-install.json");
         let mut inventory: serde_json::Value = serde_json::from_slice(&fs::read(&inventory_path)?)?;
         for index in 0..800 {
             inventory["files"][format!("notices/fictional-{index}/LICENSE")] =
@@ -691,15 +535,18 @@ mod tests {
         assert!(inventory.len() > 65536);
         fs::write(&inventory_path, inventory)?;
         assert_eq!(
-            build(&main, &executable)?.1.source_files,
-            42,
+            build(main, executable)?.1.source_files,
+            1834,
             "real legal inventories can exceed 64 KiB"
         );
-        assert!(build(&main, &"b".repeat(64)).is_err());
-        fs::write(root.path().join("airk-build.json"), b"changed receipt")?;
-        assert!(build(&main, &executable).is_err());
+        assert!(build(main, &"b".repeat(64)).is_err());
+        fs::write(
+            fixture.root.path().join("airk-build.json"),
+            b"changed receipt",
+        )?;
+        assert!(build(main, executable).is_err());
         save(&vec![b' '; 16385])?;
-        assert!(build(&main, &executable).is_err());
+        assert!(build(main, executable).is_err());
         Ok(())
     }
 }

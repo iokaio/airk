@@ -205,11 +205,9 @@ fn omitted_selector_is_not_certified_by_intact_fact_and_edge_pages() -> Result<(
     let (evidence, languages) = evidence(&fixture, 8)?;
     let writer = fixture.store.lock()?;
     let reservation = fixture.quota.reserve(&fixture.scope.collection, 64 << 20)?;
-    let analysis = fixture.store.retain_current_resource_owned(
-        &writer,
-        &evidence.canonical_bytes()?,
-        &reservation,
-    )?;
+    let analysis = fixture
+        .store
+        .retain_current_resource(&evidence.canonical_bytes()?, &reservation)?;
     let prepared = fixture.store.prepare_import_projection(
         &evidence,
         &analysis,
@@ -223,11 +221,9 @@ fn omitted_selector_is_not_certified_by_intact_fact_and_edge_pages() -> Result<(
     let mut header = fixture.store.projection_header(&root)?;
     header.selectors = None;
     header.selector_keys = 0;
-    let mut omitted = fixture.store.retain_current_resource_owned(
-        &writer,
-        &serde_json::to_vec(&header)?,
-        &reservation,
-    )?;
+    let mut omitted = fixture
+        .store
+        .retain_current_resource(&serde_json::to_vec(&header)?, &reservation)?;
     omitted.projection = root.projection.clone();
     assert!(
         fixture
@@ -264,11 +260,9 @@ fn imported_interleaved_paths_keep_original_per_path_cursor_ordinals() -> Result
     }
     let writer = fixture.store.lock()?;
     let reservation = fixture.quota.reserve(&fixture.scope.collection, 4 << 20)?;
-    let analysis = fixture.store.retain_current_resource_owned(
-        &writer,
-        &evidence.canonical_bytes()?,
-        &reservation,
-    )?;
+    let analysis = fixture
+        .store
+        .retain_current_resource(&evidence.canonical_bytes()?, &reservation)?;
     let prepared = fixture.store.prepare_import_projection(
         &evidence,
         &analysis,
@@ -310,7 +304,7 @@ fn valid_large_import_row_keeps_authoritative_resource_when_optional_preparation
     let bytes = evidence.canonical_bytes()?;
     let analysis = fixture
         .store
-        .retain_current_resource_owned(&writer, &bytes, &reservation)?;
+        .retain_current_resource(&bytes, &reservation)?;
     let error = fixture
         .store
         .prepare_import_projection(&evidence, &analysis, &languages, CompressionMode::Automatic)
@@ -323,7 +317,7 @@ fn valid_large_import_row_keeps_authoritative_resource_when_optional_preparation
         changes: vec![],
         resources: vec![PlainResource {
             key: "analysis".into(),
-            body: Some(fixture.store.take_current_resource(&analysis)?),
+            body: Some(bytes.clone()),
         }],
         configuration: None,
         recount: false,

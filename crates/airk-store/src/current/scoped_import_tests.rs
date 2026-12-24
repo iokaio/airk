@@ -167,12 +167,18 @@ impl Fixture {
         }
         let read = store.current_read(&scope)?;
         read.attach_read_scope(Arc::new(CompiledReadScope {
+            exclude: Vec::new(),
+            source_exclude: Vec::new(),
+            withheld: Vec::new(),
+            source_withheld: Vec::new(),
             fingerprint: Sha256Digest::from_bytes([7; 32]),
             atoms: vec![CompiledPathAtom {
+                stops: Vec::new(),
                 kind: PathScope::Subtree,
                 path: "public".into(),
             }],
             source_atoms: vec![CompiledSourceAtom {
+                stops: Vec::new(),
                 original_root: scope.root,
                 kind: PathScope::Subtree,
                 path: "public".into(),

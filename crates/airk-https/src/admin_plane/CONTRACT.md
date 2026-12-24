@@ -3,228 +3,231 @@
 **Owner:** `airk-https`; the service injects its dispatch and authority hooks.
 
 The service's `/admin` handler (split plan §7.1–7.3; [contracts](../../../../docs/split/contracts.md)
-§2.7 (A1, A2) and §4 (I3) as amended by §4.3a, §4.11 and the adopted
+§2.7 (A1) and §4 (I3) as amended by §4.3a, §4.11 and the adopted
 [security review](../../../../docs/split/security-review-i3.md)). Every
 admission, header and envelope decision is
 [`admin_contract`](../../../airk-endpoint/src/admin_contract/CONTRACT.md)'s; this module supplies the
 observations and carries out the admitted route.
 
-## Local trust under decision 20
+## Local access
 
-Browser HTTP requires a credential under decision 25 in addition to local peer admission. Native Admin uses its independent slot proofs.
+A browser request needs a credential and local peer admission. Every served
+route checks the actual listener Host and Origin, `Sec-Fetch-Site`, the header
+`X-AIRK-Request: 1` on API calls and the same-account proof of the peer. A
+value of `Sec-Fetch-Site` other than `same-origin` and `none` is refused, and
+an API call also refuses `none`. `/mcp` and `/api/v1/tools*` require
+`ConnectionPeer::proof()` and answer 403 `peer_refused` when it is absent or
+foreign. The first account observation and its recheck share a 500 ms budget.
+The gateway resolves them before serving HTTP and checks the accepted TCP stream
+for a reset immediately afterward. It drops reset streams before reading a
+request. An unavailable observation or a failed recheck refuses local admission.
+A same-account proof is kept only after its native identity is rechecked.
+Both send `X-Frame-Options: DENY` and
+`Cross-Origin-Resource-Policy: same-origin`.
 
-`POST /admin/api/v1/launch` uses Bearer and the ordinary Admin API checks.
-It keys a bounded in-memory grant by the SHA-256 digest of the proof and
-holds the requested shell path for 60 seconds.
-`GET /admin/enter?l=<proof>` consumes that grant, sets a host-only HMAC cookie
-with `HttpOnly; SameSite=Strict; Path=/admin; Max-Age=34560000`, and returns
-303 to the stored path. Rotation invalidates the cookie and pending grants.
-The page at that path can be opened with a valid cookie across service restarts.
-Missing or invalid credentials on shell navigation return a static 401 page.
+`POST /admin/api/v1/launch` uses Bearer and the ordinary API checks. It keeps
+the target page for 60 seconds under the SHA-256 digest of a one-use proof.
+`GET /admin/enter?l=<proof>` uses that grant once, sets the cookie
+`airk_local` (`HttpOnly; SameSite=Strict; Path=/admin; Max-Age=34560000`) and
+answers 303 to the page. A new access secret ends the cookie and the pending
+grants. A valid cookie survives a restart of the service. A page asked for
+without a credential is the static 401 page, which names the command that
+opens that page. A Bearer together with any cookie is refused.
 
-The
-registered helper supplies project-scoped turn observations. Browser durable
-trail observations still need an admitted record provider.
+**The session.** The cookie is `<issue time in ms>.<MAC>`. The MAC is an
+HMAC-SHA-256 with the access secret over the issue time and the number of
+sign-outs (`browser_sessions` in the access file, `airk-ipc/CONTRACT.md`). The
+service checks the session at admission and at each write of an evidence
+reply: the MAC in constant time, an issue time that is not in the future, and
+an age below 400 days. While the service runs, each cookie has a later issue time
+than every one before it. When the clock went back, `GET /admin/enter` refuses
+with `admin_stream_limit` until the clock has passed the last one or the service
+starts again. The last issue time is not saved. If the clock goes back over a
+restart and meets the same millisecond again, two browsers of the account share
+one session: either can take an opening of the other. Neither the number nor the
+issue time appears in an error, a log or a report.
 
-Supply the actual listener Host and Origin facts and the same-account
-peer proof to the I3 decision for every served route. Apply the retained
-process refusal before any Workbench helper, event, or source lookup.
-The desktop opener requests a proof over a separate verified, same-account
-loopback connection. `Sec-Fetch-Site` values other than `same-origin` and
-`none` are refused on both HTTP planes. Admin API POSTs also refuse `none`. `/mcp` and `/api/v1/tools*` require
-`ConnectionPeer::proof()` and return `403 peer_refused` when proof is absent
-or foreign. Both send `X-Frame-Options: DENY` and
-`Cross-Origin-Resource-Policy: same-origin`. Serve a bookmarkable project shell after admission. Resolve
-its project in the catalog on the scoped request and show unknown,
-missing or unindexed state without selecting another project or
-triggering work. Present roots and complete catalog metadata are
-`catalogued`. The canonical scoped read supplies indexed publication and
-readiness evidence.
+**Sign-out.** `POST /admin/api/v1/session/logout` takes no body. It ends every
+cookie that was issued before it, in every browser of the account, and each
+evidence reply that a browser is still receiving. It leaves Bearer access, MCP
+and running work alone. The number is raised in memory first and then saved:
 
-Replace the HTTP cookie-held A2 grant with a native scope derived from
-the requested project and explicit selection, checked at the current
-catalog revision. Hold native read scope through delivery and retain
-the current root, revision, privacy, budgets and refusal semantics.
-Bind browser cursor and reviewed mutation custody to the service
-incarnation, project and its typed audience or operation. The project
-evidence endpoint retains the exact native grant of a bounded issued
-cursor. A continuation is reauthorized against the current catalog and its
-explicit selection before reusing that grant. Eviction releases the grant,
-and a cursor with no retained grant receives the native refusal. An unknown mutation outcome still
-goes only to observation or its matching receipt read. A public handle
-does not authorize an HTTP request. Scope and custody do not follow
-a tab, cookie, or elapsed login timer.
+- Saved: 204 with an expired cookie.
+- Not saved, for example because the disk is full: 200 with
+  `{"operation": "session.logout", "result": {"saved": false}}` and an expired
+  cookie. Every session of the running service has ended all the same. After a
+  restart an old cookie of another browser could work again. Until the number is
+  saved, nobody enters: `GET /admin/enter` first repeats the save, and answers a
+  503 page that says what to do when it fails again. Otherwise a later sign-out
+  could reach the number of a cookie that was given out in between.
+- The highest number is never reached. A sign-out that would need it is answered
+  as not saved.
+- The same request without a valid cookie only repeats a save that failed.
+  When nothing is left to save, it is 401 like every other request.
 
-A user-started helper registers one authenticated connection and
-`hello.owner_id` per project. Use the matching live registration for
-reads, Send and Stop. Relay the project's draft to that helper using the
-generated `WorkbenchPrepareTurn` owner frame with verified A2 scope.
-The helper's `Host::preview` freezes through Core, retains the preview
-and returns `TurnPrepared`. Relay the preview to the page. On click-only
-confirmation, recheck A2 and send the private claim-by-preview frame
-`WorkbenchAdmissionControl::Prepared` followed by Send on the retained
-connection. The claim and leases stay on the native side. Two project tabs observe the same
-owner. Closing a tab releases its stream. The helper owns and drains
-its agent jobs on Stop, helper exit or private connection loss. Service
-replacement and helper EOF invalidate that registration and its private
-event cursor domain. A reconnect only observes, and another project
-cannot use the helper by supplying its IDs. When the browser receives a
-resync reason, it marks the transcript gap and shows the reason. An explicit
-turn-status check may open a new observation stream and deduplicates retained
-events by their sequence. Recovery does not reissue Send, Stop or a permission answer.
+**Limit.** A replaced access secret is noticed directly before the first byte of
+an evidence reply, also when the socket kept that byte waiting, and by the next
+request. The reply is then the session refusal. A replacement that is saved
+between this look and the write counts as one after the first byte. A reply that
+has already started is not cut off by the replacement. A sign-out does cut it off. A reply or a
+refusal that the browser does not take ends at the deadline of its request: the
+connection closes, and what it held is released.
 
-The retired page credentials and leases remain historical. Keep the private native Admin channel, its
-existing I1/I2 wire, deadlines, request custody and canonical dispatch.
-A browser UsageDocument enters the same service handler directly under the
-original HTTP read context. Its result retains the standard native Admin
-projection. The I2 bridge carries its original request deadline into the
-I1 open, call and every continuation read. A paged document keeps that
-single deadline across the outer exchange and continuation requests.
-The browser cannot enter that private slot or use it as admission.
-[I3 admission proposal](../../../airk-endpoint/src/admin_contract/CONTRACT.md#local-trust-under-decision-20)
-· [Design and deletion inventory](../../../../docs/campaigns/workbench-v2/local-trust.md)
+## Pages and the opening
 
-### Browser feedback review
+The shell is served at `/admin`, `/admin/workbench`,
+`/admin/manage/{folders,groups,diagnostics,agents,usage}`, `/admin/help` and
+`/admin/help/<topic>`. No address carries a question, folder or path. An
+address of an earlier release, `/admin/spaces` and everything below it, with
+or without a query, answers 303 to `/admin/` with `no-store` and carries
+nothing over, because browsers may still remember a permanent redirect to one.
+A sibling such as `/admin/spaces-old` is an unknown page.
 
-`POST /admin/api/v1/spaces/<project>/call/workbench.feedback` uses the existing
-browser admission and retained project helper. A form read returns report kinds
-and labels from the native form. Prepare takes the helper generation, report
-kind, title, ordered field values and a diagnostics opt-in. It returns the
-native public notice, destination, exact filtered title and body, findings and
-review ID. The browser shows those fields before enabling Submit. A finding
-requires another preview after editing.
+A launch with the target `/admin/workbench` may carry an `opening`: a base,
+locations and a search. `enter` then answers 303 to
+`/admin/workbench#open=<32 hex>`. The page takes the opening once with `POST
+/admin/api/v1/session/opening`, within 60 seconds and with the session that
+`enter` began. An unknown, used or expired name gives `null`. So does a name of
+another session, which stays there for its own. The opening grants nothing: each read that follows is
+admitted on its own.
 
-Submit sends `request_review` with the generation and ID. Only the helper can
-accept the separate foreground console confirmation. Status reads return
-pending or the detached native outcome. A confirmed missing or signed-out
-GitHub CLI can return handoff links derived from the pinned native tracker.
-The browser offers those links and copying as separate user actions. No HTTP
-action accepts confirmation, executable paths, credential data or repositories.
+## Evidence
 
-## Browser permission answers under decision 24
+`evidence.read` and `evidence.locations` carry `EvidenceRead` and
+`LocationTree` to the page. This is the only loopback route on which a caller
+may name a base. It needs the browser session. A Bearer, a request from another
+origin, `/mcp` and `/api/v1` are refused.
 
-The user accepts that a same-account program, including the agent, can
-submit a browser permission answer. Apply the normal project-scoped I3
-POST admission with the exact Host and Origin, same-account socket peer
-and retained process proof. These checks establish local admission.
+- The service reads as the owner. The audience is an argument of the injected
+  reader. No member of the body sets or widens it, and a body that names
+  `usage_client` or `read_attempt` is 400 `admin_malformed_request`.
+- `refresh` is the list form of the evidence contract, and the service checks
+  each entry against its job. The old single form, an unknown member and a
+  duplicate member are 400.
+- One `ReadAttemptContext` covers the request, with one deadline from its
+  arrival through the last write. The guard of `retain_delivery()` stays with
+  the reply until its last byte. The session is checked before the first byte
+  and at each write.
+- If the session ends or the reader loses the folder before the first byte,
+  the reply is the complete refusal `scoped_read_unavailable`. After the first
+  byte the reply is cut off, and the page treats that as lost access. A new
+  publication changes nothing: the reply names the one it was read from.
+- A native refusal keeps its code, `retryable` and `retry_after_ms`, and the
+  complete native error is in `error.native`. Closing the request cancels the
+  read.
 
-`POST /admin/api/v1/spaces/<project>/call/workbench.permission.decide`
-takes a closed object with `owner_generation`, `conversation_id`,
-`click_id`, `permission_id` and `choice_id`. Use the live helper
-registered for the URL's project and require its generation and an
-admitted conversation and click to match. Relay a single generated
-`DecidePermission` owner request on that retained connection. The host
-owns the pending permission, the offered options, expiry and the
-one-answer transition shared with the VS Code and terminal owners.
+## Agent setup
 
-Return `permission_relayed` with the matching permission ID after the
-host confirms delivery through the adapter writer. A missing, replaced
-or foreign helper or turn, or an expired, stopped, already answered or
-unknown permission, returns `workbench_permission_stale` without
-disclosing the offer. A current permission with an unoffered option
-returns `workbench_permission_choice_refused`. If delivery cannot be
-confirmed, report `workbench_permission_relay_unavailable` and observe
-the original turn. A disconnect, reconnect, stream replay or lost
-response cannot synthesize or retry an answer. The browser sends the
-request only from an explicit option activation and never auto-approves.
-[Host permission contract](../../../airkctl/src/workbench/CONTRACT.md#turn-and-approval)
+The seven Agent setup operations are `Served::Local` and need a current
+browser session, valid origin, method and CSRF, and proof that the local
+TCP peer is the service owner. The native Admin transport, batch and MCP
+cannot serve them.
 
-### Workbench passage display
+- `agents.status` observes AIRK entries and available defaults. `agents.config`
+  returns AIRK`s exact text and the chosen file. `agents.preview` discloses
+  before and after text for AIRK`s entry. Other servers and settings stay.
+- `agents.apply` requires the reviewed identity. The service recomputes it
+  from the client, action, default, verified service address, present file
+  and planned entry and rechecks the session before publishing. A default
+  with partial availability gives a warning. With zero available folders,
+  `default_unusable` refuses the write.
+- `agents.test` uses one deadline and one active test per session. It cancels
+  when the browser leaves and sends only to the verified service endpoint,
+  through the default`s scope. A refusal of scope names no withheld folder.
+- `service.startup` reads current settings or builds a review without writing.
+  `service.startup_set` repeats its request identity and saves one setting.
+  A saved Stop takes precedence. The request itself is not a reason to keep
+  AIRK running. `login_startup_refused` settles as a refusal with the stable
+  code and the bounded native remedy.
+- After either unknown write outcome, the client reads current state.
+  It does not automatically repeat the save.
 
-The browser displays an admitted passage search response and its coverage when the native result is ready. It reads optional source outlines separately against the same publication. If an outline is unavailable, the browser keeps the passage and reports the outline status. A view, scope, or session change discards a pending outline response. [Decision 69](../../../../docs/campaigns/workbench-v2/decisions.md)
+## Personal skills
 
-### Browser record disclosure and owner policy under decision 21
+A fault after an apply may have started writing uses the Admin unknown-outcome reply. The browser offers Check what happened and reads current inventory.
 
-Tag selected reads explicitly when their transport admits them. Set the
-Admin web caller in the HTTP adapter, carry it in `SelectedRead`, and
-pass it into `tools_call::selection_read` from
-`service_runtime::admin_selection_reader`. Propagate the caller to
-both single-index and combined reads. Remove the reported implicit
-`Caller::Owner` selection. Mark verified native I1/I2 owner calls at
-their own ingress, including private native Admin. Neither a shared A2
-scope nor a client-family label confers owner-private disclosure.
-Browser lists, A2 search results, record streams and ordinary record views
-release only the allowed title and locator metadata.
+The service never writes agent settings. For a signed-in Admin session it
+installs, updates and removes the released skills in the known personal folders.
 
-Route `workbench.record.details` through the same admitted, exact project
-and member-index scope as other Workbench reads. Its closed I3 body names
-one saved record by class and ID. Use the canonical record reader and
-a native projection scoped to that one Detail operation under the Admin
-web caller. Recheck current scope and retention at delivery. Return
-only that record's permitted saved text and excerpts, with no trace,
-sibling body, or continuation. Keep the existing byte ceiling and
-typed unavailable outcomes. Detail requests are created by the explicit
-record expander. Loads and reconnects only read titles.
+`skills.rs` serves `skills.list`, `skills.preview`, `skills.apply` and
+`skills.compare`. The request and result types are in
+`airk_core::personal_skills`, and `airk_ipc::personal_skills` does the work.
+[Folders, approval and safety](../../../airk-ipc/CONTRACT.md#personal-skills)
 
-Exclude all policy writes from HTTP dispatch, including via reviewed
-preparations, submissions, generic setting changes or recovery wrappers.
-Native execution independently requires the authenticated owner channel
-at the policy effect boundary. This covers the decision 8 MCP disclosure
-setting, child limit and caution acceptance. Preserve the private
-CLI/I2 full-text projection and MCP's existing decision 8 projection.
-[Disclosure design and checks](../../../../docs/campaigns/workbench-v2/local-trust.md#browser-record-disclosure)
+- Only an admitted browser session reaches them, with the same origin, method
+  and token checks as the other Admin changes. The pipe, `/mcp`, `/api/v1`,
+  `airk batch` and `airk mcp call` cannot. A Bearer without a browser session is
+  401 `admin_session_invalid`, also with the identity of a review.
+- A body names a client of the catalog and never a path. An unknown client or
+  member is 400 `admin_malformed_request`.
+- `skills.apply` needs the identity of the review that the page showed, and a
+  removal needs the client's name. The operation checks both. The row therefore
+  has no confirmation rule and no request key of its own.
+- The session is checked again directly before the first visible change: before
+  each missing folder is created, before the first rename of each skill and
+  before each repeat of that rename. A sign-out before that point changes
+  nothing. After it the current skill is finished and the rest is `pending`.
+- `skills.list`, `skills.preview` and `skills.compare` answer 401 when the
+  session ended during the read. The result of `skills.apply` is delivered also
+  after a sign-out, because it says what happened to the user's files. The page
+  that asked is the only reader.
+- A request that the page closes does not stop a change. The work runs on a
+  blocking thread to its end. A reply that is lost after the change is answered
+  by a new `skills.list`, never by a blind repeat.
+- A refusal of the operation is 409 with the operation's own code and
+  `retryable`, and the complete refusal is in `error.native`. An incomplete
+  result is 200 with `complete: false`. If the work of `skills.apply` panics, the
+  outcome is unknown and the reply says so.
+- `with_browser_skills` injects the profile and the state folder. Without it
+  the four answer `not_yet_served`.
 
-### Admin Records and Local scoring
+## Counts of agent calls
 
-The service bookmarks `manage/records` and `manage/scoring` serve the ordinary authenticated shell under the same loopback, peer and origin admission as the other Manage pages. Opening Records reads only service health and the project catalog. Local scoring adds the existing scoring-status read. Project links open the selected records view or the built-in scoring details in Workbench Search. [Decision 67](../../../../docs/campaigns/workbench-v2/decisions.md)
+`usage.rs` serves `usage.read` (Decision 191). The body is `{}` and the result is
+`airk_core::agent_usage::AgentUsage`. [What is
+counted](../../../airk-service/src/service_runtime/CONTRACT.md#counts-of-agent-calls-decision-191)
+belongs to the service.
 
-### Browser scoring status
+- An admitted browser session and the editor's native Admin session reach it. No
+  agent does: the pipe has no control method for it, `/mcp`, `/api/v1` and
+  `airk mcp call` have no such tool, and `airk batch` has no such command. A
+  Bearer without a browser session is 401 `admin_session_invalid`.
+- A read that outlives its browser session answers 401.
+- `usage_counts_unavailable` and `registry_busy` are retryable.
+- `with_agent_usage` injects the reader. Without it the operation answers
+  `not_yet_served`.
 
-The authenticated service-management `workbench.scoring_status` call forwards
-only the fixed native Status request after I3 admission. Its successful
-result preserves the full `airk.workbench.scoring-status/3` observation, including the model and revision, file verification, both enabled flags, target and ordinary retrieval. Scoring runs on CPU on every platform. The body accepts an empty JSON object.
+## Writes that no page can make
+
+Policy writes of the owner stay outside HTTP dispatch, also through reviewed
+preparations, submissions, setting changes and recovery wrappers. Native
+execution requires the authenticated owner channel at the policy effect.
 
 ## Interface
 
-The reviewed operation table has 76 rows. Admin admits 72 of them, including
-43 reads, 26 mutations and three destructive calls, as counted from
-`fixtures/split/i3/admin_operations.json` on 9 December 2026. Agent
-settings use `agents.settings` and `agents.settings_apply`
-(`airk-core/src/agent_assist/CONTRACT.md` A14). Every admitted method
-names a native ControlMethod or one of the approved mappings below.
-Destructive rows remain catalog.apply,
-recovery.plan_execute and storage.purge with their owning confirmation rules.
-The four pipe or CLI operations outside Admin are indexes.watch_state,
-indexes.resolve, evidence.native_read_scoped and requests.prepare. Search/trust capability hooks
-retain honest unavailable behavior when their native owner is absent; the
-resident service supplies those hooks. This static applicability review and
-injected-handler tests do not qualify every operation through a live listener
-or establish read transport parity.
-
-The Usage/Help pilot's [Rust-emitted semantic cases](../../../../fixtures/split/ui_pilot/README.md)
-retain full I3 handler envelopes alongside I2 output. Read success retains the
-complete native response in `result`; native Usage failure retains it in
-`error.native`. Authentication remains native-held. Forbidden request fields and
-browser project selection for Help are refused as whole packets before dispatch.
-Injected-dispatch handler evidence does not establish live-listener qualification.
+The reviewed operation table is `fixtures/split/i3/admin_operations.json`,
+which `admission_cases.py` generates. It has 78 rows, of which 45 serve
+Admin. Operations without the Admin surface return `admin_operation_unknown`
+to HTTP and native Admin clients. Each admitted method names a
+native ControlMethod or one of the approved mappings below. Destructive rows
+are `catalog.apply`, `recovery.plan_execute` and `storage.purge`, with their
+own confirmation rules. The resident service supplies the injected hooks. A
+hook that is absent answers an honest unavailable result. Tests with an
+injected handler do not qualify an operation through a live listener.
 
 - `AdminPlane::new(dispatch, instance)` / `with_sources(…, clock, random)`:
   one per service instance, held by `service_runtime::State`. `Dispatch` is
   injected by `service_runtime` (its own control endpoint through
   `request_for_instance`), so this module never names `service_runtime`
   and adds no module cycle.
-- `with_scope_check(ScopeCheck)`: the A2 catalog check, injected by
-  `service_runtime` (`service_runtime::scope_grant::check`, the same check
-  W4 uses, run on a blocking thread). Without it `search.select_scope`
-  answers `not_yet_served`. A2 takes the exact, nonempty index roster.
-  Browser Search expands a set-only choice from the readable memberships in
-  its revision-bound catalog pages and submits that roster. A stale page
-  returns `catalog_revision_changed` and asks the user to reload sources.
-- `with_selection_authority(SelectionAuthority)`: the scoped-read
-  admission gate's side of an A2 grant (selection authority spec §3.1,
-  §3.3), injected by `service_runtime` when the catalog gate exists:
-  `register` (`NativeCatalogAdmission::register_selection`) and `revoke`
-  (`revoke_selection`, then `RevokeScope` to each affected worker on a
-  blocking thread). Without it a grant holds no read authority.
-- `AdminPlane::end()`: service end; every session ends and every grant's
-  nonce is revoked.
+- The local status hook takes a whole-index selection for one request.
+- `AdminPlane::end()` invalidates native session permits and buffered calls.
   Native call admission can capture a private in-memory `SessionPermit` after
   validating the native slot and proof and renewing idle lifetime once. Its
   pure live-bit/expiry check takes no mutex, so canonical actor/worker gates
   can recheck it without reversing the secrets-to-catalog lock order. Logout,
   expiry observation, eviction and owner drop invalidate every cloned permit;
-  no permit extends the session's absolute expiry. Full session purging still
-  runs through SecretsGuard so A2 revocation occurs after the secrets lock.
+  a permit carries the original session expiry.
 - `AdminPlane::handle(request, peer, port, draining)`: called by
   `http_gateway::Gateway::handle_on_connection` for every origin-form target
   `admin_contract::route` places in the admin plane, before the bearer
@@ -244,28 +247,10 @@ Injected-dispatch handler evidence does not establish live-listener qualificatio
 
 The authenticated `service.health` operation returns the native Health observation with its optional `previous_exit` diagnostic unchanged. `logs.recent` and Jobs and logs use the same native diagnostic ring as the CLI. The previous-exit entry is owner-wide and cannot be returned from a project-scoped log request.
 
-## Project diagnostics
-
-`logs.project_recent` takes the Rust-owned ScopedLogs body. The Admin plane
-on I2 uses the authenticated slot's current A2 reference. The browser uses the
-project-space route, which resolves the binding against that project's live
-index memberships. Both paths retain the original grant and issue on the
-transport's request context before the ring read. HTTP holds its temporary
-selection through the socket flush. The HTTP and native owner-pipe writers
-recheck the original live selection at each write, including buffered and
-final native chunks. An intervening revocation or catalog change stops
-delivery. The installation-wide browser route cannot grant this read.
-
-A native Retry refusal keeps its full native object and populates the existing
-error envelope's retryability and positive retry delay. Transport loss keeps
-its own unknown retry state. Row 57 approval is recorded in the native service
-runtime contract.
-
 ## Owned state and invariants
 
 - Browser review, preparation and recovery custody is bound to the service
-  space and service incarnation. Project subscriptions have separate bounded
-  cursor tables. Neither is a browser authentication session.
+  incarnation. It is no browser authentication session.
 - Private native Admin slots retain the independent proofs, 30-minute idle
   and 12-hour absolute bounds, eviction and service-replacement revocation.
   Only the native owner transport supplies those proofs.
@@ -274,7 +259,9 @@ runtime contract.
   when its surfaces list `admin`, the body names the row's `method` (or the
   method its mapping names, below), and no never-over-HTTP item names it.
   Calls go through the injected `Dispatch` to this service's own control
-  endpoint, never a second handler.
+  endpoint, never a second handler. The operation table uses
+  `airk.split-fixture.i3-operations/2` after removing `models.catalog`.
+  The dispatcher refuses the retired operation as unknown.
 - **Mapping of table methods that name no `ControlMethod`**
   (`operations::MAPPINGS`, reviewed by
   `rows_without_a_control_method_follow_the_reviewed_mapping`; contracts
@@ -283,33 +270,32 @@ runtime contract.
   | Row | Table `method` | Served by |
   |---|---|---|
   | `logs.export` | `LogsExport` | `Logs` |
-  | `workbench.client_inventory` | `WorkbenchClientInventory` | the local roster handler (`Served::ClientInventory`); the generic call path refuses it as malformed |
-  | `indexes.status` | `IndexStatus` | the plane's own handler (`Served::Local`) |
+  | `indexes.status` | `IndexStatus` | the plane's own handler (`Served::Local`), for the page and the private native session |
+  | `evidence.read` | `EvidenceRead` | the plane's own handler (`Served::Local`), for the page only |
+  | `evidence.locations` | `LocationTree` | the plane's own handler (`Served::Local`), for the page only |
+  | `airk.search-expression/1` | `SearchExpression` | the plane's own handler (`Served::Local`), for the page only |
+  | `skills.list`, `skills.preview`, `skills.apply`, `skills.compare` | `SkillsList`, `SkillsPreview`, `SkillsApply`, `SkillsCompare` | the plane's own handler (`Served::Local`), for the page only |
+  | `usage.read` | `AgentUsage` | the plane's own handler (`Served::Local`), for the page and the private native session |
 
   A `Served::Local` row has its own route and a Rust-owned typed request. Its
-  body is never a `ControlMethod`, so the generic call path, including the
-  private native owner transport, answers 400 `admin_malformed_request`.
+  body is never a `ControlMethod`, so the generic call path answers 400
+  `admin_malformed_request`.
 
 - **Workspace defaults** (`scope.defaults` and `scope.default`) are service-wide
   management. The owner pipe and authenticated local Admin use the same native
   read and write as `airk scope defaults` and `airk scope default`. The result
   includes every folder, ordered whole-index and set IDs, and the applied time.
   An empty selection clears the specified folders. Project and W4 subtree
-  restrictions belong to their temporary selection. The browser refreshes the
-  stored document after reopening or checking an unknown outcome.
+  restrictions belong to their temporary selection.
 - **Request identities** (`mutations`; contracts §2.4, §4.3b, U98).
   - **R17 acknowledgment before dispatch:** effectful generate-mode rows
-    (except native-journaled Enqueue/ConfigureProject) first return the Rust
-    `MutationPreparation` result without sending the mutation. The browser
+    (except native-journaled Enqueue) first return the Rust
+    `MutationPreparation` result containing only `preparation`. The browser
     retains it before an explicit same-operation `{prepared: handle}` call.
     Session custody stores the immutable native method/original key and claims
     it once under the session mutex. Concurrent/repeated submits never dispatch
-    again. `{recover: handle}` observes cached native evidence or calls only
-    the exact policy-resume or retry receipt read. Missing,
-    expired, mismatched or still-unknown receipts remain nonretryable unknown
-    outcomes with all native evidence preserved. Lifecycle, plan creation and
-    journal preparation have no canonical receipt here and remain honestly
-    unknown after a lost reply; status is never substituted for a receipt.
+    again. `{recover: handle}` returns a cached result or reports an unknown
+    outcome. Status never substitutes for a receipt.
     Prepared handles are distinct from ordinary review authority, share one
     pinned slot in the existing 32-slot session budget, and end with the cookie
     or service. Known replies cache at most 65,536 encoded bytes per slot
@@ -319,8 +305,8 @@ runtime contract.
     natural mutations retain their existing protocol.
     Only an explicit same-operation `{acknowledged: handle}` after the client
     retains the full known final outcome releases pinned custody. Known
-    refusal removes its slot; known success becomes evictable receipt-only
-    custody, with the original mapping valid until actual eviction. Ready,
+    refusal removes its slot. Known success leaves an evictable prepared-reply
+    cache slot. The handle recovers the cached reply until eviction. Ready,
     Submitted and Unknown cannot be acknowledged. Every eviction/release
     removes the paired preparation/cache, keeping both maps within 32 slots;
     32 content-free acknowledgment tombstones bound safe lost-ack retries.
@@ -332,8 +318,8 @@ runtime contract.
     source and a fresh caller.
     Before dispatch, it reserves one `secrets::Review` slot
     (at most 32 including pending/recovery custody), evicting only the oldest
-    ordinary preview token when necessary. A live reservation or receipt-only
-    recovery identity is never evicted. If no slot can be made available,
+    ordinary review or acknowledged preparation when necessary. Active
+    reservations and unacknowledged preparations stay pinned. If no slot is available,
     `admin_review_capacity` (409/refused/nonretryable) occurs before any
     mutation is sent. Normal success converts the slot to an ordinary token;
     an ordinary no-effect refusal releases it. The handler removes the exact
@@ -351,47 +337,22 @@ runtime contract.
     `{method, review, confirm_text?}`. The handler fills the identity the
     token holds. A missing, unknown or other-session token is 400
     `admin_review_unknown`.
-  - Tokens are not consumed: a repeated apply carries the same key and the
-    native key idempotency answers it. An R04 receipt-only token is different:
-    it restores its identity only into the approved matching receipt read,
-    never another receipt or a mutation. Pending tokens are not restorable.
-  - **R04 unknown custody** (contracts §4.4.1): the approved policy-resume
-    generated mutation retains their reserved original identity
-    on a native unknown result or double-lost native reply. The failure is
-    503/unavailable/nonretryable with an optional `review` receipt-only handle;
-    no successful progress is claimed. A lost reply invents no native body.
-    Existing reviewed setup/Make-readable applies retain their original token.
-    Other generated rows gain no recovery-handle applicability from this work.
-    Request/session/service lifetime and the existing budget remain unchanged.
+  - Repeated reviewed apply carries the original key. After a lost reply the
+    caller uses the original review at `catalog.receipt` or
+    `catalog.index_setup_receipt`, as appropriate. Pending tokens cannot
+    be restored.
   - **Interruption:** an RAII reservation guard releases canceled generate/read
     work. Once mutation dispatch starts, cancellation cannot establish no
     effects, so uncertain custody stays pinned until a known response settles
     it or the session ends. No lock is held across native work. Recovery of a
     failure envelope itself lost by the browser is not established by this
     session-only contract.
-  - Receipt-only handles stay receipt-only and pinned through the existing
-    session lifetime, including after a receipt establishes a known outcome.
-    That receipt may resolve the UI's uncertainty; it never grants mutation
-    authority. Thirty-two pinned identities refuse further generated issuance
-    before effects. Reclaiming settled recovery slots earlier is a follow-up;
-    this correction neither increases capacity nor silently discards custody.
-  - **Keyed mutation methods** (`Enqueue`, `ConfigureProject`, `Retry`,
-    `PlanCreate`, `CatalogPolicyResume`, `Lifecycle`). `Enqueue` and
-  `ConfigureProject` are journaled as `airk` journals them: M5
-  `ClientRequestPrepare`, M7 `ClientRequestSubmit` by nonce, M8
-  `ClientRequestForget` once a job is the answer (a refusal keeps the
-  journal entry for `requests.submit`/`requests.forget`). The other keyed
-  methods are key-idempotent in their own ledgers and are sent with their
-  key. A lost reply is resent once with the same key or nonce, never a new
-  one; a second loss answers 503 `service_request_outcome_unknown`
-  (`retryable: false`; a journaled request stays in `requests.list`).
-  Natural and digest-idempotent mutations are sent once.
-- **`request` in the success envelope:** every successful mutation carries
-  `request: {nonce, state}`. For keyed methods the nonce is the request
-  key's nonce (M5's nonce when journaled); for `requests.submit` and
-  `requests.forget` it is the named journal nonce; for the other natural and
-  digest-idempotent mutations it is a server-generated nonce that names this
-  admin request only (no journal entry, no key, not retryable by nonce).
+  - **Keyed mutation methods.** Enqueue uses the native journal to prepare,
+    submit and forget after a job is accepted. Plan creation and lifecycle
+    carry their original keys. A lost reply is resent once with that same key
+    or nonce. A second loss answers 503 `service_request_outcome_unknown`.
+- **`request` in the success envelope.** Keyed mutations carry their request
+  nonce. Other mutations carry a generated observation nonce.
   `state` is `accepted` for a job without an outcome or a
   `LifecycleAccepted`, otherwise `completed` for existing native successes.
   Refused/unknown outcomes carry no `request`. `mutations::outcome` exhaustively
@@ -401,54 +362,42 @@ runtime contract.
   and typed refusals retain refusal semantics. Full native evidence is kept
   except the original session-owned caller/key fields, including restored
   apply/receipt identities and nested setup observations.
-- **Index status (`indexes.status`; user decision of 6 December 2026, 1.9
-  gate case 5.2).** The Admin Indexes page shows each index's readiness, file
-  count and semantic status. `POST /admin/api/v1/call/indexes.status` takes
+- **Index status (`indexes.status`).** Admin shows the state and file count of
+  each folder. `POST /admin/api/v1/call/indexes.status` takes
   the `IndexStatusRequest` `{"index_id": "idx_…"}` and nothing else.
   - The handler reads the current catalog, builds the selection
     `{namespace, expected_catalog_revision, index_ids: [index_id],
     project_ids: []}` and runs the `airk_status` tool with no arguments in
     full response mode through the injected `SelectionReader`. The service
-    uses the same whole-index read as `airk index status --index <id>`.
-    Membership in any set is optional and does not narrow or expand this
-    selection. The plane adds, removes or renames no native result field.
+    resolves the whole folder for its owner. Sharing with agents and the
+    groups of the folder neither narrow nor widen this read. The plane adds,
+    removes or renames no native result field.
   - The answer is the native `tool_result` envelope with the complete
     `airk_status` body in `structuredContent`. A "service starting" status
     (decision 84) arrives as that same success, with unknown readiness and
-    null counts. A refusal keeps its native code. Admin Indexes and Search
-    show the operator message when an exhausted worker circuit refuses a
-    read, including the native project restart instruction.
-  - The selection passes the shared W4/A2 catalog check. It is registered
-    under a fresh nonce for this request only and revoked when the response
-    body is dropped, as for a project `search.call`. It never reads,
-    replaces or outlives a session's `search.select_scope` grant, and no
-    evidence cursor is retained. The service holds a separate, request-local
-    lease for the whole-index read at the Admin grant's exact revision. The
-    Admin grant still guards the response delivery.
+    null counts. A refusal keeps its native code.
+  - The request-local worker lease is backed by the Admin grant and remains
+    bound to that catalog revision through delivery. Revoking the Admin grant
+    revokes its worker lease.
   - A catalog without a revision, a retired or unknown index and a changed
-    catalog answer `scoped_read_unavailable`. A busy registry answers the
+    catalog answer `scoped_read_unavailable`. A current authorized read that
+    exhausts the shared 32-lease budget answers `selection_busy` with
+    `retryable: true` and `retry_after_ms: 25`. A busy registry answers the
     retryable `registry_busy`. A body with any other field, a malformed id
     or a `ControlMethod` is 400 `admin_malformed_request`, before any read.
   - The row is admin-only, `admin_local_read`, read, with no request key.
-    The browser page reads one index at a time, so a page of 32 indexes
-    holds one of the 16 admin request slots. A current live catalog row
-    supplies each status target. An index opened outside the loaded page
-    can use its current catalog detail. Setup and retirement reload the
-    catalog before queuing status again. Tombstones remain visible in the
-    catalog and detail views without issuing a status request.
-- The service Agents page reads `workbench.client_inventory` through the
-  authenticated local management plane. The shared Workbench executable
-  resolver supplies the roster, including installed adapters unavailable
-  for turns. The read observes executable filesystem metadata only.
+    The page reads four folders at a time, each with its status, progress
+    and watch state, so it holds at most 12 of the 16 admin request slots.
+    A removed folder is listed without a status request.
 - **Lifecycle (U85):** `service.stop` and `service.restart` send the keyed
   `Lifecycle` method. The answer is the complete `LifecycleAccepted`
   record (state `accepted`); the service then drains and exits, which ends
   every admin session. A browser that loses the reply reports the original
   outcome as unknown and retains its original result. Health can confirm
   that the original incarnation still answers at the same address. A
-  different incarnation or a health authentication refusal ends the page
-  session and prompts the user to sign in with a fresh `airk open` launch.
-  An external start (`airk service start` or login start-up) supplies the
+  different incarnation starts a new page session under the same sign-in, and
+  the page reads everything again. A refused sign-in ends the page session.
+  `airk open`, `airk service start` or the start at sign-in supplies the
   replacement service. The original outcome and preparation remain bound
   to the original incarnation. The native result keeps its complete record.
 - **Destructive rows** (`confirm`; U98): `catalog.apply` and
@@ -458,92 +407,37 @@ runtime contract.
   - The handler reads the target's current display name through `Dispatch`
     and compares `confirm_text` (≤ 256 bytes) exactly. A mismatch, a missing
     text, or a target the read no longer finds is 400
-    `admin_confirmation_mismatch`, and nothing is sent.
+    `admin_confirmation_mismatch`, and nothing is sent. When the read
+    refuses the reviewed revision, the call answers with that refusal,
+    `catalog_revision_changed`, because the typed name may be right.
   - Targets:
     - `catalog.apply`:
-      - `delete_project`, `remove_membership`: the index set's name;
-      - `retire_index`, `change_index_policy`, `begin_index_source_change`:
-        the index name;
+      - `delete_project`: the group's name;
+      - `retire_index`, `purge_index`, `change_index_policy`,
+        `begin_index_source_change`: the folder's name;
       - `delete_context`: the id;
       - every other catalog operation needs no text.
     - `recovery.plan_execute`: the first 12 hex characters of the plan id.
   - The request is then sent once, and the native digest decides whether the
     reviewed draft is current.
-- **Admin read grant (A2; §4.6, U77):** `search.select_scope` sends
-  `{"admin_scope_grant":{"selection":{namespace, expected_catalog_revision,
-  index_ids, project_ids}}}`. The selection is checked by the shared W4/A2
-  catalog check (existing indexes only, the current catalog revision, every
-  index a member of a selected project; refusal `scoped_read_unavailable`),
-  then stored in the calling session (`secrets::Grant`) with the service
-  instance; a failed check leaves the previous grant. The answer is
-  `AdminScopeGranted { scope_identity, catalog_revision, expires_at_ms }`
-  (the session's current expiry). Logout, expiry, eviction and restart drop
-  it; a grant of another instance is never stored or used; the grant never
-  reaches the browser or the pipe.
-- **A2 read authority (selection authority §3.1, §3.3, §3.7, N4):** with a
-  selection authority, each stored grant draws a fresh nonce (the first 16
-  bytes of one OS random draw) and carries a `SelectionScopeRef { owner:
-  Admin, grant_nonce, service_instance, scope_identity, catalog_revision }`
-  (`secrets::Grant::selection_ref`). The nonce is registered live with the
-  gate nested inside the plane's lock (owner, then gate); a refused
-  registration answers 409 `scoped_read_unavailable` and stores nothing.
-  Every path that drops a grant (replacement, logout, idle or absolute
-  expiry found by any session operation, eviction of the oldest session, a
-  store whose session ended meanwhile, service end) records its nonce in
-  `secrets::Sessions`; the plane's lock guard (`SecretsGuard`) takes those
-  nonces and revokes them after the lock is released, so no drop path can
-  skip its revocation. The nonce never reaches the browser, the pipe or a
-  log (`SelectionScopeRef`'s `Debug` redacts it).
-- **Search (`search.call`)** runs only with `selection: "unselected"` (the
-  help tool, through `Dispatch`) or `"admin"`. Any other selection is 400.
-  Under `"admin"`: no grant → 409 `admin_scope_not_granted`; the grant is
-  rechecked against the current catalog (changed → 409
-  `scoped_read_unavailable`); a current grant's read runs through the
-  injected `SelectionReader` (selection authority S2): the W4 selection read
-  path in process, one index or the combined facade, with the session's
-  `SelectionScopeRef`, whose nonce never reaches the answer (N3). On the
-  pipe, `ToolSelection::Admin` is `admin_scope_not_granted` and
-  `AdminScopeGrant` is `admin_session_required`.
+- A signed-in browser uses `airk.search-expression/1` to parse a draft or
+  format structured fields. Admission and the JSON body limit apply, the
+  session guards delivery, and the operation consults no index or scope.
+  The reply carries Core's result under `reply`. The expression and
+  corrections never enter usage or diagnostics.
+- A signed-in browser uses `evidence.read` and `evidence.locations`. Each
+  request names its own base and holds read authority through delivery.
 - Embedded assets: `crates/airk-cli/admin-assets/` files listed in its
   `manifest.json`, sealed by `build.rs` (missing or stale bytes fail the
   build); lookup by exact name only. `/admin/` and `/admin/launch` serve the
   one shell document `index.html` (M1).
 - Lock order: the plane's one `Mutex` is never held across an `.await`.
 
-## Management event delivery
+## Request admission
 
-- `/admin/api/v1/events` accepts the Rust `EventStreamRequest`, serves bounded
-  NDJSON through the existing canonical `Events` read, and preserves complete
-  native ServiceEvent data. Its opaque reconnect cursors stay session/service
-  scoped. Native pages are 32 events, polled every 1,000 ms, draining `next`
-  before advancing to `tail`. Existing limits are 2 streams per session,
-  16 globally, 256 queued lines / 1 MiB, and 120 seconds. Stream reservations
-  remain globally counted until body end/drop, including expired sessions;
-  canceling a body aborts its read observer. Overflow, native gaps, namespace
-  replacement, session expiry and logout/end are explicit resync reasons,
-  followed by Closing. A retained-prefix gap moves to the native live tail
-  after resync, without presenting incomplete retained history as complete.
-  A stream does not renew session idle lifetime. Admin requests have a separate
-  16-active-call admission budget (`admin_stream_limit` at capacity); session
-  exchange permits 8 attempts per 60-second code lifetime before body/secret
-  work (`admin_exchange_rate_limited`). These budgets never alter public-read
-  plane admission.
-## Workbench events
-
-`POST /admin/api/v1/spaces/<project-id>/events` accepts the closed
-Workbench wrapper after the local checks and retained process proof.
-Subscriptions resolve the helper registered to that project. The surviving
-turn provider relays only the native `Read` for an admitted turn address.
-A replacement helper cannot reuse cursors bound to the old generation.
-EOF or service shutdown discards queued private output before reporting
-`owner_ended` or `service_restarted`. A reconnect remains a read.
-
-Reuse the management stream's fixed line, byte, duration and service caps.
-The per-space budget is two streams. A cursor identifies a complete
-enqueued line in the matching project, scope and generation. Rejected
-lines receive no usable cursor. No observation renews a lease or starts
-work. I2 retains the owner-native turn and durable trail projections.
-Browser durable trail streaming needs its own admitted record provider.
+Admin has a 16-active-call admission budget (`admin_stream_limit` at capacity).
+The former `/admin/api/v1/events` path answers 404. The native session retains
+its canonical service event observer.
 
 ## T0
 
@@ -567,10 +461,8 @@ capacity stays charged until the real producer settles. The internal Rust
 carrier adds no browser request field or HTTP timeout. Ordinary HTTP reads
 without an earlier parent retain their existing canonical default.
 
-The Admin Search form offers Text, Hybrid and Semantic retrieval. A selected
-read uses the same native Search operation and keeps the entire request and
-reply. The original cancellation and scope authorities remain attached
-through the socket write or final owner-pipe chunk.
+The original cancellation and scope authorities of a selected read remain
+attached through the final owner-pipe chunk.
 
 ## Connection rows removed (23 November 2026, local trust plan B, change-log entry 68)
 

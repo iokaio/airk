@@ -58,9 +58,9 @@ fn extract_with_detail(
     profile: &ExtractionProfile,
     detail: IndexDetail,
 ) -> Result<ExtractionPayload> {
-    let text = std::str::from_utf8(bytes)?;
+    let text = crate::documents::source_text(bytes)?;
     ensure!(
-        bytes.len() <= crate::MAX_STRUCTURED_BYTES && !bytes.contains(&0),
+        bytes.len() <= crate::MAX_STRUCTURED_BYTES,
         "invalid composite source"
     );
     let registry = AdapterRegistry::baseline();

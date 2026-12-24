@@ -1,21 +1,17 @@
-# Workbench Help qualification fixtures
+# Help qualification fixtures
 
-These reviewed expectations cover the committed Workbench slice and call out
-dependencies that are still pending. Edit the roster after the corresponding
-surface decision. Do not regenerate it from the Help catalog or the checker.
+`coverage.json` maps every public command, MCP tool and browser page to the
+guide and the section that explain it. Edit it when an entry point or a guide
+changes. Do not regenerate it from the Help catalog or the checker.
 
 Run `python scripts/dev/check-workbench-help.py --check` from the repository.
-The checker compares this matrix to command and action registrations,
-native contracts, and the release Help manifest. It prints each pending row.
-Use `--require-complete` for Phase 4 closure. The unit controls remove a
-mapping from a shipped service and remove a registration and its mapping
-while retaining the expectation. Both must fail.
+The checker compares this file with the parser of `airk`, the names of the MCP
+tools, the browser routes and the release Help manifest. The mapped guide must
+name the command, the tool or the page. `gaps` holds an entry point that no
+guide explains yet, with its owner and the reason. The checker prints each one,
+and `--require-complete` refuses them.
 
-`no-project.json` is the independent no-project fixture. Reuse its literal
-query and expected guide, section and success text on each applicable
-surface. Use the installed publication identity in the receipt. This fixture
-contains only product Help expectations. `ranking.json` holds the separate
-top-three questions for the committed native Help tasks.
-
-Read the [Help plan](../../../docs/campaigns/workbench-v2/help-plan.md) for candidate,
-transport and installed acceptance cases.
+`no-project.json` is the question of a person who has no folder yet. Its literal
+question, guide, section and text are checked in the terminal, through MCP, on
+the website and by the search of the browser. `ranking.json` holds the questions
+whose guide must be among the first three answers.

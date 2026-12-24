@@ -2,7 +2,7 @@
 //! Untrusted written instruction cues. This module never follows instructions or paths.
 use airk_core::{DocumentEvidence, DocumentLocation, Fact};
 use anyhow::{Result, ensure};
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, Options, Tag, TagEnd};
 use regex::Regex;
 use std::{ops::Range, sync::OnceLock};
 
@@ -44,20 +44,18 @@ pub(crate) fn enrich(path: &str, text: &str, facts: &mut Vec<Fact>) -> Result<()
             "Explicit instruction-document profile selection; no filename-derived scope established"
         }
     };
-    if text.is_empty() {
+    let start = crate::source_text::bom_len(text);
+    let body = &text[start..];
+    if body.is_empty() {
         return Ok(());
     }
     let mut output = Output::new(text, facts);
-    output.push(
-        0..text.lines().next().map_or(text.len(), str::len).max(1),
-        scope,
-        "instruction_scope",
-        None,
-    )?;
+    let first_line = body.lines().next().map_or(body.len(), str::len).max(1);
+    output.push(start..start + first_line, scope, "instruction_scope", None)?;
     let mut code_depth = 0usize;
     let mut paragraph: Option<(Range<usize>, String)> = None;
     let mut events = 0usize;
-    for (event, range) in Parser::new_ext(text, Options::empty()).into_offset_iter() {
+    for (event, range) in crate::source_text::markdown_events(text, Options::empty()) {
         events += 1;
         ensure!(
             events <= 100_000,

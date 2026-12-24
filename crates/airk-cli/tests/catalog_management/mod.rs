@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Management reads through the authenticated browser route, framed editor session and operator CLI.
 mod actions;
-mod journey;
 mod snapshot;
+mod stale_reviews;
 use super::{
     admin_bearer, admin_url, bookmark_port, common, exchange, exchange_before, http_request,
 };
@@ -37,13 +37,11 @@ fn catalog_observation(
     let repeatable = matches!(
         operation,
         "catalog.page"
-            | "catalog.detail"
             | "catalog.preview"
             | "catalog.receipt"
             | "catalog.index_setup_draft"
             | "catalog.index_setup_receipt"
             | "catalog.source_draft"
-            | "catalog.source_observation"
             | "indexes.progress"
             | "indexes.status"
     );
@@ -66,6 +64,11 @@ fn catalog_observation(
         } else if operation == "catalog.receipt" && registry_unknown(envelope) {
             // A receipt can disclose uncertainty about the original mutation.
             Duration::from_millis(25)
+        } else if operation == "indexes.status"
+            && let Some(retry) = common::read_retry::classify(&envelope["result"]["result"])
+        {
+            // A busy index asks for the same request again.
+            retry.delay
         } else {
             return Ok(reply);
         };
@@ -130,9 +133,24 @@ impl Editor {
     }
 
     fn call_once(&mut self, op: &str, input: &Value) -> Result<(u16, Value)> {
-        let started = std::time::Instant::now();
-        let (target, mut response) =
-            self.frame(json!({"admin_call":{"operation":op,"body":input,"deadline_ms":20000}}))?;
+        self.call_once_before(op, input, Instant::now() + Duration::from_secs(20))
+    }
+
+    fn call_once_before(
+        &mut self,
+        op: &str,
+        input: &Value,
+        until: Instant,
+    ) -> Result<(u16, Value)> {
+        let started = Instant::now();
+        let deadline_ms = until
+            .saturating_duration_since(started)
+            .as_millis()
+            .min(20_000);
+        ensure!(deadline_ms > 0, "editor deadline expired before {op}");
+        let deadline_ms = u64::try_from(deadline_ms)?;
+        let (target, mut response) = self
+            .frame(json!({"admin_call":{"operation":op,"body":input,"deadline_ms":deadline_ms}}))?;
         let mut assembly = NativeAdminAssembly::default();
         let mut offset = 0;
         loop {
@@ -166,6 +184,24 @@ impl Drop for Editor {
     }
 }
 
+/// One rule for the whole first source root of the first index. `page` sends a
+/// `catalog.page` request and returns its envelope.
+fn whole_index_rules(mut page: impl FnMut(&Value) -> Result<Value>) -> Result<Value> {
+    let mut first = |kind: &str, index: &Value| -> Result<Value> {
+        let reply = page(
+            &json!({"catalog_page":{"request":{"kind":kind,"index_id":index,"project_id":null,
+                "after":null,"expected_catalog_revision":null,"limit":32,"max_bytes":49152}}}),
+        )?;
+        let id = reply["result"]["page"]["items"][0]["value"]["id"].clone();
+        ensure!(id.is_string(), "fixture {kind}: {reply}");
+        Ok(id)
+    };
+    let index = first("indexes", &Value::Null)?;
+    let source = first("sources", &index)?;
+    Ok(json!([{"at":{"index_id":index,"source_root_id":source,"path":""},"mode":"subtree"}]))
+}
+
+/// One private service command, which prints bare native documents.
 fn cli(
     control: &Path,
     discovery: common::ctl::FixtureDiscovery,
@@ -174,16 +210,14 @@ fn cli(
 ) -> Result<(u8, Vec<Value>)> {
     let mut command = common::ctl::Ctl::new();
     command
-        .with_fixture_discovery(discovery.clone())
+        .with_fixture_discovery(discovery)
         .args(["--output", "json", "--service-runtime-dir"])
         .arg(control)
         .args(argv)
         .input(serde_json::to_vec(input)?);
-    let read = argv.starts_with(&["library", "show"])
-        || matches!(argv, ["--service-project", _, "index", "watch", "status"])
-        || (argv == ["service", "rpc", "--stdin"]
-            && serde_json::from_value(input.clone())
-                .is_ok_and(|method| common::registry::observation(&method)));
+    let read = argv == ["service", "rpc", "--stdin"]
+        && serde_json::from_value(input.clone())
+            .is_ok_and(|method| common::registry::observation(&method));
     let until = std::time::Instant::now() + Duration::from_secs(30);
     let (code, records) = loop {
         let output = common::read_retry::once_until(&command, until)?;
@@ -193,7 +227,7 @@ fn cli(
         } else {
             vec![serde_json::from_slice(&output.stdout)?]
         };
-        let unknown = common::registry_reply_unknown(&output).is_some()
+        let unknown = code == 6
             || records
                 .iter()
                 .any(|row| row["status"] == "failure" && row["code"] == common::registry::UNKNOWN);
@@ -207,32 +241,6 @@ fn cli(
                 "CLI stderr: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
-        } else if unknown && let ["--service-project", binding, "index", "watch", "off"] = argv {
-            let mut status = common::ctl::Ctl::new();
-            status
-                .with_fixture_discovery(discovery)
-                .args(["--output", "json", "--service-runtime-dir"])
-                .arg(control)
-                .args(["--service-project", binding, "index", "watch", "status"]);
-            loop {
-                let observed = common::read_retry::once_until(&status, until)?;
-                if common::registry_reply_unknown(&observed).is_some() {
-                    continue;
-                }
-                ensure!(
-                    observed.status.success(),
-                    "watch status: {}",
-                    String::from_utf8_lossy(&observed.stderr)
-                );
-                let observed: Value = serde_json::from_slice(&observed.stdout)?;
-                ensure!(
-                    observed["status"] == "watch"
-                        && observed["project"] == *binding
-                        && observed["observation"]["enabled"] == false,
-                    "scoped watch status did not settle: {observed}"
-                );
-                return Ok((0, vec![observed]));
-            }
         }
         break (code, records);
     };
@@ -261,8 +269,17 @@ impl Catalog<'_> {
     }
 
     fn browser_once(&self, operation: &str, body: &Value) -> Result<(u16, Value)> {
+        self.browser_once_before(operation, body, Instant::now() + Duration::from_secs(60))
+    }
+
+    fn browser_once_before(
+        &self,
+        operation: &str,
+        body: &Value,
+        until: Instant,
+    ) -> Result<(u16, Value)> {
         let host = format!("127.0.0.1:{}", self.port);
-        let reply = exchange(
+        let reply = exchange_before(
             self.port,
             http_request(
                 "POST",
@@ -277,6 +294,7 @@ impl Catalog<'_> {
                 ],
                 &body.to_string(),
             ),
+            until,
         )?;
         Ok((reply.status, serde_json::from_slice(&reply.body)?))
     }
@@ -317,8 +335,10 @@ impl Catalog<'_> {
         let (_, start) = self.both("catalog.page", &json!({"catalog_page":{"request":{"kind":"projects",
             "index_id":null,"project_id":null,"after":null,"expected_catalog_revision":null,"limit":32,"max_bytes":49152}}}))?;
         let id = "prj_12341234123412341234123412341234";
-        let request = json!({"expected_catalog_revision":start["result"]["page"]["revision"],
-            "operation":{"operation":"create_project","id":id,"name":"Catalog parity set"}});
+        let revision = start["result"]["page"]["revision"].clone();
+        let rules = whole_index_rules(|input| Ok(self.both("catalog.page", input)?.1))?;
+        let request = json!({"expected_catalog_revision":revision,
+            "operation":{"operation":"create_group","id":id,"name":"Catalog parity set","rules":rules}});
         let (status, preview) = self.browser(
             "catalog.preview",
             &json!({"catalog_preview":{"request":request}}),
@@ -329,35 +349,43 @@ impl Catalog<'_> {
         );
         let (status, applied) = self.browser("catalog.apply", &json!({"review":preview["review"],
             "method":{"catalog_apply":{"request":request,"preview_digest":preview["result"]["preview_digest"]}}}))?;
+        use common::catalog_receipts::{Review, poll, replies};
+        let review = Review::catalog(
+            &preview["result"]["preview"],
+            &request,
+            &preview["result"]["preview_digest"],
+        );
+        let unknown = review.recover(&applied)?;
         ensure!(
-            (status == 200 && applied["result"]["status"] == "catalog_applied")
-                || registry_unknown(&applied),
+            (status == 200 && applied["result"]["status"] == "catalog_applied") || unknown,
             "set apply: {applied}"
         );
-        let (status, receipt) = self.browser(
-            "catalog.receipt",
-            &json!({"review":preview["review"],"method":{"catalog_receipt":{}}}),
-        )?;
+        let until = Instant::now() + Duration::from_secs(30);
+        let body = json!({"review":preview["review"],"method":{"catalog_receipt":{}}});
+        let receipt = poll(
+            review,
+            &applied,
+            replies(until, || {
+                self.browser_once_before("catalog.receipt", &body, until)
+            }),
+        )?
+        .context("set apply was not prepared")?;
         ensure!(
-            status == 200 && !receipt["result"]["receipt"].is_null(),
-            "original set receipt: {receipt}"
+            unknown || applied["result"]["receipt"] == receipt["result"]["receipt"],
+            "original receipt changed: {applied} / {receipt}"
         );
-        ensure!(
-            registry_unknown(&applied)
-                || applied["result"]["receipt"] == receipt["result"]["receipt"],
-            "original receipt changed"
-        );
-        let (status, detail) = self.both(
+        let detail = self.native_read(
             "catalog.detail",
-            &json!({"catalog_detail":{
-            "entity":{"kind":"project","id":id},"expected_catalog_revision":null}}),
+            json!({"catalog_detail":{
+                "entity":{"kind":"project","id":id},"expected_catalog_revision":null
+            }}),
         )?;
-        let (code, rows) = self.cli(&["library", "show", "--set", id], &Value::Null)?;
+        let shown = self.service.ask(&["group", "show", id])?;
         ensure!(
-            status == 200 && code == 0 && rows == [detail["result"].clone()],
-            "set detail: {detail} {rows:?}"
+            shown["group"] == detail["detail"]["item"]["value"],
+            "group detail: {detail} {shown}"
         );
-        ensure!(detail["result"]["detail"]["item"]["value"]["name"] == "Catalog parity set");
+        ensure!(detail["detail"]["item"]["value"]["name"] == "Catalog parity set");
         Ok(())
     }
 
@@ -378,16 +406,6 @@ impl Catalog<'_> {
                 code == 0 && rpc == [result.clone()],
                 "service rpc page differs: {rpc:?}"
             );
-            let mut argv = vec!["library", "list", "--kind", "indexes", "--limit", "1"];
-            let cursor = input["catalog_page"]["request"]["after"].to_string();
-            if cursor != "null" {
-                argv.extend(["--after", &cursor]);
-            }
-            let (code, rows) = self.cli(&argv, &Value::Null)?;
-            ensure!(
-                code == 0 && rows == [result.clone()],
-                "named library page differs: {rows:?}"
-            );
             pages.push(result.clone());
             input["catalog_page"]["request"]["after"] = result["page"]["continuation"].clone();
             input["catalog_page"]["request"]["expected_catalog_revision"] =
@@ -397,10 +415,21 @@ impl Catalog<'_> {
             !pages[0]["page"]["continuation"].is_null()
                 && pages[1]["page"]["continuation"].is_null()
         );
-        let (code, all) = self.cli(&["library", "list", "--limit", "1", "--all"], &Value::Null)?;
+        // The public list reads every page at one revision.
+        let listed = self.service.ask(&["folder", "list"])?;
+        let folders: Vec<_> = listed["folders"]
+            .as_array()
+            .context("folder list")?
+            .iter()
+            .map(|folder| folder["index"].clone())
+            .collect();
+        let paged: Vec<_> = pages
+            .iter()
+            .map(|page| page["page"]["items"][0]["value"].clone())
+            .collect();
         ensure!(
-            code == 0 && all == [json!({"status": "catalog_list", "pages": &pages})],
-            "all pages differ: {all:?}"
+            folders == paged && listed["catalog_revision"] == pages[0]["page"]["revision"],
+            "folder list and the catalog pages differ: {listed}"
         );
         let revision = pages[0]["page"]["revision"]
             .as_u64()
@@ -411,19 +440,9 @@ impl Catalog<'_> {
             status >= 400 && refused["ok"] == false,
             "stale catalog accepted: {refused}"
         );
-        let (code, rows) = self.cli(
-            &[
-                "library",
-                "list",
-                "--limit",
-                "1",
-                "--revision",
-                &(revision - 1).to_string(),
-            ],
-            &Value::Null,
-        )?;
+        let (code, rows) = self.cli(&["service", "rpc", "--stdin"], &input)?;
         ensure!(
-            code != 0 && refused["error"]["native"] == rows[0],
+            code == 0 && refused["error"]["native"] == rows[0],
             "stale refusal differs: {refused} {rows:?}"
         );
         Ok(())
@@ -446,15 +465,14 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
     )?;
     let service = common::Service::reviewed(source.path(), data.path(), "status-existing");
     let result = (|| -> Result<()> {
-        let (code, url, stderr) = admin_url(&service.control);
-        ensure!(code == 0, "Admin URL: {stderr}");
+        let url = admin_url(&service.control)?;
         let port = bookmark_port(&url);
         let host = format!("127.0.0.1:{port}");
         let origin = format!("http://{host}");
         let entry = airkctl::admin::browser_entry_for_fixture(
             &service.control,
             env!("CARGO_PKG_VERSION"),
-            "/admin/spaces/service/manage/index-library",
+            "/admin/manage/folders",
         )
         .map_err(|error| anyhow::anyhow!("Admin launch refused: {}", error.code))?;
         let path = entry
@@ -514,24 +532,43 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
             json!({"catalog_index_setup_draft":{
                 "selection":{"expected_catalog_revision":before["result"]["page"]["revision"],
                     "name":"New status fixture","primary_root":new_root,"data_root":new_data,
-                    "collection":"status-new","additional_roots":[],"setup_watch":true}
+                    "collection":"status-new","additional_roots":[],"setup_watch":false}
             }}),
         )?;
         ensure!(
             status == 200 && review["review"].is_string(),
             "setup review: {review}"
         );
-        let (status, created) = browser(
+        use common::catalog_receipts::{Review, poll, replies};
+        let until = Instant::now() + Duration::from_secs(60);
+        let (status, created) = browser_until(
             "catalog.index_setup_apply",
-            json!({
+            &json!({
                 "review":review["review"],"method":{"catalog_index_setup_apply":{"draft":review["result"]["draft"]}}
             }),
+            until,
         )?;
-        ensure!(
-            status == 200 && created["result"]["receipt"]["stage"] == "ready",
-            "setup: {created}"
-        );
-        let receipt = &created["result"]["receipt"];
+        let setup = Review::setup(&review["result"]);
+        let settled;
+        let receipt = if setup.recover(&created)? {
+            let body =
+                json!({"review":review["review"],"method":{"catalog_index_setup_receipt":{}}});
+            settled = poll(
+                setup,
+                &created,
+                replies(until, || {
+                    browser_until("catalog.index_setup_receipt", &body, until)
+                }),
+            )?
+            .context("index setup was not prepared")?;
+            &settled["result"]["receipt"]
+        } else {
+            ensure!(
+                status == 200 && created["result"]["receipt"]["stage"] == "ready",
+                "setup: {created}"
+            );
+            &created["result"]["receipt"]
+        };
         let index: IndexId = serde_json::from_value(receipt["index_id"].clone())?;
 
         use notify::{Event, EventKind, RecursiveMode, Watcher};
@@ -576,46 +613,92 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
             changes.recv_timeout(until.saturating_duration_since(Instant::now()))
                 .with_context(|| format!("worker did not reach readiness before the original status deadline: {packet}"))??;
         };
-        let first = scope_status(&first, index)?;
+        scope_status(&first, index)?;
         let binding = &receipt["request"]["registration"]["binding"];
         let mut editor = Editor::open(&service.control, service.fixture_discovery())?;
         let entity = serde_json::to_value(CatalogEntity::Index { id: index })?;
-        let (status, detail) = editor.call(
-            "catalog.detail",
-            &json!({"catalog_detail":{
-                "entity":entity,"expected_catalog_revision":null
-            }}),
-        )?;
+        let detail = serde_json::to_value(service.request(serde_json::from_value(
+            json!({"catalog_detail":{"entity":entity,"expected_catalog_revision":null}}),
+        )?))?;
         ensure!(
-            status == 200
-                && detail["result"]["detail"]["item"]["value"]["id"] == json!(index)
-                && detail["result"]["detail"]["item"]["value"]["tombstone"] == false,
+            detail["detail"]["item"]["value"]["id"] == json!(index)
+                && detail["detail"]["item"]["value"]["tombstone"] == false,
             "Management detail after setup: {detail}"
         );
-        let (status, progress) =
-            editor.call("indexes.progress", &json!({"progress":{"project":binding}}))?;
-        ensure!(
-            status == 200 && progress["result"]["project"] == *binding,
-            "Management progress: {progress}"
-        );
+        let progress_request = json!({"progress":{"project":binding}});
+        for (status, progress) in [
+            browser("indexes.progress", progress_request.clone())?,
+            editor.call("indexes.progress", &progress_request)?,
+        ] {
+            ensure!(
+                status == 200
+                    && progress["result"]["project"] == *binding
+                    && progress["result"].get("vector_counts").is_none(),
+                "Management progress for non-vector work: {progress}"
+            );
+        }
 
-        let (code, cli) = cli(
-            &service.control,
-            service.fixture_discovery(),
-            &["index", "status", "--index", &index.to_string()],
-            &Value::Null,
-        )?;
-        ensure!(code == 0 && cli.len() == 1, "CLI status: {cli:?}");
-        let cli = cli[0].get("structuredContent").unwrap_or(&cli[0]);
-        let selection = &cli["scope_observation"]["members"];
-        assert_eq!(
-            selection, &first["scope_observation"]["members"],
-            "whole-index scope differs"
-        );
-        assert!(
-            cli["index_state"].is_string(),
-            "CLI did not observe readiness: {cli}"
-        );
+        // Keep automatic checks off and finish the single explicit refresh.
+        // A populated publication can be visible while its job still reports
+        // progress. Wait for the worker's settled sample before comparing reads.
+        let until = Instant::now() + Duration::from_secs(60);
+        service.run(&[
+            "index",
+            "refresh",
+            "--in",
+            &index.to_string(),
+            "--wait",
+            "--timeout",
+            "60s",
+        ])?;
+        let ready = loop {
+            let (_, packet) = browser_until("indexes.status", &status_body, until)?;
+            let shown = scope_status(&packet, index)?;
+            let freshness = &shown["freshness"];
+            if shown["index_state"] == "available"
+                && shown["discovery_readiness"]["state"] == "ready"
+                && shown["files"] != 0
+                && freshness["state"] == "unknown"
+                && freshness["reason"] == "unwatched"
+                && freshness["last_reconciled_unix_ms"].is_u64()
+                && freshness.get("job").is_none()
+            {
+                break shown.clone();
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            ensure!(!left.is_zero(), "the first index did not appear: {packet}");
+            let _ = changes.recv_timeout(left.min(Duration::from_secs(1)));
+        };
+        assert_eq!(ready["files"], 1, "the folder holds one file: {ready}");
+        let shown = service.ask(&["index", "status", "--in", &index.to_string()])?;
+        let row = &shown["folders"][0];
+        assert_eq!(row["index_id"], json!(index), "{shown}");
+        let mut cli = row["index_status"].clone();
+        let mut admin = ready;
+        for body in [&mut cli, &mut admin] {
+            let observed = body.as_object_mut().unwrap().remove("observed_unix_ms");
+            assert!(
+                observed.is_some_and(|time| time.as_u64().is_some()),
+                "{body}"
+            );
+            assert_eq!(body["schema"], "airk.index.status/3");
+            assert_eq!(body["discovery_readiness"]["state"], "ready");
+            assert!(body["chunks"].as_u64().is_some());
+            assert!(body["publication"]["token"].is_string());
+            assert!(body.get("vector_counts").is_none());
+            let observation: airk_core::scoped_reads::ScopeObservation =
+                serde_json::from_value(body["scope_observation"].clone())?;
+            observation.validate()?;
+            assert_eq!(observation.members.len(), 1);
+            assert_eq!(observation.members[0].index_id, index);
+            // Requests own separate grants and sample freshness at different times.
+            body["scope_observation"]
+                .as_object_mut()
+                .unwrap()
+                .remove("fingerprint");
+            common::native::drop_freshness_time(&mut body["freshness"])?;
+        }
+        assert_eq!(cli, admin, "complete CLI and Admin index status documents");
 
         // Status is retained on management and CLI. MCP advertises evidence tools.
         let mut mcp = common::http::HttpMcpSession::start(
@@ -638,10 +721,7 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
             "tools/call",
             json!({"name":"index_status","arguments":{}}),
         )?;
-        assert_eq!(
-            unsupported["result"]["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
-            "{unsupported}"
-        );
+        common::http::assert_open_read_refused(&unsupported)?;
         Ok(())
     })();
     service.shutdown_reviewed()?;
@@ -665,15 +745,11 @@ fn scope_status(packet: &Value, index: airk_core::index_catalog::IndexId) -> Res
 }
 
 #[test]
-fn catalog_pages_and_project_settings_match_http_framed_editor_and_cli() -> Result<()> {
+fn catalog_pages_and_reviewed_changes_match_across_transports() -> Result<()> {
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     let extra = tempfile::tempdir()?;
     let new_root = tempfile::tempdir()?;
-    let browser_setup = tempfile::tempdir()?;
-    std::fs::create_dir(browser_setup.path().join("source"))?;
-    std::fs::create_dir(browser_setup.path().join("data"))?;
-    std::fs::create_dir(browser_setup.path().join("additional"))?;
     let browse_root = tempfile::tempdir()?;
     let new_data = tempfile::tempdir()?;
     let second_source = tempfile::tempdir()?;
@@ -693,8 +769,7 @@ fn catalog_pages_and_project_settings_match_http_framed_editor_and_cli() -> Resu
             second_data.path(),
             "catalog-secondary",
         )?;
-        let (code, url, err) = admin_url(&service.control);
-        ensure!(code == 0 && err.is_empty(), "fixture Admin URL: {err}");
+        let url = admin_url(&service.control)?;
         let mut catalog = Catalog {
             service: &service,
             port: bookmark_port(&url),
@@ -703,31 +778,12 @@ fn catalog_pages_and_project_settings_match_http_framed_editor_and_cli() -> Resu
         };
         catalog.catalog_pages()?;
         catalog.create_set_and_recover()?;
-        service.settle_reviewed_index(
-            source.path(),
-            data.path(),
-            std::time::Instant::now() + Duration::from_secs(120),
-        )?;
-        if let Some(cli) = std::env::var_os("AIRK_TEST_CATALOG_UI_CLI") {
-            journey::run(
-                &catalog,
-                &service,
-                Path::new(&cli),
-                journey::View::Management(browser_setup.path()),
-            )?;
-        }
-        let binding = service.project.binding.to_string();
+        service.settle_reviewed_index(std::time::Instant::now() + Duration::from_secs(120))?;
         snapshot::retained(
             &mut catalog,
             &service,
             snapshot::Read::Health,
             json!("health"),
-        )?;
-        snapshot::retained(
-            &mut catalog,
-            &service,
-            snapshot::Read::Workers,
-            json!({"workers":{"projects":[binding,secondary.binding]}}),
         )?;
         for project in [service.project.binding, secondary.binding] {
             snapshot::retained(
@@ -736,32 +792,6 @@ fn catalog_pages_and_project_settings_match_http_framed_editor_and_cli() -> Resu
                 snapshot::Read::Progress,
                 json!({"progress":{"project":project}}),
             )?;
-        }
-        for view in [
-            "extraction_policy",
-            "vector_selection",
-            "vector_status",
-            "roots",
-            "scan_limits",
-            "quota_policy",
-            "quota_status",
-        ] {
-            let input =
-                json!({"usage_document":{"project":binding,"read":{"settings":{"view":view}}}});
-            if view == "quota_status" {
-                snapshot::retained(&mut catalog, &service, snapshot::Read::Quota, input)?;
-                continue;
-            }
-            let (status, envelope) = catalog.both("usage.document", &input)?;
-            ensure!(status == 200, "settings {view}: {envelope}");
-            let (code, named) = catalog.cli(
-                &["--service-project", &binding, "settings", "project", view],
-                &Value::Null,
-            )?;
-            ensure!(
-                code == 0 && named == [envelope["result"]["document"].clone()],
-                "settings CLI differs for {view}: {named:?} {envelope}"
-            );
         }
         std::fs::write(extra.path().join("additional.md"), "Independent source.\n")?;
         catalog.before_setup(browse_root.path())?;
@@ -773,76 +803,174 @@ fn catalog_pages_and_project_settings_match_http_framed_editor_and_cli() -> Resu
     result
 }
 
-#[test]
-#[ignore = "requires the sealed management-parity export bundle and independent headless client"]
-fn catalog_exports_after_reload_and_source_movement() -> Result<()> {
-    let cli =
-        std::env::var_os("AIRK_TEST_CATALOG_UI_CLI").context("isolated operator CLI required")?;
-    let source = tempfile::tempdir()?;
-    let data = tempfile::tempdir()?;
-    let extra = tempfile::tempdir()?;
-    std::fs::write(
-        source.path().join("original.md"),
-        "Two-page catalog export fixture.\n",
-    )?;
-    std::fs::write(extra.path().join("extra.md"), "Source movement.\n")?;
-    let service = common::Service::reviewed(source.path(), data.path(), "catalog-export");
-    let result = (|| -> Result<()> {
-        for n in 0..33 {
-            let name = format!("Export {} {n:02}", if n % 5 == 0 { "keep" } else { "set" });
-            let (code, rows) = self::cli(
-                &service.control,
-                service.fixture_discovery(),
-                &["library", "set-create", "--name", &name, "--yes"],
-                &Value::Null,
-            )?;
-            ensure!(
-                code == 0
-                    && rows.len() == 1
-                    && rows[0]["status"] == "catalog_change"
-                    && rows[0]["steps"][1]["status"] == "catalog_applied",
-                "fixture set creation failed at {n}"
-            );
-        }
-        let (code, url, err) = admin_url(&service.control);
-        ensure!(code == 0 && err.is_empty(), "fixture Admin URL: {err}");
-        let mut catalog = Catalog {
-            service: &service,
-            port: bookmark_port(&url),
-            bearer: admin_bearer(&service)?,
-            editor: Editor::open(&service.control, service.fixture_discovery())?,
+#[cfg(test)]
+mod receipt_tests {
+    use crate::common::catalog_receipts::{Review, poll};
+    use serde_json::Value;
+    use serde_json::json;
+
+    #[tokio::test(start_paused = true)]
+    async fn native_catalog_recovery_checks_the_caller_key_and_digest() -> anyhow::Result<()> {
+        use crate::common::registry::settle;
+        use airk_core::{
+            catalog_management::{
+                CatalogOperation, CatalogReceipt, CatalogRequest, catalog_operation_id,
+            },
+            identity::{Incarnation, Sha256Digest},
+            index_catalog::{CatalogRevision, QueryProjectId},
+            service::{ControlMethod, ControlResponse, RequestKey},
         };
-        service.settle_reviewed_index(
-            source.path(),
-            data.path(),
-            std::time::Instant::now() + Duration::from_secs(120),
-        )?;
-        let revision = catalog
-            .revision()?
-            .as_u64()
-            .context("catalog revision before movement")?;
-        journey::run(
-            &catalog,
-            &service,
-            Path::new(&cli),
-            journey::View::Exports(revision),
-        )?;
-        catalog.source_changes(&service, extra.path())?;
-        let moved = catalog
-            .revision()?
-            .as_u64()
-            .context("catalog revision after movement")?;
-        ensure!(
-            moved > revision,
-            "fixture source movement left catalog revision unchanged"
+        use std::{future::ready, time::Duration};
+
+        let caller = Incarnation::from_bytes([1; 16]);
+        let key = RequestKey {
+            namespace: Incarnation::from_bytes([2; 16]),
+            epoch: 1,
+            nonce: Incarnation::from_bytes([3; 16]),
+        };
+        let request = CatalogRequest {
+            caller,
+            key: key.clone(),
+            expected_catalog_revision: CatalogRevision::INITIAL,
+            operation: CatalogOperation::RenameProject {
+                id: QueryProjectId::from_identity(Incarnation::from_bytes([4; 16])),
+                expected_definition_revision: CatalogRevision::INITIAL,
+                name: "Fixture".into(),
+            },
+        };
+        let digest = request.identity()?;
+        let method = ControlMethod::CatalogApply {
+            request,
+            preview_digest: Sha256Digest::from_bytes([5; 32]),
+        };
+        let receipt = CatalogReceipt {
+            schema: 1,
+            operation_id: catalog_operation_id(caller, &key)?,
+            caller,
+            key: key.clone(),
+            request_digest: digest,
+            catalog_revision: CatalogRevision::INITIAL.next()?,
+            authority_fence_required: false,
+        };
+        let crossed_caller = Incarnation::from_bytes([6; 16]);
+        let crossed_key = RequestKey {
+            nonce: crossed_caller,
+            ..key.clone()
+        };
+        let crossed_digest = Sha256Digest::from_bytes([7; 32]);
+        for (incoming_caller, incoming_key, incoming_digest, expected_calls) in [
+            (caller, key.clone(), digest, 2),
+            (crossed_caller, key.clone(), digest, 1),
+            (caller, crossed_key, digest, 1),
+            (caller, key.clone(), crossed_digest, 1),
+        ] {
+            let mut calls = 0;
+            let settled = settle(
+                method.clone(),
+                tokio::time::Instant::now() + Duration::from_secs(1),
+                |sent| {
+                    calls += 1;
+                    if calls == 1 {
+                        assert!(matches!(sent, ControlMethod::CatalogApply { .. }));
+                        ready(Ok(ControlResponse::CatalogOutcomeUnknown {
+                            code: "catalog_apply_outcome_unknown".into(),
+                            caller: incoming_caller,
+                            key: incoming_key.clone(),
+                            request_digest: incoming_digest,
+                            observation: None,
+                        }))
+                    } else {
+                        assert!(matches!(sent, ControlMethod::CatalogReceipt { caller: c, key: k } if c == caller && k == key));
+                        ready(Ok(ControlResponse::CatalogReceipt {
+                            receipt: Some(receipt.clone()),
+                            fence: None,
+                        }))
+                    }
+                },
+            ).await;
+            assert_eq!(calls, expected_calls);
+            if expected_calls == 2 {
+                assert!(
+                    matches!(settled?, ControlResponse::CatalogApplied { receipt: saved, .. } if saved == receipt)
+                );
+            } else {
+                let Err(error) = settled else {
+                    anyhow::bail!("settled an unknown reply belonging to another request");
+                };
+                let error = format!("{error:#}");
+                assert!(
+                    error.contains("crossed unknown fixture catalog outcome"),
+                    "{error}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn projected_catalog_receipt_settles_only_its_original_review() -> anyhow::Result<()> {
+        let preview = json!({"request_digest":"reviewed-digest","next_revision":2,"authority_fence_required":true});
+        let request = json!({"expected_catalog_revision":1,"operation":{"operation":"begin_index_source_change"}});
+        let preview_digest = json!("reviewed-preview");
+        let review = Review::catalog(&preview, &request, &preview_digest);
+        let unknown = json!({"ok":false,"error":{"code":"catalog_apply_outcome_unknown",
+            "native":{"status":"catalog_outcome_unknown","code":"catalog_apply_outcome_unknown",
+                "request_digest":"reviewed-digest"}}});
+        let metadata = json!({"operation_id":"our-operation","authority_fence_required":true,
+            "catalog_revision":2,"request_digest":"reviewed-digest"});
+        let applied = json!({"ok":true,"result":{"status":"catalog_receipt","receipt":metadata,
+            "fence":{"state":"applied","value":{"metadata":metadata,"request":request,"preview_digest":preview_digest}}}});
+        let pending = json!({"ok":true,"result":{"status":"catalog_receipt","receipt":null,
+            "fence":{"state":"pending","value":{"request":request,"preview_digest":preview_digest}}}});
+        let absent =
+            json!({"ok":true,"result":{"status":"catalog_receipt","receipt":null,"fence":null}});
+        let unprepared = json!({"ok":true,"result":{"status":"catalog_receipt_unprepared",
+            "request":request,"request_digest":"reviewed-digest","catalog_clock":{"revision":1}}});
+        let failed =
+            json!({"ok":false,"error":{"code":"registry_busy","message":"transient read failure"}});
+        let check = |replies: Vec<Value>| {
+            poll(
+                review,
+                &unknown,
+                replies
+                    .into_iter()
+                    .map(|v| Ok((if v["ok"] == true { 200 } else { 503 }, v))),
+            )
+        };
+        assert_eq!(check(vec![applied.clone()])?, Some(applied.clone()));
+        assert_eq!(
+            check(vec![pending.clone(), failed.clone(), applied.clone()])?,
+            Some(applied.clone())
         );
-        journey::run(
-            &catalog,
-            &service,
-            Path::new(&cli),
-            journey::View::Exports(moved),
-        )
-    })();
-    service.shutdown_reviewed()?;
-    result
+        assert_eq!(check(vec![unprepared.clone()])?, None);
+
+        let mut crossed = applied.clone();
+        crossed["result"]["receipt"]["request_digest"] = json!("another-request");
+        let error = check(vec![crossed]).unwrap_err().to_string();
+        assert!(error.contains("crossed") && error.contains("another-request"));
+
+        let mut crossed = unknown.clone();
+        crossed["error"]["native"]["request_digest"] = json!("another-request");
+        assert!(
+            review
+                .recover(&crossed)
+                .unwrap_err()
+                .to_string()
+                .contains("another-request")
+        );
+
+        let error = check(vec![pending, absent.clone(), failed.clone()])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&unknown.to_string()) && error.contains(&failed.to_string()));
+        assert!(
+            check(vec![absent]).is_err(),
+            "bare absence proved no effects"
+        );
+        let error = poll(review, &unknown, [Err(anyhow::anyhow!("transport closed"))])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&unknown.to_string()) && error.contains("transport closed"));
+        Ok(())
+    }
 }

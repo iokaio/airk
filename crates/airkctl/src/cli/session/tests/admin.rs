@@ -166,7 +166,7 @@ fn client(clock: &Arc<ManualClock>, service: &Arc<BridgeService>) -> Client {
 fn call(deadline: u64) -> Value {
     frame(
         10,
-        json!({"admin_call":{"operation":"usage.document","body":{"future_body":"retained"},"deadline_ms":deadline}}),
+        json!({"admin_call":{"operation":"logs.recent","body":{"future_body":"retained"},"deadline_ms":deadline}}),
     )
 }
 
@@ -182,7 +182,7 @@ fn native_admin_session_chunks_preserve_raw_body_and_never_expose_secret_frames(
     );
     assert_eq!(body.len(), 65_536);
     let raw = format!(
-        r#"{{"id":"{}","request":{{"admin_call":{{"operation":"usage.document","body":{},"deadline_ms":1000}}}}}}"#,
+        r#"{{"id":"{}","request":{{"admin_call":{{"operation":"logs.recent","body":{},"deadline_ms":1000}}}}}}"#,
         id(10),
         body
     );
@@ -309,7 +309,7 @@ fn native_admin_midstream_auth_end_preserves_unknown_effects_and_prevents_reopen
         if code == "admin_session_invalid" {
             let refused = client.ask(&frame(
                 12,
-                json!({"admin_call":{"operation":"usage.document","body":{},"deadline_ms":1000}}),
+                json!({"admin_call":{"operation":"logs.recent","body":{},"deadline_ms":1000}}),
             ));
             assert_eq!(refused["outcome"]["code"], "admin_session_closing");
             assert_eq!(*service.log.lock().unwrap(), vec!["open", "call", "read"]);

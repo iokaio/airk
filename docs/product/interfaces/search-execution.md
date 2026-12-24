@@ -1,5 +1,11 @@
 # Search execution and helper availability
 
+AIRK 1.10 searches indexed text and extracted facts with deterministic ranking. Use `terms`, `phrase` or `exact` matching, plus category and file filters. Check coverage and freshness along with the hit list. `--strict` in the CLI requires the read's coverage, freshness and verification checks to pass. [Search command](../../cli-reference.md#airk-search)
+
+## Earlier lexical fallback and helper availability
+
+The rest of this page documents the earlier vector and hybrid search implementations.
+
 The 1.8.8 P6c working implementation distinguishes the search that ran from
 indexed readiness and live-source verification. Qualification is recorded in the
 [implementation ledger](../../research/implementation-v190.md).

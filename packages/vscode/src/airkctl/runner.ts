@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The only place the extension starts a process (plan §4.4 "one spawning
-//! module"). Reviewed roster, pinned by src/test/explorerBoundaries.test.ts:
-//! the verified `airk` (one-shots and `session`), Windows PowerShell for
-//! the Authenticode and ACL observation and macOS `codesign` before the first
-//! `airk` execution. Explicit bootstrap additionally runs its verified official
-//! installer and fixed OS archive/mount/ACL tools. None is another AIRK transport.
+//! The only place the extension starts a process. Reviewed roster, pinned by
+//! src/test/boundaries.test.ts: the verified `airk` (one-shots and `session`),
+//! Windows PowerShell for the Authenticode and ACL observation and macOS
+//! `codesign` before the first `airk` execution. Approved setup additionally runs
+//! the installer from this extension's own package and fixed OS archive, mount,
+//! ACL and process tools. None is another AIRK transport.
 import { spawn } from 'node:child_process';
+import * as path from 'node:path';
 import type { ErrorLine, ExitClass } from '../generated/i2';
 
 export const EXIT_CLASSES: readonly ExitClass[] = ['success', 'refused', 'usage', 'service_missing', 'incompatible_pair',
@@ -21,8 +22,8 @@ export function mutationPossible(klass: ExitClass): 'yes' | 'no' | 'maybe' | 'un
 
 export const MAX_ERROR_MESSAGE_CHARS = 4096;
 const ERROR_KEYS = new Set(['airkctl_error', 'class', 'code', 'retryable', 'retry_after_ms', 'message', 'native']);
-/** Decode and validate one error line exactly as `ErrorLine::validate` does;
- * returns undefined for anything else (the line is then plain stderr). */
+/** Decode one `airkctl_error:1` line exactly as `ErrorLine::validate` does; anything
+ * else is undefined. Only the private setup commands and session frames carry it. */
 export function parseErrorLine(input: unknown): ErrorLine | undefined {
     if (!input || typeof input !== 'object' || Array.isArray(input)) { return undefined; }
     const line = input as Record<string, unknown>;
@@ -53,6 +54,8 @@ export interface ProcessOptions {
     readonly timeoutMs: number; readonly maxStdout: number; readonly maxStderr: number;
     /** Admitted setup owns cancellation/recovery; observation limits must not kill it. */
     readonly preserveProcessOnLimit?: boolean;
+    /** Stops the process and what it started. Only for a program that changes nothing. */
+    readonly signal?: AbortSignal;
 }
 export type Spawner = (file: string, args: readonly string[], options: ProcessOptions) => Promise<ProcessResult>;
 
@@ -67,8 +70,14 @@ export const spawnBounded: Spawner = (file, args, options) => new Promise(resolv
     }
     const out: Buffer[] = [], err: Buffer[] = [];
     let outBytes = 0, errBytes = 0, overflow = false, timedOut = false, settled = false;
+    // The Windows installer works in a child of its own, which would outlive it.
+    const stop = () => {
+        if (!options.signal || process.platform !== 'win32' || child.pid === undefined) { child.kill(); return; }
+        spawn(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' })
+            .on('error', () => child.kill());
+    };
     const finish = (exitCode: number | null, signal: string | null) => {
-        if (settled) { return; } settled = true; clearTimeout(timer);
+        if (settled) { return; } settled = true; clearTimeout(timer); options.signal?.removeEventListener('abort', stop);
         resolve({ exitCode, signal, stdout: Buffer.concat(out), stderr: Buffer.concat(err), timedOut, overflow });
     };
     const limit = () => {
@@ -78,7 +87,7 @@ export const spawnBounded: Spawner = (file, args, options) => new Promise(resolv
             (child.stderr as unknown as {unref?():void}).unref?.();
             finish(null,null);
         }
-        else { child.kill(); }
+        else { stop(); }
     };
     const timer = setTimeout(() => { timedOut = true; limit(); }, Math.max(1, options.timeoutMs));
     child.stdout!.on('data', (bytes: Buffer) => {
@@ -97,10 +106,11 @@ export const spawnBounded: Spawner = (file, args, options) => new Promise(resolv
     child.on('close', (code, signal) => finish(code, signal));
     child.stdin!.on('error', () => { /* Reported by the exit status. */ });
     child.stdin!.end(options.input ?? '');
+    if (options.signal?.aborted) { stop(); } else { options.signal?.addEventListener('abort', stop, { once: true }); }
 });
 
-/** The environment every `airk` child receives: the caller's, with the
- * client marker and JSON error lines. */
+/** The environment every `airk` child receives: the caller's, with the client marker
+ * and JSON error lines for the private commands. */
 export function airkctlEnvironment(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
     return { ...base, AIRK_CLIENT: 'vscode', AIRK_ERROR_FORMAT: 'json' };
 }

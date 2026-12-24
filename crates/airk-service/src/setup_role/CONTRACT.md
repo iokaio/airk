@@ -13,7 +13,10 @@ and remove an AIRK Service installation (U33: no third executable):
 - `airksvc __airk_role setup --operation <absolute path> [--plan | --prepare]`
   consumes one `airk-setup-operation/1` file and runs the §5.6 transaction.
 - `airksvc __airk_role service-login --install-id <32 hex>` is the entry the
-  login registration starts.
+  login registration starts. On Windows the login entry attempts to release
+  its console before serving, including when other processes share it. The
+  service continues startup when it has no console or console cleanup fails.
+  Redirected streams are preserved.
 - `airksvc __airk_role setup --operation <original-operation-request.json>
   --seal-inno` seals finalized Inno EXE/DAT custody after native completion and
   wrapper PATH success. This Windows-only mode requires the original successful
@@ -42,36 +45,41 @@ and remove an AIRK Service installation (U33: no third executable):
 
 Removal kinds (`uninstall`, `purge`) take no `--prepare`.
 
-### Windows schema-1 clean break
+### Windows uninstall of a schema-1 installation
 
-Windows Inno setup recognizes an earlier `airk-install-record/1`.
-A live predecessor returns `predecessor_uninstall_required` regardless of
-reset consent. The message names the version and program path and tells the
-user to uninstall through Windows Settings or the original uninstaller, then
-run Setup again. The original uninstall owns drain, login unregistration,
-pointer and record removal, and registry and program cleanup.
+Windows Inno setup recognizes an earlier `airk-install-record/1` (AIRK 1.8.213
+or earlier). A live predecessor returns `predecessor_uninstall_required`. The
+message names the version and program path and tells the user to uninstall
+through Windows Settings or the original uninstaller, then run Setup again. The
+original uninstall owns drain, login unregistration, pointer and record removal,
+and registry and program cleanup.
 
-A settled original uninstall can still own old roots after removing the
-pointer and program record. `--plan` reports the original version and the
-locations to reset and writes a private `predecessor-reset.txt` containing
-the disclosed record digest. An unknown schema returns
-`install_file_unknown_schema` and directs users to their original
-uninstaller or support.
+A settled original uninstall can still own the setup slot after it removed the
+pointer and the program record. Setup then frees the slot and deletes no data
+(owner decision of 22 December 2026; the consented reset of earlier releases no
+longer exists):
 
-`--retire-predecessor` takes the candidate install operation and the
-disclosed digest. It requires both existing acknowledgement flags, checks
-settled removal custody under the native installation lock, and rejects
-changed ownership. Missing consent returns
-`predecessor_acknowledgement_required`.
+- `--plan` names the original version and program folder. The folders that a
+  "Keep my indexes and settings" uninstall left behind appear as kept data of
+  another version, with the statement that Setup uses new storage. It asks for no
+  consent. It writes a private `settled-predecessor.txt` with the digest of the
+  original installation record.
+- `--retire-predecessor` takes the candidate install operation and that digest.
+  Under the native installation lock it checks the settled custody again: the
+  exact active record, the setup authority, the identity of every folder that
+  still exists, the closed original receipt and the absence of a live pointer or
+  record. It removes the bound Inno handoff from the program folder, which must
+  hold nothing else, and archives `active-setup.json` under `setup-history`. It
+  changes no other file.
+- `--prepare` refuses with `settled_predecessor_pending` until that is done.
 
-After the original uninstall settles, the native role checks the source
-roster and storage scope before applying the existing rooted purge to the
-predecessor's index data, service state, cache and logs. It removes the
-remaining bound Inno handoff and archives `active-setup.json` with the
-original setup and retained receipts. It keeps existing archives as
-history. The normal installation path then requires empty roots, with
-the usual exception for private setup receipts, and creates a fresh
-installation and catalog.
+Changed or unproven custody refuses with `settled_predecessor_refused` or
+`setup_owner_refused`, and an uninstall that has not settled keeps the slot. An
+unknown schema returns `install_file_unknown_schema` and directs users to their
+original uninstaller or support. The archived record still names the old folders,
+so a later setup neither places new storage there nor forgets them. Folders that
+hold nothing but setup receipts, as the earlier reset left them, are not named.
+Reset acknowledgements in the operation are accepted and have no effect here.
 
 The payload inventory `payload-inventory.json` (`airk-service-payload/1`,
 written by `scripts/build-local-service-installer.py` for Windows and by the
@@ -121,7 +129,7 @@ C7's `admin-assets.json` producer lands.
    mode it runs from `<program>/<executables.airk>`; for a removal with an
    installation at the same locations, it is that record's `airk`.
 4. One operation per user at a time: the owner-private lock
-   `install-pointer/install.lock` beside the fixed pointer
+   `install-pointer/install.lock` beside the fixed pointer (waits up to five seconds on native lock contention)
    (`installation_in_progress`).
 
 Single use: the operation file (and its folder's inventory and plan copies)
@@ -129,6 +137,17 @@ is deleted when the receipt closes. A failure closes the receipt with
 `failure`; an interruption leaves it open for a resume.
 
 ### Private transaction custody and recovery
+
+A current same-package Windows wrapper can
+reconstruct the canonical request from its private active owner. Recovery
+uses the original locations, options, inventory, admission time and phases.
+Interrupted Windows placement accepts files that match the old inventory
+or the resumed package and refuses changed content by name. A successful
+terminal receipt can settle its owner after the published installation or
+removal is reverified. A failed publication, or an expired operation with
+its complete pair already published, can supply its exact inventory to a
+verified upgrade, repair or uninstall. An admitted removal
+keeps its original deletion consent.
 
 The reviewed Core `setup_recovery::active::ActiveSetup` is the durable owner
 beside the fixed pointer. Setup holds the native installation lock before
@@ -176,16 +195,42 @@ The state root may contain setup receipts. An admitted placing operation
 resumes under its original custody and exact inventory. The inventory version
 must equal the setup executable's build.
 
-### Current-format Windows replacement
+A newer Mac disk image may complete an older, admitted CLI removal. Setup
+names the exact retained request and gives the command to resume it from the
+current signed disk image. The native worker checks the original operation,
+inventory, receipt, installation snapshots and roots, and verifies the
+retained executable's owner, mode, link count and digest. Mac recovery custody
+allows deny-only ACLs. The worker verifies its own Developer ID against the
+original installation and resumes the saved deletion choice. Placement and
+new removal still require their own pinned images. Linux continues through
+the verified retained executable. Inno uses its original uninstall handoff.
 
-A Windows Inno plan classifies a verified `airk-install-record/2` at the same
-five locations as `upgrade` for a newer release or `repair` for the installed
-release. It refuses an older candidate, a change of roots, or a reset request.
-The existing installation must have a verified pair, finalized Inno custody
-and a completed payload inventory. Existing candidate destinations and
-predecessor-only payload files must be regular private files that match the
-original approved inventory. Other files do not authorize replacement or
-removal.
+### Current-format in-place replacement
+
+After settlement, startup and replacement can recreate a missing cache or log
+folder. A remade folder must be private and owned by the current user, and is
+reported and used in place. Purge refuses to delete files in a changed
+folder. Data and state ownership stay bound to the original folders. Restore
+the folder named in the refusal to its original path before retrying. The
+saved Unix inode is compared after verifying the live owner and permissions.
+A change in the device number alone does not prevent setup or startup.
+
+Native setup matches Windows Inno, Linux shell and macOS disk image requests
+to installations of the same type on their own host. A verified
+`airk-install-record/2` at the same five locations classifies as `upgrade`
+for a newer release or `repair` for the installed release. Setup refuses an
+older candidate, a change of roots, or a reset request before draining the
+service. The existing installation must have a verified pair and completed
+payload inventory. A replacement request without that installation cannot
+create a fresh installation.
+
+Windows Inno also requires finalized Inno custody. Its existing candidate
+destinations and predecessor-only payload files must be regular private
+files matching the original approved inventory. Installed Unix payload
+files may be readable by other users. They must be regular, owned by the
+setup user, single-linked, and writable only by the owner. Setup compares
+their length and digest with the approved inventory. Requests, receipts
+and private installation records still require owner-only access.
 
 Prepare saves the original inventory under the admitted operation in the
 private setup receipts before Inno can replace it. Completion verifies the
@@ -200,9 +245,82 @@ candidate and removes only empty directories through the pinned program
 root. Setup treats missing directories as already removed and preserves
 nonempty directories. Directory opens refuse reparse points.
 
-Native setup checks the recorded `airk-state/1`, saved registry and catalog
+This section applies when the installed record names this build's state
+identity. Any other identity is a [replacement source](#managed-state-generations).
+
+#### Reuse, repair and the installer result (1.10.0)
+
+`--plan` for a managed installation chooses exactly one action:
+
+| Action | When |
+|---|---|
+| `install` | No managed installation exists |
+| `reuse` | The same release is installed, settled and healthy |
+| `repair` | The same release is installed and one of its checks fails |
+| `upgrade` | The installed release is older and has the current state identity |
+| `replace` | The installed state identity differs, so the program is replaced and storage starts fresh |
+
+A newer installed release has no action: setup refuses with
+`in_place_downgrade_refused`. Reuse has one definition, `reuse::verify_healthy`.
+It needs a settled setup, the current state identity, the same version and
+target, the payload inventory that the completed setup approved, finalized Inno
+custody on Windows, every payload file at its listed length and digest, and
+the recorded signature on both executables. A different build of the same
+version is not reused. The error names the first difference, which becomes the
+repair reason. The check reads only.
+
+The choice is a review. `--plan` still consumes nothing, and a caller that wants
+the files placed again can ask for repair although reuse is offered.
+
+`--prepare` rechecks under the setup lock. When the installed record changed
+since the review and the installation is now a healthy copy of this package,
+another installer finished first. Setup then stops with `setup_already_current`,
+publishes `reuse` with the winner's recorded locations and places nothing. This
+decision is made once, under the wrapper lease and the setup lock, before the
+stale-review refusal. Both waits share one budget of five seconds. It starts with
+the wait of the outer wrapper, which passes its end as `--wait-until` in Unix
+milliseconds to `--confirm-review`, `--retire-predecessor` and `--prepare`. After
+that time these steps take the setup lock without waiting. A setup that
+is not settled is never reported as `reuse`. A changed installation that is not
+healthy takes the ordinary review checks and is never reused.
+
+Each run writes `installer-result.json` (`airk-installer-result/1`) beside its
+operation. This file is the machine-readable outcome for the VS Code extension
+and `airk service repair`. Wrappers copy it and never compose or change it.
+
+| `state` | Written by | Fields besides `schema` and `package_version` |
+|---|---|---|
+| `reviewed` | `--plan`, the `setup_already_current` stop and Windows resume discovery | `action`, `locations`, `installed`, `damage`, `blockers`, `needs_acknowledgement`, `summary` |
+| `complete` | `--report-complete`, after the wrapper's last platform step | `action`, `locations`, `installed`, `summary` |
+| `failed` | Any refused or interrupted plan or placement of a managed installer, and `--report-failure` when a wrapper step fails | `code`, `message` |
+
+`installed` holds `version`, `program`, `service`, `cli` and `shortcut`, or
+null. `action` also has the value `resume` when Windows finds this package's
+own unfinished setup. When the wrapper itself fails between the native review
+and the approval, the result is `failed` with its reason, not that review. A
+placing run withdraws an older result only when its exact
+request owns setup, and only this user's own file in that slot. A refused or
+invalid operation never removes a result. `--report-complete` first confirms the settled receipt and
+the installed pair. A resumed operation publishes a new result, also when only
+its outer steps were left. The result is information only. No setup, removal or
+recovery decision reads it, and it grants no authority. Removals write none.
+`plan-action.txt` holds the action for the wrappers.
+
+`summary` is text for people. In a review it is the text of `plan.txt`. In a
+complete result it says what this setup did with indexes and settings: kept in
+place, used again, indexed again, or left beside new storage. The extension shows
+it after a finished setup.
+Setup writes it from the settled operation and its receipt, not from the review.
+The field was added to the complete state on 22 December 2026 as an approved
+contract decision. The schema name stays `airk-installer-result/1`, because
+every reader of a complete result ignores fields that it does not know.
+
+Native setup checks the current state identity, saved registry and catalog
 capabilities, and retained index formats using the store's read-only
-publication readers. After the drain and verified image exit, setup uses
+publication readers. The store checks live catalog indexes and registered
+bindings. Retired, unregistered storage may contain cleanup remnants without
+blocking upgrade, repair or adoption of kept data. Refusals for live storage
+include its index or collection name. After the drain and verified image exit, setup uses
 the native service lease to recover and checkpoint a WAL registry before
 replacement or removal. An incomplete file set or an unproven checkpoint
 refuses the operation with the retained files available for diagnosis.
@@ -224,6 +342,107 @@ the restarted service endpoint. If a local process still holds an installed exec
 the user to close it before retrying. The wrapper uses the original operation
 for verified placement, publication, service startup and recovery.
 
+### Standalone Linux and macOS replacement (decision 131)
+
+Under the existing outer wrapper lease and native installation lock, the
+Linux shell installer and macOS disk image retain the canonical request,
+approved inventory and verified payload in an owner-private
+`program/.airk-replacement-<operation-id>` folder. The temporary `.partial`
+sibling carries the same request. Before checking free space, setup removes
+only private stages whose exact names and canonical requests match this
+installation and where no active, recorded or archived owner exists. It
+preserves and reports entries it cannot verify.
+
+Setup syncs the payload and publishes the ready directory. It then rechecks
+the installed pair and the staged payload under both locks. Until it
+publishes the active setup record to begin the drain, the installed program,
+record, pointer, state and login registration remain unchanged. The previous
+service can start normally after an interrupted staging attempt releases
+the lock.
+
+The active owner keeps the original operation even if it expires or setup
+records a failure. The installer prints the exact recovery command before
+stopping the service and when a later run finds an unfinished replacement.
+A retained, verified executable can finish that operation under the same two
+locks. A missing stage can be restored from the exact original package.
+Native recovery prints the same success message as the installer.
+
+Linux checks every candidate destination before publication. It admits an
+absent file or bytes from the exact old or new inventory. For a changed
+destination it preserves the file and gives the recovery action. Setup copies
+each approved replacement to a file in the same opened parent, verifies the
+copy and renames it into place. Exact new bytes allow a repeat after a partial
+placement. Setup removes an old-only file only when its bytes still match
+the approved predecessor. It reports changed and unlisted entries and leaves
+empty folders.
+
+macOS checks that the original program volume supports an atomic app exchange
+before admitting or draining the operation. Setup keeps the verified candidate
+app in the retained payload and makes a separate verified copy under the same
+stage's private placement folder. It copies extended attributes within the
+process that holds the installer lease. Free-space admission includes both
+copies. The recovery command always names the retained payload.
+Placement exchanges the app in the placement folder with the installed app
+on the same volume. A repeat recognizes the exact candidate in the program
+folder and leaves it in place. The displaced app stays in the private
+placement folder until the new service is healthy. An explicit
+no-start choice retains it and reports its path. A failed start keeps the
+published pair and retained files, so the original request can retry startup.
+
+Setup verifies the placed inventory before publishing the record and pointer.
+The original install ID and five roots stay bound. Login startup, existing
+aliases and the canonical command link retain their original registration.
+
+An authenticated later installer plan reports the retained operation before
+reading a possibly mixed installed pair. An intact stage gives one exact
+command for the verified staged or placed setup image and original request.
+If the stage is missing or damaged, setup identifies the exact package
+required. When that package is present, setup copies the original request and
+approved inventory into its retained private plan work folder and prints the
+exact recovery command. A damaged ready folder must be moved aside and
+preserved before rebuilding it. A direct Complete holds the same private
+`wrapper.lock` before taking the native lock and verifies the exact owner and
+image location. An inherited original wrapper lease remains valid. Setup
+adds no fields, phases or digest inputs to the operation, receipt or record.
+
+While an unsettled owner refuses a start, the refusal keeps
+`installation_in_progress` and the operation ID and adds what is unfinished and
+the next step. Core's `ActiveSetup::start_refusal` owns the words and selects
+them by operation kind and requester. The stage cannot show whether setup still
+runs, so the next step first says to wait for it. The detached service has no terminal, so
+the client reads the same words through `install_reader::start_refusal` when a
+start ends early or the installed files do not verify. If Prepare or a wrapped
+Complete fails after admission, setup prints the exact recovery command again.
+Both Unix wrappers say that nothing was placed only if this operation does not
+own the installation.
+
+### Replacement verification and program cleanup
+
+Upgrade, repair and reuse of kept state report each registered index whose
+storage is absent. The catalog registration is retained and setup proceeds
+with the other indexes. An initialized but unopened index has no publication
+to verify and needs no current-object gate. Setup refuses damaged storage,
+names the affected index, and provides the retirement command for an active
+catalog index. The retained-publication check keeps its five-second budget.
+
+Same-package repair can replace a missing service or CLI executable from the
+verified candidate inventory. The original private install record, inventory
+and location checks still apply, and surviving executables must match their
+recorded bytes and signer. On Windows, repair can also run with a missing EXE
+or DAT from a sealed Inno handoff. A surviving uninstaller file must match the
+handoff, and a surviving EXE must pass the original signer check. Startup
+still requires both original uninstaller files. Inno recreates its own files
+and native setup verifies them when it seals the repaired installation.
+
+A Setup that is killed while it places files leaves Inno's temporary files in the
+program folder. Native setup removes them when it seals the next finished run, and
+before an uninstall checks the program folder. `inno/temporaries.rs` holds the
+proof. The name `is-XXXXXXXXXX.tmp` alone is none. The file must also be private,
+lie in the folder of a file of this package and have its exact length. Its content
+must be the start of that installed, verified file with only zeros after it. The
+installed uninstaller counts as such a file. Everything else stays, for example an
+empty file or a part of another version's package, and the uninstall names it.
+
 The Windows repair and interrupted-upgrade regressions use a private I4
 pointer and an activated catalog with a searchable index. They run native
 plan, prepare, recovery projections, completion, sealing and startup
@@ -243,18 +462,119 @@ before disposition. A replacement is preserved. Unix uses original dirfds
 for approved tracked names and never follows renamed roots or symlinked
 ancestors. It does not claim atomic content comparison plus unlink against
 arbitrary uncooperative same-user writers; current wrappers honor the native
-transaction fence. Empty Unix program roots/directories are preserved and
-reported because no equally strong identity-bound directory removal has been
-qualified. No pathname-removal fallback invents continuity evidence.
+transaction fence. A Unix purge removes verified empty program inventory
+directories owned by the user and protected from group and other writes,
+including the default 0755 directories. It also removes the original empty
+program root. Setup retains the original
+directory handle, opens the named child relative to its protected parent,
+checks the live identity and device, and uses empty-directory removal on
+that parent. This excludes files, links and nonempty directories. The POSIX
+operation does not make an atomic identity-and-unlink claim. Unix Keep
+preserves the empty program root.
 
-Installer::Portable uses native program cleanup on Windows too. It never
-delegates to Inno or consumes PATH, login or trust integration ownership merely
-from portable locations. Its retained external recovery runtime includes the
-full approved payload inventory/bundle, so removing tracked program files does
-not erase the setup executable's dependencies or original request. The CLI
+A fresh Linux installer or macOS disk image can reuse the program folder
+after removal. Plan and Prepare check the entire directory tree within
+the 8,192-entry program walk limit. The root and every directory must
+belong to the installing user and forbid group and other writes. A file,
+link, special entry, unreadable tree or directory at a new file destination
+blocks placement. Empty directories outside the new payload may stay.
+This exception does not admit a partial payload as a fresh installation.
+
+The private Windows I4 fixture uses native program cleanup for its portable
+test carrier. Its installer class grants no Inno, PATH, login or trust
+integration ownership. The retained external recovery runtime includes the
+full approved payload inventory and bundle, so removing tracked program files
+does not erase the setup executable's dependencies or original request. The CLI
 syncs the recovery directories deepest first, with the recovery root last. It
 opens and checks one private directory chain at a time so descriptor use scales
 with directory depth.
+
+### Which kept data Windows Setup uses
+
+The owner decided on 22 December 2026 that a new Windows installation uses the
+data of the last "Keep my indexes and settings" uninstall again. `kept::select`
+makes this choice while Setup projects the placement, so the review, the wrapper
+lease recheck, `--confirm-review` and `--prepare` all make the same one. The
+checks of the kept data stay in `transaction::Owner::kept_removal`.
+
+The choice applies when no installation exists and no other setup or removal is
+at work. An abandoned setup of another operation does not hide kept data.
+Setup groups every settled record of the active slot and `setup-history` by its
+base folders. In each group the latest settlement decides. It is a candidate
+only if it is a Keep by the Inno uninstaller, so "Remove everything" and any
+later installation below the same base folders end an earlier Keep. A base folder
+that nobody named fits every candidate. A named one must be the base folder of
+the kept data for the same role.
+
+The newest candidate that fits decides alone. If it is of another version or its
+data is gone, Setup starts with new storage and does not go on to an older one.
+The older ones are named and left. The person gets one of them by naming its base
+folders. Two newest candidates with the same admission time stop Setup with
+`kept_data_ambiguous`, also with different base folders.
+
+The installer page always shows four base folders. `--review-unchosen-bases`
+names the roles (`data,state,cache,logs`) that nobody chose, so a review, a
+confirmation and a Prepare with all four `--review-<role>-base` values make the
+same choice as the first review. Without the option every given base is a chosen
+one.
+
+Setup proves the data that it is going to use. For data that it leaves alone it
+proves nothing, changes nothing and names the folders.
+
+| Kept data | New installation |
+|---|---|
+| Verified, all formats current | Uses the four kept folders. Folders, groups, settings, agent availability and publications stay. Nothing is indexed again. |
+| Verified, but an index has an older format | Uses the four kept folders. Setup queues one explicit rebuild for each such index. Until it ends, readers get `index_old_format`, never the old index. Like every rebuild it replaces the old index files. |
+| Another state contract, folder layout, registry schema or catalog contract | New storage. The kept folders are named and left as they are. No reader or converter for the old format exists. |
+| Other base folders were named, or a newer Keep is used | New storage, or the newer Keep. The other kept folders are named and left as they are. |
+| Both the data and the state folder are gone | New storage. The review names the missing folders. A remaining cache or logs folder is left. |
+| Missing or replaced data or state folder, replaced cache or logs folder, unverifiable receipt or custody, leftover program file, damaged registry or index | Setup changes nothing. It names the reason and says how to start with other folders. |
+
+A registry with the schema number of this build and other tables is damage, not
+another version. The refusals keep their codes: `kept_data_unverified`,
+`kept_data_ambiguous`, `kept_data_format_unsupported` and
+`kept_program_cleanup_incomplete`. A refusal and new storage delete, move or
+change no kept file.
+
+New storage may not begin inside a folder of any other Keep that still exists, or
+around one. `kept::require_apart` refuses such a choice with `location_refused`,
+also when only `setup-history` still names the folder, and when only the cache or
+the logs of that Keep remain.
+
+`--confirm-review` and `--prepare` compare their own choice with the
+`plan-storage.txt` of the review beside the request. Another choice, such as an
+index that has an older format by now, is `setup_review_changed`.
+
+The installation gets a new install ID and keeps the folder names of the
+installation that created the storage. The ID in a managed path therefore names
+the creator of the storage. An installation whose own ID differs uses kept
+storage. Resume and the complete result read the choice from this, so no saved
+format has a new field.
+
+Setup queues the rebuilds after admission, when the placed files are verified,
+and before the first service start. It holds the service lease and checkpoints
+the registry afterwards. The request key follows from the operation ID and the
+index, so a resumed Setup queues each index once. A refused or cancelled Setup
+leaves the kept registry as it was. The receipt lists such an index as not queued
+until the registry answers. An accepted job makes it an index that is indexed
+again, and so does an index that a resumed Setup finds in the current format. If
+the registry refuses the job, or a resumed Setup finds the storage of the index
+unavailable, the leftover report, the complete result and the finish page say so
+and tell the user to rebuild the index in AIRK Management.
+
+The review and the complete result name the folders, the indexes that are indexed
+again and the kept data that is not used. Each names at most 20 folders that Setup
+leaves alone and counts the others. The overlap check covers all of them. A
+complete result with new storage beside kept data tells the user to add the
+folders again. The fresh receipt lists the same facts as leftovers. `plan-storage.txt` tells the wrapper which storage was chosen:
+`installed`, `new`, `kept` or `kept_reindex`. The recovery field `keeps-indexes`
+is `true`, `false`, `reindex` or, when a rebuild was not possible, `reindex_refused`. The
+wrapper reads it again after completion, before it writes the finish page.
+
+Two limits are known. Setup compares new folders with the folders of the last
+settled uninstall in each set of base folders, not with those of older ones there.
+A receipt holds 256 notes. After dozens of kept uninstalls in separate folders, the
+count of folders that are not named can be too low and an index note can be missing.
 
 ### Recovery from failed or abandoned installs (decision 15 Nov 2026)
 
@@ -265,11 +585,45 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   the installation lock archives an unsettled owner of another operation
   when that owner's own receipt is closed with a failure, or `now >=` its
   operation's `expires_unix_ms`. The exact owner bytes go to
-  `<pointer folder>/setup-history/superseded/<operation>-<sha256>.json`, then
+  `<pointer folder>/setup-history/superseded/<operation>-<sha256>.json`. An
+  owner that keeps an installation, because it was replacing one or had already
+  published its own, stays active until the new package has passed its
+  preflight. Admission then checks that the archived bytes are still the active
+  ones and replaces `active-setup.json` in one write, so a refusal or an
+  interruption before that write changes no owner. For any other owner,
   `active-setup.json` is removed. The pointer and record are untouched, so a
   published candidate becomes the existing installation. A settled owner, the
-  same operation, an unfinished removal and a live owner are unchanged. `--plan` only reports it
-  (`takeover`). The new receipt records a `superseded:` leftover.
+  same operation and a live owner are unchanged. An exact login-only completion
+  follows the completed-installation path in decision 150. `--plan` only reports the
+  takeover. The new receipt records a `superseded:` leftover.
+  Decision 149 extends this archive to an abandoned removal that is still
+  `Admitted`, has no recorded work and can prove the exact original pointer,
+  record and all five root identities. An admitted owner with a `Locked` step
+  from an older execution cannot prove that drain never began. A removal with
+  any possible effects keeps its original owner and must finish with that
+  request.
+  The new package may reuse a storage folder only when the abandoned placement
+  of a storage replacement was never published, its owner file binds that
+  folder by native identity, and the folder is empty. The state folder may also
+  hold what setup writes there before it publishes, each file read and verified:
+  receipts (`setup/<operation>.json`, `setup/failures/`), the earlier package's
+  inventory (`setup/prior-inventories/`) and this installation's
+  `login/login-carry.json`. The main and archived failure receipts bind the
+  operation ID and digest of the active owner or a verified superseded owner
+  of the same state folder. Its native identity must be present and match the
+  active placement, allowing for a reassigned Unix device number at the same
+  inode. Each retained prior inventory binds its owning operation and the
+  earlier package that operation recorded. Any other entry
+  at any depth is left unchanged and refuses the folder, as does any other
+  existing folder. The refusal is
+  `fresh_location_occupied`; it names the folder and says
+  to move or delete it and run setup again. Once program files are partly in
+  place, only the package that started can continue, and the refusal names its
+  version.
+  A Linux shell or macOS disk image replacement keeps its exact admitted
+  owner to protect retained staging and allow interrupted placement to resume.
+  Expiry and a failed receipt still require the exact original operation,
+  including after publication if the new service does not start.
 - **Current-format Windows reinstall.** Plan can reuse the original private
   program root of a settled Inno removal when its remaining entries are
   empty payload directories or the sealed `airk-inno-handoff/1` for the
@@ -283,8 +637,9 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   reuse. The plan used by both installer modes leads with the location or
   custody problem. Program cleanup needs no reset acknowledgement.
   The private receipts in the state root stay available for custody and do
-  not block a fresh install. Decision 77 lets Windows Setup and portable setup
-  adopt roots from a settled current-format Inno or portable keep-data removal.
+  not block a fresh install. Windows Setup can adopt roots from a settled
+  Inno keep-data removal with the current managed state contract. Historical
+  portable settlements remain readable for retained-root protection.
   Setup compares the active settlement and private
   `setup-history/<operation_id>.json` records for the four selected paths,
   ignoring path case on Windows. Only the latest matching settlement can
@@ -295,22 +650,29 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   original I4 image, absence of its pointer and record, and the original
   private data, state, cache and logs identities. A settled native receipt cannot establish that the outer Inno
   cleanup finished. A keep-data uninstall with an owned program file left
-  behind fails the portable uninstall receipt or the outer Inno uninstall,
-  as applicable. Any remaining program file blocks adoption. An empty owned
+  behind fails the outer Inno uninstall. Any remaining program file blocks adoption. An empty owned
   program directory or root may remain after a settled keep-data uninstall.
   Cleanup reports the empty tree as a leftover. On the next verified Windows
   Setup that reuses the retired Inno program location, Prepare clears the
   empty owned directories before placement and can reuse the empty root.
+  When the original wrapper files remain, Prepare verifies the EXE and DAT
+  against their handoff. The exact derived MSG name must hold a private,
+  regular, single-linked file of at most 1 MiB with the Inno messages header.
+  Prepare records the observed bytes and verifies them again at removal.
   Prepare or complete checks under the installation lock and refuses an
   answering service at the kept state location.
   Adoption requires the original data, state, cache and logs paths. Setup
+  names a missing original data or state folder and asks for its restoration
+  before either planning adoption or admitting a reinstall. Setup also
   checks the record's state contract and uses the store's read-only service
-  registry, catalog and index format checks. Unreadable or incompatible
-  formats refuse before admission. Setup rechecks the selected archive's
+  registry, catalog and index format checks. Damaged data refuses before
+  admission. Data of another version never stops an installation. See
+  [Which kept data Windows Setup uses](#which-kept-data-windows-setup-uses).
+  Setup rechecks the selected archive's
   authority and canonical bytes under the installation lock. Admission retains
   any unrelated active settled removal before atomically replacing its fixed
-  record. The new install ID reuses the kept catalog and publications without
-  reindexing.
+  record. The new install ID reuses the kept catalog and publications. Only an
+  index in an older format is indexed again.
 
   A fresh install with separate locations verifies the current private setup
   authority and flushes the canonical settled removal under
@@ -358,6 +720,13 @@ and the `service_manager` orphan-shape tests.
 
 ## Transaction (§5.6)
 
+Removal checks open CLI sessions, sign-in ownership and the Windows program
+roster before `Prepared` and the service drain. A refusal names the
+affected session, entry or file and releases the pristine removal fence.
+Checks after the boundary still verify the exact targets before editing
+them. Inno can complete native program cleanup while an ambiguous PATH
+receipt remains for the user to review.
+
 Pure in `plan.rs`, tested against `fixtures/split/i4/interruptions.json`.
 
 Placing kinds (`install`, `repair`, `upgrade`): `lock` → `retire_predecessors`
@@ -383,10 +752,16 @@ at the same path is never adopted as the original root.
   `--prepare` on Windows the program folder is then created owner-only
   (`prepare_root`) before placement, as the I4 readers require it private;
   each chosen folder is absent, empty, the
-  existing installation's, or (program, complete mode) holds only inventory
+  existing installation's, a verified directory-only Unix program tree for
+  fresh installer placement, or (program, complete mode) holds only inventory
   files, the record, the inventory, Inno's `unins###.{exe,dat,msg}` and the
   wrappers' `user-path-owner.txt` or `airkctl-link-owner.txt`.
   Removing kinds: the operation's locations equal the installation's.
+- A Linux system can put the home folders behind its own link, such as
+  `/home -> var/home`. Setup, start, repair and removal open folders behind such
+  a host link, and refuse every other link as before (`airk-process::directory`
+  states which links these are). A placement review records the resolved
+  spelling of the locations that it selects.
 - `retire_predecessors` (U13/U14): every existing pre-split install root is
   planned and retired through the existing receipts-only
   `runtime_install::replace_installation` (operation identity
@@ -421,22 +796,82 @@ at the same path is never adopted as the original root.
   Windows reads at most 16,385 bytes and accepts at most 8,192 UTF-16 code
   units of display text. It shows a short fallback when the summary is
   unavailable and a report or publication failure is known. The macOS and
-  Linux wrappers and portable setup
-  display the native summary on the terminal. Structured setup output retains
+  Linux wrappers display the native summary on the terminal. Structured setup output retains
   all receipt rows, including the original reasons and restart flags.
+CLI removal retains the original request and inventory beside an out-of-program
+recovery payload. A native refusal releases only the verified copy. The CLI
+retries cleanup after its admission child exits. Successful native removal
+prunes the copy after settlement and Windows Inno does so at final native
+cleanup. Remaining files are reported by location. Later setup clears
+verified copies of settled operations and can retry a refused copy when
+the exact failure receipt and native refusal prove it never began.
+
+A purge compares its cache and logs under pinned handles against the
+original placement's verified bindings. A re-made cache or logs folder is
+reported and left in place while removal continues.
+
 - `drain`: for the operation's and the existing record's control roots, a
   `Health` from this user's service whose reported image SHA-256 is the
-  existing record's or the payload's `airk`, then `Shutdown` fenced to its
-  instance and the exit of its process (90 s, the service's worst stop of about
-  60.25 s with margin; service_runtime CONTRACT.md "Stop and upgrade wait"). First, when installed images
+  existing record's or the payload's `airk`. Each root is asked in the control
+  protocol of its owner: `contracts.i1_protocol` of the verified installed
+  record for the installed service, and this build's protocol for a service
+  that this operation placed. Protocols from 1 to this build's are supported.
+  Any other recorded value refuses with `service_drain_unsupported` before
+  Setup announces the replacement, and leaves the installed AIRK running.
+  `effects/lifecycle.rs` is the only code that speaks an earlier protocol. It
+  can send `Health` and `Shutdown` and nothing else, and it never opens the
+  earlier registry. Every other client and route still requires this build's
+  protocol. The Health response has 30 seconds and a timeout fails the drain.
+  `Shutdown` is then fenced to its instance and the exit of its process (90 s,
+  the service's worst stop of about 60.25 s with margin; service_runtime
+  CONTRACT.md "Stop and upgrade wait"). Only a missing or refusing endpoint
+  means that no service runs. The exit of the identified process settles the
+  drain, whatever became of the request. Each refusal says whether the service
+  was asked to stop:
+
+  | Code | Asked to stop | What setup saw |
+  |---|---|---|
+  | `service_drain_unsupported` | no | the record names a protocol this setup cannot speak |
+  | `service_drain_unproven` | no | the service could not be identified, or no request could be sent |
+  | `service_drain_refused` | yes | it answered, but not that it is stopping |
+  | `service_drain_unconfirmed` | not certain | writing the request failed, so it may not have arrived |
+  | `service_drain_unconfirmed` | yes | the request was written; its answer was lost, or the exit could not be observed |
+  | `service_drain_timeout` | yes | it agreed and did not exit in 90 seconds |
+
+  First, when installed images
   exist and the step places or removes files, setup writes the I4
   replacement notice (`replacing.json` beside the pointer, ten minutes) so
-  editor windows end their `airk` sessions; the notice stays through
-  placement and is removed when the receipt closes (complete or failed).
+  editor windows end their `airk` sessions. For removal, owner checks precede
+  publication of this notice, and the installed CLI must exit before setup
+  records Prepared and stops the service. A refusal withdraws this
+  operation's notice even before Prepared. A pristine refusal restores the
+  exact archived placement when one exists, including its original root guards.
+  After the drain, setup observes
+  both installed images again before it can remove files. The notice stays
+  through placement and is removed when the receipt closes.
   Before placement or removal,
   every process running exactly an installed image (except this one) must
   exit by itself within 15 s (`installation_files_in_use`); nothing is
-  terminated. Re-observed until `placed` (or `login_unregistered`) is durable.
+  terminated by the process wait. The refusal lists the open paths and
+  process numbers and asks the user to close listed terminals or wait for
+  listed AIRK service or sign-in processes before retrying. It then gives
+  the VS Code guidance. One process may keep running: the installed `airk`
+  that started this setup and waits for it. For a removal that `airk`
+  requested it is the direct Unix parent. For a repair by the Linux or macOS
+  installer it is the nearest process above setup that is not `/bin/sh` or
+  `/bin/bash`, at most two shells up, because `airk service repair` starts
+  the installer script. Setup reads parents and images from the kernel,
+  before and after the process audit, and leaves that process out only when
+  the audit also finds it running the installed image as this user. A name,
+  argument or environment variable plays no part. Every other process blocks,
+  also one that runs the same image, and no other kind of setup looks above
+  the installer. A repair or upgrade that refuses here has already stopped
+  the service. Its operation stays unfinished, and setup prints the command
+  that finishes it. On macOS, after the removal is Prepared and the
+  service is drained, the authorized bundle unregisters its own login job
+  before setup waits for remaining image holders. Setup records the login
+  step after the wait and the registry checkpoint succeed. It re-observes
+  until `placed` or `login_unregistered` is durable.
   Process observation (`legacy_processes`) counts as unobserved only a
   process that could be this user's: on Windows an `OpenProcess` denial (5,
   another account) or invalid parameter (87, exited) is not a miss, nor is a
@@ -490,14 +925,37 @@ at the same path is never adopted as the original root.
 - `write_pointer`: last of the placement steps, only for a record the I4
   reader accepts; owner-only folder, temporary file + rename + folder sync.
 - `register_login` (Windows Task Scheduler, Linux systemd user unit) through
-  `ServiceManager::for_installation` (`airk-service-<hash>`, definition and
-  receipt under `<state>/login/` on Windows): registered without starting.
+  `ServiceManager::for_installation` (`airk-service-<install id>`, definition
+  and receipt under `<state>/login/` on Windows): registered without starting.
+  A pending [startup record](#sign-in-startup-across-a-replacement) is settled
+  first, whichever setup wrote it, and then decides sign-in startup for this
+  operation, whatever the wrapper asked for. A replacement that moved the state
+  folder registers nothing else.
   macOS uses the exact placed I4 bundle's SMAppService adapter described below;
-  approval requirements and refusals are reported. A failure is recorded
-  (`login_failed`) and makes completion unsuccessful.
-- `start`: the installed `airk --output json service start` (U94, one
-  start implementation). A failure is recorded and reported when the receipt
-  closes (`service_not_healthy`, non-zero exit), never hidden.
+  approval requirements and refusals are reported. A failure is recorded as
+  `login_failed`. Setup returns the native failure, keeps the owner at
+  `pair_published` and lets the original request retry registration. If all
+  other requested work finished, decision 150 recognizes the closed receipt as
+  proof of the installed pair for later operations. Native setup normalizes
+  and archives that proof under the installation lock before a different
+  operation is admitted. Read-only review leaves the original owner intact.
+- `start`: the installed `airk service start --unless-stopped --json`
+  (U94, one start implementation). The Healthy receipt records the health
+  document from the reply's `data`. A failed start reports the reply's error
+  message, with process diagnostics as a fallback. It is an automatic start, so setup never
+  clears a saved Stop. When the kept state has one, setup starts nothing and
+  records `started` with the outcome `stays_stopped`. That is a success, also
+  for a resumed setup: `healthy` is then not needed to close the receipt. Setup
+  prints `AIRK Service stays stopped, as you chose.` on standard error, which
+  the wrappers display. Before closing the receipt, Setup writes `stays-stopped.txt` beside
+  the operation for the wizard. A new installation has no saved Stop and starts.
+  Test: `in_place_journey::setup_keeps_a_saved_stop`. The CLI bounds post-launch readiness at 90 seconds.
+  It can re-probe read-only Health within that deadline after a native frame
+  read timeout while its child lives. A preflight timeout fails start before
+  launch. A failure is recorded and reported when the receipt closes
+  (`service_not_healthy`, non-zero exit), and the original setup request can
+  resume at the unsettled stage. The Windows wizard shows the readiness check
+  while finishing setup when startup was requested.
 - `retire_legacy_trust` (local trust plan C, 23 November 2026; phase
   `legacy_trust_retired`), before the start for placing kinds and in place of
   the old trust removal for removing kinds: `http_endpoint::legacy_trust::retire`
@@ -529,16 +987,15 @@ at the same path is never adopted as the original root.
   that still matches its size and SHA-256, then the inventory (matching the
   operation's digest), then the running `airk` last; the link named by
   `airkctl-link-owner.txt` only while it points at this `airk`, then the
-  receipt; then the folders left empty and the program folder. A changed or
+  receipt. Unix preserves empty program directories as described above. A changed or
   foreign file is left and listed as a leftover (`plan::program_removal`,
-  `plan::owned_link`, `plan::link_action`). A portable payload deletion
-  error, including a sharing violation, fails the native uninstall receipt.
-  Portable keep-data removal also fails if it lacks the approved original
-  inventory or finds a changed tracked file. The user can release the lock
-  and resume the exact original operation. An interruption after the running
+  `plan::owned_link`, `plan::link_action`). The private Windows I4 fixture uses its own
+  native removal with exact inventory and custody checks. An interruption after the running
   image is deleted cannot resume; its receipt stays open. Windows leaves the
   Inno-tracked files to the Inno uninstaller. A purge removes owned index data,
-  state, cache and logs. The state folder keeps setup receipts, and locations
+  state, cache and logs. The result and receipt name the state setup folder
+  with its receipts and the former install pointer's parent with the retained
+  ownership, history and exclusion records needed for later setup. Locations
   containing the program or pointer folder are refused. A purge requires
   explicit reset consent, registered source separation and native ownership
   of the selected index storage. External or unproved index storage and
@@ -622,7 +1079,11 @@ operation fence remain outside the cooperative installer serialization proof.
 
 Split signed plists invoke `__airk_role service-login-current`; this derives the
 installation ID only from strict current I4 and verifies the executing service
-path, bytes and C10 before automatic startup. Historical explicit-ID
+path, bytes and C10 before automatic startup. An admitted scheduled login
+exits successfully when the resident holds the exact service lease or when a
+saved Stop prevents automatic startup. Those exits leave the existing service
+or saved stop in effect under launchd's unsuccessful-exit condition and
+systemd's on-failure policy. Other startup refusals still fail. Historical explicit-ID
 `service-login` syntax is unchanged. The static signed plist does not contain a
 per-install random ID. `service-login-control --install-id <id> --action
 status|register|unregister [--operation <absolute-original-request>]` runs only
@@ -631,9 +1092,26 @@ owner and original receipt/roots; ordinary service mutations acquire install.loc
 and refuse any unsettled owner. Status cannot authorize mutation. The same
 SMAppService Objective-C bridge validates the exact split plist dictionary;
 legacy managed plists keep their original branch. RequiresApproval is reported
-as consent-required; registration never claims Enabled from API success alone. Transaction-owned
-login authorization reconciles the pointer in its retained authority directory;
+as consent-required. Setup accepts the Service Management `Submitted` observation
+only for the expected channel, bundle identifier, executable identifier and role
+arguments, with either the current user's running process at the exact installed
+image or, for an idle job, an enabled registration read by that signed bundle.
+A verified enabled registration can remain unloaded until login, and removal
+can unregister it in that state. Transaction-owned login authorization reconciles
+the pointer in its retained authority directory;
 it never substitutes the process-global pointer for that captured owner.
+
+During a newer signed DMG's recovery of an admitted older removal, native setup
+checks the retained owner's exact installation and observes its launchd job
+under the current user before invoking an older service. The archived settled
+placement and matching receipt must prove the original login choice. When the
+choice was off and launchd confirms absence, setup records the login step as
+absent. For a compatible job, the setup worker authorizes the exact installed
+bundle at Prepared before it calls the bundle-scoped OS API. NotRegistered and
+NotFound are successful absence observations. A legacy Service Management
+Submitted job that its installed bundle cannot prove is preserved and reported
+with System Settings steps and the exact resume command. Retrying verifies the
+current job and the same original removal again.
 
 
 A moved-program setup drains both exact old/new image sets and unregisters the
@@ -690,8 +1168,9 @@ selector was removed with the option, local trust plan C). Each
 returns one exact UTF-8 scalar (no BOM/newline/control) on stdout and atomically
 writes fixed owner-private recovery-<selector>.txt beside that same request.
 These derived files grant no independent authority; wrappers read only after
-successful verified helper exit. Completion-required is false only for exact
-settled successful original receipt and current pair/removal reconciliation;
+successful verified helper exit. Completion-required is false only for an exact
+settled owner with a verified receipt and current pair/removal reconciliation.
+A published login-only failure can be retried with its original request;
 placing success additionally verifies the full payload inventory (every placed
 file, both executables, admin digests) and actual C10. The split payload ships no
 `airk-runtime.json`; its pair identity is the I4 record. Read-only
@@ -706,20 +1185,67 @@ cleanup succeeds. A resume using the backup never deletes that backup. Normal
 operation.json remains consumed; no new operation/key or reconstructed inventory
 is created. Recovery projection can therefore reconcile successful removal even
 when the outer uninstaller already removed the program's inventory.
+Removal preflights purge scope before admitting a new owner. Native setup
+persists the existing `Prepared` stage before the first service drain or
+session notice. A refusal before that boundary releases the exact admitted
+owner when its original installation is still verified. The native diagnostic
+begins with `removal_not_started` so the caller can display the reason and avoid
+offering to resume that refusal. Receipts after an effect may have started
+still require the exact original request. Windows wrapper recovery projection
+reports the earlier operation's guidance without suggesting a resume of the
+new request. When Windows Setup can verify the original uninstaller pair,
+private saved request, retained image and inventory, it prints the complete
+PowerShell command even if the installed service image is still present.
+This also applies to a failed or expired admitted removal whose receipt
+cannot prove it stopped before drain. Startup guidance directs the user to
+Windows Setup for that verification. The user waits for the silent uninstaller
+to finish before running Setup again. On Unix, Setup verifies the retained
+CLI removal request, inventory and exact service image in the user's private
+recovery directory. It gives a shell command that runs that image with the
+original request, including a 1.9.0 request admitted before expiry. The command
+preserves the saved deletion choice and locations. On Unix the CLI waits for
+native removal, verifies its successful receipt and reports failure with a
+nonzero exit. For a removal, the native role exempts only its direct Unix
+parent from session drain when the saved CLI removal and same-user process
+audit identify it as the installed client. Other processes running the same
+image still block
+removal. Windows dispatches the removal in the background and explains how
+to continue if no receipt appears. External index storage blocks purge until native retirement has
+finished and its guard is clear. A retained policy registration remains in
+all source overlap checks. Within the admitted data root, Remove everything
+retires storage with a saved owner for the same catalog namespace and removes
+empty, regular writer advisories with valid collection names, including those
+left by retired indexes. Unproved entries remain in place and the result lists
+their paths, including directory names that cannot be verified. A resumed
+purge reopens the original, pinned state directory and uses its catalog
+after pointer removal. Catalog cleanup follows successful index storage
+cleanup. Setup can reuse the same verified data-directory object after a
+settled purge. It opens a fresh catalog and leaves the unproved files alone.
+
 Windows Inno calls `--finish-inno-removal` before committing its tracked
 cleanup. Inno 6.7.1 can release its launching uninstaller with success
 during tracked cleanup. The native role verifies the settled original
 operation and inventory, retains that inventory with its private receipts,
 then removes exact payload files, their empty directories and the handoff.
 Inno retains custody of its verified EXE/DAT pair and, if present, one `.msg`
-file with the same base name. Native cleanup verifies that this sibling is a
-same-user private regular file with one link and no alternate streams. Inno
-removes these files through its normal tracked cleanup. Native cleanup removes
-the program root when the Inno files are absent and the root is empty.
-A sharing violation, changed
-entry, nonempty owned directory or missing custody fails cleanup and
-prevents the wrapper from reporting completion. The original operation,
-native settlement receipt and cleanup diagnostics remain available for retry.
+file with the same base name. Native cleanup checks the owner, access rights,
+regular file type, single link and default stream for these entries, and the
+sealed length and SHA-256 of the EXE and DAT. It probes delete sharing for
+the EXE and optional messages file before Inno can signal success. Inno 6.7.1 holds the DAT open
+for exclusive read/write access before any uninstall script callback. On a
+DAT sharing violation, native cleanup checks the direct launcher's image
+against the sealed EXE bytes, finds a matching open file in that process and
+compares its native identity to a no-follow, metadata-only handle for the
+installed DAT. It hashes the complete DAT through a read-only view of that
+same open file without advancing Inno's file position. Both digest proofs
+use the existing sealed handoff format.
+
+Inno removes its files and registration through normal tracked cleanup.
+Native cleanup removes the program root when the Inno files are absent and
+the root is empty. An unrelated share conflict, changed entry, nonempty
+owned directory or missing custody fails cleanup before the wrapper reports
+completion. The original operation, native settlement receipt and cleanup
+diagnostics remain available for retry.
 
 Outer producer exclusion uses an actual kernel lease, not an expiry or env
 boolean. Unix --wrapper-lease-script execs /bin/bash with only the original
@@ -764,11 +1290,14 @@ the writer. The existing startup custody refusal remains mandatory.
 
 ## Platform placement of removal/seal helpers
 
-The removal directory-order snapshot is compiled only on Windows, alongside
-its exact-handle empty-directory cleanup consumer. All hosts still inspect
-and remove the same proven file-entry tuples and retain the original root
-identity validation. Unix preserves unsupported empty-root removal as an
-explicit leftover; a path recheck is never substituted for an atomic proof.
+All hosts remove the same verified file-entry tuples and retain the original
+root identity checks. Windows uses exact-handle disposition for empty
+directories. A Unix purge uses the protected-parent check described above.
+After settlement, purge removes verified empty data, cache and log roots.
+The result names each empty default data, cache or log parent that remains
+when no record shows AIRK created it. The selected-root and staging-parent identities record which
+objects setup used. They grant no authority to remove the parent.
+The result locates the retained setup receipts and inventories under state.
 
 transaction::completed_for is private Windows-only reconciliation for the
 Inno final sealer, its only production caller. Its full settled-owner, root,
@@ -808,7 +1337,7 @@ does not admit an operation, reserve a name, create an intent or change the
 installation. No-alias needs no probe.
 
 Native Rust owns strict serde JSON serialization of these private alias
-records. Portable setup binds its explicit opt-out through the I4 option below.
+records. Trim's portable launcher has no managed alias selection or probe.
 - cli-alias-intent.json beside the original request: airk-cli-alias-intent/1,
   original operation SHA256, selected alias or null, original PATH, its absolute
   lookup directory and Windows extension snapshot. Unix seals this create-only
@@ -817,7 +1346,9 @@ records. Portable setup binds its explicit opt-out through the I4 option below.
   recovery reopen it and refuse selection overrides. Relative/empty PATH entries
   retain the original lookup directory. Legacy requests without an intent select
   no new alias. Final publication rechecks the saved choice and refuses a changed
-  collision set rather than choosing another name.
+  collision set rather than choosing another name. On automatic repair or upgrade,
+  an existing verified custom choice or explicit no-alias choice is retained.
+  A new conflict with the retained name requires review.
 - cli-alias-owner.json in the program directory: airk-cli-alias-owner/1,
   install_id, alias, exact launcher_path, canonical target and launcher SHA256.
 - cli-alias-note-owner.json in the program directory: airk-cli-alias-note/1,
@@ -889,14 +1420,10 @@ and a `cli_alias_path_skipped` reason. AliasProbe keeps its existing scalar
 output and remains a preview. Older intents without this map decode with
 an empty map.
 
-A new `airk service setup --portable --skip-path-alias-check` operation,
-including an upgrade of an existing portable installation, binds the
-opt-out to the original private operation and records
-`cli_alias_path_check_skipped` in the main receipt. Portable setup offers
-no installed alias by default. An explicit opt-out disables the alias
-probe for that operation and leaves the ordinary plan, payload, custody,
-compatibility, and recovery checks in force. Resume uses the original
-choice.
+Trim portable startup uses `.\rk.cmd open` on Windows or `./rk open` on Unix
+from the extracted folder. It uses the package's own launcher and performs
+no PATH scan or managed alias selection. No native setup transaction is
+created. Approve each source folder separately in AIRK Management.
 
 The signed Windows installer accepts `/SKIPPATHALIASCHECK` for a new
 placing operation, including a silent upgrade. Inno writes the same I4
@@ -908,29 +1435,188 @@ and leaves existing alias files alone during an in-place upgrade. Current
 ownership, compatibility, payload, root, and recovery checks still apply.
 Resume reads the original request and refuses a new opt-out switch.
 
-## Decision 75 · Portable archive root
+## Windows starter jobs
 
-**5 December 2026.** Decision 75 gives portable setup one I4 program root
-for the extracted archive and its complete inventory. This places the
-Decision 74 model beside `runtime/` on Windows and Linux. macOS keeps the
-model within `runtime/AIRK.app/Contents/Resources/models/`. The portable
-record takes both executable paths relative to the archive root, starting
-with `runtime/`. A former flat portable record is refused with
-`install_file_malformed` before resolving its executable paths.
+Setup starts the service through the installed client's usual native launch.
+If the service stays in a Windows job that may end it with the starter, the
+client emits a single advisory on stderr. The Windows wrapper relays that
+advisory in Setup progress and on the completion page. The existing health
+observation and setup receipt carry their existing data.
 
-**10 December 2026 amendment.** Portable setup keeps the extracted archive as
-its program root. On Windows, Linux and macOS the service executable inside
-`runtime/` holds the archive’s only copies of the MiniLM and gte weights. The
-portable inventory covers the executable and the publisher notices. [Portable package contract](../../../../installers/CONTRACT.md#portable-packages)
+## Direct portable startup in Trim
 
-Portable and Windows installer-managed uninstall with `--yes` keep local
-data, settings, cache and logs. `--purge-indexes` explicitly requests removal
-of those locations. Both scopes use the same signed operation and ownership
-checks. Windows Setup and portable setup require the other installation to be
-uninstalled first. Portable setup requests a service start only when adopting
-kept data. The native owner checks its adoption proof before admitting that
-start. Source files remain read-only.
-[Workbench decisions](../../../../docs/campaigns/workbench-v2/decisions.md)
+Trim's package launcher uses its extracted pair and package-private storage.
+The detached role verifies those inputs before starting the normal resident
+and its first-start catalog. Portable runs publish no setup record, placement
+transaction, managed pointer, PATH choice or OS login registration. The
+portable command to launch is `rk open`; approval of a folder is a separate
+native catalog operation. Use the extracted `rk doctor` and `rk service stop`
+to inspect and stop that copy.
+
+### Managed state generations
+
+`MANAGED_I4_CONTRACT` (`airk-state/3`) names the one storage generation this
+build opens. It is the only value a later generation changes. Its number also
+names the storage namespace: `trim/<install id>/state-3/<role>/<leaf>` below
+each reviewed base, for data, state, cache and logs.
+
+`in_place::current_state` is the only classification of an installed record.
+Plan, Prepare, verification, transaction, admission, recovery and finalization
+all use it:
+
+| Installed record | Transition | Storage |
+|---|---|---|
+| none | `fresh` | new roots of this generation |
+| this build's state identity | `retain_trim` | the recorded roots; repair or upgrade |
+| any other state identity | `predecessor_replacement` | new roots of this generation |
+
+A replacement source needs a verified record pair, program and settled
+custody. Its version does not matter, except that the candidate must be newer:
+Setup refuses an older candidate, and the same version with another state
+identity. Setup reads the source only as metadata. It keeps the program
+location and the install ID, and leaves the earlier data, state, cache, logs
+and source folders untouched. Setup never opens the earlier registry, catalog
+or indexes, so it does not know which folders that installation approved.
+
+The preview shows the four new folders. Setup refuses them when they overlap
+the program or any earlier root, or when one already exists. The exception is
+a folder that an unfinished setup provably created and never published, under
+[Abandoned setup takeover](#recovery-from-failed-or-abandoned-installs-decision-15-nov-2026).
+The user must review source folders and agent availability again. Indexing then
+creates each publication.
+[Decision 179](../../../../docs/campaigns/workbench-v2/decisions.md#decision-179--fresh-managed-storage-when-replacing-19x)
+
+Setup checks AIRK's own folders only. Because it never opens the earlier
+registry, it cannot see whether a folder approved there contains one of the new
+folders. The rule that no approved or added source may overlap any of the five
+active locations belongs to the registry and its approval route (Trim T06c), at
+the moment a source is approved or added. Setup does not repeat it.
+
+### Sign-in startup across a replacement
+
+A replacement keeps the choice the user made for the earlier installation.
+The sign-in entry is named `airk-service-<install id>`, and the install ID
+survives replacement. AIRK 1.9.201 and earlier named it after the user and
+state folder. This section covers the Windows task and the Linux systemd user
+unit.
+
+**Record.** In Prepare, after admission and before anything is published,
+`ServiceManager::observe_login` writes `<new state>/login/login-carry.json`.
+Until the owner is Prepared, a repeated Prepare looks again and replaces the
+record; from then on the recorded choice stands. Prepare never replaces a file
+of that name which is not such a record. If it cannot write, it refuses with
+`sign_in_startup_unrecorded`. The file is owner-private JSON of at most 64 KiB,
+and unknown fields are refused:
+
+```json
+{"schema":"airk-login-carry/1","install_id":"<install id>","startup":{"choice":"on",
+ "entry":"<earlier name>","receipt_sha256":"<sha256 of the earlier login receipt>",
+ "state":"<earlier state folder>","airk":"<earlier airk program>","switching":false}}
+{"schema":"airk-login-carry/1","install_id":"<install id>","startup":{"choice":"off",
+ "left":{"entry":"<name>","reason":"<text>"}}}
+```
+
+`left` is absent when there was no entry to report.
+
+**On or off.** Startup is on only when the earlier login receipt names one of
+this installation's two names and its exact command, the OS holds that
+definition unchanged, and it is enabled. A task that is absent, disabled,
+edited or without a receipt counts as off. Setup does not touch such an entry
+and reports it as a leftover if it exists. On Linux a proven unit with any
+`UnitFileState` other than `enabled` counts as off. Setup only reads the
+earlier state folder.
+
+An earlier installation may itself hold an unfinished record. Its choice then
+moves on unchanged, so a second replacement does not lose it. If that record
+cannot be read, the new one is `off` with the reason under `left`. Only a
+missing file means that nothing is recorded.
+
+**Settling.** Whoever finishes the installation settles the record after the
+new pair is published: the same operation, a resume, a later package that took
+over, `airk service settings --login on` or `off`, or removal.
+`ServiceManager::settle_login` proves both entries again just before the first
+change:
+
+| Found | Result |
+|---|---|
+| Record `on`, earlier entry still proven, new name free | `switching` is written as `true`; the earlier entry is removed, the new one is registered and verified |
+| Record `on`, earlier entry now absent | off; nothing is changed |
+| Record `on`, earlier entry disabled or no longer proven | off; nothing is changed and the entry is reported |
+| New name held by anything setup cannot prove | both entries, their files and their receipts stay as they are, and the occupant is reported |
+| Record `off` | off; nothing is changed |
+| The file does not read as this installation's record | off; the file and every entry stay as they are, and the file is reported |
+
+The outcome is saved in the operation's receipt before the record is cleared:
+phase `login_registered` with outcome `carried_over`, or `not_registered` and
+the reason. The phase is then satisfied, so a resume neither registers startup
+nor looks for an orphaned entry. A `carried_over` record is cleared at once; any
+other stays until the operation closes, so a package that takes over before
+then settles it the same way. A failure keeps the record, closes with
+`login_startup_failed` and says to run the installer again. A later request
+through `airk service settings --login` is the user's own and works as usual.
+
+**Clearing.** `forget_login_choice` removes the file only if it reads, at that
+moment, as a valid record of this installation. Any other file in its place
+stays byte for byte and changes no entry:
+
+- Complete and a resume save `not_registered` if they have no outcome yet. The
+  receipt lists the file with its path under `leftovers`, and setup finishes.
+- Uninstall lists the file the same way and continues with this installation's
+  own proven entry. Without the record it does not know the earlier entry, so
+  the leftover says to check the sign-in settings. A purge the user asked for
+  still removes the whole state folder except `setup`.
+- `airk service settings --login on` and `off` refuse with
+  `login_startup_failed`, name the file, and ask the user to move it to another
+  folder and run the command again.
+
+With `switching` set, an absent or disabled earlier entry is setup's own work.
+Under the new name the proof is the receipt `<new state>/login/login-owner.json`,
+which the switch writes before it creates the unit or task. With a valid
+receipt, settling accepts the finished registration, or takes back the exact
+definition that is not enabled and continues. Without one, or when the receipt,
+the definition or the entry differs, the name is occupied. An interruption
+therefore leaves at most one AIRK entry. Uninstall and `airk service
+settings --login off` follow the same proof, settle the record as off and remove a proven
+earlier entry.
+
+Before an uninstall stops the service, `preflight_uninstall` checks the sign-in
+entry. With `switching` recorded, it also accepts a valid new receipt whose
+definition, unit or task does not exist yet, if the earlier entry is absent or
+still proven. The uninstall then takes the receipt back. An edited receipt or
+definition, or an entry without proof, still refuses with
+`login_startup_removal_failed`, and nothing is changed.
+
+Two cases cannot be told apart from setup's own unfinished work, and the next
+run then finishes the move. Setup stops after writing `switching` and before its
+first change, and the user turns the earlier entry off. Or setup stops after
+registering the new entry and before saving the outcome, and the user deletes it
+or, on Linux, disables it.
+
+**macOS.** The registration belongs to the signed application, not to a state
+folder. Setup writes no record and changes nothing. It reports sign-in startup
+as not verified and names the system setting to check. Whether a registration
+survives the bundle swap is a platform qualification case.
+
+## Retired portable registration
+
+The extracted ZIP starts with rk and does not register with Setup. Historical
+I4 portable records and journals keep their canonical formats and exact-path
+checks. Ordinary Setup refuses a portable placement request or any placement
+or removal against a recognized registered portable copy. It also refuses to
+resume an unfinished portable registration or removal. Managed startup
+and recovery refusals precede installation lock creation, including removal
+queries for the wrapper lease. A malformed journal refuses before Setup gives
+any guidance about a legacy pointer. Setup leaves
+the extracted folder, record and saved data in place.
+
+The diagnostic names the exact private authority file. Close any old installer
+or uninstaller, then move the named active-setup.json or current.json to a
+private backup outside the installation metadata directory and retry. If both
+files remain, the journal is reported first and the pointer is reported on the
+next retry. The preserved install record stays in the extracted folder. Setup
+does not archive or delete the protected files on the user's behalf. A settled
+removal remains readable as history. The archive client can still continue an
+originally authorized managed removal.
 
 ## Disposable runtime replacement tests
 
@@ -940,6 +1626,16 @@ admitted control path must be the fixture's exact `state/control` directory.
 Pointer lookup uses the fixture's `install-pointer/current.json`, and a fixture
 record can name only its own program directory. The test checks the foreground
 process's recorded pointer class and retains stderr from detached starts.
+
+### Foreground I4 fixture
+
+The Windows debug foreground I4 harness writes a disposable Portable record
+with an exact fixture layout and signing marker. After foreground admission
+verifies the service image and pins the fixture pointer and record, startup
+exempts that current record from portable retirement at the admitted control
+root. Startup still checks active journal custody and takes the installation
+lock. The runtime-only selector and signed portable Setup selector have
+separate admission paths.
 
 ### Signed portable journey
 

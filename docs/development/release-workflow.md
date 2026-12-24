@@ -1,16 +1,16 @@
 # Protected PRs, GitHub downloads and extension release
 
-AIRK 1.9 is the first release using a single, manually nominated candidate.
-The maintainer qualifies the source locally, merges it through the protected
-checks, rehearses on the exact main commit and publishes the approved signed
+The maintainer nominates one exact source commit for a release.
+Qualify the source locally, merge it through the protected
+checks, rehearse on the exact main commit and publish the approved signed
 assembly. Keep main at the nominated SHA for both dispatches. A newer main
-commit needs its own qualification and rehearsal. [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) · [CI and builds](ci-and-builds.md) · [1.9 release notes](../releases/release-1.9.0.md)
+commit needs its own qualification and rehearsal. [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) · [CI and builds](ci-and-builds.md) · [1.10.0 release notes](../releases/release-1.10.0.md)
 
 ## Versioned GitHub Releases
 
 1. Complete local Windows, WSL, Mac Neo, installed and manual qualification.
    Check the synchronized source version with
-   `python scripts/release-version.py check --expected 1.9.0`. The source must include the reviewed product
+   `python scripts/release-version.py check --expected 1.10.0`. The source must include the reviewed product
    screenshots required by release preflight. Record the full 40-character
    SHA on protected main after its free checks pass.
 2. Dispatch **GitHub release** from **main** with that `candidate_sha` and
@@ -32,7 +32,7 @@ commit needs its own qualification and rehearsal. [Before a release PR](../../CO
 5. If Marketplace publication is authorized, use **Extension release** on
    the same source, with the same channel, version and **original rehearsal
    run ID**. It requires matching published GitHub assets before handing the
-   exact VSIX to VSCE. The publication-only run has no assembled artifact.
+   exact target VSIXs to VSCE. The publication-only run has no assembled artifact.
    [Marketplace procedure](#build-manually)
 
 For example, assign `SHA` and `REHEARSAL_ID` from the maintainer's recorded
@@ -46,23 +46,31 @@ gh workflow run github-release.yml --ref main -f candidate_sha="$SHA" -f channel
 
 The rehearsal runs four independent build/test jobs on standard Linux x64,
 Windows x64, Apple Silicon and Intel macOS. Each builds the split pair once,
-including the build's model self-test, runs the real-model indexing and
-retrieval canary, then packages and uploads the tested payload. Install
+runs the local indexing and retrieval canary, then packages and uploads the tested payload. Install
 lifecycle and abrupt-kill recovery run in local qualification only
 ([Before a release PR](../../CONTRIBUTING.md#before-a-release-pr)). The extension
-job builds the one universal VSIX. Signing starts after all five jobs succeed.
+job builds one platform-independent base extension, which is a build input and
+is never published. Signing starts after all five jobs succeed. Each platform's
+packaging job then builds the standalone installer from the verified pair, the
+target VSIX around that installer, and the portable ZIP with the same pair and a
+copy of that VSIX.
 The release builds no container image (owner decision, 13 December 2026). [Workflow source](../../.github/workflows/github-release.yml)
 
-## Standalone installers and artifact provenance (in progress)
+## Standalone installers and artifact provenance
 
 The Windows `native-signing` job authenticates via Azure OIDC. The
 `macos-signing` jobs sign the nested images and app and notarize through
 Apple. Each signer starts with the archived pair verified by GitHub ID and
 digest and by the native source receipt. Linux packaging preserves its
-unsigned native archive. Stable assembly verifies the four installers, four
-portable bundles, native ZIPs, universal VSIX, screenshots, release notes,
-manifests and checksums. It attests the VSIX, Linux installer and portable
-assets. The GitHub release publisher has its own `github-releases` environment.
+unsigned native archive. From 1.9.201, stable and preview assembly verify the same
+twelve packages: a VSIX, a standalone installer and a portable ZIP for each of the
+four targets. Assembly also verifies the native ZIPs, screenshots, release notes,
+manifests and checksums, and it refuses the whole set when one package is missing
+or fails a check. It proves that the installer inside each VSIX is the published
+installer and that the VSIX inside each ZIP is the published VSIX. It attests the
+four VSIXs, the four installer packages and the portable assets. The
+[package order and contents](../../installers/CONTRACT.md#three-packages-for-each-target-1100)
+have one contract. The GitHub release publisher has its own `github-releases` environment.
 [Native signing](native-signing.md) · [Artifact verification](../product/setup/release-verification.md#artifact-attestations)
 
 On Windows, build each runtime in its final directory, run the probes there
@@ -79,7 +87,7 @@ that observer. [Windows runtime publisher](../../scripts/build-service-runtime.p
 
 Start diagnosis with the failed step and its receipts. A signing or assembly
 retry may reuse the complete build from the same run. The producer refuses
-partial native/VSIX sets from different attempts. After a native build failure,
+partial native or base extension sets from different attempts. After a native build failure,
 correct the cause and start a fresh complete rehearsal when required. Limit
 operator retries to one diagnosed retry within the release budget. A
 publication retry revalidates the same signed rehearsal and resumes only a
@@ -91,9 +99,9 @@ assembly is retained for seven days. The download checks the exact versioned fil
 
 The [Downloads page workflow](../../.github/workflows/downloads.yml) publishes AIRK's own GitHub Pages site at **https://airk.ioka.io/**. It uses [the page template](../../site/index.html), local CSS/SVG assets and [the static builder](../../scripts/build-downloads.py). No visitor-side API calls, third-party scripts, external fonts or website runtime are needed.
 
-The page shows the latest published release from 1.9.0 in each channel, with stable first. It links to each installer, portable archive, developer payload and the universal VSIX, plus their records, release notes and checksums. It explains how to install the VSIX by hand. Pages requires all four public release PNGs and checks their URLs, sizes and GitHub SHA-256 digests. A publication-triggered refresh uses the PNGs from the exact published tag, including when a stable release is already featured. An independent refresh uses the latest stable release if available. The page builds Product Help from the verified universal VSIX. Source previews can show placeholders while captures are pending. A missing verified release, malformed asset or failed download stops deployment and keeps the previous page.
+The page shows the latest published release with the twelve-package set (1.9.201 or later) in each channel, with stable first. Until such a release is public, a deployment from `main` stops and the earlier page stays online. For each platform it links to the VSIX, the installer and the portable ZIP, plus the developer payloads, records, release notes, checksums and the installation guide. Pages requires all three public release PNGs and checks their URLs, sizes and GitHub SHA-256 digests. A publication-triggered refresh uses the PNGs from the exact published tag, including when a stable release is already featured. An independent refresh uses the latest stable release if available. The page builds Product Help from the verified Windows VSIX. All four hold the same Help, because assembly compares each with the one tested base extension. Source previews can show placeholders while captures are pending. A missing verified release, malformed asset or failed download stops deployment and keeps the previous page.
 
-Once a 1.9 release is public, website changes on `main` deploy automatically. For an independent refresh use **Actions → Downloads page → Run workflow → main**. Each successful **GitHub release** publication calls the same workflow explicitly; it does not depend on a `release` event from `GITHUB_TOKEN` starting another workflow. If only website deployment fails after a release is public, rerun **Downloads page**, not the full signed release. Retracted/deleted releases require a manual page refresh.
+Once that release is public, website changes on `main` deploy automatically. For an independent refresh use **Actions → Downloads page → Run workflow → main**. Each successful **GitHub release** publication calls the same workflow explicitly; it does not depend on a `release` event from `GITHUB_TOKEN` starting another workflow. If only website deployment fails after a release is public, rerun **Downloads page**, not the full signed release. Retracted/deleted releases require a manual page refresh.
 
 Only the generated page, its stylesheet and icon, the screenshots and the published Help are uploaded from `artifacts/downloads-site`. The checkout, native packages, private indexes and local review artifacts are never the Pages artifact. The `github-pages` environment allows only the `main` branch. Its deployment job receives `pages: write` and `id-token: write`.
 
@@ -140,17 +148,17 @@ Keep the two required check names stable. An authorized repository-settings chan
 The GitHub rehearsal and publication commands above own the distributable
 build. For Marketplace, use the original rehearsal run ID and the version
 and channel recorded by that assembly. An authorized maintainer can first
-stage and verify the VSIX without publishing.
+stage and verify the four target VSIXs without publishing.
 
 ```sh
-gh workflow run extension-release.yml --ref main -f version=1.9.0 -f channel=stable -f signed_run_id="$REHEARSAL_ID" -f publish=false
+gh workflow run extension-release.yml --ref main -f version=1.10.0 -f channel=stable -f signed_run_id="$REHEARSAL_ID" -f publish=false
 ```
 
 After GitHub publication, use the same inputs with `-f publish=true` when
 Marketplace publication is authorized. The Marketplace job verifies the
 signed assembly's workflow, commit, attempt, server digest and version. It
 compares every published GitHub asset and the release README's screenshot
-URLs before publishing the assembled VSIX. A missing or expired rehearsal,
+URLs before publishing the assembled VSIXs. A missing or expired rehearsal,
 or conflicting catalog, stops publication. [Extension workflow](../../.github/workflows/extension-release.yml)
 
 ## Configure publication once
@@ -171,7 +179,7 @@ Identity verification and publication cannot be enabled together. GitHub's envir
 
 ## Publish deliberately
 
-After the checklist and candidate review, an authorized maintainer dispatches the workflow on `main` with `publish` true. The workflow verifies the exact signed release and stages its one universal VSIX. VSCE publishes those verified bytes.
+After the checklist and candidate review, an authorized maintainer dispatches the workflow on `main` with `publish` true. The workflow verifies the exact signed release and stages its four target VSIXs. VSCE publishes those verified bytes, one package for each platform.
 
 Selecting a publication channel and dispatching with publish enabled is the publication action. Adding this workflow does not publish an extension, create a GitHub Release, tag a version or push repository code. Entra federation and publisher membership, signing and notarization are independent prerequisites where required by the release policy.
 

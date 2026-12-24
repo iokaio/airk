@@ -11,7 +11,7 @@
  "operation": "ControlMethod::CatalogReceipt / ControlResponse::CatalogReceipt; persisted index_operation_receipts.payload",
  "receipts": [
   {
-   "control_request": "{\"protocol\":1,\"method\":{\"catalog_receipt\":{\"caller\":\"11111111111111111111111111111111\",\"key\":{\"namespace\":\"12121212121212121212121212121212\",\"epoch\":3,\"nonce\":\"13131313131313131313131313131313\"}}}}",
+   "control_request": "{\"protocol\":3,\"method\":{\"catalog_receipt\":{\"caller\":\"11111111111111111111111111111111\",\"key\":{\"namespace\":\"12121212121212121212121212121212\",\"epoch\":3,\"nonce\":\"13131313131313131313131313131313\"}}}}",
    "inputs": {
     "authority_fence_required": false,
     "caller": "11111111111111111111111111111111",
@@ -29,7 +29,7 @@
    "response": "{\"status\":\"catalog_receipt\",\"receipt\":{\"schema\":1,\"operation_id\":\"505fbd9cb44664597a14d8593ef39705\",\"caller\":\"11111111111111111111111111111111\",\"key\":{\"namespace\":\"12121212121212121212121212121212\",\"epoch\":3,\"nonce\":\"13131313131313131313131313131313\"},\"request_digest\":\"1414141414141414141414141414141414141414141414141414141414141414\",\"catalog_revision\":7,\"authority_fence_required\":false}}"
   },
   {
-   "control_request": "{\"protocol\":1,\"method\":{\"catalog_receipt\":{\"caller\":\"11111111111111111111111111111111\",\"key\":{\"namespace\":\"12121212121212121212121212121212\",\"epoch\":9007199254740993,\"nonce\":\"13131313131313131313131313131313\"}}}}",
+   "control_request": "{\"protocol\":3,\"method\":{\"catalog_receipt\":{\"caller\":\"11111111111111111111111111111111\",\"key\":{\"namespace\":\"12121212121212121212121212121212\",\"epoch\":9007199254740993,\"nonce\":\"13131313131313131313131313131313\"}}}}",
    "inputs": {
     "authority_fence_required": false,
     "caller": "11111111111111111111111111111111",

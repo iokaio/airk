@@ -42,7 +42,6 @@ import evidence  # noqa: E402
 RESPONSE_SCHEMA = "airk.arbiter.context/3"
 REQUEST_SCHEMA = "airk.arbiter.context.request/3"
 PACKET_SCHEMA = "airk.arbiter.packet/2"
-# The request and its default budget are common.ANSWER_SCHEMA and common.ANSWER_BUDGET_DEFAULT.
 REPLY_FRAME_BYTES = 131072
 CARD_STAGES = ("split", "plan", "coverage", "follow_up")
 COVERAGE_KINDS = ("covered", "partial", "missing")

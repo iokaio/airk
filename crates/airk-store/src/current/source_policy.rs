@@ -147,6 +147,45 @@ impl CurrentRead {
                 .is_none_or(|policy| (policy.predicate)(&policy.policy, root, path, false))
     }
 
+    /// Whether the permanent source policy lets a reader learn that the directory
+    /// `path` exists: it and every directory above it are allowed. `path` is the
+    /// indexed spelling that a tree row uses, `.` or `@alias` for a root. Used
+    /// for names that come from a roster rather than from a published file.
+    pub fn accepts_directory(&self, path: &str) -> bool {
+        if self.require_source_policy_live().is_err()
+            || airk_core::source_policy::source_root_is_reserved(path)
+        {
+            return false;
+        }
+        let Some(policy) = self.source_policy.get().filter(|policy| policy.restricts) else {
+            return true;
+        };
+        let (root, relative) = if path == "." {
+            (policy.primary_root.clone(), String::new())
+        } else if let Some(root) = path
+            .strip_prefix('@')
+            .filter(|alias| !alias.contains('/'))
+            .and_then(|alias| policy.aliases.get(alias))
+        {
+            (root.clone(), String::new())
+        } else {
+            match crate::roots::source_location(&policy.primary_root, &policy.aliases, path) {
+                Ok(source) => (source.root, source.relative_path),
+                Err(_) => return false,
+            }
+        };
+        if airk_core::source_policy::source_root_is_reserved(&root) {
+            return false;
+        }
+        let parts: Vec<&str> = relative
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .collect();
+        (0..=parts.len()).all(|length| {
+            (policy.predicate)(&policy.policy, &root, &parts[..length].join("/"), true)
+        })
+    }
+
     pub(super) fn source_policy_allows_path(&self, path: &str) -> bool {
         if airk_core::source_policy::source_root_is_reserved(path) {
             return false;

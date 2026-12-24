@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Agent usage</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, usage empty view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#f3f7f8" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1440" height="52" rx="0" fill="#132f3a" stroke="none" stroke-width="1"/>
+<path transform="translate(24 14) scale(0.84)" d="M0 28 14 0l14 28H17l-3-7-3 7Z" fill="#82e5ca"/>
+<text x="57" y="33" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="700" fill="#e9f3f5" text-anchor="start" xml:space="preserve">AIRK</text>
+<text x="142" y="32" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#e9f3f5" text-anchor="start" xml:space="preserve">Workbench</text>
+<text x="249" y="32" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Admin</text>
+<text x="325" y="32" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#e9f3f5" text-anchor="start" xml:space="preserve">Help</text>
+<rect x="235" y="49" width="70" height="3" rx="0" fill="#82e5ca" stroke="none" stroke-width="1"/>
+<circle cx="1099" cy="26" r="4" fill="#82e5ca"/>
+<text x="1112" y="31" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="400" fill="#e9f3f5" text-anchor="start" xml:space="preserve">Local service running</text>
+<g role="img" aria-label="Appearance: Follow system"><title>Appearance: Follow system</title>
+<path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2" transform="translate(1270 17) scale(0.7500)" fill="none" stroke="#e9f3f5" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1296" y="31" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#e9f3f5" text-anchor="start" xml:space="preserve">Follow system</text>
+<path d="M6 9l6 6 6-6" transform="translate(1391 19) scale(0.5833)" fill="none" stroke="#e9f3f5" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="132" y="104" font-family="Segoe UI, Arial, sans-serif" font-size="26" font-weight="700" fill="#142f3c" text-anchor="start" xml:space="preserve">Admin</text>
+<rect x="132" y="165" width="1176" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="132" y="150" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#4c6471" text-anchor="start" xml:space="preserve">Folders</text>
+<text x="215" y="150" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#4c6471" text-anchor="start" xml:space="preserve">Groups</text>
+<text x="298" y="150" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#4c6471" text-anchor="start" xml:space="preserve">Diagnostics</text>
+<text x="408" y="150" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#4c6471" text-anchor="start" xml:space="preserve">Agent setup</text>
+<text x="524" y="150" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#006c60" text-anchor="start" xml:space="preserve">Usage</text>
+<rect x="524" y="163" width="42" height="3" rx="0" fill="#006c60" stroke="none" stroke-width="1"/>
+<text x="132" y="204" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#142f3c" text-anchor="start" xml:space="preserve">Agent tool calls</text>
+<path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6" transform="translate(1217 190) scale(0.6667)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1240" y="203" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Refresh</text>
+<rect x="132" y="224" width="166" height="36" rx="6" fill="#e6eef1" stroke="none" stroke-width="1"/>
+<rect x="134" y="226" width="76" height="32" rx="5" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="172" y="247" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#006c60" text-anchor="middle" xml:space="preserve">7 days</text>
+<text x="254" y="247" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#4c6471" text-anchor="middle" xml:space="preserve">30 days</text>
+<text x="322" y="247" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#4c6471" text-anchor="start" xml:space="preserve">Folder</text>
+<rect x="375" y="224" width="245" height="36" rx="6" fill="#ffffff" stroke="#788d98" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(387 234) scale(0.6667)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="412" y="247" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">All folders</text>
+<path d="M6 9l6 6 6-6" transform="translate(592 233) scale(0.7500)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1308" y="247" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#4c6471" text-anchor="end" xml:space="preserve">3 days available  ·  19–21 Dec 2026 UTC</text>
+<rect x="132" y="280" width="1176" height="208" rx="8" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<rect x="155" y="303" width="40" height="40" rx="8" fill="#d9f4ed" stroke="none" stroke-width="1"/>
+<path d="M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21q0-7 8-7t8 7" transform="translate(164 312) scale(0.9167)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="211" y="320" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700" fill="#142f3c" text-anchor="start" xml:space="preserve">No agent calls yet</text>
+<text x="211" y="347" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Share a folder with agents, then add AIRK to your agent in Agent setup.</text>
+<text x="211" y="370" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Calls appear here after the agent uses AIRK.</text>
+<rect x="211" y="406" width="160" height="36" rx="6" fill="#006c60" stroke="none" stroke-width="1"/>
+<text x="291" y="429" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffffff" text-anchor="middle" xml:space="preserve">Open Agent setup</text>
+<path d="M12 6Q6 3 2 5v14q4-2 10 1 6-3 10-1V5q-4-2-10 1ZM12 6v14" transform="translate(398 416) scale(0.6667)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="421" y="429" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Agent setup guide</text>
+<rect x="132" y="510" width="1176" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<path d="M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21q0-7 8-7t8 7" transform="translate(132 526) scale(0.6667)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="155" y="539" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Agent setup</text>
+<path d="M3 3h18v7H3ZM3 14h18v7H3ZM7 6v1m0 10v1" transform="translate(271 526) scale(0.6667)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="294" y="539" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Diagnostics</text>
+<text x="1308" y="539" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="400" fill="#4c6471" text-anchor="end" xml:space="preserve">Only agent calls to AIRK are counted. Counts stay on this computer for up to 30 days.</text>
+</svg>

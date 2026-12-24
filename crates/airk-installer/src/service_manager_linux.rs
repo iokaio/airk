@@ -353,6 +353,20 @@ impl Message<'_> {
     }
 }
 
+// A user manager fills an omitted WorkingDirectory with get_home_dir().
+// systemd's D-Bus getter prefixes the optional directory with '!' (v227+).
+// Require the manager's value to agree exactly with the effective UID's
+// account home. Neither the caller's HOME nor path aliases establish ownership.
+fn working_directory_matches(value: &str) -> Result<bool> {
+    if value.is_empty() {
+        return Ok(true);
+    }
+    let Some(directory) = value.strip_prefix('!') else {
+        return Ok(false);
+    };
+    Ok(airk_host::user_paths::home()?.to_str() == Some(directory))
+}
+
 pub(super) fn verify(service: &ServiceManager) -> Result<bool> {
     let api = Api::open()?;
     let bus = Bus::open(&api)?;
@@ -443,17 +457,20 @@ pub(super) fn verify(service: &ServiceManager) -> Result<bool> {
             return Ok(false);
         }
     }
-    for name in [
-        "User",
-        "Group",
-        "RootDirectory",
-        "RootImage",
-        "WorkingDirectory",
-    ] {
+    for name in ["User", "Group", "RootDirectory", "RootImage"] {
         let mut reply = bus.property(&path, c"org.freedesktop.systemd1.Service", name, "s")?;
         if !reply.string(b's')?.is_empty() {
             return Ok(false);
         }
+    }
+    let mut directory = bus.property(
+        &path,
+        c"org.freedesktop.systemd1.Service",
+        "WorkingDirectory",
+        "s",
+    )?;
+    if !working_directory_matches(&directory.string(b's')?)? {
+        return Ok(false);
     }
     for name in ["Environment", "SupplementaryGroups"] {
         let mut reply = bus.property(&path, c"org.freedesktop.systemd1.Service", name, "as")?;
@@ -503,6 +520,61 @@ pub(super) fn verify(service: &ServiceManager) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_empty_or_implicit_account_home_matches() -> Result<()> {
+        let home = airk_host::user_paths::home()?;
+        let home = home.to_str().context("test account home is not UTF-8")?;
+        assert!(working_directory_matches("")?);
+        assert!(working_directory_matches(&format!("!{home}"))?);
+        for refused in [
+            home.to_owned(),
+            "!".into(),
+            "!~".into(),
+            "!relative".into(),
+            format!("!!{home}"),
+            format!("!{home}/"),
+            format!("!{home}/."),
+            format!("!{home}/other"),
+            format!("!{home}-other"),
+        ] {
+            assert!(!working_directory_matches(&refused)?, "{refused}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "registers and removes a private unit in the real systemd user manager"]
+    fn split_login_registers_verifies_enables_and_removes_a_private_unit() -> Result<()> {
+        let state = airk_host::test_support::tempdir()?;
+        // An identity of this run's own and an inert executable. Registration
+        // enables the unit for login but must not start it during this test.
+        let own = format!(
+            "{:x}",
+            Sha256::digest(state.path().to_string_lossy().as_bytes())
+        );
+        let manager =
+            ServiceManager::for_installation(state.path(), Path::new("/usr/bin/true"), &own[..32])?;
+        let unit = manager.unit();
+        eprintln!("Private login unit: {unit}");
+        ensure!(!manager.definition.try_exists()? && !manager.receipt.try_exists()?);
+        let registered = manager.register();
+        let enabled = execute(&manager.systemctl(&["is-enabled", &unit]));
+        // Do the ownership-checked cleanup before asserting on the observations.
+        if manager.owned_registration_exists()? {
+            let removed = manager.uninstall()?;
+            assert_eq!(removed.loaded, Some(false));
+        }
+        let registered = registered?;
+        assert_eq!(registered.registered_definition_matches, Some(true));
+        assert_eq!(registered.running, Some(false));
+        let enabled = enabled?;
+        assert!(enabled.success && enabled.text.trim() == "enabled");
+        assert!(!manager.definition.try_exists()? && !manager.receipt.try_exists()?);
+        let after = execute(&manager.systemctl(&["is-enabled", &unit]))?;
+        assert!(!after.success);
+        Ok(())
+    }
 
     #[test]
     fn optional_native_sdk_loads_and_reports_an_unavailable_local_bus() -> Result<()> {

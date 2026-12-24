@@ -14,7 +14,7 @@ fn session(kernel: &Kernel) -> Result<Kernel> {
     // Deserialize the native wire payload so this exercises admission's actual
     // required authority fields rather than a mock observation renderer.
     let authority = serde_json::from_value(json!({
-        "schema":1,
+        "schema":2,
         "backing":airk_core::service::ProjectRegistration::new(
             kernel.root().to_str().unwrap().into(), kernel.data_dir().to_str().unwrap().into(),
             kernel.collection().into())?.binding,
@@ -22,7 +22,9 @@ fn session(kernel: &Kernel) -> Result<Kernel> {
         "selection":{"owner":"window","grant_nonce":Incarnation::from_bytes([4;16]),
             "service_instance":Incarnation::from_bytes([6;16]),"scope_identity":Sha256Digest::from_bytes([5;32]),
             "catalog_revision":CatalogRevision::INITIAL},
-        "atoms":[[project,ScopeAtom {source_root_id:source,kind:PathScope::Subtree,path:"public".into()}]],
+        "arms":[[project,{"include":{
+            "at":{"index_id":index,"source_root_id":source,"path":"public"},"repository":null}}]],
+        "exclude":[],"availability_revision":null,"scope":Sha256Digest::from_bytes([7;32]),
         "membership_revisions":[[project,CatalogRevision::INITIAL]],
         "source_revision":CatalogRevision::INITIAL,"policy_epoch":0,"policy_digest":null,
         "sources":[{"source_root_id":source,"original_root":kernel.root().to_str().unwrap()}]
@@ -173,23 +175,4 @@ fn an_oversized_standard_reply_is_refused_typed() -> Result<()> {
         65_536
     );
     Ok(())
-}
-
-#[test]
-fn partially_deferred_vector_repair_reports_the_count_in_its_outcome() {
-    let outcome = super::vector_turn_outcome(
-        None,
-        Some("repair incomplete for 1 shared items outside the current selection"),
-    );
-    assert_eq!(
-        serde_json::to_value(outcome).unwrap(),
-        serde_json::json!({
-            "state": "failed",
-            "code": "vector_repair_incomplete_1_shared_items_outside_selection"
-        })
-    );
-    assert_eq!(
-        super::vector_turn_outcome(None, None),
-        airk_core::service::JobOutcome::Succeeded { revision: None }
-    );
 }

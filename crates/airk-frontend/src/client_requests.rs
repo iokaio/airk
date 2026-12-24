@@ -140,7 +140,7 @@ pub async fn prepare_configuration(
 }
 pub fn refusal_guidance(code: &str) -> Option<&'static str> {
     (code == "source_change_review_required").then_some(
-        "Review the Index's sources or retirement in Indexing, or prepare a CatalogSourceMutationDraft through 'airk service rpc'",
+        "This change to a folder needs a review. Use 'airk folder edit' or 'airk folder remove', or make the change in AIRK Management.",
     )
 }
 

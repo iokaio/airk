@@ -1,6 +1,6 @@
 # AIRK interface proposal
 
-**Approved design · 10 December 2026.** Start with the local sample gallery at `temp/ui-proposal/index.html`. It contains 17 fictional scenes, each in AIRK Dark and AIRK Light, at 1280 × 800 and 1520 × 1000. The [mock source and capture instructions](../../../scripts/ui-review/proposal/README.md) travel with the proposal.
+**Approved design · 10 December 2026.** Start with the local sample gallery at `temp/ui-proposal/index.html`. It contains 17 fictional scenes, each in AIRK Dark and AIRK Light, at 1280 × 800 and 1520 × 1000. The mock source and capture instructions were in `scripts/ui-review/proposal` until AIRK 1.10.
 
 ## Design decisions
 

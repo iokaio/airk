@@ -498,6 +498,8 @@ impl AdapterRegistry {
                     adapter_id: id.into(),
                     adapter_version: if id == "pdf" {
                         "pdf-isolated/1"
+                    } else if matches!(id, "docx" | "xlsx" | "pptx") {
+                        "office-facts/1"
                     } else if matches!(
                         id,
                         "html" | "scss" | "vue" | "svelte" | "astro" | "mdx" | "razor" | "notebook"
@@ -758,6 +760,21 @@ impl AdapterRegistry {
     }
     pub fn descriptors(&self) -> impl Iterator<Item = &AdapterDescriptor> {
         self.entries.values()
+    }
+
+    /// One digest over everything that selection reads from the registry:
+    /// every descriptor, suffix, compound suffix and content discriminator.
+    /// Another build with other adapters, versions or options has another one.
+    pub fn fingerprint(&self) -> anyhow::Result<airk_core::identity::Sha256Digest> {
+        Ok(airk_core::identity::framed_digest(
+            b"airk/adapter-registry/1",
+            &[
+                &serde_json::to_vec(&self.entries)?,
+                &serde_json::to_vec(&self.suffixes)?,
+                &serde_json::to_vec(&self.compound_suffixes)?,
+                &serde_json::to_vec(&self.discriminators)?,
+            ],
+        ))
     }
 
     /// Explicit static registration; never fetches schemas or executes code.

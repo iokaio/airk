@@ -1,7 +1,7 @@
 {
-  "question": "find help before choosing a project",
-  "topic": "workbench-open-help",
-  "heading": "Find a guide before setup",
-  "anchor": "find-a-guide-before-setup",
-  "success": "The cited guide opens while no workspace is selected."
+  "question": "begin with my first folder and first search",
+  "topic": "getting-started",
+  "heading": "In a terminal",
+  "anchor": "in-a-terminal",
+  "success": "AIRK shows evidence. It does not run your tests, change your code or decide for you."
 }

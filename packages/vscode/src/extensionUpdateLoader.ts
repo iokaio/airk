@@ -9,9 +9,8 @@ import { Script } from 'node:vm';
 import { isDeepStrictEqual } from 'node:util';
 
 const INVENTORY = 'airk-update.json';
-const MARKER = Symbol.for('iokaio.airk.managedExtensionContext');
-const ASSETS = Symbol.for('iokaio.airk.managedAssetRoot');
-const INSTALLATION_GENERATION = Symbol.for('iokaio.airk.installationGeneration');
+/** The open views (views/surfaces.ts). VS Code cannot show a view again by itself, so the next interface draws in the same one. */
+const OPEN_VIEWS = Symbol.for('iokaio.airk.openViews');
 const MAX_FILE = 8 * 1024 * 1024, MAX_TOTAL = 32 * 1024 * 1024;
 export interface UpdatePayload {
     root: string; identity: string; version: string;
@@ -22,7 +21,6 @@ export interface UpdatePayload {
 interface ManagedApi {
     getServerDefinitions(): Promise<vscode.McpServerDefinition[]>;
     whenReady(): Promise<void>;
-    workbenchOpen?(): boolean;
     prepareForUpdate?(): Promise<void>;
 }
 interface ManagedModule { activate(context: vscode.ExtensionContext): Promise<ManagedApi>; deactivate?(): void | Promise<void> }
@@ -57,8 +55,7 @@ async function boundedFile(filename: string, maximum: number): Promise<Buffer> {
     } finally { await file.close(); }
 }
 
-/** Compatibility for a loaded host that predates the generation context Symbol.
- * This host observation is not payload trust; the native bundle stays verified separately. */
+/** When VS Code installed the running extension. This observation is not payload trust. */
 export async function readInstallationGeneration(root: string, expectedVersion: string): Promise<string | undefined> {
     let bytes: Buffer;
     try { bytes = await boundedFile(path.join(root, 'package.json'), 256 * 1024); }
@@ -97,9 +94,9 @@ export async function readUpdatePayload(root: string): Promise<UpdatePayload> {
     if (entries.length < 3 || entries.length > 256) { throw new Error('Invalid AIRK update inventory size'); }
     const files = new Map<string, Buffer>(); let total = 0, generation: string | undefined;
     for (const [name, expected] of entries) {
-        if (!/^(?:package\.json|images\/airk\.svg|out\/help-manifest\.json|out\/generated\/readBudget\.js|out\/workbench\/(?:index|panel|contracts|model|webview|evidencePanel|evidenceReads|export|releaseInstructions|searchProjection|reviewIntents|reviewOperations)\.js|out\/management\/(?:catalog|index|panel|contracts|native|helpPanel|webview|serviceWebview|serviceRequestPage|impact\/(?:impact|resultData|resultPanel))\.js|out\/airkctl\/bootstrap\/(?:controller|release|system|provenance)\.js|out\/(?:airkctl\/(?:(?:agents|features|status)\/)?)?[A-Za-z0-9_-]+\.(?:js|css)|node_modules\/jsonc-parser\/(?:package\.json|lib\/umd\/(?:main|impl\/[A-Za-z-]+)\.js))$/.test(name)
+        if (!/^(?:package\.json|images\/airk\.svg|out\/(?:(?:airkctl|generated|setup|views)\/)?[A-Za-z0-9_-]+\.js)$/.test(name)
             || typeof expected !== 'string' || !/^[0-9a-f]{64}$/.test(expected)) { throw new Error('Invalid AIRK update inventory entry'); }
-        const content = await boundedFile(await contained(name), name === 'package.json' ? 256 * 1024 : name === 'out/help-manifest.json' ? 4 * 1024 * 1024 : MAX_FILE); total += content.length;
+        const content = await boundedFile(await contained(name), name === 'package.json' ? 256 * 1024 : MAX_FILE); total += content.length;
         if (total > MAX_TOTAL) { throw new Error('AIRK update payload exceeds its byte budget'); }
         if (name === 'package.json') {
             const installed = JSON.parse(content.toString('utf8'));
@@ -113,8 +110,8 @@ export async function readUpdatePayload(root: string): Promise<UpdatePayload> {
             files.set(name, content);
         }
     }
-    // The split VSIX carries no native runtime (plan §8.5): the inventory has no native entry.
-    for (const required of ['package.json', 'out/serviceExtension.js', 'out/workbench/webview.js', 'out/workbenchHelpWebview.js', 'out/management/panel.js', 'out/airkctl/index.js']) {
+    // The bundled installer is outside this inventory. Setup checks it against its own description before each run.
+    for (const required of ['package.json', 'images/airk.svg', 'out/serviceExtension.js', 'out/adminCalls.js', 'out/views/assets.js', 'out/airkctl/index.js']) {
         if (!files.has(required)) { throw new Error(`AIRK update is missing ${required}`); }
     }
     const manifest = JSON.parse(files.get('package.json')!.toString('utf8'));
@@ -135,7 +132,6 @@ export function loadUpdateModule(payload: UpdatePayload, api: typeof vscode = vs
         const requireCaptured = (request: string): any => {
             if (request === 'vscode') { return api; }
             if (builtins.has(request.replace(/^node:/, ''))) { return nativeRequire(request); }
-            if (request === 'jsonc-parser') { return load('node_modules/jsonc-parser/lib/umd/main.js'); }
             if (!request.startsWith('./') && !request.startsWith('../')) { throw new Error(`Unsupported AIRK update dependency: ${request}`); }
             const relative = path.posix.normalize(path.posix.join(path.posix.dirname(name), request));
             const candidate = [relative, `${relative}.js`, `${relative}.json`].find(value => payload.files.has(value));
@@ -153,7 +149,7 @@ export function loadUpdateModule(payload: UpdatePayload, api: typeof vscode = vs
     return result;
 }
 
-function managedContext(context: vscode.ExtensionContext, payload: UpdatePayload, subscriptions: vscode.Disposable[], assets: string): vscode.ExtensionContext {
+function managedContext(context: vscode.ExtensionContext, payload: UpdatePayload, subscriptions: vscode.Disposable[], assets: string, views: Map<string, unknown>): vscode.ExtensionContext {
     const uri = vscode.Uri.file(payload.root);
     // VS Code freezes its context. An empty facade target avoids Proxy get
     // invariants on its non-configurable, non-writable data properties.
@@ -164,9 +160,7 @@ function managedContext(context: vscode.ExtensionContext, payload: UpdatePayload
         return Reflect.get(context.extension, key, context.extension);
     } });
     return new Proxy({} as vscode.ExtensionContext, { get(_target, key) {
-        if (key === MARKER) { return true; }
-        if (key === ASSETS) { return assets; }
-        if (key === INSTALLATION_GENERATION) { return payload.installationGeneration; }
+        if (key === OPEN_VIEWS) { return views; }
         if (key === 'extensionPath') { return payload.root; }
         if (key === 'extensionUri') { return vscode.Uri.file(assets); }
         if (key === 'extension') { return extension; }
@@ -176,7 +170,6 @@ function managedContext(context: vscode.ExtensionContext, payload: UpdatePayload
         return typeof value === 'function' ? value.bind(context) : value;
     } });
 }
-export function isManagedExtensionContext(context: vscode.ExtensionContext): boolean { return Reflect.get(context, MARKER) === true; }
 
 /** Keep bundled interface bytes immutable even across an in-place VSIX replacement. */
 async function captureAssets(context: vscode.ExtensionContext, payload: UpdatePayload): Promise<string> {
@@ -244,6 +237,7 @@ export class ExtensionUpdateLoader implements vscode.Disposable {
     private closing?: Promise<void>;
     private starting?: Promise<Session>;
     private readonly closedSessions = new WeakSet<object>();
+    private readonly views = new Map<string, unknown>();
     private readonly output = vscode.window.createOutputChannel('AIRK updates');
     constructor(private readonly context: vscode.ExtensionContext,
         private readonly read = readUpdatePayload, private readonly root = installedExtensionRoot, private readonly load = loadUpdateModule,
@@ -262,7 +256,7 @@ export class ExtensionUpdateLoader implements vscode.Disposable {
     }
     private async startSession(payload: UpdatePayload, prepared = this.load(payload), assets?: string): Promise<Session> {
         const module = prepared, subscriptions: vscode.Disposable[] = [];
-        try { const api = await module.activate(managedContext(this.context, payload, subscriptions, assets ?? await captureAssets(this.context, payload))); return { module, api, subscriptions }; }
+        try { const api = await module.activate(managedContext(this.context, payload, subscriptions, assets ?? await captureAssets(this.context, payload), this.views)); return { module, api, subscriptions }; }
         catch (error) { await this.closeSession({ module, subscriptions }); throw error; }
     }
     private async closeSession(session?: Pick<Session, 'module' | 'subscriptions'> & Partial<Pick<Session, 'api'>>): Promise<void> {
@@ -299,7 +293,7 @@ export class ExtensionUpdateLoader implements vscode.Disposable {
             || confirmed.installationGeneration !== next.installationGeneration) { return; }
         const prepared = this.load(confirmed), assets = await captureAssets(this.context, confirmed);
         if (this.disposed) { return; }
-        const previous = this.payload!, old = this.session, reopenWorkbench = old?.api.workbenchOpen?.();
+        const previous = this.payload!, old = this.session;
         this.session = undefined; await this.closeSession(old); if (this.disposed) { return; }
         let replacement: Session;
         try {
@@ -310,7 +304,6 @@ export class ExtensionUpdateLoader implements vscode.Disposable {
             replacement = await this.startSession(previous);
             if (this.disposed) { await this.closeSession(replacement); return; }
             this.session = replacement; this.payload = previous;
-            if (reopenWorkbench) { await this.reopen(); }
             void vscode.window.showWarningMessage(`AIRK ${confirmed.version} could not load. The previous interface was restored.`, 'Retry AIRK update', 'Show update log').then(action => {
                 if (this.disposed) { return; }
                 if (action === 'Retry AIRK update') { this.failedIdentity = undefined; void this.refresh(); }
@@ -320,12 +313,7 @@ export class ExtensionUpdateLoader implements vscode.Disposable {
         }
         if (this.disposed) { await this.closeSession(replacement); return; }
         this.session = replacement; this.payload = confirmed; this.failedIdentity = undefined; this.lastFailure = undefined;
-        if (reopenWorkbench) { await this.reopen(); }
         this.output.appendLine(`AIRK ${confirmed.version} interface loaded automatically. The VS Code window was kept open.`);
-    }
-    private async reopen(): Promise<void> {
-        try { await vscode.commands.executeCommand('airk.workbench2.open'); }
-        catch (error) { this.output.appendLine(`The updated AIRK interface loaded, but Workbench could not reopen: ${String(error)}. Use AIRK: Open Workbench.`); }
     }
     dispose(): void {
         void this.stop();

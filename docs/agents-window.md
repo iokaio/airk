@@ -1,8 +1,8 @@
 # Using AIRK in the VS Code Agents window
 
-The VS Code Agents window is the separate window where VS Code runs agent sessions with GitHub Copilot, Claude or Codex. AIRK 1.9 was not built or tested for it. You can still try it today. This page explains what to expect and how to turn it on. Plans for full support are in the [Agents window proposal](roadmap/vscode-agents-window.md).
+The VS Code Agents window is the separate window where VS Code runs agent sessions with GitHub Copilot, Claude or Codex. An ordinary local VS Code window is the documented AIRK 1.10 setup path. The setup and command names below record the AIRK 1.9 experiment. Plans for full support are in the [Agents window proposal](roadmap/vscode-agents-window.md).
 
-## What to expect
+## AIRK 1.9 experiment
 
 - **The AIRK icon and sidebar do not appear.** The Agents window has no Activity Bar or extension sidebars.
 - **Workbench and Management open as editor tabs.** Open them from the Command Palette: **AIRK: Open Workbench** and **AIRK: Open Management**. Both open in editor tabs, a kind of view the Agents window supports. We have not yet confirmed that every control works there.
@@ -36,7 +36,9 @@ To turn AIRK off again, set `"iokaio.airk": false` or remove the entry, then rel
 - **Search from a selection.** Select text in an editor tab and run **AIRK: Search selection in Workbench**.
 - **Switching sessions.** In the Agents window, the workspace folders follow the active agent session. AIRK reconnects when they change. An open Workbench tab may still show the previous repository's context, so check the index it names, or close and reopen it after switching.
 
-If something does not work, use an ordinary VS Code window, the browser Workbench (`airk workbench --web`) or the terminal Workbench (`airk workbench`). All three are supported. Please report what you saw with **AIRK: Feedback and Issue Reporting**.
+## AIRK 1.10
+
+Use an ordinary VS Code window and **AIRK: Open Admin** to manage folders and the service. Use **AIRK: Map Change** to start from a selected symbol. Open browser Workbench with `airk open workbench`, or use `airk search` in a terminal.
 
 ## Sources
 

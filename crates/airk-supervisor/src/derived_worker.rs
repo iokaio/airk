@@ -103,16 +103,13 @@ pub(crate) fn serve(
         role: protocol::role(init.worker),
     })?;
     let Some(Command::Activate {
-        identity: accepted,
-        pool,
-        pool_pending,
-        ..
+        identity: accepted, ..
     }) = commands.recv()?
     else {
         anyhow::bail!("cleanup worker was not activated")
     };
     ensure!(
-        accepted == identity && pool.is_none() && !pool_pending,
+        accepted == identity,
         "cleanup activation identity or role differs"
     );
     match residency.scope() {
@@ -140,6 +137,7 @@ pub(crate) fn serve(
             .is_some_and(|scope| scope.execution.stuck().is_some())
     };
     let status = Arc::new(Mutex::new(protocol::WorkObservation {
+        schema: protocol::WorkObservationSchema::V2,
         waiting_for: None,
         failure: None,
         integrity_observation_failure: None,
@@ -192,6 +190,8 @@ pub(crate) fn serve(
             Command::RunJob {
                 identity: expected,
                 allowance,
+                // Cleanup reads no source.
+                watch: _,
             } if !checkpoint_sealed
                 && !stuck()
                 && expected == identity
@@ -357,7 +357,6 @@ pub(crate) fn serve(
                         control.grant,
                         control.paused,
                         control.canceled,
-                        control.yield_to_source,
                     )?;
                 }
                 let mut observation = status
@@ -370,11 +369,6 @@ pub(crate) fn serve(
                 }
                 Reply::WorkStatus { observation }
             }
-            Command::ConfigurePool {
-                identity: expected,
-                pool: None,
-                pool_pending: false,
-            } if expected == identity => Reply::PoolConfigured,
             Command::Stop => break,
             _ => Reply::Failed,
         };

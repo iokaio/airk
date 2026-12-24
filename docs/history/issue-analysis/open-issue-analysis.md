@@ -325,7 +325,7 @@ worth testing:
 - *Renewal misclassified as helper failure.* Every 30 seconds the supervisor
   renews each worker's pool grant
   ([lines 1082-1112](../../../crates/airk-supervisor/src/project_supervisor.rs#L1082-L1112)).
-  [`Pool::renew`](../../../crates/airk-inference/src/embedding_pool_process.rs#L210-L224)
+  `Pool::renew`
   treats any reply other than `Renewed` within 3 seconds as failure, and the
   supervisor then drops a possibly healthy helper. The helper answers
   `Failed` when it has no live, unexpired grant for that exact worker
@@ -351,7 +351,7 @@ coverage. The vector branch is then mandatory:
 [`vector_candidates`](../../../crates/airk-kernel/src/current/search.rs#L512-L528)
 embeds the query through the worker's remote model session, which returns
 `HelperUnavailable` from
-[`Hub::client`](../../../crates/airk-inference/src/embedding_pool_client.rs#L350-L428)
+`Hub::client`
 while no pool access exists. The lexical branch has already been computed at
 that point and is discarded. An explicit `--mode lexical` succeeds because the
 vector branch is skipped.
@@ -377,7 +377,7 @@ always emits the persisted `helper` budget row with state `retrying` while
 writes that row on a successful start, so after the 20:04 restart the report
 still showed "attempt 2 / 3, next check 20:04:14" 28 minutes later. The
 Explorer badge
-([explorerStatus.ts:113-114](../../../packages/vscode/src/explorerStatus.ts#L113-L114))
+([explorerStatus.ts:113-114](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/explorerStatus.ts#L113-L114))
 reacts only to index availability, freshness and `semantic === 'failed'`; the
 `airk_status` payload has no helper-availability field; and the project health
 view ([explorerManagement.ts:123-145](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerManagement.ts#L123-L145))
@@ -460,7 +460,7 @@ remaining cases legible.
    `airk_status` payload from the worker's in-process `Hub` access state (no
    process probe, so it stays within the status tool's budget); feed it into
    `semanticExplanation` and the badge
-   ([explorerStatus.ts](../../../packages/vscode/src/explorerStatus.ts)) as
+   ([explorerStatus.ts](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/explorerStatus.ts)) as
    `warn`/"semantic unavailable"; add a Service-summary line "Inference helper
    unavailable: default search is text-only" with the existing
    `startEmbedding` action whenever `model.available === false` and the
@@ -483,7 +483,7 @@ remaining cases legible.
   cool-off; explicit Stop still suppresses.
 - Store test for `recovery_observations` showing `recovered` after
   `recovery_recovered("helper")`.
-- Extend [scripts/check-service-pool.py](../../../scripts/check-service-pool.py):
+- Extend `scripts/check-service-pool.py` (removed in 1.10):
   terminate the helper process externally three times, assert default search
   still returns lexical records with the disclosure, assert the helper restarts
   after the cool-off without Start, and assert the typed error on explicit
@@ -512,7 +512,7 @@ rename. Health stayed ok and no error was reported.
 before source work gets a turn.** One vectors job is one 32-artifact batch
 with a 30-second soft deadline
 ([`service_enrichment_turn`](../../../crates/airk-kernel/src/service_enrichment.rs#L51-L66),
-[`resume_current_enrichment_batches_bounded`](../../../crates/airk-kernel/src/current/enrichment.rs#L813-L822)).
+`resume_current_enrichment_batches_bounded`).
 After each turn the worker sets `semantic_pending` while readiness is
 `Pending` or `Partial`
 ([project_worker.rs:1150-1160](../../../crates/airk-supervisor/src/project_worker.rs#L1150-L1160)).
@@ -533,10 +533,10 @@ only when `semantic_pending` clears. The tester's wait therefore scales with
 the embedding backlog, which matches both measurements.
 
 **The kernel's own preemption check is bypassed in service mode.**
-[`drain_current_enrichment`](../../../crates/airk-kernel/src/current/enrichment.rs#L913-L946)
+`drain_current_enrichment`
 breaks out of the batch loop when the scheduler queue reports
 `requested_revision > completed_revision`, but that probe is skipped when
-`self.service_collection.is_some()` ([lines 934-939](../../../crates/airk-kernel/src/current/enrichment.rs#L934-L939));
+`self.service_collection.is_some()` (`lines 934-939`);
 it reads the legacy extension-era queue, not the service watch table. The
 statement in [docs/product/setup/vscode-extension.md](../../product/setup/vscode-extension.md) line 260 that
 "an edit during a drain sends one durable queue notification so source work

@@ -55,7 +55,7 @@ fn no_arguments_without_airkctl_reports_it_and_starts_nothing() {
         refusal
             == "This airk image is not the verified installed service. Run the airk executable named by the AIRK Service installation."
             || refusal
-                == "AIRK Service is not installed for this image. Use the AIRK Service installer or the portable setup instructions."
+                == "AIRK Service is not installed for this image. Use the AIRK Service installer or start an extracted portable ZIP with rk."
             || refusal.starts_with("AIRK Service installation could not be verified ("),
         "{stderr}"
     );
@@ -77,6 +77,22 @@ fn a_bare_private_role_selector_is_refused() {
             "{arguments:?}"
         );
     }
+}
+
+#[test]
+fn service_long_help_names_the_actual_foreground_role() {
+    let (_folder, service) = lone_airk();
+    let help = Command::new(service)
+        .args(["__airk_role", "setup-interim", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    let text = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        text.contains("airksvc __airk_role service-foreground --runtime-dir"),
+        "{text}"
+    );
+    assert!(!text.contains("airk serve --runtime-dir"), "{text}");
 }
 
 #[test]

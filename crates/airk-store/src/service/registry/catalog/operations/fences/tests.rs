@@ -5,19 +5,7 @@ use airk_core::service::WorkerIdentity;
 fn fixture() -> Result<(tempfile::TempDir, ServiceRegistry, CatalogRequest)> {
     let root = tempfile::tempdir()?;
     let registry = ServiceRegistry::open(root.path(), Incarnation::from_bytes([1; 16]))?;
-    let old = super::super::super::schema_digest(&registry.connection)?;
-    super::super::super::install_schema(&registry.connection)?;
-    registry.connection.execute(
-        "INSERT INTO index_catalog_meta VALUES(1,1,1,0,0,0,?1,?2,?3)",
-        params![
-            Incarnation::from_bytes([2; 16]).to_string(),
-            old.to_string(),
-            Sha256Digest::from_bytes([3; 32]).to_string()
-        ],
-    )?;
-    registry
-        .connection
-        .pragma_update(None, "user_version", 12)?;
+    super::super::super::fixture::admit(&registry.connection, true, 0)?;
     let project = QueryProjectId::from_identity(Incarnation::from_bytes([4; 16]));
     registry.connection.execute(
         "INSERT INTO query_projects VALUES(?1,'Reviewed',1,1,1)",
@@ -64,9 +52,10 @@ fn prepare(
     };
     Ok((intent, digest))
 }
+/// Receipts of catalog changes. The setup of a fixture's folder left its own.
 fn receipt_count(registry: &ServiceRegistry) -> Result<i64> {
     Ok(registry.connection.query_row(
-        "SELECT count(*) FROM index_operation_receipts",
+        "SELECT count(*) FROM index_operation_receipts WHERE kind<>'catalog_index_setup'",
         [],
         |row| row.get(0),
     )?)
@@ -90,16 +79,14 @@ fn retirement_fixture(
         base.join("data").to_str().unwrap().into(),
         "retire-fence".into(),
     )?;
-    registry.register(&registration)?;
-    let index = IndexId::from_identity(Incarnation::from_bytes([70; 16]));
-    registry.connection.execute("INSERT INTO index_definitions VALUES(?1,?2,?2,?3,?4,'collections-1.4',?5,'Retire fixture',1,1,0,NULL,0,'pending_metadata')",params![index.to_string(),registration.binding.to_string(),registration.root,registration.data_root,registration.collection])?;
-    let tx = registry.connection.transaction()?;
-    super::super::super::apply_authority_v1_layout(&tx)?;
-    tx.execute(
+    let reserved =
+        super::super::super::fixture::reserve(&mut registry, &registration, "Retire fixture", 70)?;
+    let index = reserved.index_id;
+    request.expected_catalog_revision = reserved.catalog_revision;
+    registry.connection.execute(
         "UPDATE index_catalog_meta SET authority_contract=1 WHERE id=1",
         [],
     )?;
-    tx.commit()?;
     request.operation = CatalogOperation::RetireIndex {
         id: index,
         expected_definition_revision: CatalogRevision::INITIAL,
@@ -376,12 +363,6 @@ fn retirement_provider_history_cannot_change_on_replay_or_saved_payload() -> Res
 #[test]
 fn inprocess_provider_history_is_canonical_and_cannot_replay_as_helper() -> Result<()> {
     let (root, _source_owner, mut registry, request, mut plan) = retirement_fixture(1)?;
-    assert_eq!(
-        registry
-            .connection
-            .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
-        12
-    );
     let generations = vec![Incarnation::from_bytes([80; 16])];
     plan.worker_obligation.as_mut().unwrap().providers[0].history =
         WorkerProviderHistory::InProcess {
@@ -389,17 +370,6 @@ fn inprocess_provider_history_is_canonical_and_cannot_replay_as_helper() -> Resu
             completed_authorizations: None,
         };
     let (intent, preview) = prepare(&mut registry, &request, &plan)?;
-    assert_eq!(
-        registry
-            .connection
-            .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
-        13
-    );
-    let required = crate::service::registry::runtime_contract::required_capabilities(root.path())?;
-    let mut predecessor = crate::service::registry::catalog::capabilities();
-    predecessor.maximum_registry_schema = 12;
-    assert!(required.require_supported(&predecessor).is_err());
-    required.require_supported(&crate::service::registry::catalog::capabilities())?;
     let saved = ServiceRegistry::open_saved(root.path())?;
     assert_eq!(saved.catalog_pending_fence()?, Some(intent.clone()));
     let mut changed = plan.clone();
@@ -660,8 +630,9 @@ fn native_saved_inspection_preserves_old_epoch_pending_and_terminal_records() ->
 fn native_saved_inspection_keeps_metadata_receipts_diagnostic_and_refuses_other_or_corrupt_kinds()
 -> Result<()> {
     let (_root, mut registry, mut request) = fixture()?;
-    request.operation = CatalogOperation::CreateProject {
-        id: QueryProjectId::from_identity(Incarnation::from_bytes([98; 16])),
+    request.operation = CatalogOperation::RenameProject {
+        id: QueryProjectId::from_identity(Incarnation::from_bytes([4; 16])),
+        expected_definition_revision: CatalogRevision::INITIAL,
         name: "Ordinary diagnostic receipt".into(),
     };
     let preview = registry.catalog_preview(&request)?.identity()?;
@@ -710,8 +681,9 @@ fn unprepared_absence_binds_original_request_after_independent_clock_and_epoch_a
     let (_root, _sources, mut registry, request, plan) = retirement_fixture(0)?;
     let mut independent = request.clone();
     independent.key.nonce = Incarnation::from_bytes([90; 16]);
-    independent.operation = CatalogOperation::CreateProject {
-        id: QueryProjectId::from_identity(Incarnation::from_bytes([91; 16])),
+    independent.operation = CatalogOperation::RenameProject {
+        id: QueryProjectId::from_identity(Incarnation::from_bytes([4; 16])),
+        expected_definition_revision: CatalogRevision::INITIAL,
         name: "Independent current clock".into(),
     };
     let preview = registry.catalog_preview(&independent)?.identity()?;
@@ -852,6 +824,8 @@ fn independent_reserved_setup_does_not_block_exact_absence_after_known_rejection
             owner: true,
         }],
         setup_watch: false,
+        exclusions: vec![],
+        moves: None,
     };
     let reserved = registry.reserve_index_setup(&setup)?;
     assert_eq!(reserved.stage, SetupStage::Reserved);
@@ -871,9 +845,18 @@ fn independent_reserved_setup_does_not_block_exact_absence_after_known_rejection
         registry.index_setup_receipt(setup.caller, &setup.key)?,
         Some(reserved.clone())
     );
+    // The setup's own receipt is the only one, before and after.
+    let receipts = |registry: &ServiceRegistry| -> Result<(i64, i64)> {
+        let all = registry.connection.query_row(
+            "SELECT count(*) FROM index_operation_receipts",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok((receipt_count(registry)?, all))
+    };
     assert_eq!(
-        receipt_count(&registry)?,
-        1,
+        receipts(&registry)?,
+        (0, 1),
         "absence must not mutate or evict the independent setup"
     );
     let CatalogOperation::DeleteProject { id: project_id, .. } = &request.operation else {
@@ -882,19 +865,17 @@ fn independent_reserved_setup_does_not_block_exact_absence_after_known_rejection
     let project_id = *project_id;
     let mut member_request = request.clone();
     member_request.key.nonce = Incarnation::from_bytes([42; 16]);
-    member_request.operation = CatalogOperation::SetMembership {
-        membership: Membership {
-            project_id,
-            index_id: reserved.index_id,
-            revision: CatalogRevision::INITIAL,
-            scope: vec![ScopeAtom {
+    member_request.operation = CatalogOperation::SetGroupRules {
+        id: project_id,
+        rules: vec![airk_core::group_rules::GroupRuleDraft {
+            at: airk_core::location_selection::Location {
+                index_id: reserved.index_id,
                 source_root_id: reserved.source_ids[0],
-                kind: PathScope::Subtree,
                 path: String::new(),
-            }],
-        },
+            },
+            mode: airk_core::group_rules::RuleMode::Subtree,
+        }],
         expected_scope_revision: CatalogRevision::INITIAL,
-        expected_membership_revision: None,
     };
     let refusal = registry.catalog_preview(&member_request).unwrap_err();
     assert!(
@@ -903,6 +884,6 @@ fn independent_reserved_setup_does_not_block_exact_absence_after_known_rejection
             .contains("index source metadata unavailable"),
         "a pending index must still reject for readiness: {refusal:#}"
     );
-    assert_eq!(receipt_count(&registry)?, 1);
+    assert_eq!(receipts(&registry)?, (0, 1));
     Ok(())
 }

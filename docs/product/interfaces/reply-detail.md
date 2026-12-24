@@ -1,5 +1,7 @@
 # Lean and Rich replies
 
+This page documents earlier evidence projections. Use `airk mcp describe <tool>` or the [CLI reference](../../cli-reference.md) for the detail controls of AIRK 1.10.
+
 The 1.8.8 working build adds optional `reply_detail: "lean" | "rich"` on native reads.
 It selects a projection of evidence already available in the current publication.
 It changes neither retained indexing detail nor search mode, source scope,

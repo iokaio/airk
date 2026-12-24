@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Console</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, console locations view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#101923" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1440" height="61" rx="0" fill="#223041" stroke="none" stroke-width="1"/>
+<rect x="17" y="11" width="306" height="50" rx="8" fill="#101923" stroke="none" stroke-width="1"/>
+<text x="42" y="44" font-family="Consolas, monospace" font-size="24" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve">&gt;_</text>
+<text x="92" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="600" fill="#ecf2fa" text-anchor="start" xml:space="preserve">PowerShell</text>
+<path d="M6 6l12 12M18 6 6 18" transform="translate(279 26) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M5 12h14M12 5v14" transform="translate(344 24) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M6 9l6 6 6-6" transform="translate(387 24) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1400" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">─       □       ×</text>
+<text x="60" y="126" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">PS D:\work&gt;</text>
+<text x="225" y="126" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve">rk group show Payouts</text>
+<text x="60" y="505" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">PS D:\work&gt;</text>
+<text x="225" y="505" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve">rk search PAY-1047 --in group:Payouts --exclude-ext .md --sort code-first</text>
+<text x="60" y="904" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">PS D:\work&gt;</text>
+<text x="225" y="904" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve"></text>
+<text x="60" y="193" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">Payouts    /    Work    /    1 repository + 1 folder    /    1 exclusion</text>
+<rect x="60" y="221" width="1310" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<text x="60" y="277" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve">This repository</text>
+<text x="349" y="277" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">apps/payments-api</text>
+<text x="60" y="331" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve">Include subtree</text>
+<text x="349" y="331" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">specs/Payments</text>
+<text x="60" y="385" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#ffcb7d" text-anchor="start" xml:space="preserve">Exclude subtree</text>
+<text x="349" y="385" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">specs/Payments/Drafts</text>
+<text x="60" y="571" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Payouts    /    Code first    /    Excluding .md    /    Saved files checked</text>
+<rect x="60" y="600" width="1310" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<text x="60" y="659" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve">1  Code</text>
+<text x="297" y="659" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">apps/payments-api/src/payouts.rs   Line 87</text>
+<text x="297" y="695" font-family="Consolas, monospace" font-size="20" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">PAY-1047  ·  Use the bank posting date.</text>
+<text x="60" y="765" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#91c4ff" text-anchor="start" xml:space="preserve">2  Requirement</text>
+<text x="297" y="765" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">specs/Payments/Requirements.xlsx   Definitions!B27</text>
+<text x="297" y="801" font-family="Consolas, monospace" font-size="20" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">PAY-1047  ·  Report the settlement date in UTC.</text>
+<text x="60" y="854" font-family="Consolas, monospace" font-size="20" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">2 matches    /    Work revision 52cad09</text>
+<rect x="225" y="883" width="12" height="26" rx="0" fill="#82e5ca" stroke="none" stroke-width="1"/>
+</svg>

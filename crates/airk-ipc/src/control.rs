@@ -8,6 +8,14 @@ use airk_core::service::{ControlMethod, ControlRequest, ControlResponse, PROTOCO
 use anyhow::{Context, Result, ensure};
 use std::{path::Path, time::Duration};
 
+const STARTUP_HEALTH_RESPONSE: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy)]
+enum Connection {
+    Standard,
+    Existing,
+}
+
 pub async fn registry_busy_retry<F, Fut>(request: F) -> Result<ControlResponse>
 where
     F: FnMut() -> Fut,
@@ -59,20 +67,26 @@ where
     Ok(response)
 }
 
+/// Send one request to an existing endpoint, leaving its creation to the service.
 pub async fn request_once(
     root: &Path,
     method: ControlMethod,
     version: &str,
     expected_instance: Option<airk_core::identity::Incarnation>,
 ) -> Result<ControlResponse> {
-    Ok(
-        request_once_inner(root, method, version, expected_instance, None, false)
-            .await?
-            .0,
+    request_once_inner(
+        root,
+        method,
+        version,
+        expected_instance,
+        None,
+        Connection::Existing,
+        None,
     )
+    .await
 }
 
-/// A one-shot request confined to the caller's original monotonic deadline.
+/// As [`request_once`], confined to the caller's original monotonic deadline.
 pub async fn request_once_before(
     root: &Path,
     method: ControlMethod,
@@ -80,55 +94,70 @@ pub async fn request_once_before(
     expected_instance: Option<airk_core::identity::Incarnation>,
     deadline: tokio::time::Instant,
 ) -> Result<ControlResponse> {
-    Ok(request_once_inner(
+    request_once_inner(
         root,
         method,
         version,
         expected_instance,
         Some(deadline),
-        false,
+        Connection::Existing,
+        None,
     )
-    .await?
-    .0)
+    .await
 }
 
-/// Retain the native service process before making a one-shot request.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub async fn request_once_attested(
+/// Send one read-only Health probe during start, including the probe before launch.
+/// A post-launch probe shares the start operation's original readiness deadline.
+pub async fn startup_health(
     root: &Path,
-    method: ControlMethod,
     version: &str,
-) -> Result<(ControlResponse, local_ipc::NativePeer)> {
-    let (response, peer) = request_once_inner(root, method, version, None, None, true).await?;
-    Ok((
-        response,
-        peer.context("native service witness unavailable")?,
-    ))
+    deadline: Option<tokio::time::Instant>,
+) -> Result<ControlResponse> {
+    request_once_inner(
+        root,
+        ControlMethod::Health,
+        version,
+        None,
+        deadline,
+        Connection::Standard,
+        Some(STARTUP_HEALTH_RESPONSE),
+    )
+    .await
+}
+
+/// Observe the existing control endpoint without creating a Unix socket directory
+/// or identity receipt for a service that has not started.
+pub async fn observe_health(
+    root: &Path,
+    version: &str,
+    deadline: Option<tokio::time::Instant>,
+) -> Result<ControlResponse> {
+    request_once_inner(
+        root,
+        ControlMethod::Health,
+        version,
+        None,
+        deadline,
+        Connection::Existing,
+        Some(STARTUP_HEALTH_RESPONSE),
+    )
+    .await
 }
 
 /// How long one control request waits for its response.
 pub fn response_budget(method: &ControlMethod) -> Duration {
     if matches!(
         method,
-        ControlMethod::ObserveUpgradeCheckpoint { .. }
-            | ControlMethod::WorkbenchRecordsOwner { .. }
+        ControlMethod::Health | ControlMethod::ObserveUpgradeCheckpoint { .. }
     ) {
         Duration::from_secs(30)
     } else if matches!(method, ControlMethod::UpgradeRecoveryProbe { .. }) {
         Duration::from_secs(10)
     } else if matches!(method, ControlMethod::Connect { .. }) {
         Duration::from_secs(20)
-    } else if let ControlMethod::ToolsCall { tool, .. } = method {
-        // The tool keeps its native read allowance plus 10 seconds for this reply.
-        airk_core::read_attempt::read_budget_for_tool(tool) + Duration::from_secs(10)
-    } else if matches!(
-        method,
-        ControlMethod::WorkbenchScoring {
-            request: airk_core::workbench_scoring::Request::ScoreScreenContext { .. }
-        }
-    ) {
-        // Allow the 12-second scorer budget and delivery of a partial result.
-        Duration::from_secs(15)
+    } else if let Some((operation, _)) = native_read(method) {
+        // The read keeps its native allowance plus 10 seconds for this reply.
+        airk_core::read_attempt::read_budget_for_tool(operation) + Duration::from_secs(10)
     } else if method.is_registry_observation() {
         airk_core::service::REGISTRY_OBSERVATION_REPLY_BUDGET + Duration::from_secs(2)
     } else {
@@ -136,29 +165,46 @@ pub fn response_budget(method: &ControlMethod) -> Duration {
     }
 }
 
-/// The absolute deadline a request carries from its original read attempt, if any.
-fn native_deadline(method: &ControlMethod) -> Result<Option<tokio::time::Instant>> {
-    Ok(match method {
-        ControlMethod::ToolsCall {
-            tool,
-            read_attempt: Some(attempt),
-            ..
-        } => {
-            let sampled_at = tokio::time::Instant::now();
-            let remaining = read_remaining(
-                tool,
-                *attempt,
-                host_read_clock(),
-                airk_process::monotonic::now_ns()?,
-            )?;
-            Some(
-                sampled_at
-                    .checked_add(remaining)
-                    .context("Original native read deadline overflow")?,
-            )
+/// The operation of a native evidence read, with the deadline it carries.
+fn native_read(
+    method: &ControlMethod,
+) -> Option<(&str, Option<airk_core::read_attempt::ReadAttemptBudget>)> {
+    match method {
+        ControlMethod::IndexStatus { read_attempt, .. } => Some((
+            airk_core::read_attempt::INDEX_STATUS_OPERATION,
+            Some(*read_attempt),
+        )),
+        ControlMethod::AgentTool {
+            name, read_attempt, ..
+        } => Some((name, Some(*read_attempt))),
+        ControlMethod::LocationTree { request } => Some((
+            airk_core::location_tree::TREE_OPERATION,
+            Some(request.read_attempt),
+        )),
+        ControlMethod::EvidenceRead { request } => {
+            Some((request.operation.tool(), Some(request.read_attempt)))
         }
         _ => None,
-    })
+    }
+}
+
+/// The absolute deadline a request carries from its original read attempt, if any.
+fn native_deadline(method: &ControlMethod) -> Result<Option<tokio::time::Instant>> {
+    let Some((operation, Some(attempt))) = native_read(method) else {
+        return Ok(None);
+    };
+    let sampled_at = tokio::time::Instant::now();
+    let remaining = read_remaining(
+        operation,
+        attempt,
+        host_read_clock(),
+        airk_process::monotonic::now_ns()?,
+    )?;
+    Ok(Some(
+        sampled_at
+            .checked_add(remaining)
+            .context("Original native read deadline overflow")?,
+    ))
 }
 
 /// One absolute deadline for a whole control request: its response budget, shortened by any
@@ -175,9 +221,10 @@ async fn request_once_inner(
     version: &str,
     expected_instance: Option<airk_core::identity::Incarnation>,
     caller_deadline: Option<tokio::time::Instant>,
-    attest_peer: bool,
-) -> Result<(ControlResponse, Option<local_ipc::NativePeer>)> {
-    let response_deadline = response_budget(&method);
+    connection: Connection,
+    response_override: Option<Duration>,
+) -> Result<ControlResponse> {
+    let response_deadline = response_override.unwrap_or_else(|| response_budget(&method));
     let original_deadline = native_deadline(&method)?;
     let original_deadline = original_deadline.into_iter().chain(caller_deadline).min();
     ensure!(
@@ -186,8 +233,19 @@ async fn request_once_inner(
     );
     let response_budget = method.response_frame_budget();
     let request_budget = method.request_frame_budget();
-    let address = local_ipc::endpoint(root, "control")?;
-    let connect = local_ipc::connect(&address);
+    let existing = matches!(connection, Connection::Existing);
+    let address = if existing {
+        local_ipc::existing_endpoint(root, "control")?
+    } else {
+        local_ipc::endpoint(root, "control")?
+    };
+    let connect = async {
+        if existing {
+            local_ipc::connect_existing(&address).await
+        } else {
+            local_ipc::connect(&address).await
+        }
+    };
     let mut stream = if let Some(deadline) = original_deadline {
         tokio::time::timeout_at(
             deadline.min(tokio::time::Instant::now() + Duration::from_secs(5)),
@@ -198,9 +256,6 @@ async fn request_once_inner(
     } else {
         tokio::time::timeout(Duration::from_secs(5), connect).await??
     };
-    let peer = attest_peer
-        .then(|| local_ipc::server_peer(&stream))
-        .transpose()?;
     let request = ControlRequest {
         protocol: PROTOCOL_VERSION,
         expected_instance,
@@ -223,7 +278,7 @@ async fn request_once_inner(
             "incompatible native service identity"
         );
     }
-    Ok((response, peer))
+    Ok(response)
 }
 
 fn host_read_clock() -> airk_core::read_attempt::ReadClock {
@@ -256,6 +311,7 @@ async fn exchange_once<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     response_deadline: Duration,
     original_deadline: Option<tokio::time::Instant>,
 ) -> Result<ControlResponse> {
+    let health = matches!(request.method, ControlMethod::Health);
     let exchange = async {
         if let Some(deadline) = original_deadline {
             // Encoding is synchronous. Recheck after it and before the first
@@ -291,21 +347,32 @@ async fn exchange_once<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 !remaining.is_zero(),
                 "Original native read deadline exhausted before response"
             );
-            remaining
+            if health {
+                remaining.min(response_deadline)
+            } else {
+                remaining
+            }
         } else {
             response_deadline
         };
-        local_ipc::read_message_limited(stream, read_budget, response_budget)
-            .await?
-            .ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "service disconnected before control response",
-                )
-                .into()
-            })
+        let response =
+            local_ipc::read_message_limited(stream, read_budget, response_budget).await?;
+        // Preserve the typed frame timeout when the Health read uses the last of the caller's
+        // budget. A frame ready after the deadline still cannot satisfy the caller.
+        if health
+            && original_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+        {
+            return Err(local_ipc::FrameReadTimeout.into());
+        }
+        response.ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "service disconnected before control response",
+            )
+            .into()
+        })
     };
-    if let Some(deadline) = original_deadline {
+    if let Some(deadline) = original_deadline.filter(|_| !health) {
         tokio::time::timeout_at(deadline, exchange)
             .await
             .context("Original native read deadline exhausted in exchange")?

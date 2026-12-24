@@ -18,7 +18,7 @@ const schema = 'airk.dom-test-profile/1';
 
 function paths(root, id) {
   const directory = join(root, prefix + id);
-  return { root, id, directory, marker: directory + '.owner' };
+  return { root, id, directory, userDataDir: join(directory, 'profile'), marker: directory + '.owner' };
 }
 
 export async function retryWindowsRemoval(action) {
@@ -124,6 +124,12 @@ export async function createWindowsProfile() {
     { flag: 'wx', mode: 0o600 });
   try { await mkdir(profile.directory, { mode: 0o700 }); } catch (error) {
     await unlink(profile.marker);
+    throw error;
+  }
+  try {
+    await mkdir(profile.userDataDir, { mode: 0o700 });
+  } catch (error) {
+    await removeProfile(profile);
     throw error;
   }
   return { ...profile, remove: () => removeProfile(profile) };

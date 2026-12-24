@@ -1,63 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Open or print the bookmark for an AIRK Admin space.
+//! Open or print the address of a local AIRK page.
 mod launch;
 
-use crate::contract::{ErrorLine, ExitClass};
+use crate::{
+    contract::{ErrorLine, ExitClass},
+    service::Target,
+};
 use airk_core::{
-    index_catalog::QueryProjectId,
     service::{ControlMethod, ControlResponse},
     service_http::EndpointDescriptor,
 };
+use airk_ipc::http_access::Opening;
 use std::{ffi::OsString, path::Path};
-
-/// The admin pages a route may open (contracts §4.5, U97).
-pub const PAGES: [&str; 13] = [
-    "overview",
-    "index-library",
-    "activity",
-    "agents",
-    "storage",
-    "recovery",
-    "service",
-    "logs",
-    "usage",
-    "records",
-    "scoring",
-    "search",
-    "help",
-];
 
 fn failed(code: &str, message: &str) -> ErrorLine {
     ErrorLine::new(ExitClass::Refused, code, false, message)
 }
 
-fn bookmark(project: Option<QueryProjectId>, page: Option<&str>) -> Result<String, ErrorLine> {
-    if project.is_some() && matches!(page, Some("records" | "scoring")) {
-        return Err(failed(
-            "admin_page_requires_service",
-            "open this service bookmark without a project, then choose the project on the page",
-        ));
-    }
-    let space = project.map_or_else(|| "service".to_owned(), |id| id.to_string());
-    let screen = page
-        .filter(|page| PAGES.contains(page))
-        .unwrap_or("index-library");
-    Ok(format!("/admin/spaces/{space}/manage/{screen}"))
+/// The address of `path`. It carries no sign-in proof, so only a browser that
+/// is already signed in to AIRK can use it.
+pub(crate) fn address(endpoint: &EndpointDescriptor, path: &str) -> String {
+    format!("http://127.0.0.1:{}{path}", endpoint.url.port())
 }
 
-/// Resolve the current loopback listener over private native control.
-pub fn url(
-    control: &Path,
+/// The current loopback listener, over private native control.
+pub(crate) fn endpoint<'a>(
+    control: impl Into<Target<'a>>,
     version: &str,
-    project: Option<QueryProjectId>,
-    page: Option<&str>,
-) -> Result<String, ErrorLine> {
-    let path = bookmark(project, page)?;
-    let port = endpoint(control, version)?.url.port();
-    Ok(format!("http://127.0.0.1:{port}{path}"))
-}
-
-pub(crate) fn endpoint(control: &Path, version: &str) -> Result<EndpointDescriptor, ErrorLine> {
+) -> Result<EndpointDescriptor, ErrorLine> {
     match crate::service::request(control, ControlMethod::HttpEndpoint, version)? {
         ControlResponse::HttpEndpoint {
             endpoint: Some(endpoint),
@@ -70,7 +40,7 @@ pub(crate) fn endpoint(control: &Path, version: &str) -> Result<EndpointDescript
     }
 }
 
-/// H2: `admin open` runs only in a local graphical session. `variable`
+/// H2: `airk open` runs only in a local graphical session. `variable`
 /// reads the environment (injected for tests); `needs_display` is true where
 /// a desktop session is announced by `DISPLAY`/`WAYLAND_DISPLAY` (Linux and
 /// other Unix desktops, not macOS or Windows).
@@ -86,13 +56,13 @@ pub fn local_desktop(
     if remote || !display {
         return Err(failed(
             "admin_no_local_desktop",
-            "airk open needs a local graphical session on this computer; AIRK Admin is not opened over SSH or port forwarding",
+            "airk open needs a local graphical session on this computer; AIRK Management opens in a local browser",
         ));
     }
     Ok(())
 }
 
-/// Open a validated local bookmark with the desktop's default handler.
+/// Open a local address with the desktop's default handler.
 #[cfg(windows)]
 fn browse(url: &str) -> Result<(), ErrorLine> {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
@@ -115,7 +85,7 @@ fn browse(url: &str) -> Result<(), ErrorLine> {
     } else {
         Err(failed(
             "admin_open_failed",
-            "The desktop could not open AIRK.",
+            "The desktop could not open AIRK Management.",
         ))
     }
 }
@@ -139,34 +109,32 @@ fn browse(url: &str) -> Result<(), ErrorLine> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .map_err(|_| failed("admin_open_failed", "The browser could not be started."))?;
+        .map_err(|_| {
+            failed(
+                "admin_open_failed",
+                "The browser could not be started for AIRK Management.",
+            )
+        })?;
     if status.success() {
         Ok(())
     } else {
         Err(failed(
             "admin_open_failed",
-            "the desktop could not open the AIRK Admin bookmark",
+            "The desktop could not open AIRK Management.",
         ))
     }
 }
 
-/// Open the current bookmark in a local graphical session.
-pub fn open(
-    control: &Path,
-    version: &str,
-    project: Option<QueryProjectId>,
-    page: Option<&str>,
-) -> Result<(), ErrorLine> {
-    let path = bookmark(project, page)?;
-    open_path(control, &endpoint(control, version)?, &path)
-}
-
-pub(crate) fn open_path(
+/// Open `path` through a one-time entry address. `opening` is what the Workbench
+/// shows first; it goes to the service and not into the address. `false` means the private
+/// pipe fixture took that address instead of the desktop.
+pub(crate) fn open(
     control: &Path,
     endpoint: &EndpointDescriptor,
     path: &str,
-) -> Result<(), ErrorLine> {
-    let entry = browser_entry(control, endpoint, path)?;
+    opening: Option<&Opening>,
+) -> Result<bool, ErrorLine> {
+    let entry = browser_entry(control, endpoint, path, opening)?;
     #[cfg(all(windows, debug_assertions, feature = "test-support"))]
     if FIXTURE_BROWSER_ENTRY.load(std::sync::atomic::Ordering::Relaxed) {
         use std::io::Write;
@@ -174,6 +142,7 @@ pub(crate) fn open_path(
         let mut output = output.lock();
         return writeln!(output, "{entry}")
             .and_then(|()| output.flush())
+            .map(|()| false)
             .map_err(|_| {
                 failed(
                     "admin_fixture_entry_write_failed",
@@ -181,7 +150,7 @@ pub(crate) fn open_path(
                 )
             });
     }
-    browse(&entry)
+    browse(&entry).map(|()| true)
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
@@ -209,12 +178,13 @@ fn browser_entry(
     control: &Path,
     endpoint: &EndpointDescriptor,
     path: &str,
+    opening: Option<&Opening>,
 ) -> Result<String, ErrorLine> {
     local_desktop(
         |name| std::env::var_os(name),
         cfg!(all(unix, not(target_os = "macos"))),
     )?;
-    launch::url(control, endpoint, path)
+    launch::url(control, endpoint, path, opening)
 }
 
 /// Exercise the CLI launch proof and HTTP admission with a fixture-owned client.
@@ -224,52 +194,12 @@ pub fn browser_entry_for_fixture(
     version: &str,
     path: &str,
 ) -> Result<String, ErrorLine> {
-    launch::url(control, &endpoint(control, version)?, path)
-}
-
-pub(crate) fn describe_project(
-    control: &Path,
-    version: &str,
-    project: QueryProjectId,
-) -> Result<serde_json::Value, ErrorLine> {
-    launch::describe_project(control, &endpoint(control, version)?, project)
-}
-
-pub(crate) fn rotate(control: &Path, version: &str) -> Result<(), ErrorLine> {
-    airk_ipc::http_access::rotate(control, &endpoint(control, version)?).map_err(launch::failure)
+    launch::url(control, &endpoint(control, version)?, path, None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn admin_bookmarks_name_the_service_or_explicit_project() {
-        assert_eq!(
-            bookmark(None, None).unwrap(),
-            "/admin/spaces/service/manage/index-library"
-        );
-        let project: QueryProjectId = "prj_11111111111111111111111111111111".parse().unwrap();
-        assert_eq!(
-            bookmark(Some(project), Some("overview")).unwrap(),
-            "/admin/spaces/prj_11111111111111111111111111111111/manage/overview"
-        );
-    }
-
-    #[test]
-    fn service_destinations_have_no_project_manage_spelling() {
-        let project = "prj_01010101010101010101010101010101".parse().unwrap();
-        for page in ["records", "scoring"] {
-            assert_eq!(
-                bookmark(None, Some(page)).unwrap(),
-                format!("/admin/spaces/service/manage/{page}")
-            );
-            assert_eq!(
-                bookmark(Some(project), Some(page)).unwrap_err().code,
-                "admin_page_requires_service"
-            );
-        }
-    }
 
     #[test]
     fn open_needs_a_local_desktop() {
@@ -293,7 +223,9 @@ mod tests {
                 true,
             ),
         ] {
-            assert_eq!(refused.unwrap_err().code, "admin_no_local_desktop");
+            let error = refused.unwrap_err();
+            assert_eq!(error.code, "admin_no_local_desktop");
+            assert!(error.message.contains("AIRK Management"));
         }
     }
 }

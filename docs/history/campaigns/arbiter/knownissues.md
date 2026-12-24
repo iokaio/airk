@@ -80,7 +80,7 @@ The filtered console log, JUnit and invocation are under
 ### One Tree CLI status — fixed in source by decision 89
 
 **Owner** Native combined read observation in
-[airk-frontend](../../../../crates/airk-frontend/src/unified_mcp.rs).
+airk-frontend (`git show 816ca8cba:crates/airk-frontend/src/unified_mcp.rs`).
 
 The inferred `index status` call exhausted its deadline during observation
 and returned `combined_status_timeout`. The same assertion failed with

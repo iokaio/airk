@@ -87,20 +87,6 @@ impl Browser {
         )
     }
 
-    fn call_in_project(
-        &self,
-        project: airk_core::index_catalog::QueryProjectId,
-        operation: &str,
-        value: &Value,
-    ) -> Result<(u16, Option<Value>)> {
-        self.call_at(
-            &format!("/admin/api/v1/spaces/{project}/call/{operation}"),
-            value,
-            true,
-            &self.bearer,
-        )
-    }
-
     fn call_at(
         &self,
         path: &str,
@@ -230,7 +216,7 @@ fn cli(control: &Path, args: &[&str], input: &Value) -> Result<(u8, Value, Optio
         stdout: &mut stdout,
         stderr: &mut stderr,
         full_responses: false,
-        window: None,
+        window_scope: false,
     };
     let args: Vec<_> = [
         "airk",
@@ -255,6 +241,17 @@ fn cli(control: &Path, args: &[&str], input: &Value) -> Result<(u8, Value, Optio
         Some(serde_json::from_slice(&stderr)?)
     };
     Ok((code, stdout, stderr))
+}
+
+/// The `data` of one public command that must succeed.
+fn public(control: &Path, args: &[&str]) -> Result<Value> {
+    let output = common::ctl::Ctl::new()
+        .arg("--service-runtime-dir")
+        .arg(control)
+        .args(args)
+        .arg("--json")
+        .output()?;
+    common::ctl::data(&output).with_context(|| format!("airk {}", args.join(" ")))
 }
 
 fn rpc(control: &Path, method: &Value) -> Result<Value> {
@@ -295,28 +292,18 @@ fn observe(
     let result = envelope["result"].clone();
     let native = serde_json::to_value(service.request(serde_json::from_value(method.clone())?)?)?;
     let cli = match operation {
-        "requests.list" => command_result(
-            &service.installation().control,
-            &["service", "requests", "list", "--full"],
-        )?,
-        "storage.inventory" => {
-            command_result(&service.installation().control, &["service", "inventory"])?
-        }
-        "storage.purge_plan" => command_result(
-            &service.installation().control,
-            &[
-                "service",
-                "purge-plan",
-                "--kind",
-                method["storage_purge_plan"]["kind"]
-                    .as_str()
-                    .context("purge plan kind")?,
-            ],
-        )?,
-        _ => rpc(&service.installation().control, method)?,
+        "storage.inventory" => Some(json!({
+            "status": "storage_inventory",
+            "inventory": public(&service.installation().control, &["doctor"])?["storage"]["inventory"],
+        })),
+        // The reviewed purge has no command; Admin and the editor keep it.
+        "storage.purge_plan" => None,
+        _ => Some(rpc(&service.installation().control, method)?),
     };
     assert_eq!(result, native, "I3/I2 vs I1 {operation} {method}");
-    assert_eq!(result, cli, "I3/I2 vs CLI {operation} {method}");
+    if let Some(cli) = cli {
+        assert_eq!(result, cli, "I3/I2 vs CLI {operation} {method}");
+    }
     Ok(result)
 }
 
@@ -350,12 +337,7 @@ fn ready_health(service: &I4Service, browser: &Browser, editor: &mut Editor) -> 
         result,
         health(serde_json::to_value(service.request(Method::Health)?)?)?
     );
-    let (exit, status, error) = cli(
-        &service.installation().control,
-        &["service", "status"],
-        &Value::Null,
-    )?;
-    assert_eq!((exit, error), (0, None));
+    let status = public(&service.installation().control, &["service", "status"])?;
     assert_eq!(status["service"]["state"], "running");
     assert_eq!(
         result,
@@ -414,12 +396,11 @@ fn job_parity(
     )?;
     assert_eq!(got, accepted);
     assert_eq!(
-        cli(
+        public(
             &service.installation().control,
-            &["jobs", "get", accepted_id],
-            &Value::Null
-        )?,
-        (0, got, None)
+            &["job", "show", accepted_id]
+        )?["job"],
+        got["job"]
     );
 
     let (status, result) = editor.call("jobs.cancel", &json!({"cancel":{"id":accepted_id}}))?;
@@ -427,56 +408,22 @@ fn job_parity(
     assert_eq!(result["result"]["job"]["state"], "canceled");
     assert_eq!(result["result"]["job"]["id"], accepted_id);
 
-    let (status, preparation) =
-        browser.call("jobs.retry", &json!({"retry":{"id":accepted_id}}), true)?;
-    assert_eq!(status, 200);
-    let preparation = preparation.context("retry preparation missing")?;
-    assert_eq!(
-        preparation["result"]["receipt_operation"],
-        "requests.receipt"
-    );
-    let handle = preparation["result"]["preparation"]
-        .as_str()
-        .context("original retry handle")?;
-    assert_eq!(
-        browser.call("jobs.retry", &json!({"prepared":handle}), false)?,
-        (200, None)
-    );
-    let (status, recovered) = browser.call("jobs.retry", &json!({"recover":handle}), true)?;
-    assert_eq!(status, 200);
-    let recovered = recovered.context("original retry result missing")?;
-    let job = &recovered["result"]["job"];
-    let successor = job["id"].as_str().context("retry successor identity")?;
-    assert_ne!(successor, accepted_id);
-    assert_eq!(job["project"], json!(binding));
-    assert_eq!(job["state"], "pending");
-    assert_eq!(job["attempts"], 0);
-    assert_eq!(
-        observe(
-            service,
-            browser,
-            editor,
-            "jobs.get",
-            &json!({"job":{"id":successor}})
-        )?,
-        recovered["result"],
-    );
-    let (status, receipt) = browser.call("jobs.retry", &json!({"acknowledged":handle}), true)?;
-    assert_eq!(status, 200);
-    assert_eq!(
-        receipt.context("retry acknowledgement missing")?["result"]["acknowledged"],
-        handle
-    );
+    let canceled = observe(
+        service,
+        browser,
+        editor,
+        "jobs.get",
+        &json!({"job":{"id":accepted_id}}),
+    )?;
+    assert_eq!(canceled["job"]["state"], "canceled");
+    assert_eq!(canceled["job"]["project"], json!(binding));
 
     let mut cursor = Value::Null;
     let mut pages = 0;
-    let mut retries = Vec::new();
+    let mut cancellations = Vec::new();
     loop {
-        let response = observe(
-            service,
-            browser,
-            editor,
-            "events.page",
+        let response = rpc(
+            &service.installation().control,
             &json!({"events":{"project":binding,"cursor":cursor,"limit":1}}),
         )?;
         let events = response["page"]["events"]
@@ -485,8 +432,8 @@ fn job_parity(
         assert!(events.len() <= 1);
         for event in events {
             assert_eq!(event["project"], json!(binding));
-            if event["kind"] == "job_retry_requested" {
-                retries.push(event["job"].clone());
+            if event["kind"] == "job_canceled" {
+                cancellations.push(event["job"].clone());
             }
         }
         cursor = response["page"]["next"].clone();
@@ -498,20 +445,13 @@ fn job_parity(
     }
     assert!(pages > 1);
     assert_eq!(
-        retries,
-        [json!(successor)],
-        "one accepted retry with no replacement dispatch"
+        cancellations,
+        [json!(accepted_id)],
+        "cancellation has one durable event"
     );
     let invalid = json!({"events":{"project":binding,"cursor":null,"limit":0}});
-    let (status, refusal) = browser.call("events.page", &invalid, true)?;
-    let refusal = refusal.context("event limit refusal")?;
-    let (editor_status, editor_refusal) = editor.call("events.page", &invalid)?;
-    assert_eq!((status, &refusal), (editor_status, &editor_refusal));
-    assert!(status >= 400);
-    let native = rpc(&service.installation().control, &invalid)?;
-    assert_eq!(refusal["error"]["native"], native);
-    assert_eq!(refusal["error"]["retryable"], false);
-    assert!(refusal["error"]["retry_after_ms"].is_null());
+    let refusal = rpc(&service.installation().control, &invalid)?;
+    assert_eq!(refusal["status"], "failure", "{refusal}");
 
     for _ in 0..17 {
         let (code, _, error) = cli(
@@ -529,12 +469,9 @@ fn job_parity(
         )?;
         assert_eq!((code, error), (0, None));
     }
-    let requests = observe(
-        service,
-        browser,
-        editor,
-        "requests.list",
-        &json!({"client_request_list":{}}),
+    let requests = command_result(
+        &service.installation().control,
+        &["service", "requests", "list", "--full"],
     )?;
     assert!(
         requests["pending"]
@@ -579,20 +516,17 @@ fn job_parity(
     assert_eq!(refusal["error"]["code"], "admin_bearer_refused");
     assert!(refusal.get("result").is_none());
     assert_eq!(
-        cli(
+        public(
             &service.installation().control,
-            &["service", "logs", "--limit", "32"],
-            &Value::Null
+            &["service", "logs", "--limit", "32"]
         )?,
-        (0, logs["page"].clone(), None),
+        logs["page"]
     );
     Ok(())
 }
 
 fn project_log_parity(
     service: &I4Service,
-    browser: &Browser,
-    editor: &mut Editor,
     project: ProjectBinding,
     other: ProjectBinding,
     scope: common::ReviewedScope,
@@ -618,21 +552,7 @@ fn project_log_parity(
         })
         .context("selected log index missing")?;
     assert_eq!(index, scope.index_id);
-    let grant = json!({"admin_scope_grant":{"selection":{
-        "namespace":page.namespace,"expected_catalog_revision":page.revision,
-        "index_ids":[index],"project_ids":[scope.project_id]
-    }}});
     let read = |project| json!({"scoped_logs":{"request":{"project":project,"limit":2}}});
-    let operation = "logs.project_recent";
-    let (status, ungranted) = editor.call(operation, &read(project))?;
-    assert_eq!(status, 409);
-    assert_eq!(ungranted["error"]["code"], "admin_scope_not_granted");
-    assert_eq!(
-        browser.call(operation, &read(project), true)?,
-        (status, Some(ungranted))
-    );
-
-    assert_eq!(editor.call("search.select_scope", &grant)?.0, 200);
 
     let ring = service
         .installation()
@@ -671,38 +591,11 @@ fn project_log_parity(
         serde_json::to_value(service.request(method()?)?)?,
         expected_result
     );
-    let project_text = project.to_string();
-    let command = [
-        "service",
-        "logs",
-        "--limit",
-        "2",
-        "--project-binding",
-        project_text.as_str(),
-    ];
-    assert_eq!(command_result(control, &command)?, expected_page);
-    let expected =
-        json!({"schema":"airk-admin/1","ok":true,"operation":operation,"result":expected_result});
-    assert_eq!(
-        editor.call(operation, &read(project))?,
-        (200, expected.clone())
-    );
-    assert_eq!(
-        browser.call_in_project(scope.project_id, operation, &read(project))?,
-        (200, Some(expected.clone()))
-    );
-
-    let (status, outside) = editor.call(operation, &read(other))?;
-    assert_eq!(status, 409);
-    assert_eq!(outside["error"]["code"], "scoped_read_unavailable");
-    assert!(outside.get("result").is_none());
-    assert_eq!(
-        browser.call_in_project(scope.project_id, operation, &read(other))?,
-        (status, Some(outside))
-    );
-
+    let folder = index.to_string();
+    let command = ["service", "logs", "--limit", "2", "--in", folder.as_str()];
+    assert_eq!(public(control, &command)?, expected_page);
     // A real registry writer owns the WAL write lock throughout these calls.
-    // All four readers must deliver the same previously committed log page.
+    // The pipe and CLI both deliver the previously committed log page.
     let writer = rusqlite::Connection::open(control.join("service-1.4.sqlite3"))?;
     let mode: String = writer.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
     assert_eq!(mode, "wal");
@@ -712,12 +605,7 @@ fn project_log_parity(
         serde_json::to_value(service.request(method()?)?)?,
         expected_result
     );
-    assert_eq!(
-        browser.call_in_project(scope.project_id, operation, &read(project))?,
-        (200, Some(expected.clone()))
-    );
-    assert_eq!(editor.call(operation, &read(project))?, (200, expected));
-    assert_eq!(command_result(control, &command)?, expected_page);
+    assert_eq!(public(control, &command)?, expected_page);
 
     writer.execute_batch("ROLLBACK")?;
     Ok(())
@@ -760,26 +648,11 @@ fn seed_catalog(fixture: &I4Fixture) -> Result<()> {
         airk_cli::runtime_pair::engine_identity_at(&fixture.airk)?,
         Incarnation::from_bytes([111; 16]),
     )?;
-    genesis.backup()?;
-    genesis.migrate()?;
-    genesis.promote_authority_v1()?;
+    genesis.initialize()?;
     genesis
         .record_authority_v1_readiness(Incarnation::from_bytes([112; 16]), &FreshInstallation)?;
     genesis.settle_authority_v1()?;
     Ok(())
-}
-
-fn storage_purge_command<'a>(digest: &'a str, path: &'a str) -> [&'a str; 8] {
-    [
-        "service",
-        "purge",
-        "--kind",
-        "cache",
-        "--plan-digest",
-        digest,
-        "--confirm",
-        path,
-    ]
 }
 
 fn purge_parity(service: &I4Service, browser: &Browser, editor: &mut Editor) -> Result<()> {
@@ -806,7 +679,7 @@ fn purge_parity(service: &I4Service, browser: &Browser, editor: &mut Editor) -> 
     let plan_input = json!({"storage_purge_plan":{"kind":"cache"}});
     let contents = b"disposable reviewed cache";
     let mut last_admin_nonce = None;
-    for surface in ["pipe", "cli", "browser", "editor"] {
+    for surface in ["pipe", "browser", "editor"] {
         let name = format!("parity-{surface}.bin");
         let file = cache.join(&name);
         write_new(&file, contents)?;
@@ -825,7 +698,6 @@ fn purge_parity(service: &I4Service, browser: &Browser, editor: &mut Editor) -> 
         let method = json!({"storage_purge":{"kind":"cache","plan_digest":digest}});
         let confirmed = json!({"method":method,"confirm_text":path});
         let native_method: Method = serde_json::from_value(method.clone())?;
-        let command = storage_purge_command(&digest, path);
         if surface == "pipe" {
             let wrong_path = format!("{path}-wrong");
             let wrong = json!({"method":method,"confirm_text":wrong_path});
@@ -837,17 +709,6 @@ fn purge_parity(service: &I4Service, browser: &Browser, editor: &mut Editor) -> 
             assert_eq!(status, 400);
             assert_eq!(refusal["error"]["code"], "admin_confirmation_mismatch");
             assert!(refusal.get("result").is_none());
-            let (exit, result, error) = cli(
-                &fixture.control,
-                &storage_purge_command(&digest, &wrong_path),
-                &Value::Null,
-            )?;
-            assert_ne!(exit, 0);
-            assert!(result.is_null());
-            assert_eq!(
-                error.context("CLI confirmation refusal")?["code"],
-                "confirmation_mismatch"
-            );
             assert_eq!(fs::read(&file)?, contents);
 
             // Changing the reviewed file set invalidates the original digest on every transport.
@@ -868,10 +729,6 @@ fn purge_parity(service: &I4Service, browser: &Browser, editor: &mut Editor) -> 
             assert_eq!(refusal["error"]["code"], "storage_purge_plan_changed");
             assert_eq!(refusal["error"]["retryable"], false);
             assert!(refusal["error"]["retry_after_ms"].is_null());
-            let (exit, result, error) = cli(&fixture.control, &command, &Value::Null)?;
-            assert_ne!(exit, 0);
-            assert_eq!(result, native);
-            assert_eq!(error.context("CLI stale-plan refusal")?["native"], native);
             assert_eq!(fs::read(&file)?, contents);
             assert_eq!(fs::read(&extra)?, b"added after review");
             fs::remove_file(extra)?;
@@ -888,7 +745,6 @@ fn purge_parity(service: &I4Service, browser: &Browser, editor: &mut Editor) -> 
                 serde_json::to_value(service.request(native_method)?)?,
                 expected
             ),
-            "cli" => assert_eq!(command_result(&fixture.control, &command)?, expected),
             "browser" | "editor" => {
                 let (status, response) = if surface == "browser" {
                     let (status, response) = browser.call("storage.purge", &confirmed, true)?;
@@ -952,13 +808,23 @@ fn recovery_parity(
     let plan = observe(service, browser, editor, "recovery.plan", &request)?;
     assert_eq!(plan["plan"]["id"], id);
     assert_eq!(plan["plan"]["operation"], "verify");
-    let items = observe(
-        service,
-        browser,
-        editor,
-        "recovery.plan_items",
-        &json!({"plan_items":{"id":id,"after":null,"limit":1}}),
-    )?;
+    // The worker reports its last progress after the plan is ready. The item is
+    // compared once that report is in it, because each read shows what is stored.
+    let request = json!({"plan_items":{"id":id,"after":null,"limit":1}});
+    loop {
+        let page =
+            serde_json::to_value(service.request(serde_json::from_value(request.clone())?)?)?;
+        let progress = &page["page"]["items"][0]["progress"]["progress"];
+        if progress["phase"] == "finished" {
+            break;
+        }
+        ensure!(
+            Instant::now() < until,
+            "the verification never reported its end: {progress}"
+        );
+        thread::yield_now();
+    }
+    let items = rpc(&service.installation().control, &request)?;
     assert_eq!(items["page"]["items"][0]["project"], json!(binding));
     Ok(())
 }
@@ -1031,8 +897,7 @@ fn forced_resident_exit_is_reported_by_cli_i3_and_admin_and_stop_records_a_clean
     let browser = Browser::open(&service)?;
     let mut editor = Editor::open(&control)?;
     ready_health(&service, &browser, &mut editor)?;
-    let (code, status, error) = cli(&control, &["service", "status"], &Value::Null)?;
-    assert_eq!((code, error), (0, None));
+    let status = public(&control, &["service", "status"])?;
     let page = observe(
         &service,
         &browser,
@@ -1062,8 +927,7 @@ fn forced_resident_exit_is_reported_by_cli_i3_and_admin_and_stop_records_a_clean
     assert_eq!(status["service"]["health"]["previous_exit"], expected);
 
     let current = status["service"]["health"]["instance"].clone();
-    let (code, stopped, error) = cli(&control, &["service", "stop"], &Value::Null)?;
-    assert_eq!((code, error), (0, None));
+    let stopped = public(&control, &["service", "stop"])?;
     assert_eq!(stopped["record"]["request"]["action"], "stop");
     service.wait_for_clean_exit()?;
     let records =
@@ -1109,14 +973,7 @@ fn management_service_keeps_native_reads_and_original_retry_receipt() -> Result<
             "other-project",
         )?;
         let scope = common::setup_fixture_project_scope(&control, &project)?;
-        project_log_parity(
-            &service,
-            &browser,
-            &mut editor,
-            project.binding,
-            other.binding,
-            scope,
-        )?;
+        project_log_parity(&service, project.binding, other.binding, scope)?;
         assert_eq!(fs::read(&original)?, b"source original");
         Ok::<_, anyhow::Error>(())
     })();
@@ -1126,8 +983,7 @@ fn management_service_keeps_native_reads_and_original_retry_receipt() -> Result<
     result?;
     assert!(!retired_install.try_exists()?);
     assert!(!control.try_exists()?);
-    let (exit, stopped, error) = cli(&control, &["service", "status"], &Value::Null)?;
-    assert_eq!((exit, error), (0, None));
+    let stopped = public(&control, &["service", "status"])?;
     assert_eq!(stopped["service"]["state"], "not_running");
     assert_eq!(
         rpc(&control, &json!("health"))?,

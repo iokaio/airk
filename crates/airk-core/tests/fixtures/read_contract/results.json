@@ -1,0 +1,20 @@
+{
+  "accept": [
+    {"type":"result_filters","case":"no filter","value":{}},
+    {"type":"result_filters","case":"code only, without tests or Markdown","value":{"categories":["code","tests"],"exclude_categories":["tests"],"languages":["rust"],"extensions":[".rs",".d.ts"],"exclude_extensions":[".md"]}},
+    {"type":"result_total","case":"an exact total","value":{"kind":"exact","count":0}},
+    {"type":"result_total","case":"a lower bound","value":{"kind":"at_least","count":512}},
+    {"type":"result_total","case":"no total","value":{"kind":"unknown"}}
+  ],
+  "refuse": [
+    {"type":"result_filters","case":"the retired path prefix","value":{"exclude_path_prefix":"docs/"}},
+    {"type":"result_filters","case":"a repeated category","value":{"categories":["code","code"]}},
+    {"type":"result_filters","case":"a suffix without its dot","value":{"extensions":["md"]}},
+    {"type":"result_filters","case":"a bare dot","value":{"extensions":["."]}},
+    {"type":"result_filters","case":"an upper-case suffix","value":{"extensions":[".MD"]}},
+    {"type":"result_filters","case":"a pattern","value":{"exclude_extensions":[".*"]}},
+    {"type":"result_filters","case":"an empty language","value":{"languages":[""]}},
+    {"type":"result_total","case":"a count with no total","value":{"kind":"unknown","count":3}},
+    {"type":"result_total","case":"a total with no count","value":{"kind":"exact"}}
+  ]
+}

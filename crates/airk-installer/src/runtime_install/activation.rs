@@ -632,7 +632,15 @@ pub(super) async fn resume(root: &Path) -> Result<()> {
     if intent.phase == Phase::Drain {
         checkpoint::preflight(root, &intent)?;
         checkpoint::stage(root, &intent, checkpoint::Stage::Quiescing)?;
-        checkpoint::prepare_graceful(root, &intent).await?;
+        if let Err(error) = checkpoint::prepare_graceful(root, &intent).await {
+            intent.phase(root, Phase::Rollback)?;
+            if let Err(settlement) = rollback(root, &intent).await {
+                return Err(error.context(format!(
+                    "checkpoint rollback remains pending: {settlement:#}"
+                )));
+            }
+            return Err(error);
+        }
         if intent.manager {
             owner.stop()?;
         }

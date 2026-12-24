@@ -412,6 +412,7 @@ mod tests {
         assert!(detail.truncated);
         let reply = crate::project_protocol::Reply::WorkStatus {
             observation: crate::project_protocol::WorkObservation {
+                schema: crate::project_protocol::WorkObservationSchema::V2,
                 active: None,
                 finished: Some(Incarnation::from_bytes([1; 16])),
                 maintenance: None,

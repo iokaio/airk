@@ -2,6 +2,7 @@
 // `airk-admin/1` envelope parsing (contracts §4.4). Generated types come from the
 // Rust owner through packages/contracts-gen/i3.ts; no hand-written mirror here.
 import type { ErrorBody, FailureEnvelope, SuccessEnvelope } from '../../contracts-gen/i3';
+import { CALLS } from './operations';
 
 export const ENVELOPE_SCHEMA = 'airk-admin/1';
 
@@ -9,7 +10,9 @@ export type ParsedResponse =
   | { kind: 'ok'; status: number; envelope: SuccessEnvelope }
   | { kind: 'failed'; status: number; envelope: FailureEnvelope }
   /** No envelope: network failure, or hyper's bare 431/400 (review L5). */
-  | { kind: 'transport'; status: number | null; message: string };
+  | { kind: 'transport'; status: number | null; message: string;
+      /** The time that the request itself allows had passed. The service then ends the connection without a word. */
+      expired?: true };
 
 function isErrorBody(value: unknown): value is ErrorBody {
   if (typeof value !== 'object' || value === null) return false;
@@ -32,6 +35,14 @@ export function parseEnvelope(status: number, text: string): ParsedResponse {
     return { kind: 'transport', status, message: `HTTP ${status}: unexpected envelope schema.` };
   }
   if (v.ok === true && typeof v.operation === 'string' && 'result' in v) {
+    // JSON numbers can round u64 counts before the view sees them. Match whole JSON
+    // string tokens so similar text inside another string can never be rewritten.
+    if (v.operation === CALLS.usageRead) {
+      value = JSON.parse(text.replace(/"(?:[^"\\]|\\.)*"(?:\s*:\s*(?:0|[1-9][0-9]*)(?=\s*[,}]))?/gu, token => {
+        const count = /^"(calls|failed|folders_left_out)"\s*:\s*(\d+)$/u.exec(token);
+        return count ? '"' + count[1] + '":"' + count[2] + '"' : token;
+      }));
+    }
     return { kind: 'ok', status, envelope: value as SuccessEnvelope };
   }
   if (v.ok === false && isErrorBody(v.error)) {

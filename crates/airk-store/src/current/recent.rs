@@ -637,10 +637,15 @@ mod scoped_changes_tests {
     #[test]
     fn moves_across_scope_are_refused_in_both_directions() -> Result<()> {
         let scope = CompiledReadScope {
+            exclude: Vec::new(),
+            source_exclude: Vec::new(),
+            withheld: Vec::new(),
+            source_withheld: Vec::new(),
             fingerprint: Sha256Digest::from_bytes([4; 32]),
             atoms: vec![],
             external_aliases: vec![],
             source_atoms: vec![CompiledSourceAtom {
+                stops: Vec::new(),
                 original_root: "original-root".into(),
                 kind: PathScope::Subtree,
                 path: "public".into(),

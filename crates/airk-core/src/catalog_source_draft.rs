@@ -115,11 +115,7 @@ impl SourceMutationDraft {
                 && self.preview.catalog_revision == self.request.expected_catalog_revision
                 && self.preview.next_revision == self.request.expected_catalog_revision.next()?
                 && self.preview.authority_fence_required
-                && self.preview.file_data_changes
-                    == matches!(
-                        self.request.operation,
-                        CatalogOperation::ChangeIndexPolicy { .. }
-                    )
+                && self.preview.file_data_changes == self.request.operation.changes_derived_files()
                 && self.preview.identity()? == self.preview_digest,
             "source draft review identity changed"
         );

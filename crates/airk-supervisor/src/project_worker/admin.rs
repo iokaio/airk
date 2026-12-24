@@ -41,13 +41,22 @@ pub(super) fn check_scope(
 pub(super) fn validate_request(purpose: SessionPurpose, request: &protocol::Query) -> Result<()> {
     if matches!(
         &request.native,
-        Some(airk_core::native_reads::NativeRead::AgentCode(_))
+        Some(
+            airk_core::native_reads::NativeRead::LocationTree(_)
+                | airk_core::native_reads::NativeRead::EvidenceRead(_)
+        )
     ) {
         ensure!(
             purpose == SessionPurpose::Evidence
                 && request.tool.is_empty()
                 && request.arguments.is_empty(),
-            "agent code member execution requires one scoped evidence request"
+            "member execution requires one scoped evidence request"
+        );
+    }
+    if request.native.is_none() {
+        ensure!(
+            purpose == SessionPurpose::Evidence && request.tool == "airk_status",
+            "project worker accepts only its private status and typed native reads"
         );
     }
     if purpose == SessionPurpose::NativeAdministrativeRead {
@@ -63,12 +72,20 @@ pub(super) fn validate_native_allocations(
     request: &protocol::Query,
     authority: Option<airk_core::service::ScopedReadRef>,
 ) -> Result<()> {
-    if let Some(airk_core::native_reads::NativeRead::AgentCode(agent)) = &request.native {
-        let authority = authority.context("agent code requires installed index authority")?;
+    if let Some(airk_core::native_reads::NativeRead::EvidenceRead(member)) = &request.native {
+        let authority = authority.context("an evidence read requires installed index authority")?;
         authority.validate()?;
         ensure!(
-            agent.allocation.index_id == authority.index_id && request.read_attempt.is_some(),
-            "agent code allocation does not match the installed index"
+            member.index_id == authority.index_id && request.read_attempt.is_some(),
+            "the evidence read does not match the installed index"
+        );
+    }
+    if let Some(airk_core::native_reads::NativeRead::LocationTree(member)) = &request.native {
+        let authority = authority.context("a location tree requires installed index authority")?;
+        authority.validate()?;
+        ensure!(
+            member.index_id == authority.index_id && request.read_attempt.is_some(),
+            "the location tree does not match the installed index"
         );
     }
     Ok(())

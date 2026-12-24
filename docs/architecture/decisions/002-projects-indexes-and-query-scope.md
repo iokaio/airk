@@ -6,6 +6,16 @@ Status: implementation design for the approved 1.9.0 plan. Runtime activation
 remains gated by P5/P6/P7/P9/P10 acceptance. This record does not assert a human
 approval, installed migration or completed qualification.
 
+**Amended December 2026 (Decisions 180 to 185).** A Project is now a saved group
+of reviewed rules. A rule includes a subtree or a repository, or excludes a
+subtree, and records the source root that its owner reviewed. Agent reading is
+controlled by one availability record per folder instead of reviewed grants.
+Registry schema 15 is the only layout. Nothing is migrated, so the upgrade
+sections and schema numbers below are history. The
+[read contract](../../campaigns/trim/t06-t11-read-contract.md) and the
+[registry contract](../../../crates/airk-store/src/service/registry/CONTRACT.md)
+govern.
+
 ## Context
 
 Folder-driven registrations conflate an editor context, an index and query

@@ -22,7 +22,10 @@ pub(super) struct Context {
     pub log: airk_host::service_logs::Log,
     pub active: Arc<AtomicUsize>,
     pub missing: Arc<AtomicUsize>,
+    /// Work of its own that the last turn found.
     pub plans: Arc<AtomicBool>,
+    /// A turn is running, or the last one could not read whether there is work.
+    pub unread: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Copy)]
@@ -70,13 +73,18 @@ impl RegistryOwner {
     }
 
     fn publish_pending(&self, ctx: &Context) {
-        let pending = self.running_plans.unwrap_or(true)
-            || self.clean_break.pending()
-            || self
-                .catalog
-                .as_ref()
-                .is_some_and(CatalogRuntime::pending_cleanup);
-        ctx.plans.store(pending, Ordering::Release);
+        let parts = [
+            self.running_plans,
+            self.clean_break.pending(),
+            Some((self.catalog.as_ref()).is_some_and(CatalogRuntime::pending_cleanup)),
+        ];
+        let unread = parts.contains(&None);
+        // Work that was known before ends only when it can be read again.
+        if !unread || parts.contains(&Some(true)) {
+            ctx.plans
+                .store(parts.contains(&Some(true)), Ordering::Release);
+        }
+        ctx.unread.store(unread, Ordering::Release);
     }
 
     pub(super) fn maintain(&mut self, ctx: &Context) {

@@ -1,4 +1,6 @@
-# Workbench local scoring contract
+# Workbench scoring contract
+
+This contract records the 1.9 Workbench scorer. [Decision 177](decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim) retires it in Trim.
 
 The resident service uses `Alibaba-NLP/gte-reranker-modernbert-base` to rank a bounded set of passages from an existing Search or Screen context read. It runs offline. Search reranking and Screen context selection each default on. The owner can change either setting independently with `airk scoring on` or `airk scoring off`, adding `--screen-context` for Screen context. [Decision 74](decisions.md)
 
@@ -64,13 +66,13 @@ The service embeds five files from the build catalog. The converter produces `mo
 
 The `airk.workbench.gte-catalog/2` catalog binds each filename to its exact byte count and SHA-256 digest. On an admitted load the service authenticates all five embedded files before parsing the model inputs, then widens the learned weights to FP32 once for the resident classifier. The editor reads the service's verification status. Hardware qualification is reported separately.
 
-The CPU scoring profile uses AIRK's framed SHA-256 digest with the domain `airk.workbench.gte-route/2`. Its inputs, in order, are the raw SHA-256 digest bytes of the embedded catalog, the engine name `candle-cpu`, the version `0.11.1` and the filename `model.fp16.safetensors`. [Route digest](../../../crates/airk-core/src/workbench_scoring/bundle.rs)
+The CPU scoring profile uses AIRK's framed SHA-256 digest with the domain `airk.workbench.gte-route/2`. Its inputs, in order, are the raw SHA-256 digest bytes of the embedded catalog, the engine name `candle-cpu`, the version `0.11.1` and the filename `model.fp16.safetensors`. The 1.9 implementation lived in `crates/airk-core/src/workbench_scoring/bundle.rs`.
 
 ## Native qualification
 
-`airksvc --verify-workbench-scoring-runtime` verifies the embedded scorer on the first frozen query and passage. It reports the model, revision, catalog and profile digests, and the raw logit. Adding `--timing` grades all 30 query-passage pairs and measures one ten-pair request. [Native qualification](../../../crates/airk-service/src/scoring_qualification/README.md)
+`airksvc --verify-workbench-scoring-runtime` verifies the embedded scorer on the first frozen query and passage. It reports the model, revision, catalog and profile digests, and the raw logit. Adding `--timing` grades all 30 query-passage pairs and measures one ten-pair request. The 1.9 procedure lived in `crates/airk-service/src/scoring_qualification/README.md`.
 
-Every row must meet all four absolute-error limits. The independent publisher FP32 logit is the reference on every platform. [Frozen publisher logits](../../../fixtures/inference-reference/gte-panel-fp32.json) · [Frozen native rankings](../../../fixtures/inference-reference/gte-scores.json) · [Platform controls](../../../fixtures/inference-reference/gte-precision-controls.json)
+Every row must meet all four absolute-error limits. The independent publisher FP32 logit is the reference on every platform. `Frozen publisher logits` · `Frozen native rankings` · `Platform controls`
 
 | Quantity | Maximum absolute error |
 | --- | --- |

@@ -4,14 +4,6 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        use airk_process::child_job::posix::{REAPER_ROLE, serve_reaper};
-        let mut args = std::env::args_os().skip(1);
-        if args.next().as_deref() == Some(std::ffi::OsStr::new(REAPER_ROLE)) {
-            return ExitCode::from(if serve_reaper(args).is_ok() { 0 } else { 1 });
-        }
-    }
     // Match the pre-split CLI and session request threads. Clap constructs the
     // complete command tree even for a small command; its debug derives exceed
     // the Windows main thread's default stack before parsing finishes.
@@ -50,7 +42,7 @@ fn command_main() -> ExitCode {
         stdout: &mut stdout.lock(),
         stderr: &mut stderr.lock(),
         full_responses: std::env::var("AIRK_MCP_RESPONSE_MODE").as_deref() == Ok("full"),
-        window: None,
+        window_scope: false,
     };
     ExitCode::from(airkctl::cli::run(arguments, &mut io))
 }
@@ -66,18 +58,17 @@ fn fixture_arguments(
     {
         return Ok(arguments);
     }
-    let command = &arguments[2..];
-    let workbench_project = matches!(command, [command, web, project, id, runtime @ ..]
-    if command == "workbench" && web == "--web" && project == "--project"
-        && id.to_str().is_some_and(|value| value.parse::<airk_core::index_catalog::QueryProjectId>().is_ok())
-        && match runtime {
-            [] => true,
-            [flag, path] => flag == "--service-runtime-dir" && std::path::Path::new(path).is_absolute(),
-            _ => false,
-        });
-    let allowed = command == ["open", "--page", "overview"]
-        || command == ["workbench", "--web"]
-        || workbench_project;
+    let allowed = match &arguments[2..] {
+        [open] => open == "open",
+        [open, page] => open == "open" && page == "workbench",
+        [open, page, flag, path] => {
+            open == "open"
+                && page == "workbench"
+                && flag == "--service-runtime-dir"
+                && std::path::Path::new(path).is_absolute()
+        }
+        _ => false,
+    };
     if !allowed || !airkctl::admin::enable_fixture_browser_entry() {
         eprintln!("Browser fixture entry requires a supported open command and piped stdout.");
         return Err(ExitCode::from(2));

@@ -62,8 +62,7 @@ include the service, installer, the `airk` binary and integration tests;
 S1.4 also inverted `user_paths` → `runtime_install`.
 
 - `user_paths::UserPaths::discover(channel)` resolves the current placement paths.
-  Historical layouts serve predecessor discovery and removal. Explicit data
-  relocation uses its existing native registry receipt.
+  Historical layouts serve predecessor discovery and removal.
 - `user_paths` uses `airk-process::user_folders` for native path resolution.
   The installer owns launcher, placement and removal decisions.
 

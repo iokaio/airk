@@ -9,7 +9,7 @@
 `store_fs` is the leaf module for the Store's filesystem and lock layer:
 
 - **ownership files:** the empty, process-lifetime lock files that own a
-  service namespace, project, collection manifest or relocation;
+  service namespace, project or collection manifest;
 - **the setup directory handle:** `SetupDirectory`, a retained directory
   object whose every mutation is relative to that object, never to a logical
   path. It has a Unix (`openat`/`renameat2`/`renameatx_np`) and a Windows
@@ -40,7 +40,7 @@ The module is private to the crate. Items are `pub(crate)` unless noted.
 | Item | Contract |
 |---|---|
 | `acquire_file(root, name)`, `acquire_file_for(.., timeout)` | Creates if missing, then takes an exclusive lock; waits up to `timeout` in 10 ms steps, then fails with "another AIRK process owns service resource". |
-| `acquire_existing_file`, `acquire_existing_file_for` | The same, but never creates the file. |
+| `acquire_existing_file` | The same, but never creates the file. |
 | `acquire_shared_file(root, name)` | Creates if missing and takes a shared lock without waiting. |
 | `open_existing_ownership_file(root, name)` | Opens without locking or creating. |
 | `OwnershipFile(File, AtomicBool)` | Unlocks on drop unless the flag marks a guardian pin, which must be released by last close. Both fields are `pub(crate)` because `service` sets the flag. |

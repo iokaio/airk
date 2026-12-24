@@ -4,49 +4,10 @@ pub mod member;
 use airk_core::{
     identity::Incarnation,
     read_attempt::{MAX_READ_BUDGET, ReadAttemptBudget, ReadClock},
-    service::{ScopedReadRef, WorkerIdentity},
 };
-use airk_mcp::read_attempt::{LexicalRepairOrigin, ReadAttemptContext};
+use airk_mcp::read_attempt::ReadAttemptContext;
 use anyhow::Result;
-use std::{
-    sync::{Arc, Mutex, Weak},
-    time::Instant,
-};
-
-// Candidate provenance never crosses IPC. Weak entries are usable only while
-// the submitting exchange still owns its offer; capacity or lock contention
-// simply keeps the ordinary Search path.
-const MAX_LEXICAL_REPAIR_OFFERS: usize = 64;
-static LEXICAL_REPAIR_OFFERS: Mutex<Vec<Weak<LexicalRepairRegistration>>> = Mutex::new(Vec::new());
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct LexicalRepairConsumer {
-    pub worker: WorkerIdentity,
-    pub scope: ScopedReadRef,
-}
-
-struct LexicalRepairRegistration {
-    emitted: ReadAttemptBudget,
-    consumer: LexicalRepairConsumer,
-    deadline: Instant,
-    origin: Mutex<Option<LexicalRepairOrigin>>,
-    cancellation: tokio_util::sync::CancellationToken,
-}
-
-impl LexicalRepairRegistration {
-    fn live(&self, now: Instant) -> bool {
-        now < self.deadline && !self.cancellation.is_cancelled()
-    }
-}
-
-#[must_use]
-pub struct LexicalRepairOffer(Arc<LexicalRepairRegistration>);
-
-impl Drop for LexicalRepairOffer {
-    fn drop(&mut self) {
-        self.0.cancellation.cancel();
-    }
-}
+use std::time::Instant;
 
 fn same_attempt(left: ReadAttemptBudget, right: ReadAttemptBudget) -> bool {
     left.schema == right.schema
@@ -55,53 +16,6 @@ fn same_attempt(left: ReadAttemptBudget, right: ReadAttemptBudget) -> bool {
         && left.expires_monotonic_ns == right.expires_monotonic_ns
         && left.remaining_ns == right.remaining_ns
         && left.native_retry_expires_monotonic_ns == right.native_retry_expires_monotonic_ns
-}
-
-/// Called with the actual emitted frame after selected worker resolution.
-pub fn offer_lexical_repair(
-    context: &ReadAttemptContext,
-    emitted: ReadAttemptBudget,
-    consumer: LexicalRepairConsumer,
-) -> Option<LexicalRepairOffer> {
-    let now = Instant::now();
-    if now >= context.deadline()
-        || consumer.scope.validate().is_err()
-        || consumer.scope.selection.service_instance != consumer.worker.service
-    {
-        return None;
-    }
-    let mut offers = LEXICAL_REPAIR_OFFERS.try_lock().ok()?;
-    offers.retain(|offer| offer.upgrade().is_some_and(|offer| offer.live(now)));
-    if offers.len() >= MAX_LEXICAL_REPAIR_OFFERS {
-        return None;
-    }
-    let origin = context.take_lexical_repair_origin(emitted.request_id, consumer.scope)?;
-    let registration = Arc::new(LexicalRepairRegistration {
-        emitted,
-        consumer,
-        deadline: origin.hard_deadline(),
-        cancellation: origin.cancellation().clone(),
-        origin: Mutex::new(Some(origin)),
-    });
-    offers.push(Arc::downgrade(&registration));
-    Some(LexicalRepairOffer(registration))
-}
-
-/// A matching accepted worker may take exactly one original timing receipt.
-pub fn claim_lexical_repair(
-    emitted: ReadAttemptBudget,
-    consumer: LexicalRepairConsumer,
-) -> Option<LexicalRepairOrigin> {
-    let now = Instant::now();
-    let mut offers = LEXICAL_REPAIR_OFFERS.try_lock().ok()?;
-    let position = offers.iter().position(|offer| {
-        offer.upgrade().is_some_and(|offer| {
-            offer.live(now) && offer.consumer == consumer && same_attempt(offer.emitted, emitted)
-        })
-    })?;
-    let offer = offers.swap_remove(position).upgrade()?;
-    let origin = offer.origin.try_lock().ok()?.take()?;
-    offer.live(now).then_some(origin)
 }
 
 fn clock() -> ReadClock {
@@ -192,8 +106,10 @@ fn encode_sampled(
 /// Decode a wire attempt whose tool is known at this entry point: refuses an
 /// attempt longer than that tool's ceiling (`read_budget_for_tool`).
 pub fn decode_for_tool(budget: ReadAttemptBudget, tool: &str) -> Result<ReadAttemptContext> {
-    budget.remaining_for_tool(tool, clock(), airk_process::monotonic::now_ns()?)?;
-    decode(budget)
+    let now = Instant::now();
+    let ticks = airk_process::monotonic::now_ns()?;
+    budget.remaining_for_tool(tool, clock(), ticks)?;
+    decode_sampled(budget, now, ticks)
 }
 
 /// Decode a wire attempt. The attempt may be an Answer's (up to its 605 s);
@@ -205,7 +121,9 @@ pub fn decode(budget: ReadAttemptBudget) -> Result<ReadAttemptContext> {
     decode_sampled(budget, now, ticks)
 }
 
-fn decode_sampled(
+/// [`decode`] at a sample that the caller took and may already have judged the
+/// attempt by: `now` first, then the monotonic `ticks`.
+pub fn decode_sampled(
     budget: ReadAttemptBudget,
     now: Instant,
     ticks: u64,
@@ -236,7 +154,14 @@ pub fn supported(version: &str) -> bool {
 mod tests;
 
 #[cfg(test)]
-mod lexical_repair_tests {
+mod member_tests {
+    use airk_core::service::{ScopedReadRef, WorkerIdentity};
+    use std::sync::Arc;
+
+    struct MemberFixture {
+        worker: WorkerIdentity,
+        scope: ScopedReadRef,
+    }
     use super::*;
     use airk_core::{
         identity::Sha256Digest,
@@ -244,9 +169,9 @@ mod lexical_repair_tests {
         scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
     };
 
-    fn consumer() -> LexicalRepairConsumer {
+    fn consumer() -> MemberFixture {
         let service = Incarnation::from_bytes([1; 16]);
-        LexicalRepairConsumer {
+        MemberFixture {
             worker: WorkerIdentity {
                 service,
                 worker: Incarnation::from_bytes([2; 16]),
@@ -435,61 +360,6 @@ mod lexical_repair_tests {
         context.cancellation().cancel();
         offer.deliver();
         assert!(!stopped.has_local_delivery());
-        Ok(())
-    }
-
-    #[test]
-    fn private_lexical_repair_claim_matches_exact_wire_and_consumer_once() -> Result<()> {
-        let consumer = consumer();
-        let request = Incarnation::from_bytes([8; 16]);
-        let context =
-            ReadAttemptContext::for_standalone_tools_call("airk_search", Default::default())
-                .bind_standalone_lexical_repair(
-                    request,
-                    consumer.scope.selection,
-                    consumer.scope.index_id,
-                )?;
-        let wire = encode(&context, request)?;
-        assert!(claim_lexical_repair(wire, consumer).is_none());
-        let mut substituted = consumer;
-        substituted.scope.selection.grant_nonce = Incarnation::from_bytes([9; 16]);
-        assert!(offer_lexical_repair(&context, wire, substituted).is_none());
-        let offer = offer_lexical_repair(&context, wire, consumer).expect("standalone origin");
-        assert!(offer_lexical_repair(&context, wire, consumer).is_none());
-        let changed = ReadAttemptBudget {
-            remaining_ns: wire.remaining_ns - 1,
-            ..wire
-        };
-        assert!(claim_lexical_repair(changed, consumer).is_none());
-        assert!(claim_lexical_repair(wire, substituted).is_none());
-        substituted = consumer;
-        substituted.worker.fencing_generation += 1;
-        assert!(claim_lexical_repair(wire, substituted).is_none());
-        let origin = claim_lexical_repair(wire, consumer).expect("exact same-process claim");
-        assert_eq!(origin.hard_deadline(), context.deadline());
-        assert!(claim_lexical_repair(wire, consumer).is_none());
-
-        // Dropping the exchange cancels its repair only. Normal caller
-        // cancellation continues to belong to the original read context.
-        drop(offer);
-        assert!(origin.cancellation().is_cancelled());
-        assert!(!context.cancellation().is_cancelled());
-
-        let carried = decode_for_tool(wire, "airk_search")?;
-        assert!(!carried.can_bind_standalone_lexical_repair());
-        assert!(offer_lexical_repair(&carried, wire, consumer).is_none());
-        let other = Incarnation::from_bytes([10; 16]);
-        let canceled =
-            ReadAttemptContext::for_standalone_tools_call("airk_search", Default::default())
-                .bind_standalone_lexical_repair(
-                    other,
-                    consumer.scope.selection,
-                    consumer.scope.index_id,
-                )?;
-        let canceled_wire = encode(&canceled, other)?;
-        let _canceled_offer = offer_lexical_repair(&canceled, canceled_wire, consumer).unwrap();
-        canceled.cancellation().cancel();
-        assert!(claim_lexical_repair(canceled_wire, consumer).is_none());
         Ok(())
     }
 }

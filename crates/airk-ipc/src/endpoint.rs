@@ -16,76 +16,31 @@ mod unix;
 use self::unix as platform;
 pub use platform::require_existing_root;
 mod handle_policy;
+#[cfg(unix)]
+pub(crate) use handle_policy::has_extended_access;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use handle_policy::require_fixture_parent;
 #[cfg(target_os = "macos")]
 pub(crate) use handle_policy::require_no_extended_acl;
+#[cfg(target_os = "macos")]
+pub use handle_policy::require_no_granting_acl;
 #[cfg(windows)]
 pub use handle_policy::require_private_pending_metadata_handle;
 pub(crate) use handle_policy::require_secret_file_handle;
 pub use handle_policy::{
     require_private_directory_handle, require_private_metadata_handle,
-    require_protected_parent_handle,
+    require_protected_parent_handle, require_unshared_handle,
 };
 pub use platform::{Listener, Stream, connect, current_user, prepare_root, require_owner_private};
 
 #[cfg(windows)]
-pub type NativePeer = WindowsPipePeer;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub use airk_process::unix_peer::UnixPeer as NativePeer;
-
-#[cfg(windows)]
-pub fn server_peer(stream: &Stream) -> Result<NativePeer> {
-    stream.server_peer()
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub fn server_peer(stream: &Stream) -> Result<NativePeer> {
-    NativePeer::from_socket(stream)
-}
-
-#[cfg(windows)]
-pub fn peer_birth(peer: &NativePeer) -> u64 {
-    peer.created_filetime()
-}
-
-#[cfg(target_os = "macos")]
-pub fn peer_birth(peer: &NativePeer) -> u64 {
-    peer.birth()
-}
-/// Both witnesses must identify the same live native process.
-#[cfg(windows)]
-pub fn same_live_peer(a: &NativePeer, b: &NativePeer) -> bool {
-    a.pid() == b.pid()
-        && a.created_filetime() == b.created_filetime()
-        && a.is_live()
-        && b.is_live()
-        && a.is_live()
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub fn same_live_peer(a: &NativePeer, b: &NativePeer) -> bool {
-    a.same_live_process(b)
-}
-
-#[cfg(windows)]
 pub use platform::{
-    WindowsPipePeer, create_root, open_verified_process, process_creation_filetime,
-    process_handle_user, process_user, require_job_user, require_not_writable_by_others,
+    create_root, process_handle_user, process_user, require_job_user,
+    require_not_writable_by_others,
 };
 
 #[cfg(windows)]
 pub use platform::with_current_user_job_security;
-
-#[cfg(windows)]
-pub fn peer_image_is_current(peer: &NativePeer) -> bool {
-    peer.is_live()
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub fn peer_image_is_current(peer: &NativePeer) -> bool {
-    peer.image_is_current()
-}
 
 /// Windows access rights that let a holder change a folder or what it holds:
 /// write/add file, append/add subfolder, write extended attributes, delete
@@ -132,6 +87,14 @@ impl std::fmt::Display for PeerRejected {
 impl std::error::Error for PeerRejected {}
 
 pub fn endpoint(root: &Path, role: &str) -> Result<String> {
+    endpoint_address(root, role, true)
+}
+
+pub(crate) fn existing_endpoint(root: &Path, role: &str) -> Result<String> {
+    endpoint_address(root, role, false)
+}
+
+fn endpoint_address(root: &Path, role: &str, create: bool) -> Result<String> {
     ensure!(
         !role.is_empty()
             && role.len() <= 64
@@ -141,6 +104,7 @@ pub fn endpoint(root: &Path, role: &str) -> Result<String> {
     let root = root.canonicalize()?;
     #[cfg(windows)]
     {
+        let _ = create;
         let mut hash = Sha256::new();
         hash.update(current_user()?.as_bytes());
         hash.update(root.as_os_str().as_encoded_bytes());
@@ -150,7 +114,7 @@ pub fn endpoint(root: &Path, role: &str) -> Result<String> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        let path = unix_socket_root(&root)?.join(format!("{role}.sock"));
+        let path = unix_socket_root(&root, create)?.join(format!("{role}.sock"));
         ensure!(
             path.as_os_str().as_bytes().len() <= 100,
             "native socket path exceeds portable bound"
@@ -163,7 +127,7 @@ pub fn endpoint(root: &Path, role: &str) -> Result<String> {
 }
 
 #[cfg(unix)]
-fn unix_socket_root(root: &Path) -> Result<std::path::PathBuf> {
+fn unix_socket_root(root: &Path, create: bool) -> Result<std::path::PathBuf> {
     use std::io::{Read, Write};
     let mut hash = Sha256::new();
     hash.update(current_user()?.as_bytes());
@@ -172,7 +136,7 @@ fn unix_socket_root(root: &Path) -> Result<std::path::PathBuf> {
     let identity = format!("{:x}", hash.finalize());
     let base = if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR") {
         let xdg = std::path::PathBuf::from(xdg);
-        if xdg.is_absolute() && xdg.exists() && prepare_root(&xdg).is_ok() {
+        if xdg.is_absolute() && require_existing_root(&xdg).is_ok() {
             xdg
         } else {
             std::path::PathBuf::from("/tmp")
@@ -187,9 +151,14 @@ fn unix_socket_root(root: &Path) -> Result<std::path::PathBuf> {
     } else {
         std::path::PathBuf::from("/tmp").join(format!("ak-{}", &identity[..16]))
     };
-    prepare_root(&directory)?;
+    if create {
+        prepare_root(&directory)?;
+    } else {
+        std::fs::symlink_metadata(&directory)?;
+        require_existing_root(&directory)?;
+    }
     let receipt = directory.join("identity");
-    if !receipt.try_exists()? {
+    if create && !receipt.try_exists()? {
         let mut temporary = tempfile::NamedTempFile::new_in(&directory)?;
         temporary.write_all(identity.as_bytes())?;
         temporary.as_file().sync_all()?;
@@ -217,6 +186,27 @@ fn unix_socket_root(root: &Path) -> Result<std::path::PathBuf> {
         "socket namespace belongs to another runtime"
     );
     Ok(directory)
+}
+
+pub(crate) async fn connect_existing(address: &str) -> Result<Stream> {
+    #[cfg(windows)]
+    {
+        connect(address).await
+    }
+    #[cfg(unix)]
+    {
+        let parent = Path::new(address)
+            .parent()
+            .context("socket parent missing")?;
+        std::fs::symlink_metadata(parent)?;
+        require_existing_root(parent)?;
+        let stream = Stream::connect(address).await?;
+        ensure!(
+            stream.peer_cred()?.uid().to_string() == current_user()?,
+            "foreign native server"
+        );
+        Ok(stream)
+    }
 }
 
 /// Only the elected service owner may replace its fixed stale control socket; the
@@ -250,7 +240,7 @@ pub fn prepare_control_endpoint(root: &Path) -> Result<()> {
 pub fn cleanup_predecessor_endpoints(root: &Path) -> Result<bool> {
     #[cfg(unix)]
     {
-        let directory = unix_socket_root(&root.canonicalize()?)?;
+        let directory = unix_socket_root(&root.canonicalize()?, true)?;
         let mut removed = 0;
         for (count, entry) in std::fs::read_dir(directory)?.enumerate() {
             ensure!(
@@ -294,7 +284,8 @@ fn predecessor_child_role(role: &str) -> bool {
 
 /// Retire only the receipt-bound namespace after the old service/children exit.
 /// Unknown entries remain explicit blockers rather than becoming a deletion scope.
-/// The caller passes the root of the service lease it holds.
+/// The caller holds the service lease or the extracted package's transition
+/// lock after its verified resident and children have exited.
 pub fn retire_endpoint_namespace(root: &Path) -> Result<bool> {
     if !cleanup_predecessor_endpoints(root)? {
         return Ok(false);
@@ -302,7 +293,7 @@ pub fn retire_endpoint_namespace(root: &Path) -> Result<bool> {
     prepare_control_endpoint(root)?;
     #[cfg(unix)]
     {
-        let directory = unix_socket_root(&root.canonicalize()?)?;
+        let directory = unix_socket_root(&root.canonicalize()?, true)?;
         let entries = std::fs::read_dir(&directory)?
             .take(2)
             .collect::<std::io::Result<Vec<_>>>()?;
@@ -344,6 +335,18 @@ pub fn remove_exited_endpoint(root: &Path, role: &str) -> Result<()> {
     let _ = (root, role);
     Ok(())
 }
+
+/// The peer did not deliver a complete native frame within its read budget.
+#[derive(Debug)]
+pub struct FrameReadTimeout;
+
+impl std::fmt::Display for FrameReadTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("native frame read deadline exceeded")
+    }
+}
+
+impl std::error::Error for FrameReadTimeout {}
 
 /// One deadline covers a whole frame, including a peer that trickles its bytes.
 pub async fn read_message<S: AsyncRead + Unpin, T: DeserializeOwned>(
@@ -388,7 +391,7 @@ pub async fn read_message_sized<S: AsyncRead + Unpin, T: DeserializeOwned>(
         Ok(Some((serde_json::from_slice(&payload)?, bytes)))
     })
     .await
-    .context("native frame read deadline exceeded")?
+    .context(FrameReadTimeout)?
 }
 
 pub async fn write_message<S: AsyncWrite + Unpin, T: Serialize>(
@@ -422,10 +425,23 @@ pub fn create_root_at(
     name: &std::ffi::OsStr,
 ) -> Result<airk_process::directory::OpenedDirectory> {
     require_protected_parent_handle(parent.as_file())?;
+    create_private_child(parent, name)
+}
+
+/// The caller has checked who else can write to `parent`.
+pub(crate) fn create_private_child(
+    parent: &airk_process::directory::OpenedDirectory,
+    name: &std::ffi::OsStr,
+) -> Result<airk_process::directory::OpenedDirectory> {
     let child = parent.create_child_directory(name, 0o700, |path| {
         #[cfg(windows)]
         {
-            platform::create_root(path).map_err(|error| std::io::Error::other(error.to_string()))
+            // The caller can tell a taken name from any other fault.
+            platform::create_root(path).map_err(|error| {
+                error
+                    .downcast::<std::io::Error>()
+                    .unwrap_or_else(|error| std::io::Error::other(error.to_string()))
+            })
         }
         #[cfg(unix)]
         {
@@ -445,8 +461,12 @@ pub fn create_private_file_at(
     let file = parent.create_file_with(name, |path| {
         #[cfg(windows)]
         {
-            platform::create_private_file(path)
-                .map_err(|error| std::io::Error::other(error.to_string()))
+            // A caller tells a name that is taken from a refused creation.
+            platform::create_private_file(path).map_err(|error| {
+                error
+                    .downcast::<std::io::Error>()
+                    .unwrap_or_else(|error| std::io::Error::other(error.to_string()))
+            })
         }
         #[cfg(unix)]
         {
@@ -454,12 +474,79 @@ pub fn create_private_file_at(
             unreachable!("Unix uses rooted openat")
         }
     })?;
+    #[cfg(windows)]
+    if let Err(error) = require_private_metadata_handle(&file) {
+        airk_process::directory::discard_created_file(&file)?;
+        return Err(error);
+    }
+    #[cfg(not(windows))]
     require_private_metadata_handle(&file)?;
     Ok(file)
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn existing_endpoint_requires_the_existing_namespace_receipt() -> anyhow::Result<()> {
+        use std::io::ErrorKind;
+        let root = crate::test_support::PrivateTempDir::new()?;
+        let control = root.path().join("managed");
+        super::prepare_root(&control)?;
+
+        let missing = super::existing_endpoint(&control, "control").unwrap_err();
+        assert_eq!(
+            missing.downcast_ref::<std::io::Error>().unwrap().kind(),
+            ErrorKind::NotFound
+        );
+        let address = super::endpoint(&control, "control")?;
+        let socket = std::path::Path::new(&address);
+        let receipt = socket.parent().unwrap().join("identity");
+        assert_eq!(super::existing_endpoint(&control, "control")?, address);
+        std::fs::remove_file(&receipt)?;
+        let missing = super::existing_endpoint(&control, "control").unwrap_err();
+        assert_eq!(
+            missing.downcast_ref::<std::io::Error>().unwrap().kind(),
+            ErrorKind::NotFound
+        );
+        use airk_core::service::ControlMethod;
+        let version = env!("CARGO_PKG_VERSION");
+        let Err(missing) =
+            crate::control::request_once(&control, ControlMethod::Health, version, None).await
+        else {
+            panic!("the control request must refuse a missing endpoint");
+        };
+        assert_eq!(
+            missing.downcast_ref::<std::io::Error>().unwrap().kind(),
+            ErrorKind::NotFound
+        );
+        assert!(!receipt.exists());
+        std::fs::remove_dir(socket.parent().unwrap())?;
+        let missing = super::connect_existing(&address).await.err().unwrap();
+        assert_eq!(
+            missing.downcast_ref::<std::io::Error>().unwrap().kind(),
+            ErrorKind::NotFound
+        );
+        let until = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
+        let Err(missing) = crate::control::request_once_before(
+            &control,
+            ControlMethod::Health,
+            version,
+            None,
+            until,
+        )
+        .await
+        else {
+            panic!("the timed control request must refuse a missing endpoint");
+        };
+        assert_eq!(
+            missing.downcast_ref::<std::io::Error>().unwrap().kind(),
+            ErrorKind::NotFound
+        );
+        assert!(!socket.parent().unwrap().exists());
+        Ok(())
+    }
+
     use super::*;
 
     #[test]
@@ -535,74 +622,6 @@ mod tests {
         assert_eq!(request, Some(vec![1, 2, 3]));
         write_message(&mut stream, &vec![3u32, 2, 1], Duration::from_secs(5)).await?;
         client.await??;
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn windows_pipe_attestation_retains_the_connected_process_across_exit() -> Result<()> {
-        use std::process::{Child, Command, Stdio};
-        struct Fixture(Child);
-        impl Drop for Fixture {
-            fn drop(&mut self) {
-                let _ = self.0.kill();
-                let _ = self.0.wait();
-            }
-        }
-
-        let owner = tempfile::tempdir()?;
-        let root = owner.path().join("private");
-        prepare_root(&root)?;
-        let address = endpoint(&root, "process-identity-test")?;
-        let mut listener = Listener::bind(&address)?;
-        let executable = std::env::current_exe()?;
-        let mut child = Fixture(
-            Command::new(&executable)
-                .args([
-                    "--exact",
-                    "endpoint::tests::attested_pipe_fixture",
-                    "--ignored",
-                ])
-                .env("AIRK_TEST_ATTESTED_PIPE", &address)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()?,
-        );
-        let (mut stream, peer) =
-            tokio::time::timeout(Duration::from_secs(8), listener.accept_attested()).await??;
-        assert_eq!(peer.pid(), child.0.id());
-        let birth = peer.created_filetime();
-        assert_ne!(birth, 0);
-        assert_eq!(
-            peer.image_path().canonicalize()?,
-            executable.canonicalize()?
-        );
-        assert_eq!(process_handle_user(peer.process_handle())?, current_user()?);
-        assert!(peer.is_live());
-        // The claimed PID is deliberately false. It plays no part in admission.
-        let request: Option<u32> = read_message(&mut stream, Duration::from_secs(5)).await?;
-        assert_eq!(request, Some(0));
-        write_message(&mut stream, &true, Duration::from_secs(5)).await?;
-        drop(child.0.stdin.take());
-        assert!(child.0.wait()?.success());
-        assert!(!peer.is_live());
-        assert_eq!(peer.created_filetime(), birth);
-        assert_eq!(process_handle_user(peer.process_handle())?, current_user()?);
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    #[ignore = "launched by the Windows endpoint attestation test"]
-    async fn attested_pipe_fixture() -> Result<()> {
-        use std::io::Read;
-        let address = std::env::var("AIRK_TEST_ATTESTED_PIPE")?;
-        let mut stream = connect(&address).await?;
-        write_message(&mut stream, &0u32, Duration::from_secs(5)).await?;
-        let response: Option<bool> = read_message(&mut stream, Duration::from_secs(5)).await?;
-        assert_eq!(response, Some(true));
-        assert_eq!(std::io::stdin().read(&mut [0u8; 1])?, 0);
         Ok(())
     }
 

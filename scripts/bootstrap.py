@@ -125,14 +125,13 @@ def prerequisites(selected, locate=shutil.which, probe=None):
 def steps(args, commands, directory):
     python = [sys.executable]
     cargo, npm = commands["cargo"], commands["npm"]
-    model = Path(os.environ.get("AIRK_BUNDLED_MODEL_DIR", ROOT / "target/local-vector-model"))
-    inputs = ["--source-directory", str(args.source_directory.resolve(strict=True))] if args.source_directory else []
     result = [("dependency-policy", python + ["scripts/dependency-audit.py", "--require-fresh" if args.download else "--offline",
                                                "--output", str(directory / "dependency-policy.json")]),
-              ("model-inputs", python + ["-I", "-B", "scripts/provision-local-model.py", "--destination", str(model), *inputs]),
               ("npm-inputs", npm + ["ci", "--ignore-scripts", "--no-audit", "--no-fund",
                                       "--prefix", "packages/vscode", *([] if args.download else ["--offline"])]),
-              ("runtime-build", python + ["scripts/build-service-runtime.py", "--destination", str(directory / "runtime"), "--profile", "debug"])]
+              ("admin-assets", python + ["scripts/build-admin-assets.py", "--output", str(directory / "admin-assets.json")]),
+              ("runtime-build", python + ["scripts/build-service-runtime.py", "--destination", str(directory / "runtime"),
+                                          "--profile", "debug", "--admin-inventory", str(directory / "admin-assets.json")])]
     if args.no_tests:
         return result + [("extension-build", npm + ["run", "compile", "--prefix", "packages/vscode"])]
     result.append(("format", cargo + ["fmt", "--all", "--check"]))
@@ -215,7 +214,6 @@ def main(argv=None):
     parser.add_argument("--no-tests", action="store_true", help="Verify/provision inputs and build only")
     parser.add_argument("--fast", action="store_true", help="Skip Clippy; not complete phase acceptance")
     parser.add_argument("--download", action="store_true", help="Permit explicit pinned development-input downloads; default is offline")
-    parser.add_argument("--source-directory", type=Path, help="Convert pinned publisher files from minilm/ and gte/")
     args = parser.parse_args(argv)
     started = time.monotonic()
     selected = pins()
@@ -226,7 +224,6 @@ def main(argv=None):
     directory = ROOT / "artifacts/bootstrap" / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8])
     directory.mkdir(parents=True, exist_ok=False)
     environment = dict(os.environ, PYTHONUTF8="1", RUSTUP_TOOLCHAIN=selected["rust"])
-    environment.setdefault("AIRK_BUNDLED_MODEL_DIR", str(ROOT / "target/local-vector-model"))
     environment["PATH"] = str(Path(commands["rustup"][0]).parent) + os.pathsep + environment.get("PATH", "")
     if not args.download:
         environment["CARGO_NET_OFFLINE"] = "true"

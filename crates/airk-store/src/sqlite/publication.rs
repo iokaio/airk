@@ -565,11 +565,6 @@ fn save_connection(
     ensure!(version <= 2, "unsupported SQLite schema");
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS revision(id INTEGER PRIMARY KEY CHECK(id=1), root TEXT NOT NULL, collection TEXT NOT NULL, generation INTEGER NOT NULL, schema_version INTEGER NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS index_components(id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL); DELETE FROM index_components; PRAGMA user_version=1;")?;
-    let measure_context = inventory
-        .is_some_and(|i| i.retrieval_specification == crate::reset::CURRENT_RETRIEVAL_ENGINE);
-    if measure_context {
-        tx.execute_batch("CREATE TABLE usage_sources(path TEXT PRIMARY KEY,source_hash TEXT NOT NULL,payload TEXT NOT NULL)")?;
-    }
     if inventory.is_some() {
         crate::normalized::create(&tx)?;
     } else {
@@ -600,37 +595,10 @@ fn save_connection(
                 && old.files.get(path) == next.files.get(path)
                 && old.files.contains_key(path)
             {
-                if measure_context {
-                    let reused: Option<String> = if table_exists(base, "usage_sources")? {
-                        base.query_row("SELECT payload FROM usage_sources WHERE path=?1 AND source_hash=?2 AND length(CAST(payload AS BLOB)) <= 1024",
-                            params![path, next.files[path].state.source_hash.to_string()], |row| row.get(0)).optional()?
-                    } else {
-                        None
-                    };
-                    let size = match reused {
-                        Some(value) => value,
-                        None => {
-                            serde_json::to_string(&airk_core::usage::SourceContextSize::measure(
-                                &source.load_artifact(path)?,
-                            )?)?
-                        }
-                    };
-                    tx.execute(
-                        "INSERT INTO usage_sources VALUES(?1,?2,?3)",
-                        params![path, next.files[path].state.source_hash.to_string(), size],
-                    )?;
-                }
                 writer.copy_native(base, path, &next.files[path].state.source_hash.to_string())?;
                 continue;
             }
             let a = source.load_artifact(path)?;
-            if measure_context {
-                let size = airk_core::usage::SourceContextSize::measure(&a)?;
-                tx.execute(
-                    "INSERT INTO usage_sources VALUES(?1,?2,?3)",
-                    params![path, a.content_hash, serde_json::to_string(&size)?],
-                )?;
-            }
             let keys = airk_core::continuity::FactKeyIndex::new(
                 inventory
                     .and_then(|inventory| inventory.files.get(path))
@@ -714,7 +682,7 @@ fn reuse_catalog(
         return Ok(None);
     }
     crate::blobs::verify_v2_for_query(directory, receipt)?;
-    let conn = open_immutable_catalog(
+    let conn = open_immutable(
         &directory
             .join("generations")
             .join(receipt.token.revision.to_string())

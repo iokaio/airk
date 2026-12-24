@@ -22,7 +22,6 @@ pub enum RepairOperation {
     Verify,
     Recover,
     Reconcile,
-    Vectors,
     Rebuild,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,7 +38,7 @@ impl RepairOperation {
             Self::Auto => return None,
             Self::Verify => AvailabilityImpact::ReadOnly,
             Self::Recover => AvailabilityImpact::RecoveryMayBeUnavailable,
-            Self::Reconcile | Self::Vectors => AvailabilityImpact::PreservesCommittedEvidence,
+            Self::Reconcile => AvailabilityImpact::PreservesCommittedEvidence,
             Self::Rebuild => AvailabilityImpact::ReplacesIncarnation,
         })
     }
@@ -49,7 +48,6 @@ impl RepairOperation {
             Self::Verify => Some(JobKind::Verify),
             Self::Recover => Some(JobKind::Recover),
             Self::Reconcile => Some(JobKind::Reconcile),
-            Self::Vectors => Some(JobKind::Vectors),
             Self::Rebuild => Some(JobKind::Rebuild),
         }
     }

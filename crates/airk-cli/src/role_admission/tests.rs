@@ -164,6 +164,39 @@ fn service_detached_requires_its_authority_arguments() {
     );
 }
 
+#[test]
+fn extracted_service_preserves_detached_authority_without_setup_arguments() {
+    let root = std::env::temp_dir().join("ordinary-control");
+    let root = root.to_str().unwrap();
+    let nonce_text = nonce().to_string();
+    let line = [
+        "airksvc",
+        SELECTOR,
+        "service-detached",
+        "--runtime-dir",
+        root,
+        "--start-request",
+        &nonce_text,
+        "--portable",
+    ];
+    assert_eq!(
+        parse(&args(&line)).unwrap().unwrap(),
+        RoleRequest::ExtractedService {
+            runtime_dir: PathBuf::from(root),
+            nonce: nonce(),
+        }
+    );
+    for tail in [
+        ["--portable", "--portable"],
+        ["--program", root],
+        ["--fixture-i4-root", root],
+    ] {
+        let mut extra = line.to_vec();
+        extra.extend(tail);
+        assert!(parse(&args(&extra)).unwrap().is_err());
+    }
+}
+
 #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
 #[test]
 fn production_private_roles_refuse_portable_fixture_selector() {
@@ -362,6 +395,31 @@ fn record_error_requires_an_absolute_root_and_an_operation() {
 }
 
 #[test]
+fn saved_service_state_takes_one_absolute_root_and_nothing_else() {
+    let root = std::env::temp_dir().join("airk-role-fixture");
+    let root = root.to_str().unwrap();
+    let role = "saved-service-state";
+    for invalid in [
+        &["--runtime-dir"][..],
+        &["--runtime-dir", "relative"],
+        &["--operation", root],
+        &["--runtime-dir", root, "--start"],
+    ] {
+        let message =
+            refusal(parse(&args(&[&["airk", SELECTOR, role], invalid].concat())).unwrap());
+        assert!(message.starts_with("role_admission_refused"), "{message}");
+    }
+    assert_eq!(
+        parse(&args(&["airk", SELECTOR, role, "--runtime-dir", root]))
+            .unwrap()
+            .unwrap(),
+        RoleRequest::SavedServiceState {
+            runtime_dir: PathBuf::from(root),
+        }
+    );
+}
+
+#[test]
 fn service_foreground_takes_an_absolute_root_and_a_bounded_idle_grace() {
     let root = if cfg!(windows) {
         r"C:\airk\control"
@@ -458,6 +516,8 @@ fn setup_takes_an_absolute_operation_and_one_mode() {
                 wrapper_silent: false,
                 cli_alias: None,
                 cli_alias_search_path: None,
+                managed_placement: None,
+                wait_until: None,
             })
         );
     }
@@ -508,6 +568,14 @@ fn removal_admission_and_inno_sealing_are_exclusive_private_setup_modes() {
     for (flag, expected) in [
         ("--seal-inno", crate::setup_role::SetupMode::SealInno),
         (
+            "--report-complete",
+            crate::setup_role::SetupMode::Report { failed: false },
+        ),
+        (
+            "--report-failure",
+            crate::setup_role::SetupMode::Report { failed: true },
+        ),
+        (
             "--finish-inno-removal",
             crate::setup_role::SetupMode::FinishInnoRemoval,
         ),
@@ -530,6 +598,8 @@ fn removal_admission_and_inno_sealing_are_exclusive_private_setup_modes() {
                 wrapper_silent: false,
                 cli_alias: None,
                 cli_alias_search_path: None,
+                managed_placement: None,
+                wait_until: None,
             })
         );
         for second in [
@@ -671,6 +741,8 @@ fn recovery_fields_and_wrapper_lease_are_closed_exclusive_private_modes() {
                 wrapper_silent: false,
                 cli_alias: None,
                 cli_alias_search_path: None,
+                managed_placement: None,
+                wait_until: None,
             })
         );
     }
@@ -756,6 +828,8 @@ fn setup_alias_selection_and_probe_preserve_explicit_inputs() {
                 wrapper_silent: false,
                 cli_alias: Some(selection),
                 cli_alias_search_path: search.map(str::to_owned),
+                managed_placement: None,
+                wait_until: None,
             })
         );
     }
@@ -895,7 +969,186 @@ fn setup_wrapper_lease_carries_first_admission_alias_selection() {
                 wrapper_silent: true,
                 cli_alias: Some(selection),
                 cli_alias_search_path: search.map(str::to_owned),
+                managed_placement: None,
+                wait_until: None,
             })
         );
     }
+}
+
+#[test]
+fn managed_wrapper_review_arguments_are_private_and_mode_bound() -> Result<()> {
+    use crate::setup_role::{ManagedPlacement, SetupMode, Transition};
+    let request = if cfg!(windows) {
+        "C:/installer/operation.json"
+    } else {
+        "/installer/operation.json"
+    };
+    let base = if cfg!(windows) {
+        "C:/selected base/翌日"
+    } else {
+        "/selected base/翌日"
+    };
+    let parse_setup = |extra: &[&str]| -> Result<_> {
+        let mut invocation = vec!["airk", SELECTOR, "setup", "--operation", request];
+        invocation.extend_from_slice(extra);
+        parse(&args(&invocation)).context("setup role missing")?
+    };
+    let RoleRequest::Setup(request) = parse_setup(&[
+        "--plan",
+        "--managed-placement-review",
+        "--review-program-explicit",
+        "--review-data-base",
+        base,
+    ])?
+    else {
+        panic!("expected setup");
+    };
+    assert_eq!(request.mode, SetupMode::Plan);
+    assert_eq!(
+        request.managed_placement,
+        Some(ManagedPlacement::Review {
+            bases: [Some(PathBuf::from(base)), None, None, None],
+            unchosen: [false; 4],
+            program_explicit: true,
+        })
+    );
+
+    let shown = |unchosen| {
+        parse_setup(&[
+            "--plan",
+            "--managed-placement-review",
+            "--review-data-base",
+            base,
+            "--review-state-base",
+            base,
+            "--review-cache-base",
+            base,
+            "--review-logs-base",
+            base,
+            "--review-unchosen-bases",
+            unchosen,
+        ])
+    };
+    let RoleRequest::Setup(request) = shown("cache,logs")? else {
+        panic!("expected setup");
+    };
+    assert_eq!(
+        request.managed_placement,
+        Some(ManagedPlacement::Review {
+            bases: std::array::from_fn(|_| Some(PathBuf::from(base))),
+            unchosen: [false, false, true, true],
+            program_explicit: false,
+        })
+    );
+    for invalid in ["", "program", "data,data", "data,"] {
+        assert!(shown(invalid).is_err(), "{invalid:?}");
+    }
+
+    let digest = "3c".repeat(32);
+    let reviewed = [
+        "--review-transition",
+        "retain_trim",
+        "--review-prior-record-sha256",
+        &digest,
+    ];
+    let RoleRequest::Setup(confirmed) =
+        parse_setup(&[&["--confirm-review"], &reviewed[..]].concat())?
+    else {
+        panic!("expected setup");
+    };
+    assert_eq!(confirmed.mode, SetupMode::ConfirmReview);
+    assert!(matches!(
+        confirmed.managed_placement,
+        Some(ManagedPlacement::Initial(_))
+    ));
+    for mode in ["--report-complete", "--report-failure", "--seal-inno"] {
+        assert!(parse_setup(&[&[mode], &reviewed[..]].concat()).is_err());
+    }
+
+    for invalid in [
+        vec!["--confirm-review"],
+        vec!["--managed-placement-review"],
+        vec!["--plan", "--review-data-base", base],
+        vec![
+            "--plan",
+            "--managed-placement-review",
+            "--review-data-base",
+            base,
+            "--review-unchosen-bases",
+            "state",
+        ],
+        vec![
+            "--plan",
+            "--managed-placement-review",
+            "--review-data-base",
+            "relative",
+        ],
+        vec![
+            "--plan",
+            "--managed-placement-review",
+            "--review-data-base",
+            base,
+            "--review-data-base",
+            base,
+        ],
+        vec![
+            "--prepare",
+            "--review-transition",
+            "fresh",
+            "--review-prior-record-sha256",
+            "none",
+        ],
+        vec!["--prepare", "--initial-lease-handoff"],
+        vec!["--prepare", "--wait-until"],
+        vec!["--prepare", "--wait-until", "-1"],
+        vec!["--plan", "--wait-until", "9000"],
+        vec!["--recovery-field", "program", "--wait-until", "9000"],
+        vec![
+            "--initial-lease-handoff",
+            "--recovery-field",
+            "placement-required",
+        ],
+        vec!["--project-installed-locations", "--projection-dir", base],
+    ] {
+        assert!(
+            parse_setup(&invalid).is_err(),
+            "unexpected admission: {invalid:?}"
+        );
+    }
+
+    let RoleRequest::Setup(request) = parse_setup(&[
+        "--prepare",
+        "--review-transition",
+        "fresh",
+        "--review-prior-record-sha256",
+        "none",
+        "--review-data-base",
+        base,
+        "--review-state-base",
+        base,
+        "--review-cache-base",
+        base,
+        "--review-logs-base",
+        base,
+        "--review-unchosen-bases",
+        "data,state,cache,logs",
+        "--wait-until",
+        "9000",
+    ])?
+    else {
+        panic!("expected setup");
+    };
+    assert_eq!(request.wait_until, Some(9000));
+    let Some(ManagedPlacement::Initial(reviewed)) = request.managed_placement else {
+        panic!("expected initial placement");
+    };
+    assert_eq!(reviewed.transition, Transition::Fresh);
+    assert!(reviewed.prior_digest.is_none() && reviewed.operation_digest.is_none());
+    assert_eq!(reviewed.unchosen, [true; 4]);
+    assert_eq!(
+        reviewed.bases,
+        std::array::from_fn(|_| Some(PathBuf::from(base)))
+    );
+    Ok(())
 }

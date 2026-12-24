@@ -202,12 +202,12 @@ pub enum LoginStartupAction {
     Uninstall,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LoginStartupStatus {
     pub schema: u32,
-    /// False on platforms where the service cannot manage it (macOS, Linux
-    /// for now); `registered` is then unknown and reported false.
+    /// False where the service cannot manage it. `registered` is then unknown
+    /// and reported false.
     pub supported: bool,
     pub registered: bool,
     /// What the registration starts, as the OS records it.

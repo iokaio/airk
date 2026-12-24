@@ -7,6 +7,7 @@ pub mod collection;
 mod database;
 pub(crate) use database::discover_scope as discover_owned_scope_for_disposal;
 pub mod discovery;
+pub mod file_checks;
 pub(crate) mod gate;
 pub mod graph;
 mod journal;
@@ -36,7 +37,7 @@ pub mod relationships;
 pub mod resources;
 #[cfg(test)]
 mod scoped_import_tests;
-pub mod semantic_work;
+pub mod source_examination;
 pub mod source_policy;
 pub mod text_range;
 pub mod vector_map;
@@ -73,7 +74,7 @@ impl crate::FileStore {
 }
 
 /// Idle verification observers must not pin Windows files during derived-state
-/// disposal or data-root relocation. No active request gates are released here.
+/// disposal. No active request gates are released here.
 pub(crate) fn release_lexical_cache() {
     lexical::cache::clear();
 }
@@ -321,6 +322,7 @@ impl crate::FileStore {
         operation()
     }
 
+    #[cfg(test)]
     pub(crate) fn current_deletion_gate(&self, writer: &crate::WriterLock) -> Result<gate::Gate> {
         gate::Gate::exclusive(self, writer)
     }
@@ -331,7 +333,7 @@ impl crate::FileStore {
     pub fn current_scope(&self, root: &str, collection: &str) -> Result<Option<CurrentScope>> {
         ensure!(
             !self.directory().join(rebuild::MARKER).try_exists()?,
-            "FTS5 rebuild was interrupted; run airk index --full to resume"
+            "FTS5 rebuild was interrupted; rebuild this index in AIRK Management to resume"
         );
         crate::validate_collection(collection)?;
         ensure!(
@@ -369,39 +371,6 @@ pub(crate) fn decode_head(bytes: &[u8], scope: &CurrentScope) -> Result<CurrentH
         "foreign or noncanonical current head"
     );
     Ok(head)
-}
-
-/// Relocation already holds the exclusive root lifecycle lock. Read the
-/// committed plain snapshot without acquiring another lifecycle lease.
-pub(crate) fn frozen_roots(
-    directory: &std::path::Path,
-) -> Result<std::collections::BTreeMap<String, String>> {
-    use anyhow::Context;
-    let store = crate::FileStore::new(directory);
-    ensure!(
-        !directory.join("current.sqlite3").try_exists()?,
-        crate::index::IncompatibleIndex
-    );
-    let scope = database::owned_scope(directory)?;
-    let path = directory.join(crate::index::DATABASE_FILE);
-    ensure!(path.try_exists()?, "current relocation index missing");
-    crate::managed_collection::reject_file_aliases(&path, &std::fs::symlink_metadata(&path)?)?;
-    let read = store.plain_read()?;
-    ensure!(
-        store.collection_id()? == scope.collection
-            && read.scope() == &scope
-            && read.reader().meta(plain::SCOPE_KEY)? == Some(serde_json::to_vec(&scope)?),
-        "foreign or noncanonical current head"
-    );
-    let state = read
-        .collection_state()?
-        .context("current relocation configuration missing")?;
-    let mut roots = crate::roots::RootConfig::load(directory, &scope.root)?.roots;
-    roots.insert(String::new(), scope.root);
-    for (alias, path) in state.configuration.roots {
-        roots.insert(format!("published:{alias}"), path);
-    }
-    Ok(roots)
 }
 
 #[cfg(test)]

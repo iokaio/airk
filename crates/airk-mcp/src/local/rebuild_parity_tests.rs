@@ -196,11 +196,11 @@ async fn assert_rebuild_parity(stage: RebuildStage, clean_break: bool) -> Result
         "actual Workbench native plan omitted recovery metadata"
     );
     let mut tools = LocalTools::new(kernel).await?;
-    for tool in ["airk_status", "airk_diagnostics"] {
+    {
         let reply = tools
-            .call(
-                tool.into(),
+            .index_status(
                 json!({"response_mode":"full"}).as_object().unwrap().clone(),
+                None,
             )
             .await?;
         if clean_break {
@@ -212,7 +212,7 @@ async fn assert_rebuild_parity(stage: RebuildStage, clean_break: bool) -> Result
         let result = body(reply)?;
         assert_eq!(
             result["rebuild"], expected,
-            "actual MCP {tool} changed native recovery metadata"
+            "private worker status changed native recovery metadata"
         );
     }
     let page: airk_kernel::usage_page::Page = serde_json::from_value(

@@ -124,6 +124,93 @@ fn concurrent_port_fallback_retains_distinct_sockets_without_contacting_occupant
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn bind_retries_a_windows_port_refusal_on_an_os_assigned_port() {
+    let saved_port = 42001;
+    let mut attempts = Vec::new();
+    let bound = bind_listener(Some(saved_port), |address| {
+        attempts.push(address);
+        match address.1 {
+            42001 => Err(io::Error::from_raw_os_error(10013)),
+            0 => Ok(42002),
+            port => panic!("unexpected bind to port {port}"),
+        }
+    });
+    assert_eq!(
+        attempts,
+        [(Ipv4Addr::LOCALHOST, saved_port), (Ipv4Addr::LOCALHOST, 0)]
+    );
+    assert_eq!(bound.unwrap(), 42002);
+}
+
+#[test]
+fn bind_preserves_the_saved_port_and_uses_the_preferred_port_without_a_record() {
+    for (saved_port, expected) in [(Some(42001), 42001), (None, PREFERRED_HTTP_PORT)] {
+        let mut attempts = Vec::new();
+        let bound = bind_listener(saved_port, |address| {
+            attempts.push(address);
+            Ok(address.1)
+        });
+        assert_eq!(bound.unwrap(), expected);
+        assert_eq!(attempts, [(Ipv4Addr::LOCALHOST, expected)]);
+    }
+}
+
+#[test]
+fn bind_propagates_unrelated_errors_without_trying_another_port() {
+    let saved_port = 42001;
+    for kind in [
+        io::ErrorKind::AddrNotAvailable,
+        io::ErrorKind::PermissionDenied,
+    ] {
+        let mut attempts = Vec::new();
+        let error = bind_listener(Some(saved_port), |address| {
+            attempts.push(address);
+            Err::<(), _>(io::Error::new(kind, "injected bind failure"))
+        })
+        .unwrap_err();
+        assert_eq!(attempts, [(Ipv4Addr::LOCALHOST, saved_port)]);
+        assert_eq!(error.kind(), kind);
+        assert_eq!(error.to_string(), "injected bind failure");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn bind_propagates_unix_eacces_without_trying_another_port() {
+    let saved_port = 42001;
+    let mut attempts = Vec::new();
+    let error = bind_listener(Some(saved_port), |address| {
+        attempts.push(address);
+        Err::<(), _>(io::Error::from_raw_os_error(libc::EACCES))
+    })
+    .unwrap_err();
+    assert_eq!(attempts, [(Ipv4Addr::LOCALHOST, saved_port)]);
+    assert_eq!(error.raw_os_error(), Some(libc::EACCES));
+}
+
+#[test]
+fn bind_propagates_an_os_assigned_port_failure_after_one_retry() {
+    let saved_port = 42001;
+    let mut attempts = Vec::new();
+    let error = bind_listener(Some(saved_port), |address| {
+        attempts.push(address);
+        let reason = if address.1 == saved_port {
+            "saved port is occupied"
+        } else {
+            "no OS-assigned port is available"
+        };
+        Err::<(), _>(io::Error::new(io::ErrorKind::AddrInUse, reason))
+    })
+    .unwrap_err();
+    assert_eq!(
+        attempts,
+        [(Ipv4Addr::LOCALHOST, saved_port), (Ipv4Addr::LOCALHOST, 0)]
+    );
+    assert_eq!(error.to_string(), "no OS-assigned port is available");
+}
+
 /// Local trust plan C: an endpoint record an HTTPS build wrote is read as a
 /// legacy predecessor. It is never a current descriptor; its port and
 /// generation carry forward, the next publication must chain to its digest

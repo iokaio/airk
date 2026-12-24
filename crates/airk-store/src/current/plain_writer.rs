@@ -9,45 +9,32 @@
 use super::{
     CapturedInput, CurrentScope, CurrentToken,
     collection::{CollectionConfiguration, CollectionPlan, CollectionState},
+    file_checks::{ObservedFiles, StoredFiles},
     lexical, postings,
 };
 use crate::{
     FileStore, WriterLock,
     index::{
         self, Batch, ChunkEntry, EncodedPayload, FileChange, FileEntry, Handle, HandleKind,
-        IndexReader, IndexWriter, PathLookup, RegenerationGuard, ResourceChange, VectorBatch,
-        VectorCommit, VectorSetup,
+        IndexReader, IndexStage, IndexWriter, PathLookup, ResourceChange,
     },
+    quota::{Quota, Reservation},
 };
 use airk_core::{
     Artifact, ArtifactRef, Citation,
     extraction::{ExtractionPayload, ExtractionProfile},
-    identity::{Sha256Digest, framed_digest},
+    identity::{RevisionToken, Sha256Digest},
+    index_freshness::{ReconciledScan, Reconciliation},
     publication::InventoryFile,
 };
 use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeMap, path::Path};
 
-pub use super::plain::{COLLECTION_STATE_KEY, LEXICAL_COMMIT_KEY, SCOPE_KEY, lexical_commit};
-const SOURCE_MEASUREMENT_PREFIX: &str = "source-measurement/";
-/// The engine bounds resource keys; longer paths use their digest.
-const MAX_RESOURCE_KEY_BYTES: usize = 256;
+pub use super::plain::{
+    COLLECTION_STATE_KEY, LEXICAL_COMMIT_KEY, RECONCILIATION_KEY, SCOPE_KEY, lexical_commit,
+};
 /// Size cap of one collection's plain index (D8).
 pub const MAX_INDEX_BYTES: u64 = 1 << 40;
-
-/// The resource key of one file's usage measurement. A path too long for the
-/// engine's key bound is named by its digest instead.
-pub fn source_measurement_key(path: &str) -> String {
-    let key = format!("{SOURCE_MEASUREMENT_PREFIX}{path}");
-    if key.len() <= MAX_RESOURCE_KEY_BYTES {
-        key
-    } else {
-        format!(
-            "{SOURCE_MEASUREMENT_PREFIX}#{}",
-            framed_digest(b"airk-index/source-measurement/1", &[path.as_bytes()])
-        )
-    }
-}
 
 /// Bound of payloads producers stage for the next publication, per process.
 const MAX_STAGED_PAYLOAD_BYTES: usize = 1 << 30;
@@ -92,6 +79,15 @@ pub fn plain_token(scope: &CurrentScope, sequence: u64) -> CurrentToken {
         digest: super::plain::head_digest(scope, sequence),
     }
 }
+
+fn revision(token: CurrentToken) -> RevisionToken {
+    RevisionToken {
+        incarnation: token.incarnation,
+        generation: token.sequence,
+        revision: token.digest,
+    }
+}
+
 /// The plain index ran out of room (D8). The batch was not written.
 #[derive(Clone, Copy, Debug)]
 pub struct IndexSizeCap {
@@ -230,7 +226,6 @@ pub struct PlainUpsert {
     pub input: CapturedInput,
     pub file: InventoryFile,
     pub captured: CapturedPayload,
-    pub vector_pending: bool,
 }
 
 pub enum PlainChange {
@@ -273,36 +268,65 @@ pub struct PlainCommit {
     pub changed_artifacts: usize,
 }
 
-/// A read snapshot of the plain index for the write side.
+enum ReadSource {
+    Snapshot(IndexReader),
+    Stage(IndexStage),
+}
+
+/// A read of the plain index for the write side: a snapshot of one committed
+/// publication, or a stage that also sees its own uncommitted batches.
 pub struct PlainRead {
-    reader: IndexReader,
+    source: ReadSource,
     scope: CurrentScope,
     state: Option<CollectionState>,
 }
 
 impl PlainRead {
-    fn open(directory: &Path, runtime: Option<&Path>) -> Result<Self> {
-        let reader = IndexReader::open(directory)?;
+    fn open(directory: &Path) -> Result<Self> {
+        Self::from_source(ReadSource::Snapshot(IndexReader::open(directory)?))
+    }
+    fn from_source(source: ReadSource) -> Result<Self> {
+        let reader = match &source {
+            ReadSource::Snapshot(reader) => reader,
+            ReadSource::Stage(stage) => stage.reader(),
+        };
         let scope = super::plain::decode_stored_scope(
             &reader
                 .meta(SCOPE_KEY)?
                 .context("plain index has no scope; rebuild the index")?,
         )?;
-        let state = super::plain::publication_state(&reader, &scope, directory, runtime)?;
+        let state = super::plain::publication_state(reader)?;
         Ok(Self {
-            reader,
+            source,
             scope,
             state,
         })
     }
     pub fn reader(&self) -> &IndexReader {
-        &self.reader
+        match &self.source {
+            ReadSource::Snapshot(reader) => reader,
+            ReadSource::Stage(stage) => stage.reader(),
+        }
+    }
+    /// The last completed full reconciliation stored with this publication.
+    pub fn reconciliation(&self) -> Result<Option<Reconciliation>> {
+        super::plain::stored_reconciliation(self.reader())
+    }
+    /// The stored file check record, file values and refusals.
+    pub fn stored_files(&self) -> Result<StoredFiles> {
+        super::file_checks::stored_files(self.reader())
+    }
+    /// Whether every stored file was produced by this build's extractor, so
+    /// that a scan may reuse stored output for unchanged bytes.
+    pub fn produced_here(&self) -> Result<bool> {
+        super::file_checks::produced_here(self.reader())
     }
     pub fn scope(&self) -> &CurrentScope {
         &self.scope
     }
+    /// The committed publication, also while a stage is open over it.
     pub fn sequence(&self) -> u64 {
-        self.reader.sequence()
+        self.reader().sequence()
     }
     pub fn token(&self) -> CurrentToken {
         plain_token(&self.scope, self.sequence())
@@ -311,17 +335,17 @@ impl PlainRead {
         Ok(self.state.clone())
     }
     pub fn resource(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        self.reader.resource(key)
+        self.reader().resource(key)
     }
     /// The compact captured input stored for one path.
     pub fn input(&self, path: &str) -> Result<Option<CapturedInput>> {
-        self.reader
+        self.reader()
             .file(path)?
             .map(|row| decode_record(&row.record))
             .transpose()
     }
     pub fn inventory(&self, path: &str) -> Result<Option<InventoryFile>> {
-        self.reader
+        self.reader()
             .file(path)?
             .map(|row| Ok(serde_json::from_slice(&row.metadata)?))
             .transpose()
@@ -340,7 +364,7 @@ impl PlainRead {
         let mut after: Option<String> = None;
         loop {
             let page = self
-                .reader
+                .reader()
                 .lookup(&PathLookup::Files, "", after.as_deref(), 4096)?;
             for path in &page.paths {
                 visit(path)?;
@@ -361,7 +385,7 @@ impl PlainRead {
             .context("stored record has no extraction reference")?
             .object
             .parse()?;
-        let raw = match self.reader.payload(&digest) {
+        let raw = match self.reader().payload(&digest) {
             Ok(raw) => raw,
             Err(stored) => take_staged_payload(&digest)?.ok_or(stored)?,
         };
@@ -383,7 +407,9 @@ impl FileStore {
         Ok(self.directory().join(index::DATABASE_FILE).try_exists()?)
     }
 
-    /// A collection directory holding the old current store and no plain index.
+    /// A collection directory whose index this build cannot read: the old
+    /// current store and no plain index, or a plain index of another schema
+    /// version or format.
     pub fn plain_old_format(&self) -> Result<bool> {
         Ok(
             self.directory().join("current.sqlite3").try_exists()?
@@ -391,13 +417,18 @@ impl FileStore {
         )
     }
 
-    /// Inspect a selected index without opening its model, sources, or a writer.
-    pub fn check_vector_publication(
-        &self,
-        root: &str,
-        collection: &str,
-        runtime: Option<&Path>,
-    ) -> Result<()> {
+    /// A plain index of the previous schema version, positively recognized
+    /// (Decision 186). Only an explicit rebuild discards it.
+    pub fn plain_previous_version(&self) -> Result<bool> {
+        let path = self.directory().join(index::DATABASE_FILE);
+        if !path.try_exists()? {
+            return Ok(false);
+        }
+        index::is_previous_version(&path)
+    }
+
+    /// Check the selected index format without opening its sources or a writer.
+    pub fn check_index_format(&self, root: &str, collection: &str) -> Result<()> {
         ensure!(
             self.collection_id()? == collection,
             "foreign collection path"
@@ -413,12 +444,27 @@ impl FileStore {
             scope.root == root && scope.collection == collection,
             "foreign current index scope"
         );
-        super::plain::publication_state(&index, &scope, self.directory(), runtime)?;
         Ok(())
     }
 
     pub fn plain_read(&self) -> Result<PlainRead> {
-        PlainRead::open(self.directory(), self.shared_model_runtime())
+        PlainRead::open(self.directory())
+    }
+
+    /// The identity of the last commit, and nothing else of the index. A busy
+    /// or recovering database is an error at once.
+    pub fn plain_token_nowait(&self, root: &str, collection: &str) -> Result<CurrentToken> {
+        let index = IndexReader::open_nowait(self.directory())?;
+        let scope = super::plain::decode_stored_scope(
+            &index
+                .meta(SCOPE_KEY)?
+                .context("plain index has no scope; rebuild the index")?,
+        )?;
+        ensure!(
+            scope.root == root && scope.collection == collection,
+            "foreign current index scope"
+        );
+        Ok(plain_token(&scope, index.sequence()))
     }
 
     /// Create the owner header (if absent) and an empty plain index for this
@@ -456,7 +502,7 @@ impl FileStore {
         index.apply(Batch {
             meta: vec![
                 (SCOPE_KEY.into(), serde_json::to_vec(scope)?),
-                (COLLECTION_STATE_KEY.into(), state.canonical_bytes()?),
+                (COLLECTION_STATE_KEY.into(), state.plain_bytes()?),
                 (
                     LEXICAL_COMMIT_KEY.into(),
                     lexical_commit(scope, 0).as_bytes().to_vec(),
@@ -473,279 +519,385 @@ impl FileStore {
         Ok(PlainWriter {
             index: IndexWriter::open(self.directory())?,
             scope: read.scope.clone(),
-            runtime: self.shared_model_runtime().map(Path::to_owned),
             directory: self.directory().to_path_buf(),
+            reservation: None,
         })
+    }
+
+    /// Start a publication that stays invisible until its last batch. The
+    /// caller keeps the collection writer lock until the stage is gone.
+    pub fn plain_stage(&self, writer: &WriterLock) -> Result<PlainStage> {
+        super::gate::check_writer(self, writer)?;
+        Ok(PlainStage {
+            read: PlainRead::from_source(ReadSource::Stage(IndexStage::begin(self.directory())?))?,
+            directory: self.directory().to_path_buf(),
+            pending_growth: 0,
+            wal_before_batch: 0,
+            reservation: None,
+        })
+    }
+}
+
+/// Several batches that become one publication. See `IndexStage` for what it
+/// holds in memory and on disk.
+pub struct PlainStage {
+    read: PlainRead,
+    directory: std::path::PathBuf,
+    pending_growth: u64,
+    wal_before_batch: u64,
+    reservation: Option<Reservation>,
+}
+
+impl PlainStage {
+    /// Reads that include every batch staged so far.
+    pub fn read(&self) -> &PlainRead {
+        &self.read
+    }
+
+    /// Stage one batch. The returned token names the publication that
+    /// `commit` will make; no reader can select it before that. `observed`
+    /// is written with it.
+    pub fn publish(
+        &mut self,
+        publication: PlainPublication<'_>,
+        scan: Option<ReconciledScan>,
+        observed: &ObservedFiles,
+    ) -> Result<PlainCommit> {
+        self.stage_batch(publication, scan, observed, None)
+    }
+
+    /// Stage a batch against a fresh grant from the caller's collection.
+    pub fn publish_reserved(
+        &mut self,
+        publication: PlainPublication<'_>,
+        scan: Option<ReconciledScan>,
+        observed: &ObservedFiles,
+        reservation: &Reservation,
+    ) -> Result<PlainCommit> {
+        self.stage_batch(publication, scan, observed, Some(reservation))
+    }
+
+    fn stage_batch(
+        &mut self,
+        publication: PlainPublication<'_>,
+        scan: Option<ReconciledScan>,
+        observed: &ObservedFiles,
+        reservation: Option<&Reservation>,
+    ) -> Result<PlainCommit> {
+        let prepared = prepare(&self.read, publication, scan, observed)?;
+        let wal = wal_bytes(&self.directory);
+        // Quota inventory already includes materialized WAL growth. Carry
+        // forward the part of the previous estimate still absent from it.
+        let pending = self
+            .pending_growth
+            .saturating_sub(wal.saturating_sub(self.wal_before_batch))
+            .saturating_add(prepared.growth);
+        check_space(&self.directory, prepared.growth, true)?;
+        let reservation = admit_growth(&self.directory, &self.read.scope, pending, reservation)?;
+        let ReadSource::Stage(stage) = &mut self.read.source else {
+            anyhow::bail!("plain index stage has no open transaction");
+        };
+        let commit = stage.apply(&prepared.batch)?;
+        self.read.state = prepared.state;
+        self.pending_growth = pending;
+        self.wal_before_batch = wal;
+        self.reservation = Some(reservation);
+        Ok(PlainCommit {
+            token: plain_token(&self.read.scope, commit.sequence),
+            files_changed: prepared.batch.files.len(),
+            chunks_added: commit.chunks_added,
+            changed_artifacts: prepared.changed_artifacts,
+        })
+    }
+
+    /// The one visible step. Before it the previous publication and its
+    /// reconciliation stay selected; after it the new ones are.
+    pub fn commit(self) -> Result<CurrentToken> {
+        let scope = self.read.scope;
+        let ReadSource::Stage(stage) = self.read.source else {
+            anyhow::bail!("plain index stage has no open transaction");
+        };
+        Ok(plain_token(&scope, stage.commit()?))
     }
 }
 
 /// The single writer of one collection's plain index. The caller holds the
 /// collection writer lock for its lifetime.
 pub struct PlainWriter {
-    runtime: Option<std::path::PathBuf>,
     index: IndexWriter,
     scope: CurrentScope,
     directory: std::path::PathBuf,
+    reservation: Option<Reservation>,
 }
 
 impl PlainWriter {
+    /// Reuse the caller's publication grant, which must cover this collection.
+    pub fn with_reservation(mut self, reservation: &Reservation) -> Self {
+        self.reservation = Some(reservation.clone());
+        self
+    }
+
     pub fn scope(&self) -> &CurrentScope {
         &self.scope
     }
 
-    /// Select the embedding pipeline, or turn vectors off with `None`.
-    pub fn configure_vectors(&mut self, setup: Option<&VectorSetup>) -> Result<bool> {
-        self.index.configure_vectors(setup)
-    }
-
-    pub fn vector_row(&self, key: &Sha256Digest) -> Result<Option<u64>> {
-        self.index.vector_row(key)
-    }
-
-    pub fn regeneration_key_is_covered(
-        &self,
-        key: &Sha256Digest,
-        work: &super::semantic_work::SemanticWork,
-    ) -> Result<bool> {
-        self.index.regeneration_key_is_covered(key, work)
-    }
-
-    pub fn unreplaced_vector_rows(
-        &self,
-        before: u64,
-        eligible: &std::collections::BTreeSet<String>,
-        replacing: &[(Sha256Digest, Vec<f32>)],
-    ) -> Result<usize> {
-        self.index.unreplaced_rows(before, eligible, replacing)
-    }
-
-    /// Publish vector rows and the caller's semantic progress together.
-    pub fn commit_vectors(
-        &mut self,
-        batch: VectorBatch,
-        resources: Vec<PlainResource>,
-    ) -> Result<VectorCommit> {
-        self.commit_vector_batch(batch, resources, None)
-    }
-
-    /// Replace authorized ready vectors and advance the same job's manifest.
-    pub fn commit_regeneration(
-        &mut self,
-        batch: VectorBatch,
-        resources: Vec<PlainResource>,
-        publication: CurrentToken,
-        job: Sha256Digest,
-        generation: u64,
-    ) -> Result<VectorCommit> {
-        use super::semantic_work::{SEMANTIC_WORK_RESOURCE, SemanticWork, StaleVectorRegeneration};
-
-        let read = PlainRead::open(&self.directory, self.runtime.as_deref())?;
-        ensure!(
-            read.token() == publication && read.scope() == &self.scope,
-            StaleVectorRegeneration
-        );
-        let manifest = read
-            .resource(SEMANTIC_WORK_RESOURCE)?
-            .ok_or(StaleVectorRegeneration)?;
-        let work = SemanticWork::from_bytes(&manifest)?;
-        ensure!(work.regeneration_job == Some(job), StaleVectorRegeneration);
-        drop(read);
-        let guard = RegenerationGuard {
-            sequence: publication.sequence,
-            generation,
-            work: &work,
-        };
-        self.commit_vector_batch(batch, resources, Some(guard))
-    }
-
-    fn commit_vector_batch(
-        &mut self,
-        batch: VectorBatch,
-        resources: Vec<PlainResource>,
-        regeneration: Option<RegenerationGuard<'_>>,
-    ) -> Result<VectorCommit> {
-        let growth = batch
-            .files
-            .iter()
-            .flat_map(|file| &file.units)
-            .map(|unit| unit.members.len() as u64 + 128)
-            .chain(
-                batch
-                    .vectors
-                    .iter()
-                    .map(|(_, row)| 4 * row.len() as u64 + 128),
-            )
-            .chain(resources.iter().map(|resource| {
-                resource.key.len() as u64
-                    + resource.body.as_ref().map_or(0, |body| body.len() as u64)
-            }))
-            .fold(0u64, u64::saturating_add);
-        self.check_space(growth)?;
-        let resources = resources
-            .into_iter()
-            .map(|resource| ResourceChange {
-                key: resource.key,
-                body: resource.body,
-            })
-            .collect::<Vec<_>>();
-        self.index
-            .commit_vectors_with_resources(batch, &resources, regeneration)
-    }
-
-    fn check_space(&self, growth: u64) -> Result<()> {
-        check_space(&self.directory, growth)
-    }
-
     /// Publish one batch in one transaction.
     pub fn publish(&mut self, publication: PlainPublication<'_>) -> Result<PlainCommit> {
-        let _stage = airk_core::stage_timing::scope("publish.plain");
-        ensure!(
-            publication
-                .changes
-                .windows(2)
-                .all(|pair| pair[0].path() < pair[1].path()),
-            "plain publication paths are unsorted or repeated"
-        );
-        let read = PlainRead::open(&self.directory, self.runtime.as_deref())?;
+        self.commit(publication, None, &ObservedFiles::default())
+    }
+
+    /// Publish the final batch of a scan, with what it observed of its files.
+    /// For a complete scan, the record that it accounted for every saved file
+    /// commits with it, bound to it.
+    pub fn publish_final(
+        &mut self,
+        publication: PlainPublication<'_>,
+        scan: Option<ReconciledScan>,
+        observed: &ObservedFiles,
+    ) -> Result<PlainCommit> {
+        self.commit(publication, scan, observed)
+    }
+
+    /// Record a complete scan that found nothing to publish, with what it
+    /// observed of its files, in one transaction. The publication and its
+    /// token stay as they are, so continuations remain valid.
+    pub fn record_reconciliation(
+        &mut self,
+        scan: ReconciledScan,
+        observed: &ObservedFiles,
+    ) -> Result<Reconciliation> {
+        let read = PlainRead::open(&self.directory)?;
         ensure!(read.scope == self.scope, "plain index scope changed");
-        let mut plan =
-            CollectionPlan::from_state(read.collection_state()?, publication.configuration)?;
-        let mut files = Vec::with_capacity(publication.changes.len());
-        let mut resources = Vec::new();
-        let mut growth = 0u64;
-        let mut changed_artifacts = 0usize;
-        for change in publication.changes {
-            let path = change.path().to_owned();
-            let previous = read.input(&path)?;
-            match change {
-                PlainChange::Delete(path) => {
-                    plan.update(previous.as_ref().map(|input| &input.artifact), None)?;
-                    if previous.is_some() {
-                        changed_artifacts += 1;
-                    }
-                    resources.push(ResourceChange {
-                        key: source_measurement_key(&path),
-                        body: None,
-                    });
-                    files.push(FileChange::Delete(path));
-                }
-                PlainChange::Upsert(upsert) => {
-                    plan.update(
-                        previous.as_ref().map(|input| &input.artifact),
-                        Some(&upsert.input.artifact),
-                    )?;
-                    changed_artifacts += 1;
-                    let measurement = serde_json::to_vec(
-                        &airk_core::usage::SourceContextSize::measure(&upsert.captured.artifact)?,
-                    )?;
-                    resources.push(ResourceChange {
-                        key: source_measurement_key(&path),
-                        body: Some(measurement),
-                    });
-                    let entry = file_entry(*upsert)?;
-                    growth = growth
-                        .saturating_add(entry.payload.stored_bytes() as u64)
-                        .saturating_add(entry.record.len() as u64)
-                        .saturating_add(entry.metadata.len() as u64)
-                        .saturating_add(
-                            entry
-                                .chunks
-                                .iter()
-                                .map(|c| (c.citation.len() + c.terms.len()) as u64)
-                                .sum::<u64>(),
-                        );
-                    files.push(FileChange::Upsert(Box::new(entry)));
-                }
-            }
-        }
-        for resource in publication.resources {
-            ensure!(
-                !resource.key.starts_with(SOURCE_MEASUREMENT_PREFIX)
-                    && resource.key != "embedding-cache",
-                "plain publication resource key is reserved"
-            );
-            growth = growth.saturating_add(resource.body.as_ref().map_or(0, Vec::len) as u64);
-            resources.push(ResourceChange {
-                key: resource.key,
-                body: resource.body,
-            });
-        }
-        let mut state = plan.into_state();
-        if publication.recount
-            && let Some(state) = state.as_mut()
-        {
-            // Every stored file after this batch: unchanged rows from the
-            // snapshot, changed rows from the batch.
-            let mut artifacts = read.artifacts()?;
-            for change in &files {
-                match change {
-                    FileChange::Delete(path) => {
-                        artifacts.remove(path);
-                    }
-                    FileChange::Upsert(entry) => {
-                        artifacts
-                            .insert(entry.path.clone(), decode_record(&entry.record)?.artifact);
-                    }
-                }
-            }
-            state.recount(artifacts.values())?;
-        }
-        let next = read
-            .sequence()
-            .checked_add(1)
-            .context("index sequence overflow")?;
+        let token = read.token();
         drop(read);
-        let mut meta = Vec::new();
-        if let Some(state) = &state {
-            meta.push((COLLECTION_STATE_KEY.to_owned(), state.canonical_bytes()?));
-        }
-        let lexical = !files.is_empty();
-        if lexical {
-            meta.push((
-                LEXICAL_COMMIT_KEY.to_owned(),
-                lexical_commit(&self.scope, next).as_bytes().to_vec(),
-            ));
-        }
-        self.check_space(growth)?;
-        let files_changed = files.len();
-        let commit = self.index.apply(Batch {
-            files,
-            stats: vec![],
-            resources,
-            meta,
-        })?;
+        let proof = scan.bind(revision(token));
+        let mut meta = vec![(RECONCILIATION_KEY.to_owned(), proof.encode()?)];
+        meta.extend(observed.meta()?);
+        check_space(&self.directory, observed.growth()?, false)?;
+        self.index.record(
+            token.sequence,
+            &index::Recorded {
+                meta,
+                stats: observed.stats.clone(),
+                refusals: observed.refusals.clone(),
+            },
+        )?;
+        Ok(proof)
+    }
+
+    fn commit(
+        &mut self,
+        publication: PlainPublication<'_>,
+        scan: Option<ReconciledScan>,
+        observed: &ObservedFiles,
+    ) -> Result<PlainCommit> {
+        let _stage = airk_core::stage_timing::scope("publish.plain");
+        let read = PlainRead::open(&self.directory)?;
+        ensure!(read.scope == self.scope, "plain index scope changed");
+        let prepared = prepare(&read, publication, scan, observed)?;
+        let next = read.sequence() + 1;
+        drop(read);
+        check_space(&self.directory, prepared.growth, false)?;
+        let _reservation = admit_growth(
+            &self.directory,
+            &self.scope,
+            prepared.growth,
+            self.reservation.as_ref(),
+        )?;
+        let files_changed = prepared.batch.files.len();
+        let commit = self.index.apply(prepared.batch)?;
         ensure!(
-            commit.sequence <= next,
+            commit.sequence == next || (scan.is_none() && commit.sequence < next),
             "plain index sequence moved under the writer"
         );
         Ok(PlainCommit {
             token: plain_token(&self.scope, commit.sequence),
             files_changed,
             chunks_added: commit.chunks_added,
-            changed_artifacts,
+            changed_artifacts: prepared.changed_artifacts,
         })
     }
 }
 
-/// Free space on the volume and the index size cap (D8), before a batch.
-fn check_space(directory: &Path, growth: u64) -> Result<()> {
-    let mut stored = 0u64;
-    for name in [
-        index::DATABASE_FILE,
-        &format!("{}-wal", index::DATABASE_FILE),
-    ] {
-        if let Ok(metadata) = std::fs::metadata(directory.join(name)) {
-            stored = stored.saturating_add(metadata.len());
+/// One publication's rows, worked out against the read it follows.
+struct Prepared {
+    batch: Batch,
+    state: Option<CollectionState>,
+    growth: u64,
+    changed_artifacts: usize,
+}
+
+fn prepare(
+    read: &PlainRead,
+    publication: PlainPublication<'_>,
+    scan: Option<ReconciledScan>,
+    observed: &ObservedFiles,
+) -> Result<Prepared> {
+    ensure!(
+        publication
+            .changes
+            .windows(2)
+            .all(|pair| pair[0].path() < pair[1].path()),
+        "plain publication paths are unsorted or repeated"
+    );
+    let mut plan =
+        CollectionPlan::from_state(read.collection_state()?, publication.configuration, false)?;
+    let mut files = Vec::with_capacity(publication.changes.len());
+    let mut resources = Vec::new();
+    let mut growth = 0u64;
+    let mut changed_artifacts = 0usize;
+    for change in publication.changes {
+        let path = change.path().to_owned();
+        let previous = read.input(&path)?;
+        match change {
+            PlainChange::Delete(path) => {
+                plan.update(previous.as_ref().map(|input| &input.artifact), None)?;
+                if previous.is_some() {
+                    changed_artifacts += 1;
+                }
+                files.push(FileChange::Delete(path));
+            }
+            PlainChange::Upsert(upsert) => {
+                plan.update(
+                    previous.as_ref().map(|input| &input.artifact),
+                    Some(&upsert.input.artifact),
+                )?;
+                changed_artifacts += 1;
+                let entry = file_entry(*upsert)?;
+                growth = growth
+                    .saturating_add(entry.payload.stored_bytes() as u64)
+                    .saturating_add(entry.record.len() as u64)
+                    .saturating_add(entry.metadata.len() as u64)
+                    .saturating_add(
+                        entry
+                            .chunks
+                            .iter()
+                            .map(|c| (c.citation.len() + c.terms.len()) as u64)
+                            .sum::<u64>(),
+                    );
+                files.push(FileChange::Upsert(Box::new(entry)));
+            }
         }
     }
+    for resource in publication.resources {
+        ensure!(
+            resource.key != "embedding-cache",
+            "plain publication resource key is reserved"
+        );
+        if !super::resources::KEYS.contains(&resource.key.as_str()) {
+            super::source_examination::validate(&resource.key, resource.body.as_deref())?;
+            ensure!(
+                scan.is_some(),
+                "only a complete reconciliation changes source examinations"
+            );
+        }
+        growth = growth.saturating_add(resource.body.as_ref().map_or(0, Vec::len) as u64);
+        resources.push(ResourceChange {
+            key: resource.key,
+            body: resource.body,
+        });
+    }
+    let mut state = plan.into_state();
+    if publication.recount
+        && let Some(state) = state.as_mut()
+    {
+        // Every stored file after this batch: unchanged rows from the
+        // snapshot, changed rows from the batch.
+        let mut artifacts = read.artifacts()?;
+        for change in &files {
+            match change {
+                FileChange::Delete(path) => {
+                    artifacts.remove(path);
+                }
+                FileChange::Upsert(entry) => {
+                    artifacts.insert(entry.path.clone(), decode_record(&entry.record)?.artifact);
+                }
+            }
+        }
+        state.recount(artifacts.values())?;
+    }
+    let next = read
+        .sequence()
+        .checked_add(1)
+        .context("index sequence overflow")?;
+    let mut meta = Vec::new();
+    if let Some(state) = &state {
+        meta.push((COLLECTION_STATE_KEY.to_owned(), state.plain_bytes()?));
+    }
+    let lexical = !files.is_empty();
+    if lexical {
+        meta.push((
+            LEXICAL_COMMIT_KEY.to_owned(),
+            lexical_commit(&read.scope, next).as_bytes().to_vec(),
+        ));
+    }
+    if let Some(scan) = scan {
+        let token = plain_token(&read.scope, next);
+        meta.push((
+            RECONCILIATION_KEY.to_owned(),
+            scan.bind(revision(token)).encode()?,
+        ));
+    }
+    for (key, value) in &meta {
+        growth = growth.saturating_add((key.len() + value.len()) as u64);
+    }
+    meta.extend(observed.meta()?);
+    growth = growth.saturating_add(observed.growth()?);
+    Ok(Prepared {
+        batch: Batch {
+            files,
+            stats: observed.stats.clone(),
+            refusals: observed.refusals.clone(),
+            resources,
+            meta,
+        },
+        state,
+        growth,
+        changed_artifacts,
+    })
+}
+
+/// Hold the logical admission for the write, reusing the caller's grant when supplied.
+fn admit_growth(
+    directory: &Path,
+    scope: &CurrentScope,
+    growth: u64,
+    reservation: Option<&Reservation>,
+) -> Result<Reservation> {
+    let reservation = match reservation {
+        Some(reservation) => {
+            reservation.validate_collection_directory(directory)?;
+            reservation.clone()
+        }
+        None => Quota::for_store(&FileStore::new(directory))?
+            .reserve(&scope.collection, growth.max(1))?,
+    };
+    reservation.charge(growth)?;
+    Ok(reservation)
+}
+
+fn index_file_bytes(directory: &Path, name: &str) -> u64 {
+    std::fs::metadata(directory.join(name)).map_or(0, |metadata| metadata.len())
+}
+
+fn wal_bytes(directory: &Path) -> u64 {
+    index_file_bytes(directory, &format!("{}-wal", index::DATABASE_FILE))
+}
+
+/// Free space on the volume and the index size cap (D8), before a batch.
+fn check_space(directory: &Path, growth: u64, staged: bool) -> Result<()> {
+    let wal = wal_bytes(directory);
+    let stored = index_file_bytes(directory, index::DATABASE_FILE).saturating_add(wal);
     if stored.saturating_add(growth) > MAX_INDEX_BYTES {
         return Err(anyhow::Error::new(IndexSizeCap {
             index_bytes: stored,
             cap_bytes: MAX_INDEX_BYTES,
         }));
     }
-    // A batch may briefly need its growth twice (database and WAL).
-    crate::capacity::probe(directory)?.require_growth(growth.saturating_mul(2))
+    // A batch may briefly need its growth twice (database and WAL). What a
+    // stage already wrote to the WAL still has to reach the database.
+    let owed = if staged { wal } else { 0 };
+    crate::capacity::probe(directory)?.require_growth(growth.saturating_mul(2).saturating_add(owed))
 }
 
 pub(crate) struct CurrentFtsPermit {
@@ -769,7 +921,7 @@ impl FileStore {
             scope.collection == self.collection_id()?,
             "foreign Current repair scope"
         );
-        CollectionState::decode_canonical(&snapshot.collection_state)?;
+        CollectionState::decode_plain(&snapshot.collection_state)?;
         let token = plain_token(&scope, snapshot.sequence);
         let settings =
             crate::service::collection::settings_digest_with_writer(self, &scope.root, writer)?;
@@ -788,8 +940,7 @@ impl FileStore {
         writer: &WriterLock,
         permit: &CurrentFtsPermit,
         proposal: &index::FtsRestore<'_>,
-        deadline: std::time::Instant,
-        cancelled: impl Fn() -> bool,
+        checkpoint: impl Fn() -> Result<()>,
     ) -> Result<CurrentToken> {
         let directory = super::gate::check_writer(self, writer)?;
         ensure!(
@@ -797,10 +948,7 @@ impl FileStore {
                 && permit.token == plain_token(&permit.scope, proposal.sequence),
             "stale or foreign Current FTS repair permit"
         );
-        ensure!(
-            !cancelled() && std::time::Instant::now() < deadline,
-            "Current FTS repair cancelled or expired"
-        );
+        checkpoint()?;
         ensure!(
             crate::service::collection::settings_digest_with_writer(
                 self,
@@ -809,7 +957,7 @@ impl FileStore {
             )? == permit.settings,
             "Current FTS repair saved settings changed"
         );
-        check_space(&directory, 4 * index::FTS_RESTORE_MAX_BYTES as u64)?;
+        check_space(&directory, 4 * index::FTS_RESTORE_MAX_BYTES as u64, false)?;
         writer.invalidate_census_before_mutation()?;
         let next = IndexWriter::restore_fts(
             &directory,
@@ -819,8 +967,7 @@ impl FileStore {
                 collection_state: &permit.collection_state,
                 lexical_commit: permit.lexical_commit,
             },
-            deadline,
-            cancelled,
+            checkpoint,
             |record, retained| repair_chunk_terms(proposal, record, retained),
         )?;
         Ok(plain_token(&permit.scope, next))
@@ -835,14 +982,13 @@ impl PlainWriter {
         writer: &WriterLock,
         permit: &CurrentFtsPermit,
         proposal: &index::FtsRestore<'_>,
-        deadline: std::time::Instant,
-        cancelled: impl Fn() -> bool,
+        checkpoint: impl Fn() -> Result<()>,
     ) -> Result<CurrentToken> {
         ensure!(
             self.directory.canonicalize()? == permit.directory && self.scope == permit.scope,
             "stale or foreign Current FTS repair permit"
         );
-        store.restore_current_fts(writer, permit, proposal, deadline, cancelled)
+        store.restore_current_fts(writer, permit, proposal, checkpoint)
     }
 }
 
@@ -900,7 +1046,6 @@ fn file_entry(upsert: PlainUpsert) -> Result<FileEntry> {
         input,
         file,
         captured,
-        vector_pending,
     } = upsert;
     let compact = &input.artifact;
     let path = &compact.path;
@@ -941,7 +1086,6 @@ fn file_entry(upsert: PlainUpsert) -> Result<FileEntry> {
         payload: captured.encoded,
         chunks,
         handles,
-        vector_pending,
     })
 }
 

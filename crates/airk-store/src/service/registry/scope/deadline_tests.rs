@@ -145,3 +145,23 @@ fn checkpoint_transaction_uses_the_same_deadline_after_validation() -> Result<()
     writer.execute_batch("ROLLBACK;")?;
     Ok(())
 }
+
+#[test]
+fn retained_publication_check_observes_the_five_second_limit() -> Result<()> {
+    let (directory, writer, _) = fixture()?;
+    let writer = Rc::new(writer);
+    let held = writer.clone();
+    let clock = Clock::start();
+    AFTER_OPEN.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            advance(Duration::from_millis(4_993));
+            held.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+        }));
+    });
+    let error = super::super::checkpoint::verify_retained_publication_formats(directory.path())
+        .unwrap_err();
+    assert!(is_read_contention(&error), "{error:#}");
+    assert_eq!(clock.elapsed(), Duration::from_secs(5));
+    writer.execute_batch("ROLLBACK;")?;
+    Ok(())
+}

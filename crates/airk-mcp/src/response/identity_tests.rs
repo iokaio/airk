@@ -30,23 +30,23 @@ fn status_receipts_do_not_cross_frozen_authority() {
     second.restore(first.receipt());
     let mut fresh = evidence("same", "same", "same");
     second.display(&mut fresh, ResponseMode::Terse, false);
-    assert!(fresh.get("semantic_readiness").is_some());
+    assert!(fresh.get("discovery_readiness").is_some());
     second.restore(second.receipt());
     let mut repeated = evidence("same", "same", "same");
     second.display(&mut repeated, ResponseMode::Terse, false);
-    assert!(repeated.get("semantic_readiness").is_none());
+    assert!(repeated.get("discovery_readiness").is_none());
     let legacy = Session::default();
     legacy.restore(second.receipt());
     let mut fresh = evidence("same", "same", "same");
     legacy.display(&mut fresh, ResponseMode::Terse, false);
-    assert!(fresh.get("semantic_readiness").is_some());
+    assert!(fresh.get("discovery_readiness").is_some());
 }
 
 fn evidence(token: &str, collection: &str, incarnation: &str) -> Value {
     json!({"collection":collection,
         "publication":{"token":token,"incarnation":incarnation,"generation":7},
-        "freshness":{"state":"idle","observed_unix_ms":1,"live_source_verified":false},
-        "semantic_readiness":{"state":"ready","completed_units":1},
+        "freshness":{"state":"unknown","reason":"watch_gap","checked_unix_ms":1},
+        "discovery_readiness":{"state":"ready","committed_artifacts":1},
         "read":{"validator":"exact-source-validator","original_root":"/fictional/source",
             "publication":{"token":token,"incarnation":incarnation},
             "current_publication":{"token":token,"incarnation":incarnation}},
@@ -57,11 +57,9 @@ fn evidence(token: &str, collection: &str, incarnation: &str) -> Value {
 #[test]
 fn search_execution_is_retained_on_every_terse_reply_without_forcing_full_status() {
     let session = Session::default();
-    let healthy =
-        json!({"version":1,"requested_mode":"default","served_mode":"hybrid","incomplete":false});
-    let degraded = json!({"version":1,"requested_mode":"default","served_mode":"lexical",
-        "incomplete":true,"incomplete_reason":"helper_unavailable"});
-    for (index, execution) in [&healthy, &degraded, &healthy].into_iter().enumerate() {
+    let default = json!({"version":2,"requested_mode":"default","served_mode":"lexical"});
+    let lexical = json!({"version":2,"requested_mode":"lexical","served_mode":"lexical"});
+    for (index, execution) in [&default, &lexical, &default].into_iter().enumerate() {
         let mut response = evidence("same-publication", "same-index", "same-owner");
         response["generation"] = json!(7);
         response["hits"] = json!([]);
@@ -71,7 +69,7 @@ fn search_execution_is_retained_on_every_terse_reply_without_forcing_full_status
         assert_eq!(response["publication"], json!({"token":"same-publication"}));
         assert!(response.get("generation").is_none());
         if index > 0 {
-            assert!(response.get("semantic_readiness").is_none());
+            assert!(response.get("discovery_readiness").is_none());
             assert!(response.get("freshness").is_none());
         }
         let exported: Value =
@@ -128,7 +126,7 @@ fn restoring_status_receipt_does_not_alias_project_or_runtime_identity() {
         let mut changed = evidence("new-publication", collection, incarnation);
         next.display(&mut changed, ResponseMode::Terse, false);
         assert!(changed.get("freshness").is_some());
-        assert!(changed.get("semantic_readiness").is_some());
+        assert!(changed.get("discovery_readiness").is_some());
         assert_eq!(changed["publication"]["token"], "new-publication");
     }
 }

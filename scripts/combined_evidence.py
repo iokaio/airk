@@ -8,7 +8,7 @@ import re
 HEADER_SCHEMA = "airk.shared-native-header-templates/1"
 HEADER_REFERENCE = "$airk_shared_native_header_fields"
 CAPABILITY_REFERENCE = "$airk_shared_capability_fields"
-HEADER_ROOTS = frozenset(("collection", "discovery_observation", "discovery_readiness", "semantic_readiness",
+HEADER_ROOTS = frozenset(("collection", "discovery_observation", "discovery_readiness",
                           "execution", "freshness", "generation", "publication", "request_id", "scope_observation", "truncated"))
 FORBIDDEN = frozenset((HEADER_REFERENCE, CAPABILITY_REFERENCE, "__proto__", "constructor", "prototype"))
 PUBLICATION_PATHS = (("publication",), ("read", "publication"), ("read", "current_publication"),

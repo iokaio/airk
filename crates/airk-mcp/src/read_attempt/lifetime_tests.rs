@@ -19,7 +19,7 @@ async fn canceled_handler_retains_lifetime_guard_until_blocking_work_finishes() 
         CancellationToken::new(),
     )
     .with_lifetime_guard(Arc::new(Guard(dropped.clone())));
-    let mut server = crate::AirkServer::new(kernel);
+    let mut server = crate::IndexStatusReader::new(kernel);
     server.read_attempt = Some(context);
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();

@@ -27,6 +27,8 @@ const TIMING_POINTERS: &[&str] = &[
     "/elapsed_ms",
     "/uptime_ms",
     "/cache_age_ms",
+    // When a freshness report was made, inside its own record.
+    "/checked_unix_ms",
 ];
 
 pub fn normalize(value: &Value, rules: &Normalization) -> Result<Value, String> {

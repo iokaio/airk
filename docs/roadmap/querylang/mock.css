@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Only the host title, proposed controls and choice of static scene. */
+.browser-title { display:flex; align-items:center; gap:10px; min-height:32px; padding:0 18px;
+  background:var(--well); color:var(--ink); font-size:12px }
+.browser-title svg { margin-left:14px; color:var(--accent) }
+.ev-icon { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.ev-icon-chevron { width:15px; height:15px }
+:root:not([data-scene="results"]) .answered, [data-scene="results"] .filler,
+[data-scene="sidebar"] :is(.bar,.browser-title,#citations),
+:root:not([data-scene="typing"]) .suggest, :root:not([data-scene="correction"]) .correction { display:none }
+.ev-controls .ev-freshness { padding-left:8px }
+.ev-query input#query { color:var(--ev-ink) }
+.suggest { align-self:center; margin:4px 0 0 150px; width:650px; display:grid; grid-template-columns: 43% 57%;
+  border-color:var(--ev-control); box-shadow:0 6px 20px #0003; overflow:hidden }
+.suggest div { padding:8px }
+.suggest div + div { border-left:1px solid var(--ev-edge) }
+.suggest h3, .suggest p { padding:5px 9px }
+.suggest p { display:flex; align-items:baseline; gap:12px; border-radius:4px; color:var(--ev-muted) }
+.suggest code { font:13px var(--ev-mono); color:var(--ev-ink); min-width:94px }
+.suggest .chosen, .suggest .chosen code { color:var(--ev-accent); background:var(--ev-selected); font-weight:600 }
+.suggest footer { grid-column:1/-1; padding:10px 17px; border-top:1px solid var(--ev-edge); color:var(--ev-muted) }
+kbd { padding:1px 6px; border-radius:4px; background:var(--ev-well); color:var(--ev-ink); font:12px var(--ev-mono) }
+.correction.ev-message { max-width:none; margin:10px auto 0; padding:12px; gap:10px }
+.correction > svg { width:28px; height:28px }
+.correction pre { padding:9px 15px; background:var(--ev-card); font:14px var(--ev-mono); border-radius:5px }
+.correction mark { color:var(--ev-warn); font-weight:700; background:var(--ev-warn-bg); border-bottom:2px solid }
+#query::selection { background:#315f86; color:white }
+.expression-label { display:flex; justify-content:space-between; align-items:baseline }
+.expression-label span { font-size:12px; font-weight:400 }
+.ev-dialog input[autofocus] { outline:2px solid var(--ev-accent); outline-offset:1px }
+.ev-dialog .ev-copy-text { color:var(--ev-accent) }

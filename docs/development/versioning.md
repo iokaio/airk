@@ -7,8 +7,10 @@ AIRK crate in `Cargo.lock`, the Admin and VS Code package manifests, and both
 root entries in each package lockfile. Compiled images, runtime metadata,
 native packages and VSIX must match that source version. Allocate one approved unused version per changed installable candidate and preserve earlier binary, package and receipt identities.
 
+The workspace version is **1.10.0**.
+
 ```console
-python scripts/release-version.py check --expected 1.9.0
+python scripts/release-version.py check --expected 1.10.0
 ```
 
 After a version or interface change, regenerate native Help, the native-emitted
@@ -18,7 +20,10 @@ pair. Packaging consumes tested artifacts. Exact build and qualification order
 is in [CI and builds](ci-and-builds.md); a source-version check alone proves
 neither runtime behavior nor release readiness.
 
-AIRK Service and the optional universal VSIX are separate products. Current
+Each version has twelve packages: a VSIX, a standalone installer and a portable ZIP
+for each of four targets. Release assembly checks that all of them carry the source
+version, and `release-version.py` treats a Marketplace version as complete only with
+all four VSIXs. The VSIX and the installer share one AIRK installation. Current
 agents use the loopback HTTP endpoint with no MCP token, credential or AIRK
 certificate; Host/Origin checks remain. Each read names indexes, index sets or
 a workspace default. Use `airk agents manual` or **Set up manually** for the
@@ -38,9 +43,9 @@ installation is preserved unless separately authorized.
 
 ## Current publication authority
 
-The [current assignment](../campaigns/agent-current-work.md) defines branch and publication authority. An approved protected-main commit enters the manual four-target release rehearsal. It builds and tests the native pairs, signs Windows and both Mac installers, and assembles the packages and universal VSIX. Record the commit, producer run, attempt and digests.
+The [current assignment](../campaigns/agent-current-work.md) defines branch and publication authority. An approved protected-main commit enters the manual four-target release rehearsal. It builds and tests the native pairs, signs Windows and both Mac installers, and assembles the twelve packages. Record the commit, producer run, attempt and digests.
 
-With separate publication authorization, publish the exact signed assembly. The GitHub tag adds `v` to the tested version. Marketplace consumes the matching VSIX. A retry must use the same identified artifacts. [Release procedure](release-workflow.md) · [1.9.0 publication evidence](../releases/release-1.9.0.md#publication-2026-12-13)
+With separate publication authorization, publish the exact signed assembly. The GitHub tag adds `v` to the tested version. Marketplace consumes the four matching VSIXs. A retry must use the same identified artifacts. [Release procedure](release-workflow.md) · [1.9.0 publication evidence](../releases/release-1.9.0.md#publication-2026-12-13)
 
 <details>
 <summary>Historical development and predecessor installation guidance (9–13 November 2026)</summary>
@@ -106,11 +111,10 @@ and successful release workflows.
 Use one numeric `major.minor.patch` version for the Rust workspace, every local AIRK crate in `Cargo.lock`, `packages/vscode/package.json`, and both root package entries in `packages/vscode/package-lock.json`. The compiled main, runtime metadata, native ZIP and VSIX must agree with that source version. The next candidate build uses `1.8.23`; a release dispatch/tag must use the separately reviewed, fully validated source version. The intended public 1.9.0 release requires separate qualification and promotion. The working-version adjustment authorizes no CI dispatch or publication.
 
 The numeric working-version adjustment alone introduces no registry or collection-policy
-migration. The 1.8.14 implementation separately requires registry contract 13
-before writing in-process provider history or metadata-only embedded model
-references. Unchanged predecessor state can remain at contract 12; the installer
+migration. The registry has its own schema, currently 14, and opens no other.
+A registry is rebuilt, never migrated. The installer
 must verify target capabilities before Stop or rollback. New state must not be
-relabelled to permit an older reader. Project/index, deny and split formats require independent reviewed
+relabelled to permit an older reader. Project/index and deny formats require independent reviewed
 format admission and recovery gates; a supported application version alone cannot
 make an unsupported persistent format readable. Follow the [implementation
 ledger](../research/implementation-v190.md) before activating later candidate features.
@@ -142,13 +146,7 @@ index, job and format-preservation checks.
 
 After replacement, Codex, Claude Code and VS Code clients require reviewed reconnection with fresh namespace authority; old grants and credentials are not transferred. Within a supported compatible line, owned connection configuration can be refreshed to the current HTTPS endpoint without silently widening scope. Unsupported client/trust combinations remain explicit refusals; serializer support alone does not qualify an installed client. Existing clients still need reconnection. Successful activation completes quietly. Once active, the 1.8.12 loader handles later detected installed-versus-running extension replacements automatically, disposing the old AIRK instance and reopening its single Explorer panel if open. An older loaded extension needs VS Code to activate the new loader first; use the **Restart Extensions** action in VS Code’s Extensions pane for that one-time transition. Runtime installation remains fenced while a mismatch is pending. Explorer dismissal preferences hide notices without changing those gates. A connection or cleanup problem offers one Review details action; per-file migration errors remain in the output. Copilot's AIRK server can be restarted in MCP controls. External agent sessions need their own restart. An editor reload is different from fully exiting VS Code when its extension manager rejects a same-version reinstall; AIRK cannot show a pre-install notification when its code has not run.
 
-Installer acceptance must include both a clean installation and an upgrade over the previous version while its editor and MCP clients are running. Use the isolated harness, retaining logs, process/runtime observations, notification screenshots and failures:
-
-```console
-node scripts/check-agent-install.cjs <Code.exe> <new-vsix> <previous-vsix>
-```
-
-The optional previous VSIX selects the running-upgrade scenario. Without it, the harness tests a clean install. Neither scenario modifies the normal editor profile or publishes artifacts. A passing local Windows check does not qualify other platforms or the entire release suite.
+Acceptance of the extension must include a fresh profile, an update while VS Code runs and the replacement of an earlier release. The [installed extension suite](../../scripts/integrated-suite/vscode-extension.md) covers them with the cases `setup`, `update` and `upgrade` in private profiles. A passing local Windows run does not qualify other platforms or the whole release.
 
 ## CI and release handoff
 

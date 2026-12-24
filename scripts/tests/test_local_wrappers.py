@@ -266,8 +266,8 @@ class LocalServiceInstallerWrapper(unittest.TestCase):
                 return Path("/fictional/airk.exe"), Path("/fictional/airk.exe")
 
             @staticmethod
-            def check_lightweight_dependencies(unified=False):
-                calls.append("airkctl-proof" + ("-unified" if unified else ""))
+            def check_runtime_dependencies():
+                calls.append("runtime-proof")
 
         class LocalSigning:
             @staticmethod
@@ -291,7 +291,7 @@ class LocalServiceInstallerWrapper(unittest.TestCase):
             self.assertEqual(service.main(), 1)
             receipt, = Path(temporary).glob("*/receipt.json")
             record = json.loads(receipt.read_text())
-        self.assertEqual(calls, ["admin", "airkctl-proof-unified",
+        self.assertEqual(calls, ["admin", "runtime-proof",
                                  "cargo-pair-release-local", "provision"])
         self.assertNotIn("stage", calls)
         self.assertNotIn("iscc", calls)
@@ -406,6 +406,37 @@ class PowerShellWrappers(unittest.TestCase):
                                      capture_output=True, text=True, timeout=120, cwd=temporary)
             self.assertNotEqual(refused.returncode, 0)
             self.assertIn("ForceBuild", refused.stdout + refused.stderr)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 unavailable")
+    def test_signed_build_hands_its_exact_outputs_to_the_package_step(self):
+        for package_exit in (0, 4):
+            with self.subTest(package=package_exit), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                scripts, service, base = root / "scripts", root / "service/run-1", root / "vsix/run-2"
+                for folder in (scripts, service, base):
+                    folder.mkdir(parents=True)
+                shutil.copyfile(ROOT / "scripts/build-local-installers.ps1", scripts / "build-local-installers.ps1")
+                (service / "receipt.json").write_text(json.dumps({"installer": str(service / "signed setup.exe")}), encoding="utf-8")
+                (base / "receipt.json").write_text("{}", encoding="utf-8")
+                for name, folder in (("build-local-service-installer.ps1", service), ("build-local-vsix.ps1", base)):
+                    (scripts / name).write_text(
+                        "param([switch]$ForceBuild,[switch]$Unsigned,[string]$Iscc,[string]$Channel)\n"
+                        f"Write-Output 'Built.'\nWrite-Output 'Receipt: {folder / 'receipt.json'}'\nexit 0\n", encoding="utf-8")
+                (scripts / "package-local.py").write_text(
+                    "import json,sys\nprint('ARGUMENTS ' + json.dumps(sys.argv[1:]))\n"
+                    f"raise SystemExit({package_exit})\n", encoding="utf-8")
+                result = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File",
+                                         str(scripts / "build-local-installers.ps1"), "-ForceBuild", "-Channel", "preview"],
+                                        capture_output=True, text=True, timeout=120)
+                self.assertEqual(result.returncode, package_exit, result.stderr)
+                line, = [line for line in result.stdout.splitlines() if line.startswith("ARGUMENTS ")]
+                arguments = json.loads(line.removeprefix("ARGUMENTS "))
+                self.assertEqual({key: Path(value) if "/" in value or "\\" in value else value
+                                  for key, value in zip(arguments[::2], arguments[1::2])}, {
+                    "--target": "x86_64-pc-windows-msvc", "--runtime-dir": service / "qualified-runtime",
+                    "--installer": service / "signed setup.exe", "--installer-receipt": service / "receipt.json",
+                    "--base-vsix": base / "vsix/publish", "--channel": "preview",
+                    "--output": root / "artifacts/local-packages/run-1"})
 
 
 if __name__ == "__main__":

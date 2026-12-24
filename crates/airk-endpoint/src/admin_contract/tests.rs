@@ -10,34 +10,8 @@ const ADMISSION: &str = include_str!("../../../../fixtures/split/i3/admission_ca
 const HEADERS: &str = include_str!("../../../../fixtures/split/i3/headers.json");
 const ENVELOPES: &str = include_str!("../../../../fixtures/split/i3/envelopes.json");
 const OPERATIONS: &str = include_str!("../../../../fixtures/split/i3/admin_operations.json");
-const RECOVERY_REVIEWS: &str = include_str!("../../../../fixtures/split/i3/recovery_reviews.json");
 const MUTATION_PREPARATION: &str =
     include_str!("../../../../fixtures/split/i3/mutation_preparation.json");
-const EVENTS_AND_RATES: &str = include_str!("../../../../fixtures/split/i3/events_and_rates.json");
-
-#[test]
-fn admin_events_and_rates_follow_independent_contract_cases() {
-    let fixture = json(EVENTS_AND_RATES);
-    assert_eq!(fixture["schema"], "airk.split.admin.events-and-rates/1");
-    assert_eq!(
-        fixture["limits"],
-        serde_json::json!({"streams_per_session":MAX_STREAMS_PER_SESSION,
-        "streams_total":MAX_STREAMS,"buffer_events":STREAM_BUFFER_EVENTS,"buffer_bytes":STREAM_BUFFER_BYTES,
-        "stream_seconds":STREAM_SECONDS,"poll_ms":EVENT_POLL_MS,"native_page":NATIVE_EVENT_PAGE_LIMIT,
-        "admin_requests":MAX_ADMIN_REQUESTS})
-    );
-    for value in cases(&fixture, "requests") {
-        let parsed: EventStreamRequest = serde_json::from_value(value.clone()).unwrap();
-        assert_eq!(serde_json::to_value(parsed).unwrap(), *value);
-    }
-    for value in cases(&fixture, "invalid_requests") {
-        assert!(serde_json::from_value::<EventStreamRequest>(value.clone()).is_err());
-    }
-    for value in cases(&fixture, "endings") {
-        let parsed: StreamLine = serde_json::from_value(value.clone()).unwrap();
-        assert_eq!(serde_json::to_value(parsed).unwrap(), *value);
-    }
-}
 
 #[test]
 fn r17_preparation_wire_is_explicit_and_cannot_rebind_a_prepared_mutation() {
@@ -57,6 +31,9 @@ fn r17_preparation_wire_is_explicit_and_cannot_rebind_a_prepared_mutation() {
         serde_json::to_value(acknowledged).unwrap(),
         fixture["acknowledge"]
     );
+    for value in cases(&fixture, "invalid_preparations") {
+        assert!(serde_json::from_value::<MutationPreparation>(value.clone()).is_err());
+    }
     for value in cases(&fixture, "invalid_submit") {
         assert!(serde_json::from_value::<PreparedMutationCall>(value.clone()).is_err());
     }
@@ -99,11 +76,7 @@ fn contract_limits_match_the_fixture() {
         ("max_sessions", MAX_SESSIONS as u64),
         ("max_request_body_bytes", MAX_REQUEST_BODY_BYTES),
         ("max_response_bytes", MAX_RESPONSE_BYTES),
-        ("max_streams_per_session", MAX_STREAMS_PER_SESSION as u64),
-        ("max_streams", MAX_STREAMS as u64),
-        ("stream_buffer_events", STREAM_BUFFER_EVENTS as u64),
-        ("stream_buffer_bytes", STREAM_BUFFER_BYTES as u64),
-        ("stream_seconds", STREAM_SECONDS),
+        ("max_admin_requests", MAX_ADMIN_REQUESTS as u64),
         ("max_asset_name_bytes", MAX_ASSET_NAME_BYTES as u64),
         ("max_operation_bytes", MAX_OPERATION_BYTES as u64),
         ("max_confirm_text_bytes", MAX_CONFIRM_TEXT_BYTES as u64),
@@ -163,7 +136,7 @@ fn peer_observations_decide_the_proof_on_every_host() {
 fn response_headers_match_the_reviewed_sets() {
     let fixture = json(HEADERS);
     let kinds = fixture["kinds"].as_object().unwrap();
-    assert_eq!(kinds.len(), 5);
+    assert_eq!(kinds.len(), 4);
     for (kind, expected) in kinds {
         let parsed: ResponseKind = decode(&Value::String(kind.clone()), &Value::Null);
         let mut observed: Vec<Vec<String>> = response_headers(parsed)
@@ -214,34 +187,8 @@ fn error_codes_and_classes_match_the_catalog() {
 }
 
 #[test]
-fn recovery_review_applicability_is_independent_and_receipt_only() {
-    let fixture = json(RECOVERY_REVIEWS);
-    assert_eq!(
-        fixture["schema"],
-        "airk.split-fixture.i3-recovery-reviews/1"
-    );
-    assert_eq!(fixture["max_reviews_per_session"], MAX_REVIEWS_PER_SESSION);
-    let operations = json(OPERATIONS);
-    let rows = operations["operations"].as_array().unwrap();
-    for case in cases(&fixture, "applicability") {
-        let operation = case["operation"].as_str().unwrap();
-        assert_eq!(
-            serialized(recovery_receipt(operation)),
-            case["receipt"],
-            "{operation}"
-        );
-        if let Some(receipt) = case["receipt"].as_str() {
-            let mutation = rows
-                .iter()
-                .find(|row| row["operation"] == operation)
-                .unwrap();
-            let read = rows.iter().find(|row| row["operation"] == receipt).unwrap();
-            assert_eq!(mutation["effect"], "mutation", "{operation}");
-            assert_eq!(mutation["request_key"]["mode"], "generate", "{operation}");
-            assert_eq!(read["effect"], "read", "{receipt}");
-            assert_eq!(read["request_key"]["mode"], "review", "{receipt}");
-        }
-    }
+fn only_an_unknown_outcome_carries_a_handle() {
+    let fixture = json(ENVELOPES);
     for code in strings(&fixture["unknown_codes"]) {
         assert!(is_unknown_outcome_code(&code), "{code}");
         let failure = FailureEnvelope {
@@ -303,17 +250,6 @@ fn envelopes_round_trip_and_refuse_as_reviewed() {
         assert_eq!(
             validate(&envelope),
             Err(case["reason"].as_str().unwrap()),
-            "{}",
-            case["name"]
-        );
-    }
-    for case in cases(&fixture, "stream_lines") {
-        let line: StreamLine = decode(&case["json"], &case["name"]);
-        assert_eq!(serialized(&line), case["json"], "{}", case["name"]);
-    }
-    for case in cases(&fixture, "invalid_stream_lines") {
-        assert!(
-            serde_json::from_value::<StreamLine>(case["json"].clone()).is_err(),
             "{}",
             case["name"]
         );

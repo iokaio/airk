@@ -131,20 +131,6 @@
   },
   {
    "class": "unknown",
-   "code": "invalid_registry_request",
-   "control_response": true,
-   "expected_status": "catalog_source_change_resolved",
-   "method": "catalog_source_change_resolve",
-   "name": "failure_invalid_registry_request_catalog_source_change_resolve",
-   "reply": {
-    "code": "invalid_registry_request",
-    "status": "failure"
-   },
-   "rule": "invalid_registry_request after a catalog mutation may hide an applied change",
-   "transport": "reply"
-  },
-  {
-   "class": "unknown",
    "code": "unexpected_service_response",
    "control_response": true,
    "expected_status": "catalog_applied",
@@ -162,21 +148,6 @@
     "status": "catalog_outcome_unknown"
    },
    "rule": "a native unknown-outcome reply is not the expected acceptance",
-   "transport": "reply"
-  },
-  {
-   "class": "unknown",
-   "code": "unexpected_service_response",
-   "control_response": true,
-   "expected_status": "catalog_source_change_resolved",
-   "method": "catalog_source_change_resolve",
-   "name": "source_change_resolution_outcome_unknown",
-   "reply": {
-    "begin_operation": "15151515151515151515151515151515",
-    "code": "source_change_resolution_outcome_unknown",
-    "status": "source_change_resolution_outcome_unknown"
-   },
-   "rule": "a native unknown resolution is not the expected acceptance",
    "transport": "reply"
   },
   {

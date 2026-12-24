@@ -2,10 +2,11 @@
 //! Finite read composition. No transport recursion, source writes or background jobs.
 use crate::{FactQuery, Kernel};
 use airk_core::{
-    SearchFilters, SearchQuery,
+    SearchQuery,
     discovery::{DiscoveryOptions, FactDiscoveryOptions},
     evidence::EvidenceReadOptions,
     references::ReferenceOptions,
+    result_page::ResultFilters,
     workbench::*,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -55,13 +56,7 @@ fn retain_search_failure(error: anyhow::Error) -> anyhow::Error {
             json!({"isError":true,"content":[{"type":"text","text":receipt.to_string()}]}),
         ));
     }
-    match airk_core::search_execution::helper_unavailable_receipt(&error) {
-        Some(receipt) => error.context(ReadFailure(json!({
-            "isError": true,
-            "content": [{"type":"text", "text":receipt.to_string()}]
-        }))),
-        None => error,
-    }
+    error
 }
 
 #[derive(Debug)]
@@ -1080,7 +1075,6 @@ pub fn parse_text(text: &str) -> Result<(Vec<Step>, Vec<String>)> {
                 "--bytes" => "max_bytes",
                 "--language" => "language",
                 "--evidence-kind" => "evidence_kind",
-                "--exclude-path-prefix" => "exclude_path_prefix",
                 "--exact-path" => "exact_path",
                 "--source-root-id" => "source_root_id",
                 "--name-match" => "name_match",
@@ -1219,7 +1213,6 @@ fn fields(tool: &str) -> &'static [&'static str] {
     match tool {
         "search" => &[
             "query",
-            "semantic",
             "full_chunks",
             "exact_path",
             "source_root_id",
@@ -1227,7 +1220,6 @@ fn fields(tool: &str) -> &'static [&'static str] {
             "path_prefix",
             "language",
             "evidence_kind",
-            "exclude_path_prefix",
             "limit",
             "max_bytes",
         ],
@@ -1277,7 +1269,6 @@ fn fields(tool: &str) -> &'static [&'static str] {
             "path_prefix",
             "language",
             "evidence_kind",
-            "exclude_path_prefix",
             "limit",
             "max_bytes",
             "cursor",
@@ -1346,6 +1337,8 @@ fn fields(tool: &str) -> &'static [&'static str] {
             "topic",
             "command",
             "tool",
+            "skill",
+            "detail",
             "start_line",
             "max_bytes",
         ],
@@ -1411,10 +1404,11 @@ fn argument_schema(key: &str) -> Value {
             json!({"type":"integer","minimum":1,"maximum":numeric_max(key)})
         }
         "compact" | "full_chunks" => json!({"type":["boolean","null"]}),
-        "include_count" | "include_files" | "semantic" | "follow_moves" | "rich" | "minimal" => {
+        "include_count" | "include_files" | "follow_moves" | "rich" | "minimal" => {
             json!({"type":"boolean"})
         }
-        "mode" => json!({"type":"string","enum":["lexical","vector","hybrid"]}),
+        "mode" => json!({"type":"string","enum":["lexical"]}),
+        "detail" => json!({"type":"string","enum":["guide"]}),
         "direction" => json!({"type":"string","enum":["incoming","outgoing"]}),
         "name_match" => json!({"type":"string","enum":["exact","suffix","contains"]}),
         "evidence_kind" => {
@@ -1425,9 +1419,6 @@ fn argument_schema(key: &str) -> Value {
         "language" => json!({"type":"string","minLength":1,"maxLength":128}),
         "source_root_id" => json!({"type":"string","pattern":"^src_[0-9a-f]{32}$"}),
         "exact_path" => json!({"type":"string","minLength":1,"maxLength":4096,"pattern":r"\S"}),
-        "exclude_path_prefix" => {
-            json!({"type":"string","minLength":1,"maxLength":4096})
-        }
         _ => json!({"type":"string","maxLength":4096}),
     }
 }
@@ -1449,24 +1440,18 @@ fn search_node(args: &Map<String, Value>) -> Result<airk_core::SearchNodeFilter>
     Ok(node)
 }
 
-fn search_filters(args: &Map<String, Value>) -> Result<SearchFilters> {
-    let filters = SearchFilters {
-        language: args
-            .get("language")
+/// Saved steps keep `exclude_path_prefix`, so it is refused by its own code.
+fn search_filters(args: &Map<String, Value>) -> Result<ResultFilters> {
+    ResultFilters::from_recipe(
+        args.get("language")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        evidence_kind: args
-            .get("evidence_kind")
+        args.get("evidence_kind")
             .cloned()
             .map(serde_json::from_value)
             .transpose()?,
-        exclude_path_prefix: args
-            .get("exclude_path_prefix")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-    };
-    filters.validate()?;
-    Ok(filters)
+        args.contains_key("exclude_path_prefix"),
+    )
 }
 fn verification_fields(tool: &str) -> &'static [&'static str] {
     if matches!(
@@ -1583,6 +1568,9 @@ fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
         return args.validate();
     }
     verification_controls(&step.args)?.resolve()?;
+    if matches!(step.tool.as_str(), "search" | "references") {
+        search_filters(&step.args)?;
+    }
     for (key, value) in &step.args {
         ensure!(
             key == "reply_detail"
@@ -1629,7 +1617,6 @@ fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
                 | "include_profile_families"
                 | "include_files"
                 | "compact"
-                | "semantic"
                 | "full_chunks"
                 | "follow_moves"
                 | "rich"
@@ -1655,18 +1642,9 @@ fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
                 "path escapes plan scope"
             );
         }
-        if key == "exclude_path_prefix" {
-            ensure!(
-                safe_path(value.as_str().unwrap()),
-                "invalid excluded path prefix"
-            );
-        }
         if key == "cursor" {
             ensure!(!value.as_str().unwrap().is_empty(), "cursor is empty");
         }
-    }
-    if matches!(step.tool.as_str(), "search" | "references") {
-        search_filters(&step.args)?;
     }
     if step.tool == "search" {
         search_node(&step.args)?;
@@ -1695,10 +1673,7 @@ fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
         serde_json::from_value::<airk_core::references::ReferenceOrder>(order.clone())?;
     }
     if let Some(mode) = step.args.get("mode") {
-        ensure!(
-            matches!(mode.as_str(), Some("lexical" | "vector" | "hybrid")),
-            "invalid search mode"
-        );
+        ensure!(mode.as_str() == Some("lexical"), "invalid search mode");
     }
     if let (Some(path), Some(scope)) = (
         step.args.get("path").and_then(Value::as_str),
@@ -1814,25 +1789,6 @@ fn clipped(value: &Value) -> bool {
         Value::Array(a) => a.iter().any(clipped),
         _ => false,
     }
-}
-
-fn incomplete_search_reason(value: &Value) -> Option<&'static str> {
-    let execution = value.get("execution");
-    if execution.and_then(|value| value.get("incomplete")) == Some(&Value::Bool(true)) {
-        return Some(
-            match execution
-                .and_then(|value| value.get("incomplete_reason"))
-                .and_then(Value::as_str)
-            {
-                Some("helper_unavailable") => "helper_unavailable",
-                Some("semantic_coverage_incomplete") => "semantic_coverage_incomplete",
-                Some("semantic_upgrade_pending") => "semantic_upgrade_pending",
-                _ => "unknown",
-            },
-        );
-    }
-    // A resolved navigation read can retain its canonical response in evidence.
-    value.get("evidence").and_then(incomplete_search_reason)
 }
 
 /// Reapply the output bound after a transport adds observations to a result.
@@ -2707,14 +2663,6 @@ impl Kernel {
                             report.error = Some("payload budget exceeded".into());
                         } else {
                             result.payload_bytes += bytes;
-                            if step.tool == "search"
-                                && let Some(reason) = incomplete_search_reason(&value)
-                            {
-                                result.completeness.push(format!(
-                                    "{}: semantic search incomplete ({reason})",
-                                    step.id
-                                ));
-                            }
                             if clipped(&value) {
                                 result.truncated = true;
                                 result.completeness.push(format!(
@@ -2875,7 +2823,7 @@ impl Kernel {
                 value
             }
             "help" => {
-                json!({"commands":"/search /symbols /code-facts /refs /read /outline /files /info /imports /facts /status /diagnostics /capabilities /query-scope /context /relationships /help","recipes":["definition","documents","impact","tests","component","readiness"],"parser":"deterministic rules; unsupported phrasing returns needs_input","navigation_options":"search/refs: --language, --evidence-kind, --exclude-path-prefix; symbols/imports/code-facts: --name-match, --include-count; refs: --cursor, --order, --include-files, --include-count; fact reads/outline: --compact. Boolean flags accept optional true/false. Workbench compact omission keeps rich facts; MCP compact discovery has its own default."})
+                json!({"commands":"/search /symbols /code-facts /refs /read /outline /files /info /imports /facts /status /diagnostics /capabilities /query-scope /context /relationships /help","recipes":["definition","documents","impact","tests","component","readiness"],"parser":"deterministic rules; unsupported phrasing returns needs_input","navigation_options":"search/refs: --language, --evidence-kind; symbols/imports/code-facts: --name-match, --include-count; refs: --cursor, --order, --include-files, --include-count; fact reads/outline: --compact. Boolean flags accept optional true/false. Workbench compact omission keeps rich facts; MCP compact discovery has its own default."})
             }
             "capabilities" => {
                 json!({"adapters":Kernel::extraction_adapters().iter().map(|a|json!({"id":a.profile.adapter_id})).collect::<Vec<_>>(),"workbench":operation_catalog(),"source_verification_capability":airk_core::verification::catalog()})
@@ -2888,11 +2836,12 @@ impl Kernel {
                         limit,
                         max_bytes: max,
                     },
-                    match args.get("mode").and_then(Value::as_str) {
-                        Some("lexical") => crate::current::CurrentSearchMode::Lexical,
-                        Some("vector") => crate::current::CurrentSearchMode::Vector,
-                        Some("hybrid") => crate::current::CurrentSearchMode::Hybrid,
-                        _ => crate::current::CurrentSearchMode::Default,
+                    match args.get("mode") {
+                        None => crate::current::CurrentSearchMode::Default,
+                        Some(mode) if mode == "lexical" => {
+                            crate::current::CurrentSearchMode::Lexical
+                        }
+                        Some(_) => anyhow::bail!("invalid search mode"),
                     },
                     (!args
                         .get("full_chunks")
@@ -2900,7 +2849,6 @@ impl Kernel {
                         .unwrap_or(false))
                     .then_some(768),
                     &search_filters(args)?,
-                    !args.contains_key("limit"),
                     &search_node(args)?,
                 )
                 .map_err(retain_search_failure)?,
@@ -3178,149 +3126,6 @@ mod tests {
     }
 
     #[test]
-    fn strict_search_failure_retains_the_canonical_receipt_and_underlying_context() -> Result<()> {
-        let error = anyhow::anyhow!("private transport failure").context(
-            airk_core::search_execution::SearchUnavailable {
-                requested_mode: airk_core::search_execution::RequestedMode::Hybrid,
-                publication: None,
-                semantic_readiness: None,
-                discovery_readiness: None,
-            },
-        );
-        let expected = airk_core::search_execution::helper_unavailable_receipt(&error).unwrap();
-        let error = retain_search_failure(error);
-        let receipt = &error
-            .downcast_ref::<ReadFailure>()
-            .context("complete receipt")?
-            .0;
-        assert_eq!(receipt["isError"], true);
-        assert_eq!(
-            serde_json::from_str::<Value>(receipt["content"][0]["text"].as_str().unwrap())?,
-            expected
-        );
-        assert!(
-            error
-                .downcast_ref::<airk_core::search_execution::SearchUnavailable>()
-                .is_some()
-        );
-        assert!(
-            error
-                .chain()
-                .any(|cause| cause.to_string() == "private transport failure")
-        );
-        assert!(crate::retrieval_retry::read_retry_hint(&error).is_none());
-        let ordinary = retain_search_failure(anyhow::anyhow!("permanent source failure"));
-        assert!(ordinary.downcast_ref::<ReadFailure>().is_none());
-        assert_eq!(ordinary.to_string(), "permanent source failure");
-        Ok(())
-    }
-
-    #[test]
-    fn incomplete_search_makes_raw_and_selected_evidence_plans_partial_without_clipping()
-    -> Result<()> {
-        use std::cell::Cell;
-        let temp = tempfile::tempdir()?;
-        let root = temp.path().join("source");
-        std::fs::create_dir(&root)?;
-        std::fs::write(
-            root.join("queue.md"),
-            "# Queue\nQueue evidence remains available.\n",
-        )?;
-        let kernel = Kernel::open(&root, Some(temp.path().join("state")))?;
-        kernel.configure_vectors(false)?;
-        kernel.index()?;
-        let mut read = serde_json::to_value(kernel.search_response_with_navigation(
-            &SearchQuery {
-                text: "Queue".into(),
-                path_prefix: None,
-                limit: 10,
-                max_bytes: 8192,
-            },
-            crate::current::CurrentSearchMode::Lexical,
-            None,
-            &SearchFilters::default(),
-        )?)?;
-        // Model a canonical Terse response: dated readiness may be omitted, but
-        // the current execution observation must survive even at one publication.
-        read.as_object_mut().unwrap().remove("semantic_readiness");
-        read.as_object_mut().unwrap().remove("discovery_readiness");
-        read["execution"] =
-            serde_json::to_value(airk_core::search_execution::SearchExecution::new(
-                airk_core::search_execution::RequestedMode::Default,
-                airk_core::search_execution::ServedMode::Lexical,
-                Some(airk_core::search_execution::IncompleteReason::HelperUnavailable),
-            ))?;
-        assert!(!read["hits"].as_array().unwrap().is_empty());
-        for view in ["raw", "evidence"] {
-            let calls = Cell::new(0);
-            let reader = |tool: &str, _: &Map<String, Value>, _: Option<&str>| {
-                assert_eq!(tool, "search");
-                calls.set(calls.get() + 1);
-                Ok(read.clone())
-            };
-            let request = serde_json::from_value(json!({
-                "schema":REQUEST_SCHEMA,"mode":"execute","verification":"off",
-                "output":{"view":view},
-                "plan":{"steps":[{"id":"outage","tool":"search","args":{"query":"Queue","full_chunks":true}}]}
-            }))?;
-            let result = kernel.evidence_plan_with_reader(request, &Value::Null, Some(&reader))?;
-            assert_eq!(calls.get(), 1);
-            assert_eq!(result.status, "partial");
-            assert!(
-                !result.truncated,
-                "semantic incompleteness is not byte/count clipping"
-            );
-            assert_eq!(result.steps[0].status, "complete");
-            assert!(
-                result
-                    .completeness
-                    .iter()
-                    .any(|reason| reason
-                        == "outage: semantic search incomplete (helper_unavailable)")
-            );
-            assert!(!result.evidence.is_empty());
-            if view == "raw" {
-                assert_eq!(
-                    result.steps[0].result.as_ref().unwrap()["execution"],
-                    read["execution"]
-                );
-            } else {
-                assert!(
-                    result.steps[0].result.is_none(),
-                    "explicit evidence view retains its selected-subset contract"
-                );
-            }
-        }
-        let failed_reader = |_: &str, _: &Map<String, Value>, _: Option<&str>| {
-            Err(retain_search_failure(
-                anyhow::anyhow!("private transport failure").context(
-                    airk_core::search_execution::SearchUnavailable {
-                        requested_mode: airk_core::search_execution::RequestedMode::Vector,
-                        publication: None,
-                        semantic_readiness: None,
-                        discovery_readiness: None,
-                    },
-                ),
-            ))
-        };
-        let request = serde_json::from_value(json!({
-            "schema":REQUEST_SCHEMA,"mode":"execute","verification":"off",
-            "output":{"view":"evidence"},
-            "plan":{"steps":[{"id":"outage","tool":"search","args":{"query":"Queue","mode":"vector"}}]}
-        }))?;
-        let result =
-            kernel.evidence_plan_with_reader(request, &Value::Null, Some(&failed_reader))?;
-        assert_eq!(result.status, "failed");
-        assert!(result.steps[0].result.is_none());
-        assert_eq!(
-            result.steps[0].error.as_deref(),
-            Some("native read failed; receipt omitted by selected evidence view")
-        );
-        assert!(!serde_json::to_string(&result)?.contains("private transport failure"));
-        Ok(())
-    }
-
-    #[test]
     fn navigation_catalog_and_slash_options_use_the_same_typed_validation() -> Result<()> {
         let choice = json!({"project_ids":[format!("prj_{}","01".repeat(16))],"index_ids":[format!("idx_{}","02".repeat(16))],"member_availability":"require"});
         let (commands, needs) = parse_text(&format!(
@@ -3373,11 +3178,11 @@ mod tests {
                 .is_none()
         );
         for text in [
-            "/search Session --mode lexical --language rust --evidence-kind code --exclude-path-prefix docs/",
+            "/search Session --mode lexical --language rust --evidence-kind code",
             "/symbols Session --name-match suffix --include-count --compact",
             "/code-facts Session --name-match contains --include-count true --kind definition",
             "/imports Session --name-match exact --include-count false",
-            "/refs Session --language rust --evidence-kind code --exclude-path-prefix docs/ --order path --include-files --include-count",
+            "/refs Session --language rust --evidence-kind code --order path --include-files --include-count",
             "/outline src/session.rs --compact false",
         ] {
             let (steps, needs) = parse_text(text)?;
@@ -3403,10 +3208,6 @@ mod tests {
                 json!({"query":"Session","evidence_kind":"source"}),
             ),
             (
-                "search",
-                json!({"query":"Session","exclude_path_prefix":"../outside"}),
-            ),
-            (
                 "document_facts",
                 json!({"name":"Session","name_match":"suffix"}),
             ),
@@ -3416,12 +3217,28 @@ mod tests {
                 "{tool}"
             );
         }
+        for (tool, args) in [
+            (
+                "search",
+                json!({"query":"Session","exclude_path_prefix":"docs/"}),
+            ),
+            (
+                "references",
+                json!({"name":"Session","exclude_path_prefix":"docs/"}),
+            ),
+        ] {
+            let refused = validate_step(&step("query", tool, args), "", true).unwrap_err();
+            assert_eq!(
+                refused.downcast_ref::<airk_core::evidence_read::EvidenceRefused>(),
+                Some(&airk_core::evidence_read::EvidenceRefused::RecipeFilterUnsupported),
+                "{tool}"
+            );
+        }
+        assert!(parse_text("/search Session --exclude-path-prefix docs/").is_err());
         let within = step(
             "query",
             "search",
-            json!({
-                "query":"Session","path_prefix":"src/","exclude_path_prefix":"docs/"
-            }),
+            json!({"query":"Session","path_prefix":"src/"}),
         );
         validate_step(&within, "src/", true)?;
         let outside = step(
@@ -3712,10 +3529,10 @@ mod tests {
             .token
             .to_string();
         let symbols = json!({"name":"Session","name_match":"suffix","include_count":true});
-        let refs = json!({"name":"Session","language":"rust","evidence_kind":"code", "exclude_path_prefix":"docs/", "order":"path","include_files":true,"include_count":true,"limit":1});
+        let refs = json!({"name":"Session","language":"rust","evidence_kind":"code", "order":"path","include_files":true,"include_count":true,"limit":1});
         let prepared = kernel.evidence_plan(serde_json::from_value(json!({
             "schema":REQUEST_SCHEMA,"mode":"prepare","plan":{"path_prefix":"src/","publication":discovered_publication,"steps":[
-                {"id":"find","tool":"search","args":{"query":"Session","mode":"lexical","language":"rust","evidence_kind":"code","exclude_path_prefix":"docs/"}},
+                {"id":"find","tool":"search","args":{"query":"Session","mode":"lexical","language":"rust","evidence_kind":"code"}},
                 {"id":"types","tool":"symbols","args":symbols},
                 {"id":"facts","tool":"code_facts","args":{"name":"OwnerSession","name_match":"exact","include_count":true}},
                 {"id":"uses","tool":"references","args":refs},

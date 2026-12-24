@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+@import './editor.css';
+
+.bar { gap: 18px; min-height: 42px; padding: 0 14px 0 18px; }
+.bar .brand { font-size: 16px; }
+.bar nav a { padding-inline: 11px; }
+.more > button { min-height: 28px; padding: 4px 8px; }
+.more > .menu { width: 210px; }
+.page { padding: 16px 22px 22px; }
+.page > :where(section, header, ul, div, form, footer, h2) + :where(section, header, ul, div, form, h2, footer), .page > nav + *, .page > .notice + * { margin-top: 13px; }
+/* The header of this tab has the pages, so the heading and the tabs of the browser page stay out. */
+.page > nav.tabs { display: none; }
+.page:has(> nav.tabs) > h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.card:where(section, form, article, div) { padding: 13px 16px; }
+.cards, .results { gap: 9px; }
+.cards > li > * { padding-inline: 16px; }
+.cards > li.row { padding: 9px 16px; }
+.cards > li > :where(.review, .card) { margin: 0 16px 11px; padding: 12px 14px; }
+.cards > li > .notice { margin: 0 16px 11px; }
+.card-head { padding-block: 11px; }
+.card-row { min-height: 36px; }
+.lines > li { min-height: 34px; padding-block: 5px; }
+.lines.card { padding: 3px 16px; }
+.tile { width: 32px; height: 32px; }
+th, td { padding-block: 6px; }
+.help-nav a { min-height: 28px; padding-block: 3px; }
+.questions a { min-height: 34px; padding-block: 6px; }
+.panel { margin-top: 5vh; padding: 20px 22px; }
+
+@media (max-width: 720px) {
+  .bar { padding: 0 10px; }
+  .bar .brand { min-height: 38px; }
+  .bar nav a { min-height: 32px; padding-inline: 6px; }
+  .page { padding: 12px 12px 18px; }
+}
+/* A group of 480 pixels at 200 %. The four pages wrap inside the bar. */
+@media (max-width: 280px) {
+  .bar { flex-wrap: wrap; }
+  .bar nav { order: 1; flex: 1 1 100%; flex-wrap: wrap; }
+}

@@ -6,9 +6,8 @@ use airk_core::{
     service::ProjectRegistration,
     source_policy::{DenyReason, DenyRule, POLICY_SCHEMA, SourcePolicy, SourceRoot},
 };
-use airk_kernel::{Kernel, service_configuration::ProtectedModelInput};
+use airk_kernel::Kernel;
 use anyhow::{Context, Result};
-use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
 
 fn owner() -> Result<tempfile::TempDir> {
@@ -111,84 +110,34 @@ fn native_administrative_pins_preserve_canonical_identity_and_permanent_denials(
             .prepare_source_input(&root.join("private/denied.json"), 1024)
             .is_err()
     );
-    let denied_model = kernel
-        .install_vector_model(&root.join("private"))
-        .err()
-        .context("denied model accepted")?;
-    assert!(denied_model.is::<airk_kernel::SourcePolicyReadUnavailable>());
-    fs::write(
-        root.join("tokenizer.json"),
-        br#"{"schema":2,"tokenizer_file":"asset.json"}"#,
-    )?;
-    let calibration = kernel
-        .usage_calibrate(airk_kernel::usage::CalibrationRequest {
-            tokenizer: &root.join("tokenizer.json"),
-            baseline: &allowed,
-            returned: &allowed,
-            generation: 1,
-            content_kind: airk_core::usage::ContentKind::PlainText,
-            record: false,
-        })
-        .err()
-        .context("denied calibration input directory accepted")?;
-    assert!(calibration.is::<airk_kernel::SourcePolicyReadUnavailable>());
     fs::write(&allowed, b"{\"allowed\":false}")?;
     assert!(kernel.verified_source_input(&pin, 1024).is_err());
     Ok(())
 }
 
-fn model(directory: &Path) -> Result<()> {
-    fs::create_dir_all(directory)?;
-    let vocabulary = br#"{"amber":[1.0,0.0]}"#;
-    fs::write(directory.join("vocabulary.json"), vocabulary)?;
-    fs::write(
-        directory.join("model.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "schema":1,"name":"administrative capture fixture","license":"Apache-2.0",
-            "sha256":format!("{:x}",Sha256::digest(vocabulary)),"dimensions":2,
-        }))?,
-    )?;
-    Ok(())
-}
-
-#[test]
-fn protected_custom_model_planning_preserves_complete_asset_identity() -> Result<()> {
-    let owner = owner()?;
-    let directory = owner.path().canonicalize()?.join("model");
-    model(&directory)?;
-    let plan = ProtectedModelInput(&directory).inspect_plan()?;
-    assert_eq!(
-        plan,
-        airk_retrieval::model::inspect_object_plan(&directory)?
-    );
-    let root = owner.path().join("source");
-    let data = owner.path().join("data");
-    fs::create_dir(&root)?;
-    fs::create_dir(&data)?;
-    let kernel = Kernel::open(&root, Some(data))?;
-    assert!(kernel.install_vector_model(&directory)?.enabled);
-    Ok(())
-}
-
 #[cfg(unix)]
 #[test]
-fn pinned_inputs_and_model_assets_refuse_late_leaf_and_directory_redirects() -> Result<()> {
+fn pinned_inputs_refuse_late_leaf_and_directory_redirects() -> Result<()> {
     use std::os::unix::fs::symlink;
     let owner = owner()?;
     let root = owner.path().canonicalize()?;
     let allowed = root.join("allowed");
     let denied = root.join("denied");
-    model(&allowed)?;
-    model(&denied)?;
+    for directory in [&allowed, &denied] {
+        fs::create_dir(directory)?;
+        fs::write(directory.join("selection.json"), b"{}")?;
+    }
     let prepared =
-        airk_kernel::service_configuration::prepare_input(&allowed.join("model.json"), 16_384)?;
-    fs::remove_file(allowed.join("model.json"))?;
-    symlink(denied.join("model.json"), allowed.join("model.json"))?;
+        airk_kernel::service_configuration::prepare_input(&allowed.join("selection.json"), 16_384)?;
+    fs::remove_file(allowed.join("selection.json"))?;
+    symlink(
+        denied.join("selection.json"),
+        allowed.join("selection.json"),
+    )?;
     assert!(airk_kernel::service_configuration::verified_input(&prepared, 16_384).is_err());
-    assert!(ProtectedModelInput(&allowed).inspect_plan().is_err());
-    fs::remove_file(allowed.join("model.json"))?;
+    fs::remove_file(allowed.join("selection.json"))?;
     fs::rename(&allowed, root.join("retained-allowed"))?;
     symlink(&denied, &allowed)?;
-    assert!(ProtectedModelInput(&allowed).inspect_plan().is_err());
+    assert!(airk_kernel::service_configuration::verified_input(&prepared, 16_384).is_err());
     Ok(())
 }

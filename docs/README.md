@@ -4,19 +4,20 @@
 
 AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes code and documents and returns cited evidence to people and coding agents. This page is the map of its documentation. Each folder holds one kind of document, so you can tell from a path whether a page describes the current product or records past work.
 
-**AIRK 1.9.0 shipped on 13 December 2026** on GitHub, the VS Code Marketplace and the downloads site. [Publication record](releases/release-1.9.0.md#publication-2026-12-13)
+[AIRK 1.10.0 release notes](releases/release-1.10.0.md) · [Release history](releases/README.md)
 
-Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle. The 1.9 service registry uses SQLite WAL. Workbench supports Claude Code, Codex, GitHub Copilot, Grok and Antigravity. The **Dark** switch in Workbench, Management and Help selects the Dark or Light palette. Both hosts default to Dark and remember their own choice. The release workflow signs and notarizes the macOS installers for Apple silicon and Intel. [What's new in 1.9.0](releases/release-1.9.0.md#whats-new)
+Search is lexical and needs no AI model. The service registry uses SQLite WAL. Coding agents connect through their own MCP client. The sun menu in Workbench, Admin and Help sets the palette. In VS Code, AIRK follows the editor theme until you choose Light or Dark. In the browser, it follows the system theme until you choose Light or Dark. Each host remembers its own choice. The release workflow signs and notarizes the macOS installers for Apple silicon and Intel. [What's new in 1.10.0](releases/release-1.10.0.md#search-and-review-evidence)
 
 ## Where to start
 
 | You are | Start with | Then |
 | --- | --- | --- |
 | A user installing or running AIRK | [Service installation](product/setup/service-installation.md) and [manual VSIX installation](../packages/vscode/README.md#install-the-vs-code-extension-from-a-vsix) | [Agent setup](product/setup/agent-integration.md), the [command-line guide](cli.md), [operations](operations.md) |
-| A reviewer new to the project | The [1.9.0 publication](releases/release-1.9.0.md#publication-2026-12-13) and [known issues](campaigns/workbench-v2/known-issues.md) | [Project history](HISTORY.md), [architecture](architecture/airk-architecture.md), [Workbench decisions](campaigns/workbench-v2/decisions.md) and [roadmap](roadmap/README.md) |
+| A volunteer testing AIRK 1.10 | [Testing guide](testing/guide.md) | [Send feedback](testing/guide.md#send-feedback) |
+| A reviewer new to the project | The [1.10.0 release notes](releases/release-1.10.0.md) and [known issues](releases/release-1.10.0.md#known-issues) | [Project history](HISTORY.md), [architecture](architecture/airk-architecture.md), [Workbench decisions](campaigns/workbench-v2/decisions.md) and [roadmap](roadmap/README.md) |
 | An architect | The [architecture guide](architecture/airk-architecture.md) | The [component contract map](architecture/airk-architecture.md#component-contract-map), [process model](architecture/process-model.md), [decision records](architecture/decisions/001-local-retrieval-kernel.md) |
 | A developer | [CONTRIBUTING.md](../CONTRIBUTING.md) | [Builds and CI](development/ci-and-builds.md), the [Windows build guide](development/windows-local-build.md), the [repository tooling](../scripts/README.md) |
-| A QA engineer | The [integrated installed suite](development/testing/integrated-suite.md) | [Fixture compatibility](development/testing/fixture-compatibility.md), [read parity](product/interfaces/read-interface-parity.md), [known issues](campaigns/workbench-v2/known-issues.md) |
+| A QA engineer | The [integrated installed suite](development/testing/integrated-suite.md) | [User testing](development/testing/user-scenario-testing.md) and its [scenarios](development/testing/user-scenarios.md), [Fixture compatibility](development/testing/fixture-compatibility.md), [read parity](product/interfaces/read-interface-parity.md), [1.10.0 known issues](releases/release-1.10.0.md#known-issues), [1.9.0 issue list](campaigns/workbench-v2/known-issues.md) |
 | A technical writer | This page and the [history](HISTORY.md) | The [Help plan](campaigns/workbench-v2/help-plan.md) and the [bundled Help contract](../crates/airk-mcp/src/help/CONTRACT.md) |
 | An AI agent | [ai/README.md](ai/README.md) | The documents it routes you to |
 
@@ -25,10 +26,11 @@ Workbench scoring and indexing run on the CPU on every platform. Both models are
 | Folder | Holds | Status |
 | --- | --- | --- |
 | [ai/](ai/README.md) | A short set of documents written for AI agents: what AIRK is, how it works, its trust model, and which records are current | Current |
-| [product/](product/) | Product and user documentation. `setup/` covers installation, agent connection, the extension and Admin. `interfaces/` covers MCP tools, the local HTTP API and read behavior. `indexing/` covers formats, profiles, storage and models. `usage/` covers usage reporting | Current, with dated sections marked in each page |
+| [testing/](testing/guide.md) | Volunteer testing in VS Code or with the service alone | AIRK 1.10 |
+| [product/](product/) | Product and user documentation. `setup/` covers installation, agent connection, the extension and Admin. `interfaces/` covers MCP tools, the local HTTP API and read behavior. `indexing/` covers formats, profiles, storage and indexing policy. `usage/` covers usage reporting | Current, with dated sections marked in each page |
 | [architecture/](architecture/airk-architecture.md) | The architecture guide and its diagrams, the process model, `service/` component documents, `extraction/` profile contracts and `decisions/` (architecture decision records) | Current, with dated sections marked in each page |
 | [development/](development/) | Builds, CI, signing, versioning, the release workflow, parser training and `testing/` | Current |
-| [releases/](releases/README.md) | Versioned records for releases and candidates | Each record is dated |
+| [releases/](releases/README.md) | Versioned records for releases and candidates | Includes [AIRK 1.10.0](releases/release-1.10.0.md) |
 | [campaigns/](campaigns/) | The [Workbench v2 delivery record](campaigns/workbench-v2/implementation-plan.md) and [current agent assignment](campaigns/agent-current-work.md) | See each campaign |
 | [history/](history/README.md) | Closed campaigns, dated reviews and superseded plans | Historical; not current guidance |
 
@@ -52,6 +54,7 @@ The folders under `campaigns/` and `history/campaigns/` use the names the work w
 
 | Name | What it was | Status |
 | --- | --- | --- |
+| [Trim](drastically-simplify.md) | AIRK 1.10.0 design and implementation record for deterministic search, a smaller Workbench and optional agent skills. [Screens and specifications](drastically-simplify/README.md) · [Implementation plan](trim-plan.md) | [Implementation record](campaigns/trim/ledger.md) |
 | [Workbench v2](campaigns/workbench-v2/implementation-plan.md) | One Workbench in the browser, the editor and the terminal, where a person gathers evidence, asks a chosen agent CLI for help and saves a decision. The service embeds MiniLM for indexing and gte for offline scoring on every platform. [Workbench decisions](campaigns/workbench-v2/decisions.md) | Delivered in 1.9.0 on 13 December 2026 |
 | [Bearing](history/campaigns/bearing/FAILURE.md) | Putting one relevant repository fact into an agent's context through agent hooks | Closed as a failure, 1 December 2026 |
 | [Arbiter](history/campaigns/arbiter/README.md) | Optional local models that rerank and gather evidence, with the agent-cost studies that tested them | Closed 29 November 2026; the legacy model stack was removed on 4 December 2026 |

@@ -147,6 +147,15 @@ By default the script fetches the advisory database, and cargo-audit then also c
 
 The 1.9.0 lock moves VSCE to 4.1.2-0 and minimatch to 11.0.12, which clears both minimatch advisories and retires the October exception. The Rust changes patch Serde JSON and URL, replace four yanked crate versions, and remove Chrono through the MCP SDK update. Paste and ttf-parser remain under their existing 2027-01-31 expiry. [Dependency paths and source review](../../supply-chain/reviews/dependency-audit-1.9.0-2026-12-09.md)
 
+### 1.10.0 Trim dependency repair
+
+The locked VS Code development graph uses `parse5` 8.1.1 and `semver` 7.8.6
+within their declared ranges. The Trim Rust graph no longer matches the old
+`paste` and `ttf-parser` exceptions. Both exceptions were retired after the
+locked audit confirmed they were unused.
+[parse5 advisory](https://github.com/advisories/GHSA-wp8c-jm64-5g84) ·
+[semver advisory](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)
+
 ### Publishing credential assessment
 
 `@vscode/vsce` uses `@azure/identity` and MSAL only in the Marketplace publish job of [extension-release.yml](../../.github/workflows/extension-release.yml), through `packages/vscode/scripts/publish.cjs`. That job:

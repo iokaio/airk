@@ -1,0 +1,10 @@
+{
+  "SPDX-License-Identifier": "Apache-2.0",
+  "schema": "airk-artifact-contracts/1",
+  "note": "How a test speaks to an installed AIRK and where its storage lies, by the version in its verified installation record. Each row holds from that version until the next row.",
+  "contracts": [
+    { "from": "0.0.0", "commands": "private", "storage": "" },
+    { "from": "1.9.201", "commands": "private", "storage": "trim/{install_id}/" },
+    { "from": "1.9.202", "commands": "airk.cli/1", "storage": "trim/{install_id}/state-3/" }
+  ]
+}

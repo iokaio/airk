@@ -326,7 +326,7 @@ const CONTROL_METHODS_FIXTURE: &str =
 #[test]
 fn control_method_groups_match_reviewed_fixture() {
     let fixture: Value = serde_json::from_str(CONTROL_METHODS_FIXTURE).unwrap();
-    assert_eq!(fixture["schema"], "airk.split-fixture.i1-control-methods/1");
+    assert_eq!(fixture["schema"], "airk.split-fixture.i1-control-methods/2");
     let groups = fixture["variants"].as_array().unwrap();
     assert!(!groups.is_empty());
     for group in groups {

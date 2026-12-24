@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native reports travel directly to their project worker, in exact bounded pages.
-#[cfg(test)]
-mod ui_pilot_cases;
 use airk_core::service::{ControlMethod, ControlResponse, ProjectBinding};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -134,36 +132,6 @@ fn finish_native_document(
     Ok(document["value"].take())
 }
 
-pub async fn report(control: &Path, project: ProjectBinding, days: u16) -> Result<Value> {
-    render(
-        control,
-        project,
-        days,
-        airk_mcp::local::ReportFormat::Json,
-        None,
-    )
-    .await
-}
-pub async fn render(
-    control: &Path,
-    project: ProjectBinding,
-    days: u16,
-    format: airk_mcp::local::ReportFormat,
-    price: Option<airk_core::usage::PriceScenario>,
-) -> Result<Value> {
-    ensure!((1..=30).contains(&days), "usage report days must be 1..30");
-    collect(control, project, move |cursor| {
-        airk_mcp::local::NativeRead::UsageReport {
-            days,
-            cursor,
-            max_bytes: 48 << 10,
-            format,
-            price: price.clone(),
-        }
-    })
-    .await
-}
-
 pub async fn settings(
     control: &Path,
     project: ProjectBinding,
@@ -213,30 +181,6 @@ pub async fn validate_settings_file(
             path: path.clone(),
             cursor,
             max_bytes: 48 << 10,
-        }
-    })
-    .await
-}
-
-pub async fn render_file(
-    control: &Path,
-    project: ProjectBinding,
-    days: u16,
-    format: airk_mcp::local::ReportFormat,
-    path: &Path,
-) -> Result<Value> {
-    let path = std::path::absolute(path)?;
-    let path = path
-        .to_str()
-        .context("price scenario path must be UTF-8")?
-        .to_owned();
-    collect(control, project, move |cursor| {
-        airk_mcp::local::NativeRead::UsageReportFile {
-            days,
-            price_scenario_path: path.clone(),
-            cursor,
-            max_bytes: 48 << 10,
-            format,
         }
     })
     .await

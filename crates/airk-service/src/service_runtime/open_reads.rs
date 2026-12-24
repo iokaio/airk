@@ -1,28 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-//! U105/U110 open agent reads (`docs/split/open-agent-access.md` step 5,
-//! contracts §2.9): M3 `ToolSelection::Open` and the `list_scopes` tool.
-//! `airk tools call --index/--set` reaches [`response`] over the pipe; the
-//! HTTPS local agent session reaches the same function in process (step 6),
-//! so both read through one path.
-//!
-//! The scope decision is `airk_core::agent_scope` over a catalog listing read
-//! here at one revision: the call's named indexes and sets, or else the
-//! stored default of its workspace folder. A resolved scope is leased
-//! through the agent plane. Set scopes use the canonical membership-backed
-//! reader and direct indexes retain whole-index admission.
-use super::{State, agent_plane, revoke_agent_dropped, tools_call, workbench_reads};
-use crate::workbench_records::reads::{self, Caller};
+//! Catalog observations, live source reviews, agent leases and workspace defaults.
+use super::{State, agent_plane, root_probes::RootProbes, tools_call};
 use airk_core::{
     agent_scope::{self, CatalogListing},
     agent_workspace::{self, WorkspaceDefaults},
     catalog_management::{CatalogItem, CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES},
+    group_rules::{RootObservation, RuleReview, review_live_place},
     identity::Incarnation,
-    index_catalog::MAX_SELECTION,
-    service::{ControlResponse, ToolResponseMode, ToolSelection},
+    index_catalog::{MAX_SELECTION, SourceImportState},
+    service::ControlResponse,
 };
-use serde_json::{Map, Value, json};
+use airk_kernel::location_resolution::ReadSelection;
+use airk_mcp::read_attempt::ReadAttemptContext;
+use airk_store::service::registry::catalog::{RootLook, look_at};
 use std::{
-    path::Path,
+    collections::BTreeMap,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -31,33 +24,17 @@ use std::{
 const REGISTRY_WAIT: Duration = Duration::from_secs(2);
 /// Bounds the page loops of one listing (a defensive stop, not a budget).
 const MAX_LISTING_PAGES: usize = 4096;
-/// The agent budget is full of other connections' live leases.
-const AGENT_SELECTION_CAPACITY: &str = "agent_selection_capacity";
-
-/// One open read as M3 (or the HTTPS open backend) asked for it.
-pub(super) struct OpenCall {
-    pub(super) index_names: Vec<String>,
-    pub(super) set_names: Vec<String>,
-    /// U110: the caller's workspace folder, whose stored default applies
-    /// when no index or set is named.
-    pub(super) workspace: Option<String>,
-    /// The agent connection's configured scope (its `X-AIRK-Scope` header):
-    /// one index set or index, by id or name. It applies when the call
-    /// names nothing, before any workspace default.
-    pub(super) configured_scope: Option<String>,
-    pub(super) tool: String,
-    pub(super) arguments: Map<String, Value>,
-    pub(super) mode: ToolResponseMode,
-    pub(super) client: airk_core::usage::ClientFamily,
-}
 
 fn refused(code: &str) -> ControlResponse {
+    if code == "registry_busy" {
+        return ControlResponse::registry_busy();
+    }
     ControlResponse::Failure { code: code.into() }
 }
 
 /// The catalog at one revision: every index, index set and membership and,
 /// with `sources`, every live index's sources. Blocking; refused unless the
-/// catalog is activated, of a supported contract and not fenced.
+/// catalog is activated and of a supported contract. A pending change retries.
 fn read_listing(
     control: &Path,
     sources: bool,
@@ -83,13 +60,15 @@ fn read_listing(
         .catalog_pending_fence()
         .map_err(unavailable)?
         .is_some();
-    if pending
-        || !catalog.activated
+    if !catalog.activated
         || catalog.authority_contract != 1
         || catalog.policy_contract
             > airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT
     {
         return Err(agent_scope::SCOPE_UNAVAILABLE);
+    }
+    if pending {
+        return Err("registry_busy");
     }
     let mut page = |kind, index_id| -> Result<Vec<CatalogItem>, &'static str> {
         let mut items = Vec::new();
@@ -165,490 +144,152 @@ pub(super) async fn listing(state: &State, sources: bool) -> Result<CatalogListi
         .unwrap_or(Err(agent_scope::SCOPE_UNAVAILABLE))
 }
 
-pub(super) async fn listing_for_logs(
-    control: std::path::PathBuf,
-) -> Result<CatalogListing, &'static str> {
-    tokio::task::spawn_blocking(move || read_listing(&control, false, true))
+/// Only pre-query setup exposes contention as a retryable scope read.
+pub(super) async fn listing_before_query(
+    state: &State,
+) -> Result<CatalogListing, tools_call::SelectionRead> {
+    listing_for_query(state, true).await
+}
+
+// Legacy unscoped name resolution uses the metadata roster alone.
+async fn listing_for_query(
+    state: &State,
+    sources: bool,
+) -> Result<CatalogListing, tools_call::SelectionRead> {
+    let control = state.control_root.clone();
+    tokio::task::spawn_blocking(move || read_listing(&control, sources, true))
         .await
         .unwrap_or(Err(agent_scope::SCOPE_UNAVAILABLE))
-}
-
-/// Every live index's enabled source folders, their aliases and their source identities.
-pub(super) async fn catalog_sources(
-    state: &State,
-) -> anyhow::Result<Vec<airk_core::catalog_management::CatalogSource>> {
-    let listing = listing(state, true)
-        .await
-        .map_err(|code| anyhow::anyhow!(code))?;
-    let live: std::collections::BTreeSet<_> = listing
-        .indexes
-        .iter()
-        .filter(|index| !index.tombstone)
-        .map(|index| index.id)
-        .collect();
-    Ok(listing
-        .sources
-        .into_iter()
-        .filter(|source| source.enabled && live.contains(&source.index_id))
-        .collect())
-}
-
-/// Answer one open read (M3 `ToolSelection::Open`).
-pub(super) async fn response(state: &Arc<State>, call: OpenCall) -> ControlResponse {
-    match tools_call::read_context(&call.tool, None) {
-        Ok(context) => response_with_context(state, call, context).await,
-        Err(error) => tools_call::failed(&error),
-    }
-}
-
-pub(super) async fn response_loopback(
-    state: &Arc<State>,
-    call: OpenCall,
-    context: airk_mcp::read_attempt::ReadAttemptContext,
-) -> ControlResponse {
-    response_for_context(state, call, context, Caller::Loopback).await
-}
-pub(super) async fn response_with_context(
-    state: &Arc<State>,
-    call: OpenCall,
-    context: airk_mcp::read_attempt::ReadAttemptContext,
-) -> ControlResponse {
-    response_for_context(state, call, context, Caller::Owner).await
-}
-
-async fn response_for_context(
-    state: &Arc<State>,
-    call: OpenCall,
-    context: airk_mcp::read_attempt::ReadAttemptContext,
-    caller: Caller,
-) -> ControlResponse {
-    if let Err(error) = tools_call::require_live(&context) {
-        return tools_call::failed(&error);
-    }
-    let result = response_inner(state, call, context.clone(), caller).await;
-    if let Err(error) = tools_call::require_live(&context) {
-        return tools_call::failed(&error);
-    }
-    result
-}
-async fn response_inner(
-    state: &Arc<State>,
-    call: OpenCall,
-    context: airk_mcp::read_attempt::ReadAttemptContext,
-    caller: Caller,
-) -> ControlResponse {
-    let selection = ToolSelection::Open {
-        index_ids: call.index_names.clone(),
-        index_set_ids: call.set_names.clone(),
-        workspace: call.workspace.clone(),
-    };
-    if let Err(error) = selection.validate() {
-        return tools_call::failed(&error);
-    }
-    let help = airk_frontend::tool_call::is_local_help(&call.tool);
-    let named = !call.index_names.is_empty() || !call.set_names.is_empty();
-    // Loopback Help only needs admission when the call itself names a scope.
-    if help && matches!(caller, Caller::Loopback) && !named && call.workspace.is_none() {
-        return help_response(call.arguments, caller);
-    }
-    if call.tool == airk_mcp::open::LIST_SCOPES {
-        return list(state, &call).await;
-    }
-    let listing = match listing(state, reads::is_read(&call.tool)).await {
-        Ok(listing) => listing,
-        Err(code) => return refused(code),
-    };
-    // U110: the local caller names its scope, or names a workspace whose
-    // stored default applies; nothing else is ambient.
-    let stored_default;
-    let configured: [String; 1];
-    let mut scope = json!({"source": "named"});
-    let requested = if !help
-        && !named
-        && let Some(name) = call.configured_scope.as_deref()
-    {
-        // The connection's configured scope: an index set by that id or
-        // name, else an index (an `idx_` id names an index).
-        configured = [name.to_owned()];
-        scope = json!({"source": "configured", "name": name});
-        if name.starts_with("idx_") || agent_scope::names_index_only(&listing, name) {
-            agent_scope::Requested::Named {
-                indexes: &configured,
-                sets: &[],
-            }
-        } else {
-            agent_scope::Requested::Named {
-                indexes: &[],
-                sets: &configured,
-            }
-        }
-    } else if !named {
-        let Some(workspace) = call.workspace.as_deref() else {
-            return scope_required(None);
-        };
-        let defaults = match load_workspace_defaults(state, listing.namespace).await {
-            Ok(defaults) => defaults,
-            Err(error) => return tools_call::failed(&error),
-        };
-        let Some(entry) = defaults.matching(workspace) else {
-            return if help {
-                refused(agent_scope::SCOPE_UNAVAILABLE)
+        .map_err(|code| {
+            if code == "registry_busy" {
+                tools_call::setup_refusal(
+                    tools_call::RegistrySetupBusy(airk_core::service::REGISTRY_BUSY_RETRY_MS)
+                        .into(),
+                )
             } else {
-                scope_required(Some(workspace))
-            };
-        };
-        stored_default = entry.clone();
-        scope = json!({"source": "workspace_default", "workspace_folder": stored_default.folder});
-        agent_scope::Requested::Defaults {
-            indexes: &stored_default.index_ids,
-            sets: &stored_default.index_set_ids,
-        }
-    } else {
-        match agent_scope::requested(&call.index_names, &call.set_names) {
-            Ok(requested) => requested,
-            Err(code) => return refused(code),
-        }
-    };
-    let selected = match agent_scope::resolve_scope(&listing, requested) {
-        Ok(selected) => selected,
-        Err(airk_core::service_http::open_refusal::SCOPE_NAME_UNKNOWN)
-            if airk_core::tool_names::operation(&call.tool) == "trail_query" =>
-        {
-            return match reads::not_indexed(call.arguments) {
-                Ok(result) => ControlResponse::ToolResult {
-                    result: airk_mcp::unified::success(result),
-                },
-                Err(error) => tools_call::failed(&error),
-            };
-        }
-        Err(_) if help => return refused(agent_scope::SCOPE_UNAVAILABLE),
-        Err(code) => return refused(code),
-    };
-    let Some(revision) = listing.revision else {
-        return refused(agent_scope::SCOPE_UNAVAILABLE);
-    };
-    let index_ids = &selected.index_ids;
-    let index_ids_text: Vec<String> = index_ids.iter().map(ToString::to_string).collect();
-    let identity =
-        match agent_plane::resolved_scope_identity(listing.namespace, revision, &selected) {
-            Ok(identity) => identity,
-            Err(error) => return tools_call::failed(&error),
-        };
-    let lease_caller = state.native_caller;
-    let (leased, dropped) = match state.agents.lock() {
-        Ok(mut agents) => agents.lease(lease_caller, identity, revision),
-        Err(_) => return refused(agent_scope::SCOPE_UNAVAILABLE),
-    };
-    revoke_agent_dropped(state, dropped);
-    let selection_ref = match leased {
-        Ok(selection_ref) => selection_ref,
-        Err(agent_plane::LeaseRefused::Capacity) => return refused(AGENT_SELECTION_CAPACITY),
-        Err(agent_plane::LeaseRefused::Stale | agent_plane::LeaseRefused::Unavailable) => {
-            return refused(agent_scope::SCOPE_UNAVAILABLE);
-        }
-    };
-    if help {
-        return help_response(call.arguments, caller);
-    }
-    if reads::is_read(&call.tool) {
-        let admitted = workbench_reads::Admission {
-            listing: &listing,
-            indexes: index_ids,
-            identity,
-            revision,
-            caller,
-            related: workbench_reads::RelatedScope::Open {
-                selection: selection_ref,
-                namespace: listing.namespace,
-                scope: &selected,
-                client: call.client,
-            },
-        };
-        return match workbench_reads::call(state, admitted, call.tool, call.arguments, context)
-            .await
-        {
-            Ok(result) => ControlResponse::ToolResult { result },
-            Err(tools_call::SelectionRead::Refused(code)) => refused(code),
-            Err(tools_call::SelectionRead::Failed(error)) => tools_call::failed(&error),
-        };
-    }
-    let mut arguments = call.arguments;
-    // Human workspace reads may request a combined projection while leaving
-    // the index list to the stored-default admission.
-    if call.workspace.is_some()
-        && !named
-        && tools_call::human_search_client(call.client)
-        && arguments
-            .get("project_ids")
-            .and_then(Value::as_array)
-            .is_some_and(Vec::is_empty)
-        && arguments.get("member_availability").and_then(Value::as_str) == Some("report")
-        && !arguments.contains_key("index_ids")
-    {
-        arguments.insert("index_ids".into(), json!(index_ids_text));
-        arguments.insert("project_ids".into(), json!(selected.project_ids));
-    }
-    if matches!(
-        airk_core::tool_names::operation(&call.tool),
-        "answer" | "search"
-    ) && let Err(error) =
-        super::source_delivery::retain_selection(state, &context, selection_ref)
-    {
-        return tools_call::failed(&error);
-    }
-    let explicit_subset = tools_call::uses_combined_arguments(&call.tool, &arguments)
-        || airk_core::tool_names::operation(&call.tool) == airk_core::agent_assist::document::TOOL;
-    if let [index_id] = index_ids.as_slice()
-        && !explicit_subset
-        && let Some(project_ids) = selected.membership_projects(*index_id)
-    {
-        let grant = tools_call::SelectionGrant {
-            selection: airk_core::service::WindowScopeSelection {
-                namespace: listing.namespace,
-                expected_catalog_revision: revision,
-                index_ids: index_ids.clone(),
-                project_ids: project_ids.to_vec(),
-            },
-            scope_identity: identity,
-            selection_ref,
-        };
-        return match tools_call::selection_read(
-            state,
-            &grant,
-            call.tool,
-            arguments,
-            call.mode,
-            call.client,
-            context,
-            caller,
-        )
-        .await
-        {
-            Ok(mut result) => {
-                scope["index_ids"] = json!(index_ids_text);
-                with_scope(&mut result, scope);
-                ControlResponse::ToolResult { result }
+                tools_call::SelectionRead::Refused(code)
             }
-            Err(tools_call::SelectionRead::Refused(code)) => refused(code),
-            Err(tools_call::SelectionRead::Failed(error)) => tools_call::failed(&error),
-        };
+        })
+}
+
+/// The listing with every reason that holds now for the rules this read uses,
+/// or nothing when no reason is new. The stored reasons come from the last full
+/// scan, and a folder that is gone gets no scan, so a read of a group looks at
+/// its reviewed places itself. It stores nothing.
+///
+/// The listing already has everything that says where to look, so nothing holds
+/// the registry meanwhile. If the catalog changes, the issue and the selection
+/// that the read holds since the listing end, and nothing is delivered.
+///
+/// A place on a drive that does not answer keeps this waiting until the read of
+/// `context` ends. Nothing is opened for a read that has ended. The caller then
+/// gives its own refusal for that (`evidence_read::while_awaited`), whatever this
+/// returns.
+pub(super) async fn review_places(
+    probes: &RootProbes,
+    selection: &ReadSelection<'_>,
+    context: &ReadAttemptContext,
+) -> Result<Option<CatalogListing>, tools_call::SelectionRead> {
+    review_places_with(probes, selection, context, look_at).await
+}
+
+/// [`review_places`] with the look itself given, so that a test can hold it.
+async fn review_places_with(
+    probes: &RootProbes,
+    selection: &ReadSelection<'_>,
+    context: &ReadAttemptContext,
+    look: impl Fn(&Path, &[String], &dyn Fn() -> bool) -> Option<RootLook> + Clone + Send + 'static,
+) -> Result<Option<CatalogListing>, tools_call::SelectionRead> {
+    let listing = selection.listing;
+    let mut places: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (group, rule) in selection.rules_in_use() {
+        places
+            .entry((rule.at.index_id, rule.at.source_root_id))
+            .or_default()
+            .push((group, rule));
     }
-    if index_ids.len() == 1 && !explicit_subset {
-        arguments = match tools_call::single_index_arguments(arguments) {
-            Ok(arguments) => arguments,
-            Err(result) => return ControlResponse::ToolResult { result },
-        };
-    }
-    // An explicit full find-code read has the same presentation through
-    // either open transport, independently of the client's usage label.
-    let score = airk_core::tool_names::operation(&call.tool) == "find_code"
-        || tools_call::human_search_client(call.client);
-    let scoring = super::workbench_scoring::presentation::Search::capture(
-        selection_ref,
-        index_ids,
-        &call.tool,
-        &arguments,
-        call.mode,
-        score,
-        state,
-    );
-    if scoring.is_some()
-        && !context.has_source_delivery()
-        && let Err(error) = super::source_delivery::retain_selection(state, &context, selection_ref)
-    {
-        return tools_call::failed(&error);
-    }
-    let backend = match index_ids.as_slice() {
-        [index_id] if !explicit_subset => {
-            tools_call::open_single_backend(
-                state,
-                selection_ref,
-                listing.namespace,
-                *index_id,
-                call.client,
-            )
-            .await
+    let mut found = Vec::new();
+    for ((index_id, source), rules) in places {
+        let index = (listing.indexes.iter()).find(|index| index.id == index_id && !index.tombstone);
+        // While the sources change, the folder itself is not ready to read.
+        if index.is_some_and(|index| index.source_import != SourceImportState::Complete) {
+            continue;
         }
-        _ => {
-            tools_call::open_combined_backend(
-                state,
-                selection_ref,
-                listing.namespace,
-                selected,
-                call.client,
-            )
-            .await
-        }
-    };
-    let read = match backend {
-        Ok(backend) => {
-            tools_call::read_through(backend, call.tool, arguments, call.mode, context.clone())
-                .await
-        }
-        Err(refusal) => Err(refusal),
-    };
-    match read {
-        Ok(mut result) => {
-            // U110: every open read reports how its scope was chosen.
-            scope["index_ids"] = json!(index_ids_text);
-            with_scope(&mut result, scope);
-            if let Some(scoring) = scoring {
-                match scoring.apply(state, &context, &mut result).await {
-                    Ok(()) => {}
-                    Err(tools_call::SelectionRead::Refused(code)) => return refused(code),
-                    Err(tools_call::SelectionRead::Failed(error)) => {
-                        return tools_call::failed(&error);
+        let root = (listing.sources.iter())
+            .find(|root| root.id == source && root.index_id == index_id && root.enabled)
+            .filter(|_| index.is_some());
+        let (root, directories) = match root {
+            None => (RootObservation::Removed, vec![false; rules.len()]),
+            Some(root) => {
+                let root = PathBuf::from(&root.canonical_path);
+                let paths: Vec<_> = rules.iter().map(|(_, rule)| rule.at.path.clone()).collect();
+                let (at, look) = (root.clone(), look.clone());
+                let seen = probes
+                    .run(&root, context, move |waits| look(&at, &paths, waits))
+                    .await
+                    .flatten()
+                    .ok_or(tools_call::SelectionRead::Refused(
+                        agent_scope::SCOPE_UNAVAILABLE,
+                    ))?;
+                let root = seen.witness.map_or(RootObservation::Unproven, |witness| {
+                    RootObservation::Present {
+                        witness,
+                        boundaries: None,
                     }
-                }
+                });
+                (root, seen.directories)
             }
-            ControlResponse::ToolResult { result }
-        }
-        Err(tools_call::SelectionRead::Refused(code)) => refused(code),
-        Err(tools_call::SelectionRead::Failed(error)) => tools_call::failed(&error),
-    }
-}
-
-/// `list_scopes`: its only argument is `cursor` and it takes no scope.
-async fn list(state: &State, call: &OpenCall) -> ControlResponse {
-    if !call.index_names.is_empty() || !call.set_names.is_empty() {
-        return ControlResponse::ToolResult {
-            result: airk_mcp::unified::failure(
-                "INVALID_SCHEMA",
-                "list_scopes takes no index or index set selection.",
-            ),
         };
-    }
-    let cursor = match (call.arguments.len(), call.arguments.get("cursor")) {
-        (0, None) => None,
-        (1, Some(Value::String(cursor))) if !cursor.is_empty() && cursor.len() <= 64 => {
-            Some(cursor.clone())
-        }
-        _ => {
-            return ControlResponse::ToolResult {
-                result: airk_mcp::unified::failure(
-                    "INVALID_SCHEMA",
-                    "list_scopes accepts only cursor (a next_cursor string).",
-                ),
-            };
-        }
-    };
-    let listing = match listing(state, true).await {
-        Ok(listing) => listing,
-        Err(code) => return refused(code),
-    };
-    let mut body = match agent_scope::list_page(&listing, cursor.as_deref(), MAX_PAGE_BYTES) {
-        Ok(body) => body,
-        Err(code) => return refused(code),
-    };
-    // U110: the first page also lists the stored workspace defaults and,
-    // for a named workspace, the one that applies to it.
-    if cursor.is_none() {
-        let defaults = match load_workspace_defaults(state, listing.namespace).await {
-            Ok(defaults) => defaults,
-            Err(error) => return tools_call::failed(&error),
-        };
-        if let Some(object) = body.as_object_mut() {
-            if let Some(workspace) = call.workspace.as_deref() {
-                object.insert(
-                    "workspace_default".into(),
-                    json!(defaults.matching(workspace)),
-                );
+        for ((group, rule), exists) in rules.into_iter().zip(directories) {
+            if let Some(reason) = review_live_place(rule, &root, exists) {
+                found.push((group, rule.id, reason));
             }
-            object.insert("workspace_defaults".into(), json!(defaults.entries));
         }
     }
-    ControlResponse::ToolResult {
-        result: airk_mcp::unified::success(body),
+    if found.is_empty() {
+        return Ok(None);
     }
-}
-
-/// U110: add `read_scope` to a read result's structured copy and, when its text
-/// copy is a JSON object (the full document, or a terse rendering of it), to
-/// the text copy too, so every copy of the one result names its scope (not
-/// on a receipt-bound multi-index body). A
-/// distinct key: some results already carry their own top-level `scope`.
-fn with_scope(result: &mut Value, scope: Value) {
-    if result.get("isError").and_then(Value::as_bool) == Some(true) {
-        return;
-    }
-    let text = result
-        .pointer("/content/0/text")
-        .and_then(Value::as_str)
-        .and_then(|text| serde_json::from_str::<Value>(text).ok());
-    // A delivered multi-index body is bound byte for byte by its delivery
-    // receipt (no transport may add a field); it names its open scope in
-    // `selection.scope_identity` instead.
-    let receipt_bound =
-        |body: Option<&Value>| body.is_some_and(|body| body.get("delivery_observation").is_some());
-    if receipt_bound(result.get("structuredContent")) || receipt_bound(text.as_ref()) {
-        return;
-    }
-    if let Some(structured) = result
-        .get_mut("structuredContent")
-        .and_then(Value::as_object_mut)
-    {
-        structured.insert("read_scope".into(), scope.clone());
-    }
-    // The text copy is annotated whether or not a structured copy exists
-    // (native worker replies may carry only a JSON text body).
-    if let Some(Value::Object(mut text)) = text {
-        text.insert("read_scope".into(), scope);
-        result["content"][0]["text"] = Value::String(Value::Object(text).to_string());
-    }
-}
-
-fn help_response(arguments: Map<String, Value>, caller: Caller) -> ControlResponse {
-    let mut catalog = if matches!(caller, Caller::Loopback) {
-        airk_mcp::open::agent_catalog()
-    } else {
-        Vec::new()
-    };
-    catalog.extend(airk_mcp::open::local_catalog());
-    let answer = airk_mcp::help::call_with_catalog(Value::Object(arguments), catalog);
-    match serde_json::to_value(answer) {
-        Ok(mut result) => {
-            complete_help_envelope(&mut result);
-            ControlResponse::ToolResult { result }
+    let mut listing = listing.clone();
+    for (group, id, review) in found {
+        let rules = listing
+            .memberships
+            .iter_mut()
+            .filter(|member| member.project_id == group)
+            .flat_map(|member| &mut member.rules);
+        for rule in rules.filter(|rule| rule.id == id) {
+            rule.review = Some(review);
         }
-        Err(error) => tools_call::failed(&error.into()),
+        for project in listing.projects.iter_mut().filter(|at| at.id == group) {
+            project.group.review.push(RuleReview { id, review });
+        }
     }
+    Ok(Some(listing))
 }
 
-/// U110: an open Help answer carries the same structured copy as every other
-/// public envelope: when only a JSON text body is present (help refusals),
-/// it is also exposed as `structuredContent`.
-fn complete_help_envelope(result: &mut Value) {
-    if result.get("structuredContent").is_some() {
-        return;
-    }
-    let body = result
-        .pointer("/content/0/text")
-        .and_then(Value::as_str)
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .filter(Value::is_object);
-    if let (Some(body), Some(envelope)) = (body, result.as_object_mut()) {
-        envelope.insert("structuredContent".into(), body);
-    }
+/// Lease an agent base whose name and availability have been checked.
+pub(super) fn lease(
+    state: &Arc<State>,
+    listing: &CatalogListing,
+    base: &agent_scope::NamedScope,
+) -> Result<airk_core::scoped_reads::SelectionScopeRef, agent_plane::LeaseRefused> {
+    use agent_plane::LeaseRefused;
+    let revision = listing.revision.ok_or(LeaseRefused::Unavailable)?;
+    let identity = agent_plane::base_identity(listing.namespace, revision, base)
+        .map_err(|_| LeaseRefused::Unavailable)?;
+    let mut revoked = Vec::new();
+    let leased = state
+        .agents
+        .lock()
+        .map_err(|_| LeaseRefused::Unavailable)?
+        .lease(state.native_caller, identity, revision, |dropped| {
+            revoked.extend(super::revoke_nonces_in_gate(
+                state.catalog_gate.as_ref(),
+                dropped.into_nonces(),
+            ));
+        });
+    super::revoke_scopes(state, revoked);
+    leased
 }
-
-/// U110: the refusal of a read that named no scope it could use.
-fn scope_required(workspace: Option<&str>) -> ControlResponse {
-    // Neither the agent nor its model chooses a scope: the user configures
-    // one (user decision, 27 November 2026).
-    let message = match workspace {
-        Some(workspace) => format!(
-            "This agent connection has no configured scope, and no default scope is stored for {workspace:?} or a folder containing it. Ask the user to run airk agents connect --client <client> --scope <index set or index>, or to set a workspace default with airk scope default --workspace <folder> --index <index>. From the CLI, pass --index or --set."
-        ),
-        None => "This agent connection has no configured scope. Ask the user to run airk agents connect --client <client> --scope <index set or index>, or to set a workspace default with airk scope default --workspace <folder> --index <index>. From the CLI, pass --index or --set.".to_owned(),
-    };
-    ControlResponse::ToolResult {
-        result: airk_mcp::unified::failure(
-            airk_core::service_http::open_refusal::SCOPE_REQUIRED,
-            &message,
-        ),
-    }
-}
-
 /// The service's private HTTP directory, which holds the defaults file.
 fn workspace_root(state: &State) -> anyhow::Result<std::path::PathBuf> {
     let root = state.control_root.join("http-1");
@@ -683,7 +324,7 @@ fn read_workspace_defaults(
 }
 
 /// The stored workspace defaults of `namespace`.
-async fn load_workspace_defaults(
+pub(super) async fn load_workspace_defaults(
     state: &State,
     namespace: Incarnation,
 ) -> anyhow::Result<WorkspaceDefaults> {
@@ -766,9 +407,7 @@ mod retained_source_tests {
     };
 
     #[test]
-    fn clean_break_rejects_predecessor_defaults_and_usage_policy() -> anyhow::Result<()> {
-        use anyhow::Context;
-
+    fn clean_break_rejects_predecessor_workspace_defaults() -> anyhow::Result<()> {
         let original = airk_host::test_support::tempdir()?;
         let successor = airk_host::test_support::tempdir()?;
         let first = super::super::first_start::ensure_catalog(
@@ -779,8 +418,6 @@ mod retained_source_tests {
         )?;
         let workspace = "/fixture/workspace";
         let index = IndexId::from_identity(Incarnation::from_bytes([42; 16]));
-        let old_collection = first.root().join("collections-1.2/project");
-        let new_collection = next.root().join("collections-1.2/project");
         let backing = ProjectRegistration::new(
             workspace.into(),
             "/fixture/old-data".into(),
@@ -843,60 +480,6 @@ mod retained_source_tests {
             raw
         );
 
-        use airk_core::{Snapshot, SnapshotStore, usage::*};
-        use airk_store::usage::{self, UsageStore};
-
-        let mut original_snapshot = Snapshot::empty(workspace.into());
-        original_snapshot.collection = "project".into();
-        airk_store::FileStore::new(&old_collection).save(&original_snapshot)?;
-        let scope = UsageScope {
-            collection: "project".into(),
-            root_binding: [7; 32],
-        };
-        let old_policy = UsagePolicy {
-            aggregate_retention_days: 7,
-            ..Default::default()
-        };
-        let usage_store = UsageStore::open(&old_collection, &scope, &old_policy)?
-            .context("predecessor usage recorder")?;
-        usage::configure(&old_collection, &old_policy)?;
-        usage_store.record(&UsageObservation {
-            schema_version: USAGE_SCHEMA_VERSION,
-            event_id: [34; 16],
-            scope: scope.clone(),
-            unix_ms: usage::unix_ms(),
-            generation: Some(1),
-            operation: UsageOperation::Search,
-            client: ClientFamily::Codex,
-            content_kind: ContentKind::Markdown,
-            outcome: UsageOutcome::Success,
-            elapsed_us: 10,
-            cache: CacheObservation::Unknown,
-            returned_items: 1,
-            truncated: false,
-            response_representation: ResponseRepresentation::LogicalResultJson,
-            response_utf8_bytes: Some(400),
-            baseline_unavailable: None,
-            baseline: Some(ContextBaseline {
-                kind: BaselineKind::FullReturnedSources,
-                generation: 1,
-                representation: ResponseRepresentation::LogicalResultJson,
-                utf8_bytes: 80,
-                unique_sources: 1,
-            }),
-            index_work: None,
-            resources: None,
-        })?;
-        assert_eq!(usage::policy(&old_collection)?.aggregate_retention_days, 7);
-        let old_usage = UsageStore::read(&old_collection, &scope, 0, u64::MAX / 2)?;
-        assert_eq!(
-            old_usage.lifetime.context("predecessor aggregate")?.calls,
-            1
-        );
-        assert_eq!(usage::policy(&new_collection)?.aggregate_retention_days, 30);
-        let new_usage = UsageStore::read(&new_collection, &scope, 0, u64::MAX / 2)?;
-        assert!(new_usage.buckets.is_empty());
-        assert!(new_usage.lifetime.is_none());
         Ok(())
     }
 
@@ -965,3 +548,6 @@ mod retained_source_tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

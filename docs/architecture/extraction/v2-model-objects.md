@@ -53,7 +53,7 @@ loaders consume the verified assets directly without recreating a temporary
 model directory. No live model-directory fallback is used for a shared-object
 generation.
 
-## Retention and relocation contract
+## Retention contract
 
 Model assets are explicit `Model` object dependencies. Collection maintenance
 must retain the union referenced by every surviving full generation, including
@@ -67,16 +67,14 @@ deletion candidates. A retained old reader must remain usable after the active
 model changes; its model becomes collectible only when no surviving full
 generation owns it.
 
-References contain digests rather than absolute paths. Explicit data-root
-relocation copies and verifies the collection objects along with generation
-metadata. The destination must pass the same reference checks before it is
-used.
+References contain digests rather than absolute paths. An index that moves to
+other storage is built again there; no object is copied.
 
 ## Qualification scope
 
 Original tiny word-vector fixtures exercise sharing, metadata-only changes,
-corruption, quota failures, reader protection, lexical-only operation, legacy
-inline compatibility, and relocation. These fixtures do not establish MiniLM
+corruption, quota failures, reader protection, lexical-only operation and legacy
+inline compatibility. These fixtures do not establish MiniLM
 model quality or qualify an arbitrary user-provided model. Platform and test
 receipts belong in the implementation ledger after the corresponding local
 gates complete.

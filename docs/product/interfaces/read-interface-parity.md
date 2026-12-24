@@ -2,7 +2,7 @@
 
 ## Current per-surface selections
 
-Combined-read and Workbench Search selectors reviewed 8 December 2026.
+The selectors reviewed on 8 December 2026 remain below as evidence of that source. For AIRK 1.10, compare the current `search`, `read_source`, `map_change` and `related_code` responses with equivalent native reads. Use the actual public schemas from `airk mcp describe` and the [CLI reference](../../cli-reference.md) to select inputs.
 
 There is no universal four-surface parity runner. Select the affected rows below
 and retain their separate results; this roster describes executable checks, not
@@ -13,10 +13,9 @@ do not add an evidence mutation alias to make surfaces appear equivalent.
 
 Run from the repository root. Native commands use pinned Rust/Nextest and the
 `ci` profile; add the existing persistent `--target-dir` when applicable. The
-`combined_reads` process fixtures require the verified two-model build cache
-for `local-inference`, a supported native host and owner-controlled temporary
-storage (`AIRK_PRIVATE_CENSUS_BASE` where needed). Follow CONTRIBUTING.md for
-those prerequisites. Keep any supplied immutable runtime's original identity.
+`combined_reads` process fixtures require a supported native host and
+owner-controlled temporary storage (`AIRK_PRIVATE_CENSUS_BASE` where needed).
+Keep any supplied immutable runtime's original identity.
 Node selections require pinned Node 24.15.0 and each package's locked npm
 dependencies. Compile the extension once before its Node selections; its tests
 consume `out/test/`, while Admin tests bundle their source through esbuild.
@@ -24,29 +23,39 @@ consume `out/test/`, while Admin tests bundle their source through esbuild.
 | Surface / boundary | Explicit selection | Evidence and limits |
 |---|---|---|
 | CLI/session protocol | `cargo nextest run --profile ci -p airkctl --lib --locked --timings -E 'test(cli::session::tests::)'` | Actual session procedures, reviewed frames, budgets and relay applicability with injected service/command observations; not a running-service journey. |
-| MCP and CLI full results | Native selection A below | Actual native readers and CLI/MCP transports; single/combined scope, read families, larger plan results, discovery and complete input catalogs. These isolated component fixtures do not qualify installation or browser delivery. |
-| CLI/session/HTTPS MCP/API process preflight | `python scripts/check-service-clients.py --runtime-dir <matched-debug-pair-dir> --files 16 --model --report <receipt.json>` | A matched provisioned pair is required. Real client/session and MCP/API observations supplement native tests; this does not exercise Admin or the Workbench host. |
+| MCP and native full results | Native selection A below | Actual native readers and the MCP transport; single/combined scope, read families, larger plan results, discovery and complete input catalogs. These isolated component fixtures do not qualify installation or browser delivery. |
+| CLI/session/HTTPS MCP/API process preflight | `python scripts/check-service-clients.py --runtime-dir <matched-debug-pair-dir> --files 16 --preserve-pair-metadata --report <receipt.json>` | A matched provisioned pair is required. Real client/session and MCP/API observations supplement native tests; this does not exercise Admin or the Workbench host. |
 | Admin native handler and I3 contract | `cargo nextest run --profile ci -p airk-https --no-default-features --lib --locked --timings -E 'test(admin_plane::tests::)'`; `cargo nextest run --profile ci -p airk-endpoint --lib --locked --timings -E 'test(admin_contract)'`; `python scripts/dev/contract_types.py i3 --check` | Handler envelopes, operation mappings, native outcome/recovery receipts and generated contract drift. Handler dispatch/peer observations are injected; this is not live browser/OS peer qualification. |
-| Jobs and service management | `cargo nextest run --profile ci -p airk-cli --no-default-features --features local-inference,test-i4-fixture --test management_service --locked --timings` | Owner-private Windows I4 fixture with actual I1, framed I2, authenticated I3 and CLI reads. Compares full results, event continuations, original receipts, scoped logs, typed refusals and retry delays, reviewed verification plans and digest-bound cache purge. The browser and editor tests separately cover display and interaction. |
-| Admin API, outcomes and selection ownership | `node --test packages/admin/test/r04Outcomes.test.mjs packages/admin/test/r19Serial.test.mjs packages/admin/test/r19Race.test.mjs` | Production API/envelope/workflow callbacks and request-state procedures, shared native fixtures, retained unknown outcomes and stale ownership. Injected hooks/fetch are not DOM, focus, browser export or live-transport qualification. |
+| Jobs and service management | `cargo nextest run --profile ci -p airk-cli --no-default-features --features test-i4-fixture --test management_service --locked --timings` | Owner-private Windows I4 fixture with actual I1, framed I2, authenticated I3 and CLI reads. Compares full results, event continuations, original receipts, scoped logs, typed refusals and retry delays, reviewed verification plans and digest-bound cache purge. The browser and editor tests separately cover display and interaction. |
+| Admin API and outcomes | `node --test packages/admin/test/r20Transport.test.mjs packages/admin/test/r17Preparation.test.mjs packages/admin/test/health.test.mjs` | Production API and envelope code, shared native fixtures, retained unknown outcomes and replies of an earlier session. Injected fetch is not DOM, focus or live-transport qualification; the page tests and the browser journey in `scripts/ui-review` are. |
 | Workbench host, forms, complete details/copies/exports and session consumer | `npm run compile --prefix packages/vscode`, then selection B below | Production host/consumer paths with injected native replies/children, plus render/form/export checks. Combine with selection A's native parser/result evidence; these tests do not establish the new-index default-entry journey against a live session. |
 
 **A — native full-result and input-catalog selection:**
 
 ```console
-cargo nextest run --profile ci -p airk-cli --no-default-features --features local-inference --test combined_reads --locked --timings -E 'test(actual_native_cli_and_mcp_preserve_shared_index_scope_and_complete_results) | test(all_native_read_families_keep_complete_results_through_cli_and_mcp) | test(capabilities_plans_keep_complete_native_cli_and_mcp_results_above_read_frame) | test(actual_query_scope_discovery_keeps_three_views_and_continuations_in_parity) | test(opted_file_family_report_keeps_full_native_cli_console_mcp_and_input_catalog_parity) | test(installed_single_index_scope_disclosure_matches_native_cli_mcp_and_workbench) | test(airkctl_combined_reads_match_current_native_handlers) | test(open_reads_keep_cli_and_pipe_results_and_expand_sets) | test(agent_reads_use_the_configured_scope_or_a_workspace_default) | test(full_find_code_preserves_scoring_and_results_through_cli_i3_and_mcp) | test(two_member_open_set_retains_ranked_scope_through_cli_and_mcp)'
+cargo nextest run --profile ci -p airk-cli --no-default-features --features test-i4-fixture --test combined_reads --locked --timings -E 'test(native_and_mcp_reads_preserve_shared_index_scope_and_complete_results) | test(all_native_read_families_keep_complete_results_through_native_and_mcp) | test(capabilities_plans_keep_complete_native_and_mcp_results_above_read_frame) | test(actual_query_scope_discovery_keeps_three_views_and_continuations_in_parity) | test(opted_file_family_report_keeps_its_full_native_result_and_input_catalog) | test(installed_single_index_scope_disclosure_matches_native_mcp_and_plans) | test(window_reads_ask_for_an_originating_folder_and_refuse_a_null_cursor) | test(open_reads_list_scopes_and_expand_groups) | test(agent_reads_use_the_configured_scope_or_a_workspace_default) | test(two_member_open_set_retains_ranked_scope)'
 ```
 
 **B — compiled frontend/session consumer selection:**
 
 ```console
-node --test packages/vscode/out/test/airkctlSession.test.js packages/vscode/out/test/workbenchOpenSelection.test.js packages/vscode/out/test/workbenchMcpOptimizations.test.js packages/vscode/out/test/profileFamilies.test.js packages/vscode/out/test/installedCompletion.test.js
+node --test packages/vscode/out/test/airkctlSession.test.js packages/vscode/out/test/evidenceRelay.test.js packages/vscode/out/test/cliReply.test.js packages/vscode/src/test/adminUiContract.test.mjs
 ```
 
-For multi-index Workbench Search, run the compiled editor shell and the browser Workbench DOM tests with the existing Chromium harness. Both display scores against the native ordinary rank, preserve the unscored suffix, and restore the ordinary view from the same result. Code scores identify their exact result pointers. A first use or covering test has its own qualified location and can share a source file with a definition. The tests exercise the compiled renderers with controlled inputs. The native selections above exercise the authenticated transports. For decision 88 and r5 together, select `workbench_transfer_v3_on_project_admin_and_owner_routes` in the provisioned I4 fixture. It reopens a stored file-change witness, compares its portable bytes across the native owner and Admin, and checks the narrowed index selection.
+For multi-index Workbench Search, run the shared Workbench and browser page
+checks. The model-free Windows check
+`model_free_full_reads_preserve_native_order_and_scope` compares Find Code
+and Passage Search under native open and window selection. It checks the
+loopback refusal `scoped_read_unavailable` for `find_code` and the MCP catalog
+refusal `UNKNOWN_TOOL` for `search_passages`. Select
+`browser_evidence_preserves_the_complete_native_reply` with
+`airk-cli/test-i4-fixture` to compare typed search and document reads through
+the owner pipe and signed-in browser. In the provisioned I4 fixture,
+`workbench_transfer_v3_on_the_owner_route` checks a reopened file-change
+witness, its portable bytes and the narrowed index selection.
 
 ```console
-node --test packages/vscode/src/test/editorShell.dom.test.mjs packages/admin/test/workbenchSearch.dom.test.mjs
+node --test packages/ui/test/evidenceController.test.mjs packages/admin/test/workbenchPage.dom.test.mjs
 ```
 
 The selected native scope-disclosure test compares the native parser path used
@@ -115,6 +124,10 @@ record selectors, discovery, publication vectors, plan verification and the
 current qualification boundary. Legacy source bindings retain their one-index
 meaning. Use the actual connection catalog for supported inputs.
 
+In the current Workbench, citation and briefing copies are explicit clipboard
+actions. The preview shows the exact Markdown the user copies, and opening
+the preview or copying its text grants no new read access.
+
 P6f keeps single-index scoped reads on the canonical native handlers. CLI tool
 calls/shell and convenience commands, MCP aliases and public names, and Workbench
 complete or explicitly selected JSON/Markdown exports retain scope provenance,
@@ -178,7 +191,7 @@ Since split Phase 4 the CLI is `airk`; the aliases below keep their names and ar
 | capabilities | `/capabilities` | `airk tools call airk_capabilities` |
 | help | `/help` | `airk tools call airk_help` |
 
-`find_code` and `related_code` share their kernel implementations with the native CLI. The `find_code_and_related_code_read_alike` integration test compares their HTTPS MCP replies with `airk tools call` and checks the scoped session read.
+In AIRK 1.10, MCP `search`, `map_change`, `related_code` and `read_source` use the same service read execution as their corresponding CLI evidence commands. Compare publication identity, citations, coverage, continuations and errors through the actual transports.
 
 `airk parse --execute '/status'` and Workbench execute the same native `airk_parse` handler. `airk tools call airk_parse --args-file request.json` accepts an explicit bounded plan. This is a read-only composition layer, not an agent or management runner.
 

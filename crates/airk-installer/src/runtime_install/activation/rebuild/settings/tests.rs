@@ -5,7 +5,7 @@ use airk_store::service::data_scope;
 fn roster_digest(roster: &SavedRoster) -> Result<Sha256Digest> {
     roster.validate()?;
     Ok(airk_core::identity::framed_digest(
-        b"airk/rebuild-saved-roster/1",
+        b"airk/rebuild-saved-roster/2",
         &[&serde_json::to_vec(roster)?],
     ))
 }
@@ -31,12 +31,6 @@ fn rebuild_revalidation_allows_only_forward_general_revision_with_identical_save
                         "policy":{"version":3,"detail":IndexDetail::Balanced,"rules":[]}
                     }))?),
                 ),
-                (
-                    "vector-policy.json".into(),
-                    Some(serde_json::to_vec(&serde_json::json!({
-                        "version":1,"owner_root":registration.root,"policy":{"enabled":false}
-                    }))?),
-                ),
                 ("compression-policy.json".into(), None),
                 ("scan-limits.json".into(), None),
             ]),
@@ -44,13 +38,11 @@ fn rebuild_revalidation_allows_only_forward_general_revision_with_identical_save
             paused: true,
             watch: false,
             roots: BTreeMap::new(),
-            vectors_enabled: false,
             index_detail: IndexDetail::Balanced,
             incarnation: Some(Incarnation::from_bytes([82; 16])),
             settings_digest: Sha256Digest::from_bytes([83; 32]),
             settings_available: true,
             discarded_preferences: Vec::new(),
-            default_model: None,
         }],
     };
     let original_digest = roster_digest(&original)?;
@@ -130,12 +122,6 @@ fn fixture() -> Result<Fixture> {
             "policy":{"version":3,"detail":IndexDetail::Balanced,"rules":[]}
         }))?,
     )?;
-    fs::write(
-        store.directory().join("vector-policy.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "version":1,"owner_root":registration.root,"policy":{"enabled":false}
-        }))?,
-    )?;
     Ok(Fixture {
         _owner: owner,
         control,
@@ -145,7 +131,7 @@ fn fixture() -> Result<Fixture> {
 }
 
 #[test]
-fn rebuild_roster_preserves_native_saved_roots_pause_watch_and_vector_opt_out() -> Result<()> {
+fn rebuild_roster_preserves_native_saved_roots_pause_watch_() -> Result<()> {
     let fixture = fixture()?;
     let additional = fixture._owner.path().join("additional");
     fs::create_dir(&additional)?;
@@ -169,7 +155,6 @@ fn rebuild_roster_preserves_native_saved_roots_pause_watch_and_vector_opt_out() 
     assert_eq!(saved.registration, fixture.registration);
     assert!(saved.paused);
     assert!(saved.watch);
-    assert!(!saved.vectors_enabled);
     assert_eq!(saved.index_detail, IndexDetail::Balanced);
     assert_eq!(
         saved.roots,
@@ -197,9 +182,10 @@ fn rebuild_roster_revalidation_refuses_changed_saved_controls_and_policy() -> Re
     assert!(!changed.indexes[0].watch);
     let store = fixture.collection.selected_store()?;
     fs::write(
-        store.directory().join("vector-policy.json"),
+        store.directory().join("extraction-policy.json"),
         serde_json::to_vec(&serde_json::json!({
-            "version":1,"owner_root":fixture.registration.root,"policy":{"enabled":true}
+            "version":1,"owner_root":fixture.registration.root,
+            "policy":{"version":3,"detail":IndexDetail::Detailed,"rules":[]}
         }))?,
     )?;
     assert!(changed.check(&fixture.control).is_err());
@@ -211,9 +197,6 @@ fn saved_rebuild_journal_refuses_mismatched_policy_choices_and_foreign_envelopes
     let fixture = fixture()?;
     let original = capture(&fixture.control)?;
     let mut changed = original.clone();
-    changed.indexes[0].vectors_enabled = true;
-    assert!(changed.validate().is_err());
-    let mut changed = original.clone();
     changed.indexes[0].index_detail = IndexDetail::Detailed;
     assert!(changed.validate().is_err());
     let mut changed = original.clone();
@@ -223,9 +206,9 @@ fn saved_rebuild_journal_refuses_mismatched_policy_choices_and_foreign_envelopes
     assert!(changed.validate().is_err());
     let mut changed = original;
     changed.indexes[0].saved_files.insert(
-        "vector-policy.json".into(),
+        "extraction-policy.json".into(),
         Some(serde_json::to_vec(&serde_json::json!({
-            "version":1,"owner_root":"foreign-root","policy":{"enabled":false}
+            "version":1,"owner_root":"foreign-root","policy":{"version":3,"detail":IndexDetail::Detailed,"rules":[]}
         }))?),
     );
     assert!(changed.validate().is_err());
@@ -240,9 +223,6 @@ fn rebuild_roster_refuses_unsupported_settings_without_defaulting_or_writing_sou
     let original = fs::read(Path::new(&fixture.registration.root).join("original.txt"))?;
     for path in [
         Path::new(&fixture.registration.data_root).join(".quota-1.4/policy.json"),
-        store
-            .managed_collection_directory()?
-            .join("usage-policy.json"),
         store.directory().join("scan-limits.json"),
         store.directory().join("compression-policy.json"),
     ] {
@@ -256,6 +236,12 @@ fn rebuild_roster_refuses_unsupported_settings_without_defaulting_or_writing_sou
         assert_eq!(fs::read(&path)?, b"original unsupported settings");
         fs::remove_file(path)?;
     }
+    let retired = store
+        .managed_collection_directory()?
+        .join("usage-policy.json");
+    fs::write(&retired, b"original retired usage settings")?;
+    capture(&fixture.control)?;
+    assert_eq!(fs::read(&retired)?, b"original retired usage settings");
     // Missing implicit detail cannot be guessed to mean AgentLean.
     fs::remove_file(store.directory().join("extraction-policy.json"))?;
     let error = capture(&fixture.control)
@@ -270,32 +256,16 @@ fn rebuild_roster_refuses_unsupported_settings_without_defaulting_or_writing_sou
 }
 
 #[test]
-fn rebuild_choices_preserve_inherited_detail_and_reject_custom_vector_and_extraction_rules()
--> Result<()> {
+fn rebuild_choices_preserve_inherited_detail_and_reject_custom_extraction_rules() -> Result<()> {
     let fixture = fixture()?;
     let files = BTreeMap::new();
     let choices = supported_choices(
         &files,
         Some(IndexDetail::Detailed),
-        Some(fixture.control.as_path()),
         &fixture.registration.root,
     )?;
     assert_eq!(choices.index_detail, IndexDetail::Detailed);
-    assert!(choices.vectors_enabled);
     let mut files = BTreeMap::new();
-    files.insert("vector-policy.json".into(), Some(serde_json::to_vec(&serde_json::json!({
-        "version":1,"owner_root":fixture.registration.root,"policy":{"enabled":false,"selection":{}}
-    }))?));
-    assert!(
-        supported_choices(
-            &files,
-            Some(IndexDetail::Balanced),
-            Some(fixture.control.as_path()),
-            &fixture.registration.root
-        )
-        .is_err()
-    );
-    files.clear();
     files.insert("extraction-policy.json".into(), Some(serde_json::to_vec(&serde_json::json!({
         "version":1,"owner_root":fixture.registration.root,"policy":{"version":4,"detail":null,"rules":[],"retained_profile":"private_consumer_v1"}
     }))?));
@@ -303,7 +273,6 @@ fn rebuild_choices_preserve_inherited_detail_and_reject_custom_vector_and_extrac
         supported_choices(
             &files,
             Some(IndexDetail::Balanced),
-            Some(fixture.control.as_path()),
             &fixture.registration.root
         )
         .is_err()
@@ -342,15 +311,8 @@ fn clean_break_preferences_keep_supported_choices_and_discard_old_engine_setting
     assert_eq!(roster.indexes.len(), 1);
     let saved = &roster.indexes[0];
     assert!(saved.paused && saved.watch && saved.settings_available);
-    assert!(!saved.vectors_enabled);
     assert_eq!(saved.index_detail, IndexDetail::Essential);
-    assert!(saved.default_model.is_none());
     assert!(saved.saved_files["compression-policy.json"].is_none());
-    assert!(
-        saved
-            .discarded_preferences
-            .contains(&"vector-policy.json:model".into())
-    );
     assert!(
         saved
             .discarded_preferences
@@ -420,9 +382,7 @@ fn clean_break_capture_enumerates_two_catalog_indexes_and_all_raw_roots_without_
         Sha256Digest::from_bytes([101; 32]),
         Incarnation::from_bytes([102; 16]),
     )?;
-    genesis.backup()?;
-    let receipt = genesis.migrate()?;
-    genesis.promote_authority_v1()?;
+    let receipt = genesis.initialize()?;
     genesis.record_authority_v1_readiness(Incarnation::from_bytes([103; 16]), &MetadataProducer)?;
     genesis.settle_authority_v1()?;
     drop(genesis);
@@ -468,6 +428,8 @@ fn clean_break_capture_enumerates_two_catalog_indexes_and_all_raw_roots_without_
                 },
             ],
             setup_watch: position == 0,
+            exclusions: vec![],
+            moves: None,
         };
         let reserved = registry.reserve_index_setup(&request)?;
         // Only the physical native preparation proof is substituted in this
@@ -497,7 +459,9 @@ fn clean_break_capture_enumerates_two_catalog_indexes_and_all_raw_roots_without_
                 prepared_digest: prepared.preparation.as_ref().unwrap().digest,
                 expected_catalog_revision: prepared.catalog_revision,
                 expected_source_revision: prepared.source_revision,
+                exclusions: None,
             },
+            None,
         )?;
         registry.pause(registration.binding, position == 0)?;
         originals.push(registration);
@@ -518,10 +482,6 @@ fn clean_break_capture_enumerates_two_catalog_indexes_and_all_raw_roots_without_
         assert_eq!(&saved.registration, registration);
         assert_eq!(saved.roots.len(), 1);
         assert!(!saved.settings_available);
-        assert!(
-            !saved.vectors_enabled,
-            "unknown prior vector opt-out must not become implicit semantic enablement"
-        );
         assert!(saved.incarnation.is_none());
         assert!(
             saved
@@ -580,8 +540,7 @@ fn clean_break_refuses_a_predecessor_with_an_unfinished_catalog_upgrade_without_
         Sha256Digest::from_bytes([121; 32]),
         Incarnation::from_bytes([122; 16]),
     )?;
-    genesis.backup()?;
-    genesis.migrate()?;
+    genesis.initialize()?;
     drop(genesis);
     let before = tree_digest(&base)?;
     for result in [

@@ -1,14 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    ControlMethod, Envelope, ManagementReply,
+    ControlMethod, ControlResponse, Envelope, Management, ManagementReply,
     mailbox::{self, Event, Turn},
 };
 use airk_core::identity::Sha256Digest;
-use std::{sync::mpsc::TrySendError, time::Instant};
+use std::{
+    sync::mpsc::TrySendError,
+    time::{Duration, Instant},
+};
 
 fn request(method: ControlMethod) -> Envelope {
     let (tx, _rx) = tokio::sync::oneshot::channel();
     Envelope::Request(Box::new(method), ManagementReply::Control(tx), None)
+}
+
+/// Whether to repeat a saved read. The service contract gives one read 500 ms
+/// and lets the caller repeat it after `registry_busy`. A loaded computer uses
+/// up that time without any lock. A refusal that came sooner fails here.
+fn read_again(response: &ControlResponse, asked: Instant, until: Instant) -> bool {
+    let busy = matches!(response, ControlResponse::Retry(retry) if retry.code == "registry_busy");
+    let waited = asked.elapsed();
+    assert!(
+        !busy || waited >= Duration::from_millis(500),
+        "a saved read was refused after {waited:?}, before its time was over"
+    );
+    busy && Instant::now() < until
+}
+
+impl Management {
+    /// The answer to a saved read, or its last refusal. A test that holds
+    /// maintenance or a writer across the call still proves that the read waits
+    /// for neither, because such a read is refused every time.
+    pub(super) async fn answer(&self, method: ControlMethod) -> ControlResponse {
+        let until = Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(30));
+        loop {
+            let asked = Instant::now();
+            let response = self.request(method.clone()).await;
+            if !read_again(&response, asked, until) {
+                return response;
+            }
+        }
+    }
 }
 
 #[test]
@@ -69,7 +101,7 @@ fn retirement_draft_after_restart_waits_for_the_writable_registry() -> anyhow::R
         service::{ControlResponse, ProjectRegistration, RequestKey},
     };
     use airk_host::catalog_test_fixture::{authority_one, reviewed_index};
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     let dir = airk_host::test_support::tempdir()?;
     let base = dir.path().canonicalize()?;
@@ -79,6 +111,7 @@ fn retirement_draft_after_restart_waits_for_the_writable_registry() -> anyhow::R
     let mut registry = authority_one(&root, previous)?;
     let old_lease = airk_store::service::ServiceLease::acquire(&root)?;
     registry.record_service_instance(&old_lease, previous)?;
+    std::fs::create_dir(base.join("source"))?;
     let project = ProjectRegistration::new(
         base.join("source").to_str().unwrap().into(),
         base.join("storage").to_str().unwrap().into(),
@@ -130,17 +163,17 @@ fn retirement_draft_after_restart_waits_for_the_writable_registry() -> anyhow::R
         None,
     );
     assert!(
-        matches!(failure, ControlResponse::Failure { code } if code == "invalid_registry_request")
+        matches!(failure, ControlResponse::Failure { code } if code == "catalog_revision_changed")
     );
     let raw = airk_host::service_logs::export_raw(&root)?;
     let diagnostic: serde_json::Value = serde_json::from_slice(&raw)?;
     assert_eq!(diagnostic["kind"], "service_error");
     assert_eq!(diagnostic["operation"], "catalog_source_mutation_draft");
-    assert_eq!(diagnostic["failure"]["code"], "invalid_registry_request");
+    assert_eq!(diagnostic["failure"]["code"], "catalog_revision_changed");
     assert_eq!(
         diagnostic["failure"]["detail"]["chain"],
         format!(
-            "0: native source draft index review\n1: source review catalog changed (saved revision {}, requested {}, namespace matches true, active true, authority 1, policy 0)\n",
+            "0: native source draft index review\n1: source review catalog changed (saved revision {}, requested {})\n2: catalog_revision_changed\n",
             revision.get(),
             revision.next()?.get()
         )
@@ -158,24 +191,31 @@ fn retirement_draft_after_restart_waits_for_the_writable_registry() -> anyhow::R
         rx
     };
     let mut rx = submit(ControlMethod::CatalogSourceMutationDraft { selection });
-    let mut status = submit(ControlMethod::CatalogPolicyStatus { index_id: index.id });
-    let pending = AtomicUsize::new(2);
-    let Event::Request(next) = inbox.next(mailbox::WaitFor::Maintenance, Some(Instant::now()))
-    else {
-        anyhow::bail!("committed policy status was unavailable during maintenance");
+    let pending = AtomicUsize::new(1);
+    let until = Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(30));
+    let status = loop {
+        let asked = Instant::now();
+        let mut status = submit(ControlMethod::CatalogPolicyStatus { index_id: index.id });
+        pending.fetch_add(1, Ordering::AcqRel);
+        let Event::Request(next) = inbox.next(mailbox::WaitFor::Maintenance, Some(Instant::now()))
+        else {
+            anyhow::bail!("committed policy status was unavailable during maintenance");
+        };
+        inbox.settle_observation(observations.serve(&root, next, &pending, false));
+        let status = status.try_recv()?;
+        if !read_again(&status, asked, until) {
+            break status;
+        }
     };
-    inbox.settle_observation(observations.serve(&root, next, &pending, false));
     if let Ok(premature) = rx.try_recv() {
         anyhow::bail!(
             "source draft answered during maintenance: {}",
             serde_json::to_string(&premature)?
         );
     }
-    assert!(
-        matches!(status.try_recv()?, ControlResponse::CatalogPolicyStatus {
+    assert!(matches!(status, ControlResponse::CatalogPolicyStatus {
         index_id, snapshot: None, job: None,
-    } if index_id == index.id)
-    );
+    } if index_id == index.id));
     assert!(matches!(
         inbox.next(mailbox::WaitFor::Maintenance, Some(Instant::now())),
         Event::Timeout
@@ -382,8 +422,8 @@ async fn catalog_start_transfers_the_open_registry_without_reopening_it() -> any
         root.clone(),
         instance,
         Arc::new(Mutex::new(Broker::new(instance, BrokerLimits::service())?)),
-        sources.process_id.clone(),
         sources.telemetry_complete.clone(),
+        sources.continuity(),
         log.clone(),
         lease.clone(),
         airk_supervisor::runtime_metadata::project_worker_hooks(),
@@ -406,11 +446,13 @@ async fn catalog_start_transfers_the_open_registry_without_reopening_it() -> any
             gate,
             control,
             registry,
+            eyes: airk_store::service::registry::catalog::look::eyes_here(),
+            on_missing_retired: None,
         }),
         None,
     )?;
     let page = management
-        .request(ControlMethod::CatalogPage {
+        .answer(ControlMethod::CatalogPage {
             request: CatalogPageRequest {
                 kind: CatalogKind::Projects,
                 index_id: None,
@@ -468,7 +510,7 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         data.to_str().unwrap().into(),
         "job-wal".into(),
     )?;
-    airk_host::catalog_test_fixture::reviewed_index(
+    let folder = airk_host::catalog_test_fixture::reviewed_index(
         &mut registry,
         &registration,
         vec![SetupSource {
@@ -500,7 +542,10 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         catalog.revision,
         1,
     )?;
-    let (log, _logs) = airk_host::service_logs::Log::start(root.clone(), instance);
+    // Match resident startup, which writes the start record before serving
+    // requests. The asynchronous writer may not have opened the ring yet.
+    let (log, _logs) =
+        airk_host::service_logs::ResidentStart::prepare(root.clone(), instance).start();
     let sources = airk_supervisor::source_supervisor::SourceSupervisor::start(
         root.clone(),
         instance,
@@ -510,8 +555,8 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         root.clone(),
         instance,
         Arc::new(Mutex::new(Broker::new(instance, BrokerLimits::service())?)),
-        sources.process_id.clone(),
         sources.telemetry_complete.clone(),
+        sources.continuity(),
         log.clone(),
         lease.clone(),
         airk_supervisor::runtime_metadata::project_worker_hooks(),
@@ -529,6 +574,8 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
             gate: gate.clone(),
             control,
             registry,
+            eyes: airk_store::service::registry::catalog::look::eyes_here(),
+            on_missing_retired: None,
         }),
         Some(Box::new(move || {
             let _ = entered.send(());
@@ -543,9 +590,10 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         caller: instance,
         key: key(74),
         expected_catalog_revision: catalog.revision,
-        operation: CatalogOperation::CreateProject {
+        operation: CatalogOperation::CreateGroup {
             id: QueryProjectId::from_identity(Incarnation::from_bytes([75; 16])),
             name: "Concurrent WAL catalog commit".into(),
+            rules: folder.rules(),
         },
     };
     let digest = writer.catalog_preview(&request)?.identity()?;
@@ -559,7 +607,9 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
             prepare: false,
             incarnation: instance,
             settings: Sha256Digest::from_bytes([87; 32]),
-            configuration: ProjectConfiguration::Vectors { enabled: false },
+            configuration: ProjectConfiguration::Detail {
+                level: airk_core::extraction::IndexDetail::Balanced,
+            },
         },
         Sha256Digest::from_bytes([78; 32]),
     )?;
@@ -583,7 +633,7 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
     let expected = ControlResponse::Job {
         job: ServiceRegistry::open_saved(&root)?.job(job.id)?,
     };
-    let observed = management.request(ControlMethod::Job { id: job.id }).await;
+    let observed = management.answer(ControlMethod::Job { id: job.id }).await;
     assert_eq!(
         serde_json::to_value(observed)?,
         serde_json::to_value(expected)?
@@ -599,10 +649,14 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
     };
     let expected = ServiceRegistry::open_saved(&root)?.catalog_page(&request)?;
     assert_eq!(expected.revision, saved.catalog_revision);
-    assert_eq!(expected.items.len(), 1);
+    assert_eq!(
+        expected.items.len(),
+        2,
+        "the fixture group and the group of the concurrent commit"
+    );
     let current_revision = saved.catalog_revision;
     let observed = management
-        .request(ControlMethod::CatalogPage {
+        .answer(ControlMethod::CatalogPage {
             request: request.clone(),
         })
         .await;
@@ -618,12 +672,12 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         ..request
     };
     assert!(matches!(
-        management.request(ControlMethod::CatalogPage { request: stale }).await,
+        management.answer(ControlMethod::CatalogPage { request: stale }).await,
         ControlResponse::Failure { code } if code == "catalog_revision_changed"
     ));
     let new_project = QueryProjectId::from_identity(Incarnation::from_bytes([75; 16]));
     let detail = management
-        .request(ControlMethod::CatalogDetail {
+        .answer(ControlMethod::CatalogDetail {
             entity: CatalogEntity::Project { id: new_project },
             expected_catalog_revision: Some(current_revision),
         })
@@ -635,7 +689,7 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         )
     );
     let receipt = management
-        .request(ControlMethod::CatalogReceipt {
+        .answer(ControlMethod::CatalogReceipt {
             caller: instance,
             key: key(74),
         })
@@ -646,13 +700,13 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         )
     );
     let progress = management
-        .request(ControlMethod::Progress { project: binding })
+        .answer(ControlMethod::Progress { project: binding })
         .await;
     assert!(matches!(progress, ControlResponse::Progress {
         project_paused: Some(true), pending_job: Some(pending), queued_jobs, ..
     } if pending.id == job.id && queued_jobs.iter().any(|queued| queued.id == job.id)));
     let console = management
-        .request(ControlMethod::Console {
+        .answer(ControlMethod::Console {
             after: None,
             revision: None,
             limit: 32,
@@ -663,7 +717,7 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
             && page.projects[0].failed_observations.is_empty()
     ));
     let accepted = management
-        .request(ControlMethod::RequestReceipt {
+        .answer(ControlMethod::RequestReceipt {
             caller: instance,
             key: key(73),
             project: Some(binding),
@@ -684,6 +738,7 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         collection: "new-wal-fixture".into(),
         additional_roots: vec![],
         setup_watch: false,
+        exclusions: vec![],
     };
     // Each named surface must still reach its canonical response while both
     // maintenance and a WAL writer remain held.
@@ -711,21 +766,8 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
             "catalog_legacy_binding",
         ),
         (
-            ControlMethod::CatalogPendingSourceChange { index_id: index },
-            "catalog_pending_source_change",
-        ),
-        (
             ControlMethod::CatalogPolicyStatus { index_id: index },
             "catalog_policy_status",
-        ),
-        (
-            ControlMethod::CatalogPolicyResumeReceipt {
-                index_id: index,
-                operation_id: instance,
-                caller: instance,
-                key: key(82),
-            },
-            "catalog_policy_resume_receipt",
         ),
         (
             ControlMethod::CatalogIndexRetirementEvidence { index_id: index },
@@ -795,11 +837,19 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         (ControlMethod::Logs { limit: 16 }, "logs"),
     ] {
         let label = serde_json::to_value(&method)?;
-        let response = serde_json::to_value(management.request(method).await)?;
+        let response = management.answer(method).await;
+        if let ControlResponse::Logs { page } = &response {
+            assert!(
+                page.records.iter().any(|record| record.instance == instance
+                    && record.kind == airk_core::service_logs::LogKind::ServiceStarted),
+                "the saved Logs read omitted the resident startup record: {page:?}"
+            );
+        }
+        let response = serde_json::to_value(response)?;
         assert_eq!(response["status"], expected_status, "{label}: {response}");
     }
     let missing = management
-        .request(ControlMethod::CatalogSourceChangeObservation {
+        .answer(ControlMethod::CatalogSourceChangeObservation {
             begin_operation: Incarnation::from_bytes([84; 16]),
         })
         .await;

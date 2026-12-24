@@ -353,7 +353,7 @@ The full matrix is in [formats](../product/indexing/formats.md).
 
 - **PDF parsing runs in a separate worker.** The AIRK binary re-executes itself
   with a private argument, and the worker runs `pdf-extract` on a temporary copy
-  ([`pdf_worker.rs`](../../crates/airk-ingest/src/pdf_worker.rs)). Its limits are
+  (`pdf_worker.rs`, retired in 1.10). Its limits are
   512 MiB of memory, 10 CPU-seconds, a 15 s wall clock and 64 MiB of output. On
   Windows it is contained by a Job Object; on Unix by a private process group with
   `RLIMIT_AS` and `RLIMIT_CPU`.
@@ -517,7 +517,7 @@ SQL before the limit, and every candidate's identity and citation are re-checked
 **Status: implemented; this is the production vector path.**
 
 - **Provider.** `MutableDiskIndex`
-  ([`vector/mutable.rs`](../../crates/airk-retrieval/src/vector/mutable.rs)) runs
+  (`vector/mutable.rs`) runs
   `diskann` 0.59.0 over graph records that the store authenticates. The kernel
   reports its backend as `microsoft-diskann-0.59.0/airk-current-provider`.
 - **Features:**
@@ -757,7 +757,7 @@ Linux x64, macOS ARM64 and macOS x64.
 - **What is embedded.** The executable embeds the target's MiniLM weights,
   tokenizer and configuration, checked by digest at build time
   ([`build.rs`](../../crates/airk-https/build.rs),
-  [`bundled_assets.rs`](../../crates/airk-host/src/bundled_assets.rs)). It also links
+  [`bundled_assets.rs`](https://github.com/iokaio/airk/blob/b35943aede6ac8fd211290b4d5f9a87be2e46de6/crates/airk-host/src/bundled_assets.rs)). It also links
   ONNX Runtime CPU 1.22.1 statically.
 - **What is gone.** There is no `airk-embed` helper, no separately deployed ORT
   library and no launcher.
@@ -813,7 +813,7 @@ What is distinctive is that **proofs cannot be faked**:
   forge one.
 - The code states that "an in-process barrier can never manufacture a
   process-reap fact"
-  ([`service_inference.rs`](../../crates/airk-inference/src/service_inference.rs)).
+  (`service_inference.rs`).
 - Old helper drain tickets can still be decoded for migration, but are never
   accepted as in-process proofs.
 - A caller that times out does not abort an FFI computation. Capacity stays
@@ -1201,7 +1201,7 @@ pending.**
   A stale reply fails with `REQUEST_SUPERSEDED` or `STALE_BINDING`, so it cannot
   overwrite the results of a newer selection.
 - **Error classification**
-  ([`explorerErrors.ts`](../../packages/vscode/src/explorerErrors.ts)). Each error
+  ([`explorerErrors.ts`](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/explorerErrors.ts)). Each error
   code belongs to one plane: assistance, host, service or webview. Native codes
   are passed through only if they match `^[a-z0-9_]{1,128}$`. Unknown outcomes are
   shown as "do not assume the action had no effect".
@@ -1322,8 +1322,8 @@ changed.
    have 29.
 2. Two doc comments still say DiskANN's mutable provider is "not selected by the
    normal indexing/search runtime yet":
-   [`vector/mutable.rs:3`](../../crates/airk-retrieval/src/vector/mutable.rs) and
-   [`vector.rs:32`](../../crates/airk-retrieval/src/vector.rs). The kernel's search
+   `vector/mutable.rs:3` and
+   [`vector.rs:32`](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airk-retrieval/src/vector.rs). The kernel's search
    and update paths do use it.
 3. [`code-facts-and-relationships.md`](../product/indexing/code-facts-and-relationships.md) documents
    `airk analysis prepare`, and [formats](../product/indexing/formats.md) describes explicit local

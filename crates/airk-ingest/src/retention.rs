@@ -112,7 +112,7 @@ pub fn select_payload(payload: &mut ExtractionPayload, profile: &ExtractionProfi
 mod tests {
     use super::*;
     #[test]
-    fn exact_effective_version_qualifies_and_unrelated_or_ocr_stays_legacy() -> Result<()> {
+    fn exact_effective_version_qualifies_and_unrelated_stays_legacy() -> Result<()> {
         let registry = crate::adapters::registry::AdapterRegistry::baseline();
         let base = registry.effective_profile("src/lib.rs", "rust")?;
         let Selection::Qualified { producer, retained } =
@@ -155,11 +155,6 @@ mod tests {
             panic!("unqualified spreadsheet");
         };
         assert_eq!(retained, unsupported);
-        let mut ocr = unsupported;
-        ocr.adapter_id = "ocr".into();
-        assert!(
-            matches!(select_profile("scan.pdf",&ocr,RetainedProfile::Lean)?,Selection::LegacyFallback{retained,..} if retained==ocr)
-        );
         Ok(())
     }
     #[test]

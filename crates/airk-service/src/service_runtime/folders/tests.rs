@@ -1,6 +1,118 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use airk_core::folder_browse::FolderListing;
+use airk_core::{folder_browse::FolderListing, install_record::Locations};
+
+fn portable_locations(program: &Path) -> Locations {
+    let storage = program.join(".airk-portable");
+    let text = |path: &Path| path.to_str().unwrap().to_owned();
+    Locations {
+        program: text(program),
+        data: text(&storage.join("indexes")),
+        state: text(&storage.join("control")),
+        cache: text(&storage.join("cache")),
+        logs: text(&storage.join("logs")),
+    }
+}
+
+fn assert_portable_data(listing: &FolderListing, locations: &Locations) {
+    let data = listing
+        .entries
+        .iter()
+        .filter(|entry| entry.airk_location == Some(StorageLocationKind::Data))
+        .collect::<Vec<_>>();
+    assert_eq!(data.len(), 1, "one data location must be offered");
+    assert_eq!(data[0].start, Some(FolderStart::AirkLocation));
+    assert_eq!(data[0].path, shown(Path::new(&locations.data)));
+}
+
+#[test]
+fn portable_folder_browse_marks_the_private_data_location() -> Result<()> {
+    let directory = airk_host::test_support::tempdir()?;
+    let root = directory.path().canonicalize()?;
+    let locations = portable_locations(&root);
+    let control = PathBuf::from(&locations.state);
+    let listing = browse(&control, Some(locations.clone()), None, false, None)?;
+    assert_portable_data(&listing, &locations);
+    Ok(())
+}
+
+#[tokio::test]
+async fn portable_folder_browse_returns_private_data_over_control() -> Result<()> {
+    use super::super::{ControlMethod, ControlResponse, acquire_single_instance, run_resident};
+    use airk_ipc::control::request_once;
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+
+    let directory = airk_host::test_support::tempdir()?;
+    let locations = portable_locations(&directory.path().canonicalize()?);
+    let control = PathBuf::from(&locations.state);
+    airk_ipc::endpoint::prepare_root(&control)?;
+    let lease = Arc::new(acquire_single_instance(&control)?);
+    let instance = airk_core::identity::Incarnation::from_bytes([0x81; 16]);
+    let (log, _log_guard) = airk_host::service_logs::Log::start(control.clone(), instance);
+    let started = Instant::now();
+    let wait = airk_host::test_support::scaled_wait(Duration::from_secs(15));
+    let request =
+        |method| request_once(&control, method, env!("CARGO_PKG_VERSION"), Some(instance));
+    let client = async {
+        let mut observe = tokio::time::interval(Duration::from_millis(10));
+        loop {
+            observe.tick().await;
+            if matches!(
+                request(ControlMethod::Health).await,
+                Ok(ControlResponse::Health { .. })
+            ) {
+                break;
+            }
+        }
+        let response = request(ControlMethod::FolderBrowse {
+            path: None,
+            show_hidden: false,
+            after: None,
+        })
+        .await;
+        anyhow::ensure!(
+            matches!(
+                request(ControlMethod::Shutdown).await?,
+                ControlResponse::Stopping
+            ),
+            "the private resident did not accept shutdown"
+        );
+        response
+    };
+    let resident = run_resident(
+        Duration::from_secs(60),
+        &lease,
+        None,
+        instance,
+        &log,
+        Some(locations.clone()),
+        started,
+    );
+    let response = tokio::time::timeout(wait, async {
+        tokio::pin!(resident);
+        let response = tokio::select! {
+            outcome = &mut resident => {
+                outcome?;
+                anyhow::bail!("the private resident ended before answering");
+            }
+            answer = client => answer?,
+        };
+        resident.await?;
+        Ok::<_, anyhow::Error>(response)
+    })
+    .await??;
+    let ControlResponse::FolderListing { listing } = response else {
+        anyhow::bail!(
+            "expected the folder starting list, got {}",
+            serde_json::to_value(response)?
+        );
+    };
+    assert_portable_data(&listing, &locations);
+    Ok(())
+}
 
 fn found(name: &str, hidden: bool) -> Found {
     Found {

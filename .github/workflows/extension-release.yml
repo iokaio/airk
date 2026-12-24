@@ -153,7 +153,7 @@ jobs:
         with:
           name: airk-signed-producer-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts
-      # The signed assembly supplies the verified universal VSIX.
+      # The signed assembly supplies the four verified target VSIX packages.
       - name: Revalidate and copy the exact signed producer packages without rebuilding
         env:
           GH_TOKEN: ${{ github.token }}
@@ -200,7 +200,7 @@ jobs:
           AIRK_VERSION: ${{ inputs.version }}
           AIRK_CHANNEL: ${{ inputs.channel }}
         run: python scripts/ci-candidates.py signed-release-download --record artifacts/signed-producer.json --version "$AIRK_VERSION" --channel "$AIRK_CHANNEL" --output artifacts/release --published-only
-      # Split versions: verify-extension-release.py requires exactly one universal receipt.
+      # verify-extension-release.py requires exactly one receipt for each of the four targets.
       - name: Verify complete platform set, payloads, version and source provenance
         env:
           AIRK_COMMIT: ${{ github.sha }}
@@ -220,7 +220,7 @@ jobs:
         run: |
           python scripts/release-version.py pending --destination marketplace --channel "$AIRK_CHANNEL" --publish --inventory artifacts/verified-vsix.json --output artifacts/unpublished-vsix.json
           node packages/vscode/scripts/publish.cjs artifacts/unpublished-vsix.json "$AIRK_CHANNEL"
-      # Verify the universal VSIX served by Marketplace.
+      # Verify each target VSIX served by Marketplace.
       - name: Verify every Marketplace download matches the authenticated signed packages
         env:
           AIRK_CHANNEL: ${{ inputs.channel }}

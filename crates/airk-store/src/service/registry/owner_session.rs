@@ -119,7 +119,6 @@ impl ServiceRegistry {
             "unsupported owner session encoding"
         );
 
-        let registration_state = self.registration_state;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -147,11 +146,7 @@ impl ServiceRegistry {
             "foreign owner session writer"
         );
         let registered: bool = transaction.query_row(
-            if registration_state {
-                "SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1 AND registered=1)"
-            } else {
-                "SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1)"
-            },
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1 AND registered=1)",
             [next.project.to_string()],
             |row| row.get(0),
         )?;
@@ -249,19 +244,11 @@ impl ServiceRegistry {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
         )?;
         connection.busy_timeout(Duration::from_secs(2))?;
-        let application: i64 =
-            connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
-        let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        ensure!(
-            application == APPLICATION && version == 11,
-            "integrity damage registry format changed"
-        );
-        background::audit::validate_existing(&connection, true)?;
+        catalog::validate_format(&connection)?;
         let registry = Self {
             root: saved.root.clone(),
             connection,
-            registration_state: saved.registration_state,
-            watch_traversal_state: saved.watch_traversal_state,
+            look: None,
         };
         ensure!(
             registry.incarnation()? == namespace

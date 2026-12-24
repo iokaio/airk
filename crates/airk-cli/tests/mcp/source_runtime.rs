@@ -52,9 +52,6 @@ fn settled(
         && watch.completed_revision == watch.requested_revision)
 }
 
-pub(super) fn wait(service: &crate::common::Service, state: &str) -> Result<()> {
-    wait_until(service, state, Instant::now() + Duration::from_secs(30))
-}
 fn wait_until(service: &crate::common::Service, state: &str, until: Instant) -> Result<()> {
     ensure!(
         matches!(state, "idle" | "paused"),
@@ -62,8 +59,8 @@ fn wait_until(service: &crate::common::Service, state: &str, until: Instant) -> 
     );
     loop {
         // The owner-authenticated management path observes actual accepted jobs
-        // and source-intent watermarks. Scoped evidence freshness deliberately
-        // cannot expose this whole-project scheduler state, even in Full mode.
+        // and source-intent watermarks. Freshness in an evidence reply answers
+        // for the folder and carries no scheduler revisions, even in Full mode.
         let project = service.project.binding;
         let progress = service.request_until(ControlMethod::Progress { project }, until)?;
         let watch = service.request_until(ControlMethod::Watch { project }, until)?;
@@ -135,6 +132,7 @@ mod tests {
         truncated: Option<bool>,
     ) -> ControlResponse {
         ControlResponse::Progress {
+            schema: airk_core::service_progress::ProgressSchema::V2,
             project,
             observation: None,
             pending_job: None,

@@ -7,10 +7,10 @@ use airk_core::{
 use airk_store::{
     FileStore,
     current::{
-        CurrentRead, collection::CollectionState, plain_writer::PlainRead,
-        resources::ResourceChange,
+        CurrentRead,
+        collection::CollectionState,
+        plain_writer::{PlainRead, PlainResource},
     },
-    quota::Reservation,
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -113,18 +113,11 @@ impl ScanWork {
         Ok(())
     }
 
-    pub fn resource_change(
-        &self,
-        store: &FileStore,
-        writer: &airk_store::WriterLock,
-        reservation: &Reservation,
-    ) -> Result<ResourceChange> {
+    pub fn resource(&self) -> Result<PlainResource> {
         self.validate()?;
-        let bytes = serde_json::to_vec(self)?;
-        let reference = store.retain_current_resource_owned(writer, &bytes, reservation)?;
-        Ok(ResourceChange {
+        Ok(PlainResource {
             key: KEY.into(),
-            reference: Some(reference),
+            body: Some(serde_json::to_vec(self)?),
         })
     }
 
@@ -217,10 +210,8 @@ pub(super) fn plain_readiness(read: &PlainRead) -> Result<DiscoveryReadiness> {
 pub(crate) fn trim_work_resource(
     read: &CurrentRead,
     store: &FileStore,
-    writer: &airk_store::WriterLock,
-    reservation: &Reservation,
     retained_files: u64,
-) -> Result<Option<ResourceChange>> {
+) -> Result<Option<PlainResource>> {
     let Some(mut work) = read_work(read, store)? else {
         return Ok(None);
     };
@@ -238,5 +229,5 @@ pub(crate) fn trim_work_resource(
             );
         }
     }
-    Ok(Some(work.resource_change(store, writer, reservation)?))
+    Ok(Some(work.resource()?))
 }

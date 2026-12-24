@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 """Hosted Help check uses bounded public observations; never executes product bytes."""
-import copy
 import importlib.util
 import json
 from pathlib import Path
@@ -15,15 +14,17 @@ SPEC=importlib.util.spec_from_file_location('published_help_check',ROOT/'scripts
 CHECK=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(CHECK)
 CASES=json.loads((ROOT/'fixtures/split/receipts/publication_2.json').read_text(encoding='utf-8'))
 
+VERSION='1.9.201'
+
 class PublishedHelpCheck(unittest.TestCase):
     def fixture(self,root):
-        release=root/'release';release.mkdir();record=copy.deepcopy(CASES['cases'][1]['input'])
-        name='airk-1.8.35.vsix';archive=release/name;encoded=json.dumps(manifest()).encode()
+        release=root/'release';release.mkdir();record=json.loads(json.dumps(CASES['cases'][1]['input']).replace('1.10.0',VERSION))
+        name=f'airk-{VERSION}-win32-x64.vsix';archive=release/name;encoded=json.dumps(manifest()).replace('1.8.35',VERSION).encode()
         with zipfile.ZipFile(archive,'w') as product:product.writestr('extension/out/help-manifest.json',encoded)
         digest=CHECK.hashlib.sha256(archive.read_bytes()).hexdigest();record['assets'][name]=digest
         (release/'release.json').write_text(json.dumps(record),encoding='utf-8')
-        output=root/'site';receipt=CHECK.site.help_site.build(encoded,output,'1.8.35','stable')
-        receipt.update(release_tag='v1.8.35',published_vsix={'id':999,'name':name,'digest':'sha256:'+digest,'size':archive.stat().st_size})
+        output=root/'site';receipt=CHECK.site.help_site.build(encoded,output,VERSION,'stable')
+        receipt.update(release_tag='v'+VERSION,published_vsix={'id':999,'name':name,'digest':'sha256:'+digest,'size':archive.stat().st_size})
         (output/'site-receipt.json').write_text(json.dumps(receipt),encoding='utf-8')
         def fetch(path):
             relative=path.removeprefix('/help/');relative='index.html' if relative=='html.index' else relative

@@ -51,7 +51,7 @@ const classes = new Map<string, Copy>([
   ['method_not_allowed', { message: 'This action is unavailable on the current connection.', nextStep: 'Open the supported local view or its instructions.' }],
   ['refused', { message: 'AIRK declined [action] for [target].', nextStep: 'Review the current state before continuing.' }],
   ['too_large', { message: 'This selection is too large for one request.', nextStep: 'Narrow the scope or load the next available page.' }],
-  ['internal', { message: 'AIRK could not finish [action].', nextStep: 'Check the original outcome, then open Jobs and logs or Report a problem.' }],
+  ['internal', { message: 'AIRK could not finish [action].', nextStep: 'Check the original outcome, then open Jobs and logs.' }],
   ['unavailable', { message: '[Action] is unavailable on this service right now.', nextStep: 'Check Service and recovery.' }],
 ]);
 

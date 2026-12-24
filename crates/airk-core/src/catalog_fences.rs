@@ -14,6 +14,19 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
 const MAX_TARGETS: usize = 128;
+/// A fenced rule set is stored complete with its receipt.
+pub const MAX_FENCE_BYTES: usize = 56 * 1024;
+
+/// The encoded bound of one fence record. Only the two operations that carry a
+/// complete rule set may exceed the ordinary receipt bound.
+pub fn fence_bound(operation: &CatalogOperation) -> usize {
+    match operation {
+        CatalogOperation::SetGroupRules { .. } | CatalogOperation::SetAgentAvailability { .. } => {
+            MAX_FENCE_BYTES
+        }
+        _ => MAX_RECEIPT_BYTES,
+    }
+}
 pub const MAX_NATIVE_RETIREMENT_EVIDENCE_BYTES: usize = 2 * MAX_RECEIPT_BYTES;
 
 /// Readonly native recovery observation for explicit LOCAL journal settlement.
@@ -108,6 +121,7 @@ pub struct WorkerDrainObligation {
     pub index_id: IndexId,
     pub backing: ProjectBinding,
     pub workers: Vec<WorkerIdentity>,
+    /// Serialized only on preserved predecessor receipts. It conveys no live authority.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub providers: Vec<WorkerProviderObligation>,
 }
@@ -208,7 +222,8 @@ impl FencePlan {
                 previous = Some(key);
             }
             ensure!(
-                obligation.providers.len() == obligation.workers.len(),
+                obligation.providers.is_empty()
+                    || obligation.providers.len() == obligation.workers.len(),
                 "catalog provider census coverage incomplete"
             );
             for (worker, provider) in obligation.workers.iter().zip(&obligation.providers) {
@@ -382,7 +397,7 @@ impl FenceIntent {
             },
             "catalog fence stage does not match confirmations"
         );
-        encoded_size(self, MAX_RECEIPT_BYTES)?;
+        encoded_size(self, fence_bound(&self.request.operation))?;
         Ok(())
     }
 }
@@ -532,7 +547,7 @@ impl FencedReceipt {
                     == catalog_operation_id(self.metadata.caller, &self.metadata.key)?,
             "catalog fenced receipt identity conflict"
         );
-        encoded_size(self, MAX_RECEIPT_BYTES)?;
+        encoded_size(self, fence_bound(&self.request.operation))?;
         Ok(())
     }
     pub fn validate_for(

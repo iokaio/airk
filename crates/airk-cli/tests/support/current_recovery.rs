@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Forced process exit followed by installed service recovery and CLI reads.
+//! Forced process exit followed by installed service recovery and native reads.
 use super::*;
 use airk_kernel::current::{CurrentUpdateStage, CurrentUpdater};
 use airk_store::{
@@ -21,21 +21,6 @@ fn crash_child() -> Result<()> {
         "project-a",
     )?;
     let store = collection.selected_store()?;
-    // Preserve the installed fixture's executable-owned model references
-    // while constructing the interrupted Current transaction.
-    let runtime = std::env::var_os("AIRK_RUNTIME_CRASH_RUNTIME")
-        .context("missing owner runtime for interrupted Current update")?;
-    #[cfg(feature = "bundled-model")]
-    let store = store.with_embedded_service_models(
-        std::path::Path::new(&runtime),
-        airk_cli::bundled_assets::default_plan()?,
-        Arc::new(airk_cli::bundled_assets::EmbeddedAssets),
-    )?;
-    #[cfg(not(feature = "bundled-model"))]
-    let store = store.with_service_models(
-        std::path::Path::new(&runtime),
-        airk_cli::bundled_assets::default_plan()?,
-    )?;
     let owner: Value =
         serde_json::from_slice(&fs::read(store.directory().join("current-owner.json"))?)?;
     let scope: CurrentScope = serde_json::from_value(owner["scope"].clone())?;
@@ -58,7 +43,6 @@ fn crash_child() -> Result<()> {
         &[ArtifactChange::Upsert(Box::new(CapturedInput::new(
             artifact,
         )))],
-        None,
         &mut |stage| {
             if stage
                 == if boundary == "applying" {
@@ -75,8 +59,7 @@ fn crash_child() -> Result<()> {
 }
 
 #[test]
-fn scoped_and_open_cli_recover_captured_updates_after_process_exit_and_expire_old_tokens()
--> Result<()> {
+fn owner_and_agent_reads_recover_captured_updates_and_refuse_changed_citations() -> Result<()> {
     for boundary in ["prepared", "applying"] {
         let root = tempfile::tempdir()?;
         let data = tempfile::tempdir()?;
@@ -86,26 +69,16 @@ fn scoped_and_open_cli_recover_captured_updates_after_process_exit_and_expire_ol
         )?;
         let result = (|| -> Result<()> {
             let service = common::Service::reviewed(root.path(), data.path(), "project-a");
-            service.settle_reviewed_index(
-                root.path(),
-                data.path(),
-                std::time::Instant::now() + Duration::from_secs(90),
-            )?;
-            service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
-            service.job(airk_core::service::JobKind::Index);
-            service.settle_reviewed_index(
-                root.path(),
-                data.path(),
-                std::time::Instant::now() + Duration::from_secs(90),
-            )?;
+            service.settle_reviewed_index(std::time::Instant::now() + Duration::from_secs(90))?;
+
             super::source_runtime::pause_and_wait(&service)?;
-            let ready = common::published_status(root.path(), data.path(), "project-a")?;
+            let ready = service.published_status()?;
             let old: airk_core::identity::RevisionToken = ready["publication"]["token"]
                 .as_str()
                 .context("missing recovery baseline publication")?
                 .parse()?;
             let crash = || -> Result<()> {
-                let mut child = Command::new(std::env::current_exe()?);
+                let mut child = std::process::Command::new(std::env::current_exe()?);
                 child
                     .args(["--exact", "current_recovery::crash_child", "--nocapture"])
                     .env(
@@ -116,7 +89,6 @@ fn scoped_and_open_cli_recover_captured_updates_after_process_exit_and_expire_ol
                             boundary,
                         ))?,
                     );
-                child.env("AIRK_RUNTIME_CRASH_RUNTIME", &service.control);
                 let output = child.output()?;
                 ensure!(
                     output.status.code() == Some(73),
@@ -149,43 +121,25 @@ fn scoped_and_open_cli_recover_captured_updates_after_process_exit_and_expire_ol
                 ),
                 "recovery fixture did not pause"
             );
-            let recovered = common::call(
-                root.path(),
-                data.path(),
-                "project-a",
-                &[
-                    "read",
-                    "captured.txt",
-                    "--start-line",
-                    "1",
-                    "--end-line",
-                    "1",
-                ],
-            )?;
-            let arguments = json!({"path":"captured.txt","start_line":1,"end_line":1});
-            let open = native_payload(&open_call(
-                root.path(),
-                data.path(),
-                "project-a",
-                "airk_read_file",
-                &arguments,
-            )?)?;
-            // Opening a read-only connection cannot authorize prepared replay.
-            for (transport, reply) in [("scoped", recovered), ("open", open)] {
-                assert!(
-                    reply.to_string().contains("captured original source"),
-                    "{transport}: {reply}"
+            let folder = service.folder();
+            let read = || service.ask(&["read", "captured.txt", "--lines", "1:1", "--in", &folder]);
+            let args = json!({"path":"captured.txt","lines":"1:1"});
+            let owner = read()?;
+            let reference = owner["ref"].as_str().context("recovered citation")?;
+            let mut agent = connect(&service)?;
+            let opened = call(&mut agent, 2, "read_source", args.clone())?;
+            let passage = &opened["result"]["output"];
+            // Neither the owner's read nor the agent's read may replay the interrupted work.
+            for reply in [&owner, passage] {
+                assert_eq!(
+                    reply["text"], "captured original source",
+                    "{boundary}: {reply}"
                 );
-                assert!(
-                    !reply.to_string().contains("LIVE_UNINDEXED_SENTINEL"),
-                    "{transport}: {reply}"
+                assert_eq!(
+                    reply["citation"]["revision"],
+                    json!(old),
+                    "{boundary}: {reply}"
                 );
-                let observed: airk_core::identity::RevisionToken =
-                    reply["read"]["publication"]["token"]
-                        .as_str()
-                        .context("recovered publication")?
-                        .parse()?;
-                assert_eq!(observed, old, "{boundary}, {transport}");
             }
             ensure!(
                 matches!(
@@ -203,60 +157,32 @@ fn scoped_and_open_cli_recover_captured_updates_after_process_exit_and_expire_ol
                 matches!(recovered.outcome, Some(JobOutcome::Succeeded { revision: Some(token) }) if token == old),
                 "plain SQLite recovery must retain the committed publication after {boundary}: {recovered:?}"
             );
-            let still_indexed = common::call(
-                root.path(),
-                data.path(),
-                "project-a",
-                &["info", "captured.txt", "--revision", &old.to_string()],
-            )?;
+            assert_eq!(read()?["citation"]["revision"], json!(old));
+            service.index()?;
+            let current = read()?;
+            let token: airk_core::identity::RevisionToken =
+                serde_json::from_value(current["citation"]["revision"].clone())?;
+            assert_eq!(token.generation, old.generation + 1, "{boundary}");
+            assert_eq!(current["text"], "LIVE_UNINDEXED_SENTINEL", "{boundary}");
+            let command = service
+                .cli()
+                .args(["read", "--ref", reference, "--in", &folder, "--json"])
+                .output()?;
+            let (exit, error, _) = common::ctl::error(&command)?;
+            assert_eq!(exit, 1);
+            assert_eq!(error["code"], "reference_changed");
+            let refusal = call(&mut agent, 3, "read_source", json!({"ref":reference}))?;
+            assert_eq!(refusal["error"]["code"], "scoped_read_unavailable");
+            let refreshed = call(&mut agent, 4, "read_source", args)?;
             assert_eq!(
-                still_indexed["read"]["publication"]["token"],
-                old.to_string()
+                refreshed["result"]["output"]["citation"]["revision"],
+                json!(token)
             );
-            service.job(JobKind::Index);
-            let recovered = common::call(
-                root.path(),
-                data.path(),
-                "project-a",
-                &["info", "captured.txt"],
-            )?;
-            let current: airk_core::identity::RevisionToken =
-                recovered["read"]["publication"]["token"]
-                    .as_str()
-                    .unwrap()
-                    .parse()?;
-            assert_eq!(current.generation, old.generation + 1, "{boundary}");
-            let new_text = common::call(
-                root.path(),
-                data.path(),
-                "project-a",
-                &[
-                    "read",
-                    "captured.txt",
-                    "--start-line",
-                    "1",
-                    "--end-line",
-                    "1",
-                ],
-            )?;
-            assert!(
-                new_text.to_string().contains("LIVE_UNINDEXED_SENTINEL"),
-                "{boundary}: {new_text}"
+            assert_eq!(
+                refreshed["result"]["output"]["text"],
+                "LIVE_UNINDEXED_SENTINEL"
             );
-            let previous = common::call(
-                root.path(),
-                data.path(),
-                "project-a",
-                &["info", "captured.txt", "--revision", &old.to_string()],
-            );
-            assert!(previous.is_err());
-            let second = common::call(
-                root.path(),
-                data.path(),
-                "project-a",
-                &["info", "captured.txt"],
-            )?;
-            assert_eq!(second["read"]["publication"]["token"], current.to_string());
+            agent.close()?;
             assert_eq!(
                 fs::read_to_string(root.path().join("captured.txt"))?,
                 "LIVE_UNINDEXED_SENTINEL\n"

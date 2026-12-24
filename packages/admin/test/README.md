@@ -1,22 +1,65 @@
-# Browser Admin tests
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Browser tests
 
-Run `npm test --prefix packages/admin` for the browser and transport-handler suites. The browser tests use the shared isolated Chromium harness. [Browser harness](../../ui/test/README.md)
+Run `npm test --prefix packages/admin`, or `node --test <files>` in `packages/admin` for some of them. The tests that open pages use the shared Chromium harness and need `AIRK_BROWSER` set to the absolute path of Playwright Chromium. Without it they are skipped and say so. [Browser harness](../../ui/test/README.md)
 
-Run `node --test packages/admin/test/foundation.test.mjs packages/admin/test/foundation.dom.test.mjs` for the shared result and appearance checks. The DOM cases use the browser entry point and a loopback fixture containing the production result renderer with fictional responses. The Index Library journey checks that the same reviewed input reaches Apply, that settled states retain working Overview navigation, and that an uncertain change can read the original receipt. To retain Dark and Light captures of the production pages at both sizes, set `AIRK_FOUNDATION_CAPTURES` to a fresh, checked private directory. The isolated component assertions produce no screenshots.
+The Usage tests use the Payments study and hand-written owner reads in `usageFixture.mjs`. The VS Code Management test and the capture driver use the same fixture.
 
-The `r04Outcomes` retry assertions check both representations. The usual view rounds milliseconds up to whole seconds so the displayed delay never allows an early retry. Technical details retains the exact native delay and response for copy and export.
+## The whole app
 
-For the live bookmark comparison, set `AIRK_TEST_NATIVE_BOOKMARK_BROWSER=1` in the Windows child that runs `paired_browser_bookmark_reads_record_and_reaches_registered_helper` in `airk-cli`'s `admin_plane` tests. Use a current Admin bundle and the reviewed private service fixture. The runner provides a single-use proof and two full request/reply pairs on stdin. Chromium opens the saved bookmark with a fresh profile, follows the CLI proof, reloads the bookmark and compares both authenticated replies. The harness disposes of the profile when the browser exits.
+`shellFixture.mjs` serves the app from its sources on loopback, under the headers that ship, and answers it with replies written by hand. It holds the folders and groups of the Payments studies and refuses what the service refuses, such as a missing confirmation. `shellPageTest.mjs` opens a page of it for one test, with one browser for a whole file.
 
-The project shell cases serve the production browser entry point with fictional project data. They check sidebar groups, active routes, picker links, headings, representative controls and bookmark history. The shared shell moves these checks to the Workbench rail and main content. The route, request and content assertions still exercise the browser entry point.
+| File | What it shows |
+| --- | --- |
+| `address.test.mjs` | Every page has one address, and an address holds no question or folder |
+| `health.test.mjs` | Each state and failure of an index has its word and its next step |
+| `shell.dom.test.mjs` | The first page, the header, the appearance menu, sign-out, a stopped or replaced service |
+| `admin.dom.test.mjs` | Folders, Add folder, sharing with AI agents, exclusions, removal, groups |
+| `skills.dom.test.mjs` | The AIRK skills in Agent setup: the choice, the review, a change, what is left alone, a lost answer, and the guides in Help. `skillsFixture.mjs` holds the replies |
+| `diagnostics.dom.test.mjs` | The service, its log, storage and repair |
+| `help.dom.test.mjs` | Search in the offline Help, topics, commands, and the way back |
+| `r20Transport.test.mjs`, `r17Preparation.test.mjs` | One reply of the service to the page: its session, order, loss and refusals. A change with a lost reply is looked up and never sent again |
 
-The Overview fixture opens the production browser entry point to exercise service status, index and worker summaries, Usage coverage and exports, and the named Workbench handoffs. Run it with `node --test packages/admin/test/overview.dom.test.mjs`. To save Dark and Light captures at both view sizes, set `AIRK_UI_REVIEW_DIRECTORY` to a fresh, checked private directory. The guided Search, evidence and Review DOM suites also use that directory to save their production components with the shared appearance controls and fictional read replies.
+## The Workbench page
 
-The browser management recovery cases use the production Admin shell and a
-disposable loopback fixture. They compare installed client rows and simulate a
-dropped Stop reply followed by a replacement service at the same address.
+The Workbench tests open the Workbench page alone, under a small stand-in for the
+shell (`workbenchPage.entry.tsx`). `evidenceFixture.mjs` holds the replies of a
+healthy service, written by hand, and answers the page with them on loopback. Its
+`exchange` gives one read another answer: a refusal, a reply that ends early, no
+reply, or one that the test releases later. `workbenchPage.dom.test.mjs` follows
+an investigation, and `workbenchStates.dom.test.mjs` covers slow, partial, empty,
+refused, replaced and lost answers, and a service that is away.
+`workbenchAccess.dom.test.mjs` hides, leaves and signs out of the page. While
+access is checked it looks at what can be seen, read out or reached; after the
+page left or signed out it looks for evidence in the document, its history and
+its storage. `workbenchDetails.dom.test.mjs` covers the smaller journeys: the
+far end of a relationship, the keyboard in "Where to search", the scroll place, a
+saved group, and an Office file that changed or is gone. The fixture refuses what
+the service refuses: a context whose scope or used folder has moved, a page
+token of another request, and a path that more than one folder could hold. It
+answers the question, the target, the path of a component and the part of a file
+that were asked for, and `evidenceHost.test.mjs` compares its replies with the frozen contract of Rust.
+Each page starts with empty storage, also when it gets the port of an earlier
+one. All use the steps in
+`scripts/ui-review/workbench-steps.mjs`, which a run against a real private
+service uses as well. `evidenceHost.test.mjs` checks the calls that the page makes.
 
-The index status cases cover the Indexes page. `indexStatus.test.mjs` checks
-what one `indexes.status` reply shows. `indexStatus.dom.test.mjs` runs the
-production shell against a loopback fixture with ready, indexing, failed,
-service-starting and refused indexes, and checks the rendered fields.
+## A person at the page
+
+`person.mjs` uses a page as a person does: real pointer and key events at a
+human pace, on controls that are visible, enabled and uncovered. `KEY_GAP_MS`
+sets the gap between key presses; it paces input and is never a wait. The helper
+waits up to 15 seconds for what the page shows. Use it in every test that acts as a user. A
+test must not expect a reply by its next line, and a fixed pause does not count
+as waiting.
+
+The steps in `scripts/ui-review/admin-steps.mjs` and `workbench-steps.mjs` name the controls. The [browser journey](../../../scripts/ui-review/README.md#the-browser-journey) runs the same steps against a real private service.
+
+## The agent catalog
+
+Run `node --test packages/admin/test/agentCatalogConsumers.test.mjs` for the
+agent catalog contract and source guard. The test compares the generated rows
+with hand-written capability tables for Windows, macOS and Linux. It also
+checks production package and crate source for new literal agent rosters.
+The reviewed list of existing occurrences can shrink as consumers adopt the
+catalog. The test uses local source only and writes no artifacts.

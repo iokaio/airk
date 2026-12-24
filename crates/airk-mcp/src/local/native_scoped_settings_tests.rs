@@ -10,10 +10,8 @@ use airk_kernel::{scoped_reads::SelectionReadAuthority, usage_page};
 use anyhow::Result;
 use serde_json::{Value, json};
 
-const SAFE: [SettingsView; 5] = [
+const SAFE: [SettingsView; 3] = [
     SettingsView::ExtractionPolicy,
-    SettingsView::VectorSelection,
-    SettingsView::VectorStatus,
     SettingsView::Roots,
     SettingsView::ScanLimits,
 ];
@@ -30,7 +28,7 @@ fn authority(kernel: &Kernel, prefix: &str) -> Result<SelectionReadAuthority> {
     )?
     .binding;
     Ok(SelectionReadAuthority {
-        schema: 1,
+        schema: 2,
         backing,
         index_id: index,
         project_ids: vec![project],
@@ -41,14 +39,18 @@ fn authority(kernel: &Kernel, prefix: &str) -> Result<SelectionReadAuthority> {
             scope_identity: airk_core::identity::Sha256Digest::from_bytes([12; 32]),
             catalog_revision: airk_core::index_catalog::CatalogRevision::try_from(5_u64).unwrap(),
         },
-        atoms: vec![ScopeAtom {
-            source_root_id: source,
-            kind: PathScope::Subtree,
-            path: prefix.into(),
-        }]
-        .into_iter()
-        .map(|atom| (project, atom))
-        .collect(),
+        arms: vec![(
+            project,
+            airk_core::scoped_reads::ReadArm::below(airk_core::location_selection::Location {
+                index_id: index,
+                source_root_id: source,
+                path: prefix.into(),
+            }),
+        )],
+        exclude: Vec::new(),
+        withheld: Vec::new(),
+        availability_revision: None,
+        scope: airk_core::identity::Sha256Digest::from_bytes([13; 32]),
         sources: vec![SourceDescriptor {
             source_root_id: source,
             original_root: kernel.root().to_str().unwrap().into(),
@@ -58,60 +60,6 @@ fn authority(kernel: &Kernel, prefix: &str) -> Result<SelectionReadAuthority> {
         policy_epoch: 0,
         policy_digest: None,
     })
-}
-
-#[tokio::test]
-async fn scoped_file_read_returns_its_publication_and_sources_before_owner_release() -> Result<()> {
-    use crate::read_attempt::{MemberReadCapture, ReadAttemptContext};
-    let (_root, kernel) = fixture()?;
-    let grant = authority(&kernel, "public")?;
-    let fingerprint = grant.fingerprint()?;
-    let capture = MemberReadCapture::new(grant.index_id, grant.backing, fingerprint, true);
-    let mut owner = LocalTools::new(kernel.clone()).await?;
-    let mut selected = owner.selection_session(grant.clone()).await?;
-    let context =
-        ReadAttemptContext::for_transport(Default::default()).with_member_capture(capture.clone());
-    let result = selected
-        .call_with_read_context(
-            "airk_file_info".into(),
-            json!({"path":"public/a.rs","response_mode":"full"})
-                .as_object()
-                .unwrap()
-                .clone(),
-            context,
-        )
-        .await?;
-    assert_ne!(result.is_error, Some(true), "{result:?}");
-    let body: Value = serde_json::from_str(&result.content[0].as_text().unwrap().text)?;
-    let observed = capture
-        .projection()
-        .expect("metadata captured by the admitted router")
-        .as_ref()
-        .unwrap();
-    assert_eq!(observed.scope_fingerprint, fingerprint);
-    assert_eq!(observed.sources.len(), 1);
-    assert_eq!(
-        observed.sources[0].source_root_id,
-        grant.sources[0].source_root_id
-    );
-    assert_eq!(
-        observed.sources[0].original_root,
-        grant.sources[0].original_root
-    );
-    assert!(observed.sources[0].primary && observed.sources[0].aliases.is_empty());
-    assert_eq!(
-        json!(observed.publication.token),
-        body["read"]["publication"]["token"]
-    );
-    std::fs::write(kernel.root().join("public/a.rs"), "pub struct Second;\n")?;
-    kernel.index()?;
-    assert_ne!(
-        kernel.status_summary()?["publication"]["token"],
-        json!(observed.publication.token)
-    );
-    selected.close().await?;
-    owner.close().await?;
-    Ok(())
 }
 
 async fn settings(
@@ -193,7 +141,7 @@ async fn recovery_details_outside_frozen_project_scope_are_explicitly_unavailabl
     use airk_core::{rebuild::*, service::ProjectRegistration};
     let (temporary, kernel) = fixture()?;
     let grant = authority(&kernel, "")?;
-    let baseline = kernel
+    let mut baseline = kernel
         .with_selection_reads(grant.clone())?
         .status_summary()?;
     let replacement = ProjectRegistration::new(
@@ -255,9 +203,9 @@ async fn recovery_details_outside_frozen_project_scope_are_explicitly_unavailabl
     let mut owner = LocalTools::new(kernel).await?;
     let mut selected = owner.selection_session(grant.clone()).await?;
     let response = selected
-        .call(
-            "airk_status".into(),
+        .index_status(
             json!({"response_mode":"full"}).as_object().unwrap().clone(),
+            None,
         )
         .await?;
     assert!(!response.is_error.unwrap_or(false), "{response:?}");
@@ -273,6 +221,11 @@ async fn recovery_details_outside_frozen_project_scope_are_explicitly_unavailabl
             .contains("private-saved-alias-must-not-leak")
     );
     body.as_object_mut().unwrap().remove("rebuild_unavailable");
+    // Each status read states the time of its own freshness check.
+    for status in [&mut baseline, &mut body] {
+        let freshness = status["freshness"].as_object_mut().unwrap();
+        assert!(freshness.remove("checked_unix_ms").is_some());
+    }
     for (key, value) in baseline.as_object().unwrap() {
         assert_eq!(
             &body[key], value,
@@ -541,31 +494,17 @@ async fn native_settings_refuse_prefix_pending_sources_revocation_and_arbitrary_
     prefix.close().await?;
     let mut scoped = owner.selection_session(full).await?;
     let native = kernel.with_selection_reads(authority(&kernel, "")?)?;
-    for request in [
-        NativeRead::ValidateSettingsFile {
-            view: SettingsView::ScanLimits,
-            path: temporary
-                .path()
-                .join("never-open-this")
-                .to_str()
-                .unwrap()
-                .into(),
-            cursor: None,
-            max_bytes: 48 << 10,
-        },
-        NativeRead::UsageReportFile {
-            days: 1,
-            price_scenario_path: temporary
-                .path()
-                .join("never-open-this-price")
-                .to_str()
-                .unwrap()
-                .into(),
-            cursor: None,
-            max_bytes: 48 << 10,
-            format: ReportFormat::Json,
-        },
-    ] {
+    for request in [NativeRead::ValidateSettingsFile {
+        view: SettingsView::ScanLimits,
+        path: temporary
+            .path()
+            .join("never-open-this")
+            .to_str()
+            .unwrap()
+            .into(),
+        cursor: None,
+        max_bytes: 48 << 10,
+    }] {
         assert!(
             native
                 .prepare_native_read(request.clone())
@@ -628,25 +567,15 @@ async fn native_settings_refuse_prefix_pending_sources_revocation_and_arbitrary_
             .unwrap_err();
         assert!(error.is::<ScopeReadRefused>() && error.is::<ScopeErrorObservation>());
     }
-    for request in [
-        NativeRead::PrepareInputFile {
-            path: temporary
-                .path()
-                .join("never-open-ungranted-pin")
-                .to_str()
-                .unwrap()
-                .into(),
-            max_source_bytes: 16384,
-        },
-        NativeRead::UsagePolicy,
-        NativeRead::UsageReport {
-            days: 1,
-            cursor: None,
-            max_bytes: 48 << 10,
-            format: ReportFormat::Json,
-            price: None,
-        },
-    ] {
+    for request in [NativeRead::PrepareInputFile {
+        path: temporary
+            .path()
+            .join("never-open-ungranted-pin")
+            .to_str()
+            .unwrap()
+            .into(),
+        max_source_bytes: 16384,
+    }] {
         assert!(
             scoped
                 .read_native(request, binding)
@@ -749,7 +678,7 @@ async fn administrative_input_pins_are_bounded_native_results_without_source_con
 }
 
 #[tokio::test]
-async fn native_file_intents_share_original_pinned_validation_and_report_bodies() -> Result<()> {
+async fn native_file_intent_matches_pinned_settings_validation() -> Result<()> {
     let (temporary, kernel) = fixture()?;
     let binding = authority(&kernel, "")?.backing;
     let mut owner = LocalTools::new(kernel.clone()).await?;
@@ -779,45 +708,6 @@ async fn native_file_intents_share_original_pinned_validation_and_report_bodies(
         )
         .await?;
     assert_eq!(intent, original);
-    let path = temporary.path().join("price.json");
-    let price: airk_core::usage::PriceScenario = serde_json::from_value(
-        json!({"model":"fixture","currency":"USD","rate_date":"2026-11-03",
-        "input_price_per_million":"1","output_price_per_million":null,"cached_input_treatment":"unknown",
-        "cached_input_price_per_million":null,"context_assumes_uncached":false}),
-    )?;
-    price.validate()?;
-    std::fs::write(&path, serde_json::to_vec(&price)?)?;
-    for format in [
-        ReportFormat::Json,
-        ReportFormat::Csv,
-        ReportFormat::Markdown,
-    ] {
-        let original = owner
-            .read_native(
-                NativeRead::UsageReport {
-                    days: 1,
-                    cursor: None,
-                    max_bytes: 48 << 10,
-                    format,
-                    price: Some(price.clone()),
-                },
-                binding,
-            )
-            .await?;
-        let intent = owner
-            .read_native(
-                NativeRead::UsageReportFile {
-                    days: 1,
-                    price_scenario_path: path.to_str().unwrap().into(),
-                    cursor: None,
-                    max_bytes: 48 << 10,
-                    format,
-                },
-                binding,
-            )
-            .await?;
-        assert_eq!(intent, original);
-    }
     owner.close().await?;
     Ok(())
 }
@@ -901,13 +791,13 @@ async fn native_settings_continuations_bind_authority_publication_and_all_publis
         source_root_id: source,
         original_root: external.to_str().unwrap().into(),
     });
-    complete.atoms.push((
+    complete.arms.push((
         complete.project_ids[0],
-        ScopeAtom {
+        airk_core::scoped_reads::ReadArm::below(airk_core::location_selection::Location {
+            index_id: complete.index_id,
             source_root_id: source,
-            kind: PathScope::Subtree,
             path: String::new(),
-        },
+        }),
     ));
     let mut complete = owner.selection_session(complete).await?;
     std::fs::remove_file(external.join("b.rs"))?;

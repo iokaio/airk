@@ -540,7 +540,7 @@ pub enum RuntimeCommand {
         #[arg(long)]
         nonce: airk_core::identity::Incarnation,
     },
-    /// Installer-only, nonce-bound observation of the promoted inactive catalog.
+    /// Installer-only, nonce-bound observation of the initialized inactive catalog.
     #[command(hide = true)]
     CatalogAuthorityProbe {
         #[arg(long)]
@@ -2027,26 +2027,6 @@ async fn start_for_operation(
     .await
 }
 
-/// On-demand idle exit belongs to the pre-catalog (authority 0) service only. An
-/// authority-1 catalog serves agents directly over HTTPS, and no agent would
-/// restart an idle-exited service, so that service stays resident
-/// (one-airk.md §7). An unreadable registry keeps the earlier 180 s behavior.
-fn on_demand_idle_exit(authority_contract: Option<u32>) -> Option<&'static str> {
-    match authority_contract {
-        Some(contract) if contract >= 1 => None,
-        _ => Some("180"),
-    }
-}
-
-/// The saved catalog authority contract, read without starting anything.
-fn saved_catalog_authority(control: &Path) -> Option<u32> {
-    if !control.join("service-1.4.sqlite3").is_file() {
-        return None;
-    }
-    let registry = airk_store::service::registry::ServiceRegistry::open_saved(control).ok()?;
-    Some(registry.catalog_state().ok()??.authority_contract)
-}
-
 #[allow(clippy::too_many_arguments)] // Keep the exact launch inputs, clock and admission owner explicit.
 async fn start_with_observation_clock(
     root: &Path,
@@ -2089,15 +2069,12 @@ async fn start_with_observation_clock(
     // The exact receipt-backed attempt above now settles once, even after EOF.
     let service_executable =
         airk_host::process_roles::executable(main, airk_host::process_roles::Role::Service)?;
-    let mut arguments: Vec<std::ffi::OsString> = vec![
+    let arguments: Vec<std::ffi::OsString> = vec![
         "__airk_role".into(),
         "service-foreground".into(),
         "--runtime-dir".into(),
         control.as_os_str().to_owned(),
     ];
-    if let Some(seconds) = on_demand_idle_exit(saved_catalog_authority(control)) {
-        arguments.extend(["--idle-exit-seconds".into(), seconds.into()]);
-    }
     let mut command = Command::new(&service_executable);
     command
         .args(&arguments)
@@ -2122,7 +2099,7 @@ async fn start_with_observation_clock(
         None => airk_host::native_process::spawn_detached(&service_executable, &arguments),
     };
     #[cfg(all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))))]
-    let launched = airk_host::native_process::spawn_detached(&service_executable, &arguments);
+    let launched = airk_process::detached::spawn_detached_service(&service_executable, &arguments);
     #[cfg(not(windows))]
     let launched = airk_host::native_process::spawn(&mut command);
     let mut child = match launched {
@@ -2153,6 +2130,10 @@ async fn start_with_observation_clock(
             && (admission.deadline().is_none() || clock.monotonic() < until)
         {
             let _ = bootstrap(root, "ready", Some(observation.process_id), None);
+            #[cfg(windows)]
+            if observation.process_id == child.id() && child.starter_job_may_stop_service() {
+                airk_process::detached::write_service_job_advisory(&mut std::io::stderr().lock());
+            }
             // Reap if this host process remains alive after its detached child exits.
             let _ = std::thread::Builder::new()
                 .name("airk-service-reaper".into())
@@ -2673,12 +2654,6 @@ pub fn quiescent(root: &Path) -> Result<Quiescence> {
         .collect::<Result<Vec<_>>>()?;
     let embedding = airk_store::service::EmbeddingLease::acquire(&control)?;
     let source_watch = airk_store::service::SourceWatchLease::acquire(&control)?;
-    if control.join("service-1.4.sqlite3").try_exists()? {
-        ensure!(
-            airk_inference::embedding_pool_process::shared::quiesce_for_maintenance(&service)?,
-            std::fs::TryLockError::WouldBlock
-        );
-    }
     Ok(Quiescence {
         catalog,
         _service: service,

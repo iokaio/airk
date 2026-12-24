@@ -1,0 +1,163 @@
+08  Multiline draft in the input field
+
+CURRENT · 120 columns · source reconstruction, when the input contains newlines
+AIRK WORKBENCH  /  Search
+[Search]   Chat   Sub-agents   Records   Help
+
+> Include the date.
+F1 Actions  F2 Run  F5 Preview  F6 Send  F8 Stop  F10 Exit  PgUp/PgDn
+
+FINISHED · 120 columns
+Orchard Notes / Search
+
+> Use the irrigation notes to summarize the weekly check.
+  /send
+  Include the date.
+  (3 lines, F5 to review)
+Enter: run /command or preview text · F5 preview · Ctrl+C stop/exit · F1 commands
+
+The inserted /send line stays in the draft. When input exceeds 64 KiB, show
+“Input limit reached (64 KiB). Additional text was dropped.”
+With more than three lines, show the last three and count all lines.
+At 80 columns wrap the footer as in 01.
+
+09  Running turn
+
+CURRENT · 120 columns · source reconstruction
+AIRK WORKBENCH  /  Turn activity
+Search   Chat   Sub-agents   [Records]   Help
+
+Turn activity
+Streaming
+Reviewing irrigation notes…
+
+>
+F1 Actions  F2 Run  F5 Preview  F6 Send  F8 Stop  F10 Exit  PgUp/PgDn
+
+FINISHED · 120 columns
+Orchard Notes / Turn activity
+
+Streaming
+Reviewing irrigation notes…
+
+>
+Enter: run /command or preview text · F5 preview · Ctrl+C stop/exit · F1 commands
+
+10  Ctrl+C when idle
+
+CURRENT · 120 columns · source reconstruction
+There is no active turn to stop.
+
+FINISHED · 120 columns
+Orchard Notes / Search
+
+Press Ctrl+C again to exit
+
+>
+Enter: run /command or preview text · F5 preview · Ctrl+C stop/exit · F1 commands
+
+The same notice appears in the picker and while disconnected. During a running
+turn Ctrl+C requests Stop. A second idle Ctrl+C within two seconds exits.
+
+11  Add evidence when a preview cannot be prepared
+
+CURRENT · 120 columns · source reconstruction
+The selected agent has no verified permission level. Check /mode or choose another client.
+
+FINISHED · 120 columns
+Orchard Notes / Evidence
+
+Evidence added (item 1).
+Preview not ready: The selected agent has no verified permission level.
+Run /clients to check agents, or /mode to review the selected permission.
+
+1 in context · 0 removed (restorable)
+
+>
+Enter: run /command or preview text · F5 preview · Ctrl+C stop/exit · F1 commands
+
+12  Trim and evidence capacity
+
+CURRENT · 120 columns · source reconstruction
+Choose text that appears once in the original excerpt.
+Use /evidence forget to discard an excerpt before adding another.
+
+FINISHED · 120 columns
+Orchard Notes / Evidence
+
+That text occurs more than once. Choose the byte range to keep, for example:
+  /evidence trim 1 12 28
+
+128 in context · 1 removed (restorable)
+The draft can hold 128 active items. Run /evidence remove <number> to make room.
+Run /evidence forget to clear removed items.
+
+>
+Enter: run /command or preview text · F5 preview · Ctrl+C stop/exit · F1 commands
+
+13  F1 Actions
+
+CURRENT · 120 columns · source reconstruction
+AIRK WORKBENCH  /  Commands
+Search   Chat   Sub-agents   Records   [Help]
+/search <query>      Search indexed passages
+/draft show          Review the local draft
+/context list        Show selected context
+/history list        Review selected conversation history
+/skill list          Browse available skills
+
+FINISHED · 120 columns · F1 opens the grouped palette
+Orchard Notes / Commands
+
+Search
+> /search <query>      Search indexed passages
+  /excerpt <number>    Open a passage
+  /find <query>        Find code definitions or uses
+
+Draft and send
+  /evidence            Review evidence
+  /clients             Check agent readiness
+  /mode                Review the permission level
+  /preview             Review the outgoing message and evidence
+  /send                Needs a reviewed preview. Run /preview first.
+
+Records
+  /records             Browse records
+  /record <number>     Open a record
+
+Help
+  /help [question]     Search the release guides
+  /help-chat <question>  Ask an agent about the release guides
+  /feedback           Review a public issue before posting
+
+  All commands
+
+Filter>
+Up/Down select · Enter stage or open · Esc close · F5 preview · Ctrl+C stop/exit · F1 commands
+
+FINISHED · 120 columns · All commands opened with Enter
+Orchard Notes / Commands
+
+All commands
+  /preview             Review the outgoing message and evidence
+  /send                Needs a reviewed preview. Run /preview first.
+  /evidence trim <number> | <text>
+  /evidence trim <number> <start> <end>
+  /evidence forget     Forget removed evidence
+  /draft <prompt> | show
+  /context on|off|list|budget <bytes>|add <evidence JSON>
+  /context pin|unpin|remove|restore|original <id>
+  /context trim <id> <start-byte> <end-byte> | edit <id> <text>
+  /history list|add <entry JSON>|keep <number>|exclude <number>|undo <number>
+  /skill list|show|select <name>|base on|off|set <skill JSON>|clear
+
+Filter>
+Up/Down select · Enter stage · Esc back · F5 preview · Ctrl+C stop/exit · F1 commands
+
+At 80 columns use this palette footer:
+Up/Down select · Enter stage or open · Esc back
+F5 preview · Ctrl+C stop/exit · F1 commands
+
+Filtering reaches the full command list. Unavailable entries keep their reasons.
+After staging, the main composer opens with the editable command. PgUp/PgDn
+scroll the command list. Wrap long descriptions below their commands.

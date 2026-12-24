@@ -95,7 +95,6 @@ GENERATED_FILES = frozenset({
     "crates/airk-mcp/src/help/cli_commands.json",
     "crates/airk-mcp/src/help/content.json",
     "docs/cli-reference.md",
-    "fixtures/split/ui_pilot/native_reads.json",
     "fixtures/split/ui_pilot/help_native.json",
     "packages/vscode/src/generated/i2.ts",
     "packages/vscode/src/generated/i2.schema.json",
@@ -145,7 +144,6 @@ RETAINED_FILES = {
     "scripts/arbiter/research/source_rescue_r1/disposition.json": "Archived research file disposition",
     "docs/history/campaigns/simplify/release-readiness.md": "Closed simplification release-readiness record",
     "docs/history/campaigns/arbiter/knownissues.md": "Dated Arbiter issue and run records",
-    "scripts/dev/split_3a2c_port_evidence.py": "Completed split campaign source migration",
     "scripts/dev/split_3c5a_configuration_draft.py": "Completed split campaign source migration",
     "scripts/dev/split_3f3_owner_and_stdio.py": "Completed split campaign source migration",
     "scripts/dev/split_p4_service_only.py": "Completed split campaign source migration",
@@ -190,7 +188,6 @@ REVIEW_PATHS = (
     "scripts/ci-*-sign.py",
     "scripts/github-release.py",
     "crates/airk-service/src/setup_role*",
-    "crates/airkctl/src/workbench/broker*",
 )
 
 # Every rule covers only the spelling on its matching span. An executable
@@ -204,7 +201,6 @@ KEEP = (
     (rb'\b(?:client Cargo package remains|airkctl dependency proof)\s+[\x60]?airkctl\b', "identity: unchanged"),
     (rb'\b(?:Cargo package remains)\s+[\x60]airkctl[\x60]', "identity: unchanged"),
     (rb'"surfaces"\s*:\s*\[\s*"pipe",\s*"airkctl"\s*\]', "identity: unchanged"),
-    (rb'[\x22\x27]airkctl[\x22\x27],\s*[\x22\x27]skills[\x22\x27],\s*[\x22\x27]airk-tools[\x22\x27]', "identity: unchanged"),
     (rb'(?m)^\s*for retired in \["airkctl", "airksvc"\] \{', "predecessor: fixture intentionally rejects the old name"),
     (rb'"airk"\s*\|\s*"airkctl"\s*\|\s*"airksvc"\s*\|\s*"con"', "predecessor: reserved aliases"),
     (rb'--replace airk=airkctl\]', "predecessor: CLI parity normalization example"),
@@ -466,7 +462,7 @@ VISIBLE_EDITS = (
          b"airkctl", b"airk", "visible: document client heading"),
     Edit("installers/*.in", rb'(?m)^#[^\n]*?\b(?P<name>airkctl|airk)(?=[ \t\r\n])',
          b"airkctl", b"airk", "visible: installer client documentation"),
-    Edit("crates/airkctl/src/agents/config/hooks.rs", rb'(?:eq_ignore_ascii_case\(|name == )\x22(?P<name>airkctl|airk)(?=(?:\.exe)?\x22)',
+    Edit("crates/airk-ipc/src/agent_clients/hooks.rs", rb'(?:eq_ignore_ascii_case\(|name == )\x22(?P<name>airkctl|airk)(?=(?:\.exe)?\x22)',
          b"airkctl", b"airk", "visible: owned hook launch basename"),
     Edit("crates/airk-mcp/src/help.rs", rb'(?:format!\(|^\s*)\x22(?P<name>airkctl|airk)(?=(?: \{name\})?\x22)',
          b"airkctl", b"airk", "visible: MCP Help related command rendering"),
@@ -526,8 +522,7 @@ BIN_SELECTOR = re.compile(
 
 PREDECESSOR = (
     "crates/airk-core/src/install_record/payload_inventory/tests.rs",
-    "crates/airkctl/src/agents/config/recognize.rs",
-    "packages/vscode/src/airkctl/agents/recognizer.ts",
+    "crates/airk-ipc/src/agent_clients/recognize.rs",
     "crates/airk-installer/src/legacy_processes.rs",
     "fixtures/split/i4/i4_cases.py",
     "crates/airk-installer/src/runtime_legacy_origin*",

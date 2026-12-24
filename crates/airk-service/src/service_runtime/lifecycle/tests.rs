@@ -144,6 +144,9 @@ fn startup_honors_saved_stop_without_taking_the_registry_initialization_lock() -
     let before = (std::fs::read(&db)?, std::fs::read(&wal)?);
     let error = require_saved_start(root).expect_err("startup ignored a saved Stop");
     assert_eq!(error.to_string(), "service_explicitly_stopped");
+    // A scheduled launch honors Stop by exiting successfully. A failure
+    // would cause launchd or systemd to keep trying the same saved choice.
+    super::super::login_start_result(require_saved_start(root))?;
     assert!(!initialization.try_exists()?);
     assert_eq!((std::fs::read(&db)?, std::fs::read(&wal)?), before);
     Ok(())

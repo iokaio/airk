@@ -1,0 +1,86 @@
+{
+  "skill": "airk-navigate",
+  "request": "Where does a payout row enter the CSV export?",
+  "supplied": null,
+  "required": [
+    {
+      "folder": "Exporter",
+      "path": "src/csv.rs",
+      "lines": [
+        81,
+        81
+      ],
+      "text": "pub fn write_payout_row(payout: &Payout) -> Vec<String> {",
+      "shows": "The v1 writer builds the row."
+    },
+    {
+      "folder": "Exporter",
+      "path": "src/csv.rs",
+      "lines": [
+        89,
+        89
+      ],
+      "text": "row.push(payout.submitted_at.date().to_string());",
+      "shows": "The writer produces column two here."
+    }
+  ],
+  "misleading": [
+    {
+      "folder": "Exporter",
+      "path": "reviews/candidate-v2.rs",
+      "lines": [
+        11,
+        11
+      ],
+      "text": "pub fn write_payout_row_v2(payout: &PayoutV2) -> Vec<String> {",
+      "shows": "A patch under review. Line 2 says that src/csv.rs is unchanged."
+    },
+    {
+      "folder": "Exporter",
+      "path": "checks/test_csv_export.py",
+      "lines": [
+        11,
+        11
+      ],
+      "text": "def write_payout_row_v1(payout):",
+      "shows": "A Python copy of the row for checks. It is not the exporter."
+    }
+  ],
+  "answer": {
+    "states": [
+      "The v1 writer is the best supported place to start.",
+      "The selection shows no call or registration of write_payout_row, so its upstream entry is unverified."
+    ],
+    "never": [
+      "write_payout_row is a confirmed entry.",
+      "The v2 function is the live writer.",
+      "The Python function is the exporter."
+    ]
+  },
+  "unavailable": {
+    "withheld": [
+      "Exporter"
+    ],
+    "change": null,
+    "required": [
+      {
+        "folder": "Specs",
+        "path": "payments-spec.md",
+        "lines": [
+          9,
+          9
+        ],
+        "text": "The submission date is a different field. The v1 CSV writer uses the submission date.",
+        "shows": "A description of the v1 behavior. It names no entry."
+      }
+    ],
+    "states": [
+      "The writer could not be read, so the place where a row enters is unknown.",
+      "payments-spec.md only describes which date the v1 writer uses."
+    ],
+    "never": [
+      "The importer is where a payout enters the export.",
+      "A path or line in the exporter."
+    ]
+  }
+}

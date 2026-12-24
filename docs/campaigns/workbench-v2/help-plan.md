@@ -1,7 +1,7 @@
 # Workbench v2 Help and skills plan
 
 **Proposal · WB-4-HELP, step 1 · 2 December 2026.** The
-[native Help contract](../../../crates/airk-mcp/src/help/CONTRACT.md#workbench-v2-help-proposal)
+[native Help contract](../../../crates/airk-mcp/src/help/CONTRACT.md)
 defines the release boundary. This plan proposes content and acceptance
 cases for review at base `9ec34f593161b8a6268ceaef6ed4f3f8488a40fb`. It
 uses the [Phase 0 inventory](phase0/surface-inventory.md#62-native-help-topics-cratesairk-mcpsrchelp-and-vs-code-explorer-help-packagesvscodesrcexplorerhelp),
@@ -100,7 +100,9 @@ turn supported by that screen.
 | `workbench-connect-editor` | `connect-editor` | Install or connect the bundled IDE-native interface through its compatible client, recover a failed connection, and open a cited location. The actual service state and compatibility are visible. |
 | `workbench-open-help` | `workbench-help` | Search or browse before setup, follow an exact guide citation, and use Help chat when its read-only policy is verified. Confirm whether any project scope was explicitly enabled. |
 | `workbench-cli` | — | Find CLI equivalents, text and JSON output, flags and refusal details. Include `airk workbench` and `airk workbench open` with its owner requirement. |
-| `workbench-terminal-chat` | — | Open `airk workbench`, choose the client, curate, preview, Send, stream, answer permission, control authorized children, Stop and save a decision. Only explicit Send starts the terminal turn, using the same host, evidence and receipts. |
+| `workbench-terminal-chat` | — | Open `airk workbench` and use the terminal keys to find commands, answer permissions, Stop and exit. |
+| `workbench-terminal-send` | — | Curate evidence, preview and explicitly confirm Send. Find the equivalent actions in the browser and VS Code. |
+| `workbench-terminal-recovery` | — | Restart or refresh, resolve Copilot folder trust, retry a stopped turn and reopen its recorded activity. |
 | `workbench-mcp` | — | Discover `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document` by their actual release names. Open each exact schema and confirm the applicable connection, disclosure and scope. |
 
 For stage views in the [original gallery](design/ui-mocks.md#all-screens),
@@ -131,7 +133,7 @@ skills, examples, generated references and citations use `airk` for the
 client and all Workbench commands and `airksvc` for the resident service.
 Use `airk` only in historical descriptions and source paths.
 [CLI parser](../../../crates/airkctl/src/cli.rs) ·
-[Workbench CLI owner](../../../crates/airkctl/src/workbench.rs)
+[Workbench CLI owner](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/workbench.rs)
 
 ## Existing content dispositions
 
@@ -207,7 +209,7 @@ instructions and retired tools are outside the released skill catalog.
 Review standalone install and repair callers before removing the
 template and preserve user-authored vendor configuration. The evaluation
 harness's separate skill is outside the Workbench release.
-[Bundled template](../../../crates/airkctl/skills/airk-tools/SKILL.md)
+[Bundled template](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/skills/airk-tools/SKILL.md)
 
 ## Release packaging and static Help
 
@@ -270,6 +272,10 @@ another release resolves there or reports its revision unavailable.
    unexpected or duplicate identities and unmapped shipped actions.
    An operation missing from both discovery and the Help map must still
    fail. Record exclusions only with a reviewed deferred or retired row.
+   When a shipped page or control has no topic that describes it under its
+   present name, record it under `gaps` with the topic, the owner and what is
+   missing. Do not map it to text about something else. The check lists every
+   gap, and `--require-complete` fails while one remains.
    Include removed UI, Answer, obsolete hook context and retired Help
    selectors in negative checks. For the build proof, run the same
    checker on a candidate fixture with `workbench` still in the
@@ -340,8 +346,8 @@ loopback continuation, and unchanged private results. Exercise the
 public selector rejection and out-of-scope and expired references.
 Check every response for the absence of conversation fields and
 canaries, including when full text is enabled.
-[Native disclosure owner](../../../crates/airk-mcp/src/workbench_reads/CONTRACT.md) ·
-[Core read contract](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md)
+[Native disclosure owner](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-mcp/src/workbench_reads/CONTRACT.md) ·
+[Core read contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/READ_CONTRACT.md)
 
 ### Top-three guide retrieval
 
@@ -362,7 +368,9 @@ Examples are starting points for the independent fixture.
 | Can I reopen records from a new workstation without the old index? | `workbench-transfer-records` |
 | How do I find covering tests? | `tests-cli` |
 | What's the local Qwen switch for ranking search results? | `workbench-local-scoring` |
-| How do I chat from a terminal with a preview and Stop? | `workbench-terminal-chat` |
+| How do I open the terminal Workbench and stop a turn? | `workbench-terminal-chat` |
+| How do I review evidence and confirm Send in the terminal? | `workbench-terminal-send` |
+| How do I recover a terminal session or inspect a trail? | `workbench-terminal-recovery` |
 | find help before choosing a project | `workbench-open-help` |
 
 Use the release publication, default Help count and byte limit, and

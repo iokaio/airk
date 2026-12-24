@@ -535,7 +535,7 @@ fn retire_missing_source_cancels_work_preserves_other_projects_and_fences_stale_
     registry
         .claim_job_id(&lease, running.id)?
         .context("source job not claimed")?;
-    let queued = registry.enqueue_internal(project, nonce(1), JobKind::Vectors, nonce(3))?;
+    let queued = registry.enqueue_internal(project, nonce(1), JobKind::Verify, nonce(3))?;
     let sibling = registry.enqueue_internal(other.binding, nonce(1), JobKind::Index, nonce(4))?;
     let observed = registry.watch(project)?;
     std::fs::remove_dir(base.join("source"))?;
@@ -635,5 +635,57 @@ fn completed_removal_never_reuses_an_unadmitted_registration_epoch() -> Result<(
         old.configuration_epoch
     )?);
     assert!(registry.is_registered(project.binding)?);
+    Ok(())
+}
+
+/// The state that Admin reads as a stop (`packages/admin/test/watchStopped.json`)
+/// is the one this write leaves, whatever reason was stored before. It keeps
+/// the last completed check, and the undated reset at a start is another state.
+#[test]
+fn a_stop_is_dated_replaces_the_reason_and_keeps_the_last_check() -> Result<()> {
+    let fixture: serde_json::Value = serde_json::from_slice(&std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/admin/test/watchStopped.json"),
+    )?)?;
+    let time = |key: &str| fixture[key].as_u64().context(key.to_owned());
+    let (stopped_ms, checked_ms) = (time("observed_unix_ms")?, time("last_reconciled_unix_ms")?);
+    let owner = tempfile::tempdir()?;
+    let mut registry = ServiceRegistry::open(owner.path(), nonce(92))?;
+    let [watched, unwatched] = ["watched", "unwatched"]
+        .map(|name| ProjectRegistration::new(format!("/{name}"), "/derived".into(), name.into()));
+    let (watched, unwatched) = (watched?, unwatched?);
+    registry.register(&watched)?;
+    registry.register(&unwatched)?;
+    registry.configure_watch(watched.binding, true)?;
+    let mut lease = ProjectLease::acquire(owner.path(), watched.binding)?;
+    registry.admit_worker(&mut lease)?;
+    registry.record_watch_roots(&lease, &[])?;
+    registry.connection.execute(
+        "UPDATE service_watch SET failure='metadata_unavailable',last_reconciled_ms=?1 WHERE project=?2",
+        params![i64::try_from(checked_ms)?, watched.binding.to_string()],
+    )?;
+    let unwatched_before = serde_json::to_value(registry.watch(unwatched.binding)?.observation)?;
+
+    registry.reset_native_watch_observations()?;
+    let reset = registry.watch(watched.binding)?.observation;
+    assert_eq!(reset.backend, WatchBackend::PeriodicFallback);
+    assert_eq!(reset.observed_unix_ms, None);
+
+    registry.record_native_watch_stopped(None, stopped_ms)?;
+    let stopped = serde_json::to_value(registry.watch(watched.binding)?.observation)?;
+    for (key, value) in fixture.as_object().context("fixture object")? {
+        assert_eq!(&stopped[key], value, "{key}");
+    }
+    assert_eq!(
+        serde_json::to_value(registry.watch(unwatched.binding)?.observation)?,
+        unwatched_before
+    );
+
+    // A folder enabled after the stop records it on its own, with the same time.
+    registry.configure_watch(unwatched.binding, true)?;
+    registry.record_native_watch_stopped(Some(unwatched.binding), stopped_ms)?;
+    let late = registry.watch(unwatched.binding)?.observation;
+    assert_eq!(late.backend, WatchBackend::Disabled);
+    assert_eq!(late.observed_unix_ms, Some(stopped_ms));
     Ok(())
 }

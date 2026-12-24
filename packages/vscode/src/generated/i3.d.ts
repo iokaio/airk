@@ -17,14 +17,14 @@ export type AcknowledgedMutationCall = {
  */
 export type AdminCode = "admin_host_refused" | "admin_origin_refused" | "admin_bearer_refused" | "admin_not_found" | "admin_operation_unknown" | "admin_method_not_allowed" | "admin_upgrade_refused" | "admin_malformed_request" | "admin_request_too_large" | "admin_stream_limit" | "admin_internal" | "not_yet_served" | "service_draining" | "admin_peer_refused" | "admin_preflight_refused" | "admin_session_invalid" | "upgrade_in_progress" | "cookie_on_bearer_plane" | "admin_review_unknown" | "admin_review_capacity" | "admin_confirmation_mismatch";
 
-/**
- * The legacy shape and its stream contract stay separate.
- */
-export type AdminEventStreamRequest = EventStreamRequest | WorkbenchEventStreamRequest;
-
-export type AgentCli = "claude" | "codex" | "copilot" | "grok" | "agy" | "gemini";
-
-export type AgentCodeOperation = "find_code" | "related_code";
+export type AgentCatalogRow = {
+    aliases: Array<string>;
+    connect_client?: ConnectClient | null;
+    display_name: string;
+    hook_client?: HookClient | null;
+    id: AgentId;
+    manage_skills: boolean;
+};
 
 /**
  * A presentation projection of the native writer outcome, never retry authority.
@@ -36,38 +36,9 @@ export type AgentConfigRefusal = {
     reason: AgentConfigRefusalReason;
 };
 
-export type AgentConfigRefusalReason = "automatic_policy" | "conflict_retained" | "outcome_unknown";
+export type AgentConfigRefusalReason = "automatic_policy" | "outcome_unknown";
 
-export type AgentContinuation = {
-    state: "complete";
-} | {
-    reason: AgentContinuationReason;
-    state: "unavailable";
-};
-
-export type AgentContinuationReason = "incomplete_member_coverage";
-
-export type AgentCoverage = "complete" | "partial" | "unavailable" | "unqueried";
-
-export type AgentCoverageReason = "count_limit" | "byte_limit" | "deadline" | "source_check_limit" | "source_unconfirmed" | "root_unavailable" | "member_unavailable" | "shared_budget_exhausted" | "member_not_queried";
-
-export type AgentDecisionChoice = "allow" | "deny";
-
-export type AgentEvidence = {
-    continuation: AgentContinuation;
-    effective_budget: SharedBudgets;
-    members: Array<AgentMemberEvidence>;
-    operation: AgentCodeOperation;
-    schema: string;
-};
-
-export type AgentLocation = {
-    indexed_range: LineRange;
-    live_range?: LineRange | null;
-    origin: RankedOrigin;
-    result_pointer: string;
-    source_state: AgentSourceState;
-};
+export type AgentId = "claude" | "copilot" | "grok" | "agy" | "codex" | "gemini" | "cursor" | "roo" | "junie";
 
 /**
  * Exact text to merge into the named configuration file; never replace unrelated entries.
@@ -80,243 +51,182 @@ export type AgentManualEntry = {
     text: string;
 };
 
-export type AgentMemberEvidence = {
-    admitted_source_root_ids: Array<string>;
-    coverage: AgentCoverage;
-    index_id: string;
-    locations: Array<AgentLocation>;
-    reasons: Array<AgentCoverageReason>;
+export type AgentSetupApply = {
+    action: ClientAction;
+    client: SkillClient;
+    default: string | null;
+    request_id: string;
 };
 
-export type AgentPermissionPolicy = {
-    agent: AgentCli;
-    full_access_acknowledged: boolean;
-    saved_level?: PermissionLevel | null;
-    settings_revision: string;
+export type AgentSetupConfig = {
+    client: SkillClient;
+    default: string | null;
 };
 
-export type AgentSkillInventory = {
-    agent: AgentCli;
-    executable?: string | null;
-    home: string;
-    readers: Array<AgentCli>;
-    skills: Array<SkillRow>;
+export type AgentSetupPreview = {
+    action: ClientAction;
+    client: SkillClient;
+    default: string | null;
 };
 
-export type AgentSourceState = "current" | "moved" | "unchecked" | "indexed_only";
+export type AgentSetupStatus = {
+    choices: Array<DefaultLocation>;
+    clients: Array<ClientStatus>;
+    endpoint: string;
+};
 
-export type AssertionOutcome = "passed" | "failed";
+export type AgentSetupTest = {
+    client: SkillClient;
+};
+
+/**
+ * What the owner sees of the calls that agents made to AIRK.
+ */
+export type AgentUsage = {
+    /**
+     * The first day that is covered, also when it had no call. A period that
+     * is longer than the covered days starts here.
+     */
+    first_day: UtcDay;
+    /**
+     * Why the counts can be too low. Null when nothing is missing.
+     */
+    incomplete: UsageLoss | null;
+    /**
+     * Today, when the counts were read.
+     */
+    last_day: UtcDay;
+    /**
+     * One entry for each of [`PERIODS`].
+     */
+    periods: Array<UsagePeriod>;
+    /**
+     * The tools that agents have now, in the order of the catalog.
+     */
+    tools: Array<string>;
+};
+
+/**
+ * The read takes no choice: both periods come from one moment.
+ */
+export type AgentUsageRequest = Record<string, never>;
 
 export type Authorization = "owner_pipe" | "window_lease" | "admin_local" | "admin_local_read";
 
-export type Binding = {
-    arg: string;
-    from: string;
-    select: string;
-};
+export type ClientAction = "connect" | "disconnect";
 
-export type BlockReason = "stale_preview" | "invalid_draft" | "oversized_pins" | "request_too_large";
-
-export type BrowserConfirmTurn = {
-    click_id: Incarnation;
-    conversation_id: Incarnation;
-    send_anyway?: boolean;
-};
-
-export type BrowserFeedbackRequest = {
-    action: "form";
-} | {
-    action: "prepare";
-    fields: Array<string>;
-    include_diagnostics: boolean;
-    kind: WorkbenchFeedbackKind;
-    owner_generation: Incarnation;
-    title: string;
-} | {
-    action: "request_review";
-    owner_generation: Incarnation;
-    review_id: Incarnation;
-} | {
-    action: "status";
-    owner_generation: Incarnation;
-    review_id: Incarnation;
-};
-
-export type BrowserFeedbackResult = {
-    field_limit: number;
-    owner_generation: Incarnation;
-    report_types: Array<WorkbenchFeedbackKindForm>;
-    status: "form";
-    title_limit: number;
-} | {
-    body: string;
-    destination: string;
-    notice: string;
-    owner_generation: Incarnation;
-    redactions: Array<WorkbenchFeedbackRedaction>;
-    review_id: Incarnation;
-    status: "prepared";
-    title: string;
-} | {
-    review_id: Incarnation;
-    status: "pending";
-} | {
-    handoff?: WorkbenchFeedbackHandoff | null;
-    issue_url?: string | null;
-    message: string;
-    outcome: string;
-    review_id: Incarnation;
-    status: "finished";
-};
-
-export type BrowserPermissionDecision = {
-    choice_id: string;
-    click_id: Incarnation;
-    conversation_id: Incarnation;
-    owner_generation: Incarnation;
-    permission_id: Incarnation;
-};
-
-export type BrowserPermissionOutcome = {
-    permission_id: Incarnation;
-    status: "permission_relayed";
-};
-
-export type BrowserPrepareTurn = {
-    adapter_id: string;
-    conversation_id: Incarnation;
-    draft: TurnDraft;
-    edit_mode: EditMode;
-    history: History;
-    permission_revision?: string | null;
-    selection: WindowScopeSelection;
-    turn_kind: TurnKind;
-    viewed_revision: Incarnation;
-    working_directory: string;
-};
-
-export type BrowserPreview = {
-    binding: BrowserPreviewBinding;
-    click_id?: Incarnation | null;
-    evidence_warnings: Array<WorkbenchEvidenceWarning>;
-    outcome: BrowserPreviewOutcome;
-    owner_generation: Incarnation;
-    screen_context_scoring?: WorkbenchContextSelection | null;
-};
-
-export type BrowserPreviewBinding = {
-    adapter_id: string;
-    adapter_version: string;
-    destination: string;
-    effective_edit_mode: EditMode;
-    intended_write_folder?: string | null;
-    permission_revision?: string | null;
-    turn_kind: TurnKind;
-    working_directory: string;
-};
-
-export type BrowserPreviewOutcome = {
-    attachment_utf8: string;
-    receipt: PacketReceipt;
-    status: "ready";
-} | {
-    attachment_budget_bytes?: number | null;
-    omissions: Array<Omission>;
-    pin_ids: Array<Incarnation>;
-    reason: BlockReason;
-    required_bytes?: number | null;
-    status: "blocked";
-};
-
-export type BrowserRecipeRequest = {
-    request: RecipeMutation;
-    selection: WindowScopeSelection;
-};
-
-export type BrowserTurnAddress = {
-    click_id: Incarnation;
-    conversation_id: Incarnation;
-    owner_generation: Incarnation;
-};
-
-export type BrowserTurnConfirmation = {
-    phase: WorkbenchTurnPhase;
-    status: "turn";
-    stop_status: WorkbenchStopStatus;
-} | {
-    code: string;
-    status: "refused";
-} | {
-    sources: Array<WorkbenchSnapshotWarning>;
-    status: "snapshot_warning";
-} | {
-    status: "unknown";
-};
-
-export type Budgets = {
-    calls?: number;
-    fanout?: number;
-    max_bytes?: number;
-    seconds?: number;
-};
-
-export type Capture = "outline" | "full_text";
-
-export type CaseAssertion = {
-    check_id: Sha256Digest;
-    expect: CaseExpectation;
-    literal_sha256: Sha256Digest;
-    outcome: AssertionOutcome;
-};
-
-export type CaseAvailability = {
-    status: "qualified";
-} | {
-    reason: CaseRefusal;
-    status: "unavailable";
-};
-
-export type CaseBuild = {
-    artifact_sha256: Sha256Digest;
-    declared_revision: string | null;
-    relative_path: string;
-    source_root_id: SourceRootId;
-};
-
-export type CaseExpectation = "present" | "absent";
-
-export type CaseOutput = {
-    content_sha256: Sha256Digest;
-    locator: string;
-};
-
-export type CaseRefusal = "out_of_scope" | "stale" | "custody_unavailable" | "no_witnessed_run" | "build_mismatch" | "fixture_changed" | "format_mismatch" | "assertions_mismatch" | "output_not_from_run" | "assertion_failed";
-
-export type CaseRequiredCheck = {
-    expect: CaseExpectation;
-    literal_sha256: Sha256Digest;
-};
-
-export type CaseSelection = {
-    assertions: Array<CaseRequiredCheck>;
-    build: CaseBuild;
-    fixture: SourceLocator;
+/**
+ * Exact text and its place, for a person who edits the file by hand.
+ */
+export type ClientConfig = {
+    chosen_by: FileChosenBy;
+    client: SkillClient;
+    /**
+     * The client's own command for the same entry, where it has one.
+     */
+    command?: string | null;
+    file: string;
+    /**
+     * `json` or `toml`.
+     */
     format: string;
-    project_id: string;
+    note: string;
+    scope: Scope;
+    text: string;
 };
 
-export type CaseWitness = {
-    assertions: Array<CaseAssertion>;
-    build: CaseBuild;
-    case_id: Sha256Digest;
-    exit_code: number;
-    fixture: SourceLocator;
-    format: string;
-    output: CaseOutput;
-    project_id: string;
+export type ClientFamily = "unknown" | "native_scheduler" | "cli" | "vscode" | "claude_code" | "codex" | "cursor" | "gemini" | "cline" | "roo" | "junie" | "copilot_cli" | "open_code" | "kilo" | "amazon_q" | "windsurf" | "workbench" | "antigravity" | "grok" | "explorer" | "connection_test";
+
+/**
+ * One change, before or after it was made.
+ */
+export type ClientResult = {
+    action: ClientAction;
+    after?: string | null;
+    /**
+     * AIRK's entries as they are, without the values of fields that AIRK
+     * does not write.
+     */
+    before?: string | null;
+    change: EntryChange;
+    /**
+     * Whether the file is different now.
+     */
+    changed: boolean;
+    chosen_by: FileChosenBy;
+    client: SkillClient;
+    default?: DefaultLocation | null;
+    file: string;
+    file_exists: boolean;
+    note: string;
+    other_entries: Array<OtherEntry>;
+    /**
+     * The resolved project folder, when the caller named one.
+     */
+    project_folder?: string | null;
+    scope: Scope;
+    /**
+     * Null when the change covers several entries or none.
+     */
+    server_key?: string | null;
+    /**
+     * Null for a disconnect.
+     */
+    url?: string | null;
+    warnings: Array<SetupWarning>;
 };
 
-export type CitationRefusal = "out_of_scope" | "invalid_snapshot" | "missing" | "expired";
+/**
+ * One change, before or after it was made.
+ */
+export type ClientReview = {
+    action: ClientAction;
+    after?: string | null;
+    /**
+     * AIRK's entries as they are, without the values of fields that AIRK
+     * does not write.
+     */
+    before?: string | null;
+    change: EntryChange;
+    chosen_by: FileChosenBy;
+    client: SkillClient;
+    default?: DefaultLocation | null;
+    expires_at_unix_ms: number;
+    file: string;
+    file_exists: boolean;
+    other_entries: Array<OtherEntry>;
+    /**
+     * The resolved project folder, when the caller named one.
+     */
+    project_folder?: string | null;
+    /**
+     * Send it with the same request to make this change.
+     */
+    request_id: string;
+    scope: Scope;
+    /**
+     * Null when the change covers several entries or none.
+     */
+    server_key?: string | null;
+    /**
+     * Null for a disconnect.
+     */
+    url?: string | null;
+    warnings: Array<SetupWarning>;
+};
+
+/**
+ * A signed-in owner's observation of AIRK's entry in one known file.
+ */
+export type ClientStatus = {
+    chosen_by?: FileChosenBy | null;
+    client: SkillClient;
+    configured_scope?: string | null;
+    default?: DefaultLocation | null;
+    file?: string | null;
+    in_settings_file: boolean;
+    issue?: string | null;
+};
 
 /**
  * How a destructive row's typed text is checked (U98). The service reads
@@ -329,62 +239,58 @@ export type Confirmation = "catalog_target" | "plan_id" | "storage_target";
  */
 export type Conformance = "P1" | "P2" | "P3" | "P4" | "P5" | "P6" | "P7" | "P8" | "P9";
 
-export type Disposition = "request_owner_approval" | "offer_patch" | "hold_sign_off" | "accept_wording";
+export type ConnectClient = "claude" | "codex" | "vscode";
 
-export type DispositionAction = {
-    action: "save";
-    author: string;
-    disposition: Disposition;
-    evidence: Array<DispositionEvidence>;
-    text: string;
-} | {
-    action: "reopen";
-} | {
-    action: "read_detail";
-    record_id: WorkbenchId;
-} | {
-    action: "qualify_case";
-    case: CaseSelection;
-    run_id: WorkbenchId;
-} | {
-    action: "accept_case";
-    author: string;
-    case: CaseSelection;
-    run_id: WorkbenchId;
-    text: string;
-} | {
-    action: "reopen_case";
-} | {
-    action: "read_case_detail";
-    record_id: WorkbenchId;
-} | {
-    action: "read_case_run";
-    run_id: WorkbenchId;
-};
-
-export type DispositionCitation = {
-    id: WorkbenchId;
-    locator: SourceLocator;
-    snapshot_status?: SnapshotStatus;
-    status: "available";
-} | {
-    id: WorkbenchId;
-    reason: CitationRefusal;
-    status: "unavailable";
-};
-
-export type DispositionEvidence = {
-    excerpt?: string | null;
+export type ConnectionReport = {
+    citation?: OpenedCitation | null;
+    client: SkillClient;
+    configured_scope?: string | null;
+    file: string;
     /**
-     * Stable caller identity for an idempotent save.
+     * Only the agent route fills these two and `citation`.
      */
-    id: WorkbenchId;
-    locator: SourceLocator;
+    location?: TestedLocation | null;
+    note: string;
+    scope: Scope;
+    /**
+     * From AIRK's entry; null until the endpoint stage found it.
+     */
+    server_key?: string | null;
+    /**
+     * Always the five stages, in their order.
+     */
+    stages: Array<StageReport>;
+    tools?: number | null;
+    url?: string | null;
+    /**
+     * All five stages passed.
+     */
+    verified: boolean;
 };
 
-export type EditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
+/**
+ * Where the client starts to search. It gives no access.
+ */
+export type DefaultLocation = {
+    available: number;
+    /**
+     * The folders that it covers, and how many of them agents may read.
+     */
+    folders: number;
+    /**
+     * The stable ID, so that a later rename does not disconnect the client.
+     */
+    id: string;
+    kind: LocationKind;
+    name: string;
+};
 
 export type Effect = "read" | "mutation" | "destructive";
+
+/**
+ * What an apply writes.
+ */
+export type EntryChange = "add" | "update" | "remove" | "none";
 
 /**
  * Every admin API body, including the session exchange and logout.
@@ -407,74 +313,29 @@ export type ErrorBody = {
  */
 export type ErrorClass = "malformed" | "unauthenticated" | "forbidden" | "not_found" | "method_not_allowed" | "too_large" | "internal" | "unavailable" | "refused";
 
-export type EventStreamRequest = {
-    cursor?: string | null;
-};
-
-export type EvidenceDraft = {
-    edit: EvidenceEdit;
-    id: Incarnation;
-    lines: ExcerptLines | null;
-    origin: EvidenceOrigin;
-    original_text: string;
-    pinned: boolean;
-    removed: boolean;
-};
-
-export type EvidenceEdit = "original" | {
-    trim: {
-        end: number;
-        start: number;
-    };
-} | {
-    replace: string;
-};
-
-export type EvidenceOrigin = QualifiedOrigin | ScreenEvidenceOrigin;
-
-export type ExcerptLines = {
-    first: number;
-    last: number;
-};
-
-export type ExcerptState = "location_only" | "source_excerpt" | "edited_excerpt";
-
 export type FailureEnvelope = {
     error: ErrorBody;
     ok: false;
     /**
-     * Receipt-only recovery handle for an unknown generated mutation
-     * (§4.4.1). It holds the original identity in this admin session and
-     * never authorizes another mutation or a different receipt operation.
+     * The handle of a prepared mutation whose outcome is unknown (§4.4.1).
+     * It never authorizes another mutation.
      */
     review?: string | null;
     schema: "airk-admin/1";
 };
 
-export type History = {
-    kind: "fresh";
-} | {
-    kind: "resume";
-    vendor_session_id: string;
-};
+/**
+ * Why this file and no other.
+ */
+export type FileChosenBy = "codex_home" | "claude_config_dir" | "copilot_home" | "vscode_portable" | "default" | "project_folder";
 
-export type HistoryChoice = "keep" | "exclude";
-
-export type HistoryDraft = {
-    choice: HistoryChoice;
-    entry: HistoryEntry;
-};
-
-export type HistoryEntry = {
-    role: HistoryRole;
-    text: string;
-};
-
-export type HistoryRole = "user" | "assistant";
+/**
+ * `Copilot` is GitHub Copilot's CLI and its VS Code agent, which share one user
+ * hook configuration.
+ */
+export type HookClient = "claude-code" | "codex" | "copilot";
 
 export type Idempotency = "read" | "request_key" | "operation_digest" | "natural";
-
-export type Incarnation = string;
 
 export type IndexId = string;
 
@@ -499,28 +360,23 @@ export type LineRange = {
     start: number;
 };
 
+export type LocationKind = "folder" | "group";
+
 export type LogKind = "service_started" | "shutdown_requested" | "idle_exit" | "signal_exit" | "service_stopped" | "service_failed" | "previous_instance_ended_without_record" | "control_failed" | "control_capacity" | "peer_rejected" | "connection_failed" | "worker_failed" | "job_failed" | "worker_stopped" | "model_failed" | "model_recovery" | "model_stopped" | "source_worker_failed" | "source_traversal_unavailable" | "source_traversal_recovered" | "source_project_removed" | "project_removal_completed" | "project_removal_failed" | "metadata_unavailable" | "records_dropped";
 
-export type LogRecord = {
-    code?: string | null;
-    count: number;
-    instance: string;
-    job?: string | null;
-    kind: LogKind;
-    message?: string | null;
-    observed_unix_ms: number;
-    previous_exit?: PreviousServiceExit | null;
-    process?: ResidentProcess | null;
-    project?: string | null;
+export type LoginStartupStatus = {
+    /**
+     * What the registration starts, as the OS records it.
+     */
+    command?: string | null;
+    detail?: string | null;
+    registered: boolean;
     schema: number;
-};
-
-/**
- * Native refusal carrying a positive delay before repeating the same read.
- */
-export type ManagementRetry = {
-    code: string;
-    retry_after_ms: number;
+    /**
+     * False where the service cannot manage it. `registered` is then unknown
+     * and reported false.
+     */
+    supported: boolean;
 };
 
 export type ManualClient = "claude" | "codex" | "vscode";
@@ -536,20 +392,25 @@ export type ManualScope = "project" | "user";
  */
 export type MutationPreparation = {
     preparation: string;
+};
+
+/**
+ * The passage that the test opened again.
+ */
+export type OpenedCitation = {
     /**
-     * The exact native receipt read available after uncertainty. Absence is
-     * honest lack of a canonical receipt, never permission to replay.
+     * Null for a place in a document.
      */
-    receipt_operation?: string | null;
+    lines?: LineRange | null;
+    path: string;
 };
 
-export type Omission = {
-    item_id: Incarnation;
-    reason: OmissionReason;
-    secret_rule: SecretRule | null;
+/**
+ * The page takes the opening that `/admin/enter` named in the address.
+ */
+export type OpeningRequest = {
+    open: string;
 };
-
-export type OmissionReason = "user_removed" | "secret_redaction" | "budget";
 
 export type OperationRow = {
     authorization: Array<Authorization>;
@@ -574,61 +435,13 @@ export type OperationRow = {
     surfaces: Array<Surface>;
 };
 
-export type Output = {
-    max_bytes?: number;
-    view?: string;
-};
-
-export type PacketReceipt = {
-    attachment_budget_bytes: number;
-    attachment_bytes: number;
-    context_enabled: boolean;
-    destination: string;
-    draft_revision: Incarnation;
-    included_item_ids: Array<Incarnation>;
-    omissions: Array<Omission>;
-    packet_id: Incarnation;
-    packet_sha256: Sha256Digest;
-};
-
 /**
- * The helper accepts a closed change and a reviewed settings revision. It cannot
- * turn a browser request into a generic owner-settings write.
+ * An entry of AIRK that this change leaves as it is.
  */
-export type PermissionChange = {
-    action: "save";
-    level: PermissionLevel;
-} | {
-    action: "clear";
-} | {
-    action: "acknowledge_full_access";
-} | {
-    action: "revoke_full_access";
-};
-
-export type PermissionLevel = "full_access" | "automatic" | "ask_before_editing";
-
-export type PermissionQuery = {
-    agent: AgentCli;
-    draft?: PermissionLevel | null;
-};
-
-export type PermissionReview = {
-    acknowledgement_required: boolean;
-    action_token?: Incarnation | null;
-    effective?: PermissionLevel | null;
-    policy: AgentPermissionPolicy;
-    requested: RequestedPermission;
-    warning: string;
-};
-
-export type PermissionSource = "factory" | "saved" | "draft";
-
-export type PermissionUpdate = {
-    action_token?: Incarnation | null;
-    agent: AgentCli;
-    change: PermissionChange;
-    expected_revision: string;
+export type OtherEntry = {
+    container_path: Array<string>;
+    file: string;
+    server_key: string;
 };
 
 /**
@@ -655,158 +468,6 @@ export type PreviousServiceExit = {
      * Absent for a predecessor that did not record its process identity.
      */
     process_id?: number | null;
-};
-
-export type ProjectDispositionOutcome = {
-    case_id: Sha256Digest;
-    fixture_status?: SnapshotStatus | null;
-    run_id: WorkbenchId;
-    status: "case_qualified";
-} | {
-    reason: CaseRefusal;
-    status: "case_unavailable";
-} | {
-    case_id: Sha256Digest;
-    evidence: RecordReference;
-    fixture_status?: SnapshotStatus | null;
-    id: WorkbenchId;
-    retention: Retention;
-    run_id: WorkbenchId;
-    saved_at_ms: number;
-    status: "case_accepted";
-} | {
-    availability: CaseAvailability;
-    evidence_id: WorkbenchId;
-    fixture_status?: SnapshotStatus | null;
-    id: WorkbenchId;
-    recorded_by: string;
-    retention: Retention;
-    saved_at_ms: number;
-    status: "case_found";
-} | {
-    availability: CaseAvailability;
-    fixture_status?: SnapshotStatus | null;
-    receipt: CaseWitness;
-    run_id: WorkbenchId;
-    status: "case_run_detail";
-} | {
-    capture?: Capture | null;
-    evidence: Array<RecordReference>;
-    evidence_omitted: boolean;
-    id: WorkbenchId;
-    retention: Retention;
-    saved_at_ms: number;
-    status: "saved";
-} | {
-    status: "recording_off";
-} | {
-    status: "missing";
-} | {
-    status: "expired";
-} | {
-    author: string;
-    citations: Array<DispositionCitation>;
-    disposition: Disposition;
-    id: WorkbenchId;
-    retention: Retention;
-    saved_at_ms: number;
-    status: "found";
-} | {
-    id: WorkbenchId;
-    status: "note_detail";
-    text: string;
-} | {
-    excerpt?: string | null;
-    excerpt_state: ExcerptState;
-    id: WorkbenchId;
-    locator: SourceLocator;
-    snapshot_status?: SnapshotStatus;
-    status: "evidence_detail";
-};
-
-export type ProjectDispositionRequest = {
-    id: WorkbenchId;
-    index_id: IndexId;
-    request: DispositionAction;
-    selection: WindowScopeSelection;
-};
-
-export type PublicationMemberRef = {
-    member: number;
-};
-
-export type QualifiedOrigin = {
-    index_id: IndexId;
-    project_ids: Array<string>;
-    publication: RevisionEnvelope;
-    source_relative_path: string;
-    source_root_id: string;
-};
-
-export type RankedOrigin = {
-    index_id: string;
-    project_ids: Array<string>;
-    publication_ref: PublicationMemberRef;
-    source_relative_path: string;
-    source_root_id: string;
-};
-
-export type ReadRefusal = "unsupported" | "model_absent" | "integrity" | "insufficient_host_memory" | "budget" | "busy" | "timed_out" | "configuration_changed" | "runtime";
-
-export type RecipeMutation = {
-    id: WorkbenchId;
-    operation: "save_query";
-    recipe: SavedQuery;
-} | {
-    id: WorkbenchId;
-    operation: "save_read_plan";
-    recipe: ReusableReadPlan;
-} | {
-    class: RecordClass;
-    id: WorkbenchId;
-    operation: "preview_removal";
-} | {
-    class: RecordClass;
-    expected_snapshot: Sha256Digest;
-    id: WorkbenchId;
-    operation: "remove";
-} | {
-    class: RecordClass;
-    expected_snapshot: Sha256Digest;
-    id: WorkbenchId;
-    operation: "export_record";
-} | {
-    classes: Array<RecordClass>;
-    operation: "export_classes";
-} | {
-    bundle: string;
-    classes: Array<RecordClass>;
-    operation: "preview_bundle";
-} | {
-    bundle: string;
-    operation: "apply_bundle";
-    review: Incarnation;
-};
-
-export type RecordClass = "conversation" | "brief" | "decision" | "selected_evidence" | "change_report" | "review_note" | "activity" | "saved_query" | "reusable_read_plan";
-
-/**
- * The fixed Detail operation accepts one saved record in one project member.
- */
-export type RecordDetailsRequest = {
-    index_id: string;
-    ref: WorkReadRef;
-};
-
-export type RecordLineRange = {
-    first: number;
-    last: number;
-};
-
-export type RecordReference = {
-    class: RecordClass;
-    id: WorkbenchId;
-    locator: SourceLocator | null;
 };
 
 /**
@@ -840,63 +501,6 @@ export type RequestProgress = {
  */
 export type RequestState = "submitted" | "accepted" | "completed" | "refused" | "unknown";
 
-export type RequestedPermission = {
-    level: PermissionLevel;
-    source: PermissionSource;
-};
-
-/**
- * The process identity attached by the resident service's log writer.
- */
-export type ResidentProcess = {
-    process_id: number;
-    /**
-     * Windows creation FILETIME, high word first, kept exact in JSON.
-     */
-    windows_created?: WindowsCreationTime | null;
-};
-
-export type ResourceConfiguration = {
-    background_io_bytes_per_second?: number | null;
-    extraction_threads?: number | null;
-    inference_threads?: number | null;
-    memory_bytes?: number | null;
-    preset: ResourcePreset;
-    query_concurrency?: number;
-};
-
-export type ResourcePreset = "balanced" | "responsive" | "throughput";
-
-export type Retention = {
-    expires_at_ms: number | null;
-    mode: RetentionMode;
-};
-
-export type RetentionMode = "days_90" | "until_removed";
-
-export type ReusableReadPlan = {
-    capture: Capture;
-    inputs: ReusableReadPlanInputs | null;
-    title: string;
-};
-
-/**
- * The caller's inputs for fresh preparation of a bounded native plan.
- * Preparation adds the current publication and scope under the native owner.
- */
-export type ReusableReadPlanInputs = {
-    budgets: Budgets;
-    output: Output;
-    path_prefix: string;
-    steps: Array<Step>;
-    tier?: string | null;
-    verification?: VerificationMode | null;
-    verification_deadline_ms?: number | null;
-    verification_max_bytes?: number | null;
-    verification_max_sources?: number | null;
-    verification_scope?: VerificationScope | null;
-};
-
 /**
  * The body of a call to a row with a review-mode request key or a
  * confirmation (U98). Every other row's body is the bare method object.
@@ -913,105 +517,12 @@ export type ReviewedCall = {
     review?: string | null;
 };
 
-export type RevisionEnvelope = {
-    collection: string;
-    generation: number;
-    incarnation: Incarnation;
-    revision: Sha256Digest;
-    token: RevisionToken;
-};
-
-export type RevisionToken = string;
-
-export type SavedEvidenceKind = "code" | "document" | "configuration" | "unknown";
-
-export type SavedQuery = {
-    capture: Capture;
-    inputs: SavedQueryInputs | null;
-    title: string;
-};
+export type Scope = "project" | "user";
 
 /**
- * The portable search form. Absence preserves native configured defaults.
+ * What keeps the service running now, also when it need not stay.
  */
-export type SavedQueryInputs = {
-    evidence_kind?: SavedEvidenceKind | null;
-    exclude_path_prefix?: string | null;
-    full_chunks?: boolean | null;
-    language?: string | null;
-    limit?: number | null;
-    max_bytes?: number | null;
-    mode?: SavedSearchMode | null;
-    path_prefix?: string | null;
-    query: string;
-};
-
-export type SavedSearchMode = "lexical" | "vector" | "hybrid";
-
-/**
- * Public selection identity; deliberately omits the nonce and service instance.
- */
-export type ScopeSelectionObservation = {
-    catalog_revision: number;
-    owner: SelectionOwnerKind;
-    scope_identity: Sha256Digest;
-};
-
-/**
- * Project-only diagnostics. The owner-wide ring counters are deliberately absent.
- */
-export type ScopedLogPage = {
-    project: string;
-    records: Array<LogRecord>;
-    schema: number;
-    tail_truncated: boolean;
-};
-
-/**
- * One bounded read for the project binding already carried by diagnostic jobs.
- */
-export type ScopedLogRequest = {
-    limit: number;
-    project: string;
-};
-
-/**
- * The optional ordering of a canonical frozen Search reply. Positions index
- * its untouched ordinary hit list (or the combined ordinary ranking).
- */
-export type ScoredSearchPosition = {
-    ordinary_rank: number;
-    score: number;
-    /**
-     * Present when the pair exceeded the model input: the hit was scored on
-     * the first N tokens of its passage. The hit keeps its full text.
-     */
-    scored_passage_tokens?: number | null;
-};
-
-/**
- * The service management scoring read takes an empty object.
- */
-export type ScoringStatusRequest = Record<string, never>;
-
-export type ScreenContextOrigin = {
-    operation: ScreenOperation;
-    read_scope_id: Sha256Digest;
-};
-
-export type ScreenEvidenceOrigin = {
-    screen_context: ScreenContextOrigin;
-};
-
-export type ScreenOperation = "review_changes" | "covering_tests" | "related_code" | "session_map";
-
-export type SecretRule = "sensitive_path" | "private_key_marker" | "credential_key" | "credential_prefix";
-
-/**
- * The owner plane of an in-memory selection grant (W4 window, A2 admin,
- * or a U105 open agent connection).
- */
-export type SelectionOwnerKind = "window" | "admin" | "agent";
+export type ServiceNeed = "watched_folders" | "work" | "connection" | "browser_session";
 
 /**
  * One change: a key with its new value, or with none to restore its default.
@@ -1032,7 +543,7 @@ export type SettingEntry = {
     group: string;
     key: string;
     /**
-     * `boolean`, `integer`, `number`, `choice`, `text` or `words`.
+     * `boolean`, `integer`, `choice`, `text` or `words`.
      */
     kind: string;
     max_items?: number | null;
@@ -1127,102 +638,348 @@ export type SettingsSection = {
     values: Record<string, unknown>;
 };
 
-export type Sha256Digest = string;
+export type SetupWarning = "default_partial" | "entry_disabled";
 
-/**
- * One total budget, allocated without multiplying allowances by member count.
- * Zero allocations are explicit unqueried members, never successful zero hits.
- */
-export type SharedBudgets = {
-    deadline_ms: number;
-    limit: number;
+export type SkillAction = "install" | "update" | "remove";
+
+export type SkillApply = {
+    action: SkillAction;
+    client: SkillClient;
     /**
-     * U107: every member's count allocation, exactly (1..=100); `limit` is
-     * then the overall cap. Absent, the encoding is the pre-U107 one and the
-     * count budget is split evenly. Byte, deadline and verification budgets
-     * stay shared either way.
+     * The client's name, for a removal.
      */
-    limit_per_index?: number | null;
-    max_bytes: number;
-    verification_deadline_ms: number;
-    verification_max_bytes: number;
-    verification_max_sources: number;
+    confirm?: string | null;
+    /**
+     * The identity of the review that the user approved.
+     */
+    request_id: string;
+    selection: SkillSelection;
+    shared?: boolean;
 };
-
-export type SkillAction = "install" | "update" | "remove" | "restore";
 
 export type SkillChange = {
+    plan: SkillPlan;
+    skill: SkillRow;
+};
+
+/**
+ * Three separate facts. Files on the disk prove neither of the others.
+ */
+export type SkillChecks = {
+    client_discovery: SkillFact;
+    files: SkillFact;
+    verified_read: SkillFact;
+};
+
+/**
+ * A client whose personal skill folder its vendor documents.
+ */
+export type SkillClient = "codex" | "claude" | "vscode" | "copilot" | "grok" | "antigravity";
+
+export type SkillCompare = {
+    client: SkillClient;
+    name: string;
+    shared?: boolean;
+};
+
+/**
+ * One file of a comparison. A text is absent when the file is missing, too
+ * large for a skill or not text, and when `omitted` says so.
+ */
+export type SkillComparedFile = {
+    local_text?: string | null;
+    /**
+     * A text was left out because the comparison reached its size limit.
+     */
+    omitted: boolean;
+    path: string;
+    release_text?: string | null;
+    /**
+     * Absent when both files are equal.
+     */
+    state?: SkillFileState | null;
+};
+
+export type SkillComparison = {
+    destination: SkillDestination;
+    /**
+     * Empty when the entry cannot be compared; the skill's reason says why.
+     */
+    files: Array<SkillComparedFile>;
+    release: string;
+    skill: SkillRow;
+};
+
+/**
+ * The folder of one inventory, review or result.
+ */
+export type SkillDestination = {
+    chosen_by: SkillFolderSource;
+    client: SkillClient;
+    exists: boolean;
+    /**
+     * Other folders that this client reads and that AIRK did not look into,
+     * because another account can change them or a link leads there.
+     */
+    not_checked: Array<string>;
+    path: string;
+    /**
+     * The known clients that read this folder. Others may read it too.
+     */
+    readers: Array<SkillClient>;
+    shared: boolean;
+};
+
+/**
+ * Whether AIRK knows one of the three facts about an installed skill.
+ */
+export type SkillFact = "verified" | "needs_review" | "not_observed";
+
+/**
+ * A file that differs from AIRK's receipt, or from the release when there is
+ * no receipt.
+ */
+export type SkillFileRow = {
+    /**
+     * Relative to the skill's folder, with `/`.
+     */
+    path: string;
+    state: SkillFileState;
+};
+
+export type SkillFileState = "changed" | "missing" | "extra";
+
+/**
+ * One known folder.
+ */
+export type SkillFolder = {
+    client: SkillClient;
+    /**
+     * `~/.agents/skills` instead of the client's own folder.
+     */
+    shared?: boolean;
+};
+
+/**
+ * Why the folder is where it is.
+ */
+export type SkillFolderSource = "default" | "CLAUDE_CONFIG_DIR" | "COPILOT_HOME";
+
+export type SkillInventory = {
+    checks: SkillChecks;
+    destination: SkillDestination;
+    /**
+     * Staging folders that a run left when it stopped or could not clear up.
+     * They can hold copies of skills that AIRK moved there, and AIRK does not
+     * touch them again. A path goes away when nothing stands there.
+     */
+    left_behind: Array<string>;
+    release: string;
+    /**
+     * An AIRK program of this account is changing skills now. A path in
+     * `left_behind` can then be the one that it is using.
+     */
+    running: boolean;
+    skills: Array<SkillRow>;
+};
+
+export type SkillOperation = {
     action: SkillAction;
-    agent: AgentCli;
-    expected_revision: string;
-    skill: string;
+    client: SkillClient;
+    selection: SkillSelection;
+    shared?: boolean;
 };
 
-export type SkillFailure = {
+/**
+ * The same skill name in another folder that this client reads.
+ */
+export type SkillOtherCopy = {
+    path: string;
+    wins: SkillPrecedence;
+};
+
+export type SkillOutcome = "installed" | "updated" | "removed" | "unchanged" | "kept" | "failed" | "pending";
+
+export type SkillOutcomeCounts = {
+    failed: number;
+    installed: number;
+    kept: number;
+    pending: number;
+    removed: number;
+    unchanged: number;
+    updated: number;
+};
+
+export type SkillOutcomeRow = {
+    /**
+     * Why the skill failed. A skill that did change can have one too, when
+     * the disk did not confirm that the change is durable.
+     */
+    error?: SkillRefusal | null;
+    /**
+     * Read from the disk after the change.
+     */
+    outcome: SkillOutcome;
+    /**
+     * Read from the disk after the change.
+     */
+    skill: SkillRow;
+};
+
+/**
+ * What a review would do with one selected skill.
+ */
+export type SkillPlan = "install" | "update" | "remove" | "unchanged" | "kept";
+
+export type SkillPlanCounts = {
+    install: number;
+    kept: number;
+    remove: number;
+    unchanged: number;
+    update: number;
+};
+
+/**
+ * Which of two copies with one name the client uses.
+ */
+export type SkillPrecedence = "this" | "other" | "unknown";
+
+export type SkillReason = "linked" | "unreadable" | "writable_by_others" | "not_a_folder" | "no_receipt" | "receipt_unreadable" | "newer_release" | "not_in_release";
+
+/**
+ * Why nothing was done. The code is stable, the message is not.
+ */
+export type SkillRefusal = {
     code: string;
-    detail: string;
-    recovery_locations: Array<string>;
-    uncertain: boolean;
+    message: string;
+    /**
+     * The same request may succeed later without a change.
+     */
+    retryable: boolean;
 };
 
-export type SkillMutationResult = AgentSkillInventory | {
-    skill_error: SkillFailure;
+export type SkillResult = {
+    action: SkillAction;
+    checks: SkillChecks;
+    /**
+     * Every selected skill has the requested state, and none failed.
+     */
+    complete: boolean;
+    counts: SkillOutcomeCounts;
+    destination: SkillDestination;
+    /**
+     * As in the inventory.
+     */
+    left_behind: Array<string>;
+    release: string;
+    results: Array<SkillOutcomeRow>;
 };
 
-export type SkillQuery = {
-    agent: AgentCli;
+/**
+ * The exact proposal. Computing it writes nothing.
+ */
+export type SkillReview = {
+    action: SkillAction;
+    changes: Array<SkillChange>;
+    /**
+     * What the user must type for a removal.
+     */
+    confirm?: string | null;
+    counts: SkillPlanCounts;
+    destination: SkillDestination;
+    expires_at_unix_ms: number;
+    /**
+     * As in the inventory.
+     */
+    left_behind: Array<string>;
+    release: string;
+    request_id: string;
 };
 
 export type SkillRow = {
-    actions: Array<SkillAction>;
-    activity: string;
-    detail?: string | null;
+    files: Array<SkillFileRow>;
     installed_release?: string | null;
-    release: string;
-    revision: string;
-    skill: string;
-    status: SkillStatus;
-    topic: string;
-};
-
-export type SkillStatus = "absent" | "current" | "outdated" | "locally_modified" | "unmanaged" | "removed" | "unavailable";
-
-export type SnapshotStatus = "current" | "changed" | "could_not_verify";
-
-export type SourceLocator = {
-    content_sha256: Sha256Digest | null;
-    index_id: IndexId;
-    lines: RecordLineRange | null;
-    publication: RevisionToken;
-    source_relative_path: string;
-    source_root_id: SourceRootId;
-};
-
-export type SourceRootId = string;
-
-export type Step = {
-    args?: Record<string, unknown>;
-    bind?: Array<Binding>;
-    id: string;
-    tool: string;
+    /**
+     * An unchanged copy that AIRK installed. Only such a copy can be updated
+     * or removed.
+     */
+    managed: boolean;
+    name: string;
+    other_copies: Array<SkillOtherCopy>;
+    reason?: SkillReason | null;
+    recommended: boolean;
+    state: SkillState;
 };
 
 /**
- * One NDJSON line of `/admin/api/v1/events`. Cursors are opaque and scoped
- * to the service instance and the session.
+ * Which skills an operation covers. For an update or a removal, `all` and
+ * `recommended` cover only skills that AIRK installed in this folder.
  */
-export type StreamLine = {
-    cursor: string;
-    event: unknown;
-    kind: "event";
+export type SkillSelection = {
+    kind: "all";
 } | {
-    kind: "resync";
-    reason: StreamResync;
+    kind: "recommended";
 } | {
-    kind: "closing";
+    kind: "names";
+    names: Array<string>;
 };
 
-export type StreamResync = "overflow" | "native_gap" | "service_restarted" | "session_expired" | "session_ended";
+/**
+ * What stands in the folder under one skill's name.
+ */
+export type SkillState = "missing" | "current" | "older" | "modified" | "conflicting" | "unsupported";
+
+/**
+ * The stages in their order. The first one that does not pass ends the test.
+ */
+export type Stage = "service" | "endpoint" | "access" | "index" | "retrieval";
+
+/**
+ * The code is stable, the texts are not.
+ */
+export type StageReport = {
+    code: string;
+    message: string;
+    /**
+     * What the user can do now.
+     */
+    next?: string | null;
+    stage: Stage;
+    state: StageState;
+};
+
+export type StageState = "passed" | "failed" | "not_testable" | "skipped";
+
+export type StartupChange = {
+    setting: StartupSetting;
+    to: boolean;
+};
+
+export type StartupRead = {
+    change?: StartupChange | null;
+};
+
+export type StartupReview = {
+    change: StartupChange;
+    expires_at_unix_ms: number;
+    from: boolean;
+    request_id: string;
+};
+
+export type StartupSave = {
+    change: StartupChange;
+    request_id: string;
+};
+
+export type StartupSetting = "login" | "keep_running";
+
+export type StartupStatus = {
+    explicitly_stopped: boolean;
+    keep_running: boolean;
+    login: LoginStartupStatus;
+    needed_by: Array<ServiceNeed>;
+    review?: StartupReview | null;
+};
 
 export type SuccessEnvelope = {
     ok: true;
@@ -1243,430 +1000,66 @@ export type SuccessEnvelope = {
 
 export type Surface = "pipe" | "airkctl" | "session" | "admin";
 
-export type TurnDraft = {
-    attachment_budget_bytes: number | null;
-    context_enabled: boolean;
-    destination: string;
-    evidence: Array<EvidenceDraft>;
-    history: Array<HistoryDraft>;
-    prompt: string;
-    read_scope_id: Sha256Digest;
-    revision: Incarnation;
-    skill: VisibleSkill | null;
-};
-
-export type TurnKind = "work" | "read_only";
-
-export type VerificationMode = "off" | "report" | "require";
-
-export type VerificationScope = "response" | "steps";
-
-export type VisibleSkill = {
+/**
+ * The default search location as the agent route answered for it.
+ */
+export type TestedLocation = {
+    /**
+     * Its folders that agents may read.
+     */
+    folders: number;
+    kind: LocationKind;
     name: string;
-    text: string;
 };
+
+export type UsageLoss = "not_saved" | "file_replaced" | "other_version";
 
 /**
- * What a W4 grant selects: existing indexes of the current catalog
- * (in memory, per U77; no catalog grant id).
+ * What a row counts. A call to three folders is one call of the agent and one
+ * call in each folder, so folder rows never add up to a total.
  */
-export type WindowScopeSelection = {
-    expected_catalog_revision: number;
-    index_ids: Array<IndexId>;
-    namespace: Incarnation;
-    project_ids: Array<string>;
-};
-
-export type WindowsCreationTime = {
-    high: number;
-    low: number;
-};
-
-export type WorkReadClass = "decision" | "brief" | "review_note" | "selected_evidence" | "change_report" | "activity" | "saved_query" | "reusable_read_plan";
-
-export type WorkReadRef = {
-    class: WorkReadClass;
-    id: WorkbenchId;
-};
-
-export type WorkbenchAgentFailure = {
-    code?: string | null;
-    /**
-     * Display-only command for the first step. Workbench never runs it.
-     */
-    command?: string | null;
-    message: string;
-    reason: WorkbenchAgentFailureReason;
-    recovery: string;
-    /**
-     * Ordered recovery steps for the user, already screened for display.
-     * `recovery` carries the same steps as one line for older readers.
-     */
-    steps?: Array<string>;
-};
-
-export type WorkbenchAgentFailureReason = "folder_trust" | "permission" | "sign_in" | "usage_limit" | "configuration" | "agent_error" | "exit_without_diagnostic";
-
-export type WorkbenchChildSnapshot = {
-    adapter_id: string;
-    child_id: string;
-    child_request_id: string;
-    parent_click_id: string;
-    parent_process_owner_id: string;
-    phase: WorkbenchTurnPhase;
-    process_owner_id: string;
-    stop_status: WorkbenchStopStatus;
-    terminal_kind: WorkbenchTerminalKind | null;
-    uncertain_reason: WorkbenchUncertainReason | null;
-    vendor_session_id: string | null;
-    vendor_turn_id: string | null;
-};
-
-export type WorkbenchClientInstallation = {
-    adapter_id: string;
-    executable: string;
-};
-
-export type WorkbenchClientInventory = {
-    clients: Array<WorkbenchClientInstallation>;
-};
-
-export type WorkbenchContextScoring = {
-    state: "disabled";
+export type UsageOf = {
+    kind: "agent";
 } | {
-    reason: ReadRefusal;
-    state: "ordinary";
-} | {
-    /**
-     * The leading candidates offered for scoring, at most ten.
-     */
-    eligible_count: number;
-    ordinary_count: number;
-    profile_sha256: string;
-    /**
-     * The scored items, best first. Fewer than `eligible_count` means
-     * the time limit ended scoring early; the rest stay unscored.
-     */
-    ranked_item_ids: Array<string>;
-    /**
-     * Present when the query was scored on its first N tokens.
-     */
-    scored_query_tokens?: number | null;
-    state: "scored";
-    /**
-     * Items scored on a shortened passage. Each item keeps its full text.
-     */
-    truncated?: Array<WorkbenchContextTruncation>;
-};
-
-export type WorkbenchContextSelection = {
-    ordinary_selected_item_ids: Array<string>;
-    scoring: WorkbenchContextScoring;
-};
-
-/**
- * One Screen context item that was scored on the first N tokens of its
- * passage because the pair exceeded the model input (decision 86).
- */
-export type WorkbenchContextTruncation = {
-    item_id: string;
-    scored_passage_tokens: number;
-};
-
-export type WorkbenchEditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
-
-export type WorkbenchEventResume = {
-    cursor: string;
-    scope: WorkbenchEventScope;
-};
-
-export type WorkbenchEventScope = {
-    click_id: string;
-    conversation_id: string;
-    kind: "turn";
-} | {
-    index_id: string;
-    kind: "trail";
-    session_id: string;
-};
-
-export type WorkbenchEventSnapshot = {
-    kind: "turn";
-    turn: WorkbenchTurnSnapshot;
-} | {
-    kind: "trail";
-    through_sequence: number;
-};
-
-export type WorkbenchEventStart = {
-    scope: WorkbenchEventScope;
-    start_at?: WorkbenchReplayStart | null;
-};
-
-/**
- * This wrapper is mutually exclusive with the legacy top-level cursor request.
- */
-export type WorkbenchEventStreamRequest = {
-    workbench: WorkbenchEventSubscription;
-};
-
-export type WorkbenchEventSubscription = WorkbenchEventResume | WorkbenchEventStart;
-
-export type WorkbenchEvidenceWarning = {
-    item_id: Incarnation;
-    status: SnapshotStatus;
-};
-
-export type WorkbenchExportFormat = "json" | "markdown";
-
-export type WorkbenchExportKind = "evidence" | "records" | "catalog";
-
-export type WorkbenchExportPage = {
-    request: unknown;
-    response: unknown;
-};
-
-export type WorkbenchExportRequest = {
-    format: WorkbenchExportFormat;
-    kind: WorkbenchExportKind;
-    pages: Array<WorkbenchExportPage>;
-    schema: string;
-    selection: WorkbenchExportSelection;
-};
-
-export type WorkbenchExportSelection = {
-    mode: "complete";
-} | {
-    filter: string;
-    mode: "subset";
-    /**
-     * Null means all matching rows. An empty list means no selected rows.
-     */
-    rows?: Array<string> | null;
-};
-
-export type WorkbenchFeedbackField = {
-    label: string;
-    required: boolean;
-};
-
-export type WorkbenchFeedbackHandoff = {
-    prefilled_url?: string | null;
-    tracker_url: string;
-};
-
-export type WorkbenchFeedbackKind = "bug" | "feature" | "feedback";
-
-export type WorkbenchFeedbackKindForm = {
-    fields: Array<WorkbenchFeedbackField>;
-    kind: WorkbenchFeedbackKind;
-    title: string;
-};
-
-export type WorkbenchFeedbackRedaction = {
-    field: string;
-    rule: SecretRule;
-};
-
-export type WorkbenchId = string;
-
-export type WorkbenchNativeEvent = {
-    event: WorkbenchOwnerEvent;
-    kind: "owner";
-} | {
-    kind: "trail";
-    notice: WorkbenchTrailNotice;
-};
-
-export type WorkbenchOwnerEvent = {
-    cursor: WorkbenchTurnCursor;
-    kind: "turn";
-    turn: WorkbenchTurnSnapshot;
-} | {
-    cursor: WorkbenchTurnCursor;
-    kind: "output";
-    text: string;
-} | {
-    action: string;
-    child_id: string | null;
-    cursor: WorkbenchTurnCursor;
-    kind: "permission_request";
-    options: Array<WorkbenchPermissionOption>;
-    outside_write_root: boolean | null;
-    permission_id: string;
-    target_path: string | null;
-    target_root: string | null;
-} | {
-    choice_id?: AgentDecisionChoice | null;
-    cursor: WorkbenchTurnCursor;
-    kind: "permission_resolved";
-    permission_id: string;
-    resolution: WorkbenchPermissionResolution;
-} | {
-    child: WorkbenchChildSnapshot;
-    cursor: WorkbenchTurnCursor;
-    kind: "child";
-};
-
-export type WorkbenchPermissionOption = {
-    choice_id: string;
-    label: string;
-};
-
-export type WorkbenchPermissionResolution = "answered" | "expired" | "unresolved";
-
-export type WorkbenchRecordingAddress = {
     index_id: IndexId;
-    session_id: WorkbenchId;
-    write_folder_outside_project?: boolean;
+    kind: "folder";
+    /**
+     * The folder was removed and its index is still stored.
+     */
+    removed: boolean;
 };
 
-export type WorkbenchReplayStart = "retained" | "current";
-
-export type WorkbenchScoringAvailability = "unavailable" | "unverified" | "verified";
-
-export type WorkbenchScoringStatus = {
-    availability: WorkbenchScoringAvailability | null;
-    catalog_sha256: string;
-    configuration_revision: string;
-    model: string;
-    model_revision: string;
-    ordinary_retrieval: boolean;
-    schema: string;
-    screen_context_enabled: boolean;
-    search_enabled: boolean;
-    target: WorkbenchScoringTarget | null;
-    verification: WorkbenchScoringVerification;
+export type UsagePeriod = {
+    /**
+     * Its length in days, today included.
+     */
+    days: number;
+    /**
+     * How many agents with a folder are missing from `rows`, because the reply
+     * is limited. Those with the fewest calls are left out.
+     */
+    folders_left_out: number;
+    rows: Array<UsageRow>;
 };
-
-export type WorkbenchScoringTarget = "x86_64-pc-windows-msvc" | "x86_64-unknown-linux-gnu" | "aarch64-apple-darwin" | "x86_64-apple-darwin";
-
-export type WorkbenchScoringVerification = "unchecked" | "verified" | "missing" | "integrity_failed";
 
 /**
- * Optional metadata in the tool envelope. The original canonical response
- * and its delivery receipt stay intact, including original text and order.
+ * The calls of one agent with one tool. Only rows with calls exist.
  */
-export type WorkbenchSearchScoring = {
-    availability: WorkbenchScoringAvailability;
+export type UsageRow = {
+    agent: ClientFamily;
+    calls: number;
     /**
-     * The leading hits offered for scoring, at most ten.
+     * Those of `calls` that were refused.
      */
-    eligible_count: number;
-    ordinary_count: number;
-    profile_sha256: Sha256Digest;
-    scope: ScopeSelectionObservation;
+    failed: number;
+    of: UsageOf;
     /**
-     * The scored hits, best first. Fewer than `eligible_count` means the
-     * time limit ended scoring early; the rest keep their ordinary order.
+     * Also a tool that is no longer in `tools`. It belongs to the sum.
      */
-    scored: Array<ScoredSearchPosition>;
-    /**
-     * Present when the query was scored on its first N tokens.
-     */
-    scored_query_tokens?: number | null;
-    state: "scored";
-} | {
-    reason: ReadRefusal;
-    scope: ScopeSelectionObservation;
-    state: "ordinary";
+    tool: string;
 };
 
-export type WorkbenchSnapshotWarning = {
-    index_id: IndexId;
-    status: SnapshotStatus;
-};
-
-export type WorkbenchStopStatus = "not_started" | "running" | "stopping" | "stopped" | "stop_unconfirmed";
-
-export type WorkbenchStreamLine = {
-    cursor: string;
-    event: WorkbenchNativeEvent;
-    kind: "event";
-} | {
-    cursor: string;
-    kind: "checkpoint";
-    snapshot: WorkbenchEventSnapshot;
-} | {
-    kind: "resync";
-    reason: WorkbenchStreamResync;
-} | {
-    kind: "closing";
-};
-
-export type WorkbenchStreamResync = "overflow" | "cursor_unavailable" | "native_gap" | "scope_ended" | "owner_ended" | "session_expired" | "session_ended" | "service_restarted";
-
-export type WorkbenchTerminalKind = "completed" | "failed" | "cancelled" | "refused";
-
-/**
- * Content-free projection of a committed, admitted 1D trail row.
- */
-export type WorkbenchTrailNotice = {
-    event_id: string;
-    index_id: string;
-    observation_kind: WorkbenchTrailObservationKind;
-    sequence: number;
-    session_id: string;
-    status: WorkbenchTrailStatus;
-    turn_id: string | null;
-};
-
-export type WorkbenchTrailObservationKind = "mcp_read" | "command_launch" | "command_exit" | "agent_statement" | "agent_decision" | "output_assertion" | "file_action" | "test_receipt" | "gap" | "workspace_change" | "workspace_change_coverage";
-
-export type WorkbenchTrailStatus = "observed" | "asserted";
-
-export type WorkbenchTurnCursor = {
-    click_id: string;
-    conversation_id: string;
-    owner_id: string;
-    sequence: number;
-};
-
-export type WorkbenchTurnHistory = {
-    kind: "fresh";
-} | {
-    kind: "resume";
-    vendor_session_id: string;
-};
-
-export type WorkbenchTurnKind = "work" | "read_only";
-
-export type WorkbenchTurnPhase = "admitted" | "acknowledged" | "streaming" | "waiting_for_approval" | "terminal" | "uncertain";
-
-export type WorkbenchTurnReceipt = {
-    adapter_id: string;
-    adapter_version: string;
-    allow_subagents: boolean;
-    child_limit: number;
-    click_id: string;
-    conversation_id: string;
-    destination: string;
-    effective_edit_mode: WorkbenchEditMode;
-    executable: string;
-    history: WorkbenchTurnHistory;
-    intended_write_folder: string | null;
-    owner_id: string;
-    packet_id: string;
-    packet_sha256: string;
-    process_owner_id: string;
-    read_scope_id: string;
-    turn_kind: WorkbenchTurnKind;
-};
-
-export type WorkbenchTurnSnapshot = {
-    agent_failure?: WorkbenchAgentFailure | null;
-    phase: WorkbenchTurnPhase;
-    receipt: WorkbenchTurnReceipt;
-    recording_address?: WorkbenchRecordingAddress | null;
-    snapshot_warnings?: Array<WorkbenchSnapshotWarning>;
-    stop_status: WorkbenchStopStatus;
-    terminal_kind: WorkbenchTerminalKind | null;
-    uncertain_reason: WorkbenchUncertainReason | null;
-    vendor_session_id: string | null;
-    vendor_turn_id: string | null;
-};
-
-export type WorkbenchUncertainReason = "vendor_ack_missing" | "vendor_completion_missing" | "owner_lost_after_fence" | "restart_outcome_unknown";
+export type UtcDay = string;
 
 /**
  * One folder's default scope.

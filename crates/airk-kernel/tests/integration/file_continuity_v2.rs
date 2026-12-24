@@ -123,6 +123,8 @@ fn observation(
             .map(|path| (path.clone(), cause))
             .collect(),
         usage: Default::default(),
+        examined: Default::default(),
+        checked: Default::default(),
     }
 }
 

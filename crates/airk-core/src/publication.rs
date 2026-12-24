@@ -69,7 +69,7 @@ impl InventoryV2 {
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.version == INVENTORY_VERSION,
-            "unsupported inventory format; rebuild with airk index --full"
+            "unsupported inventory format; rebuild this index in AIRK Management"
         );
         self.vector_selection.validate()?;
         ensure!(

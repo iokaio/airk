@@ -7,7 +7,6 @@ mod components_v2;
 mod continuity_v2;
 mod coverage;
 mod discovery;
-mod embedding_reuse_v2;
 mod file_continuity_v2;
 mod file_moves_v2;
 mod header_context_boundaries_v2;
@@ -44,8 +43,7 @@ mod specialist_hardware_v2;
 mod specialist_vendor_v2;
 mod streaming;
 mod syntax_repairs_v2;
-mod usage;
-mod vectors;
+mod withheld_watch;
 mod workspace;
 
 mod current_inspection;

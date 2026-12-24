@@ -59,7 +59,7 @@ Clients and transports call the service and kernel. The kernel uses ingest, stor
 | `scripts/dev/` | Developer gates and one-time restructuring tools, including the [boundary check](../scripts/dev/boundary_check.py) and the [documentation reorganization](../scripts/dev/docs-reorg/README.md) |
 | `scripts/tests/` | Python tests of the scripts |
 | `scripts/integrated-suite/` | The installed-product test suite described in the [integrated test plan](development/testing/integrated-suite.md) |
-| `scripts/arbiter-answer-eval/`, `scripts/bearing-study/`, `scripts/bearing-adversarial/` | Evaluation tooling retained from the Arbiter and Bearing campaigns |
+| `scripts/arbiter-answer-eval/`, `scripts/bearing-study/` | Evaluation tooling retained from the Arbiter and Bearing campaigns |
 | `scripts/workbench-scoring/`, `scripts/ui-review/` | Scoring model packaging and interface review capture for Workbench v2 |
 | `installers/` | Installer wrappers for Windows (Inno Setup), macOS and Linux, under one [wrapper contract](../installers/CONTRACT.md) |
 | `fixtures/cli-golden/` | Expected command-line output |

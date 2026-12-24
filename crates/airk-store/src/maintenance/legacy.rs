@@ -54,17 +54,6 @@ pub(super) fn paths(store: &FileStore) -> Result<Vec<std::path::PathBuf>> {
     Ok(paths)
 }
 
-pub(super) fn revisions(store: &FileStore) -> Result<Vec<String>> {
-    paths(store)?
-        .iter()
-        .map(|path| {
-            let intent: Intent = read_json(path)?.context("missing legacy intent")?;
-            validate(store, path, &intent)?;
-            Ok(intent.revision)
-        })
-        .collect()
-}
-
 fn validate(store: &FileStore, path: &Path, intent: &Intent) -> Result<()> {
     let active = current_receipt(store)?;
     ensure!(

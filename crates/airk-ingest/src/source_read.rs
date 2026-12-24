@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read-only source handles with no-follow traversal, independent of discovery metadata.
+use crate::root_identity::RootIdentity;
 use anyhow::{Context, Result, ensure};
 use std::{
     fs::File,
@@ -51,6 +52,62 @@ pub fn read_git_marker(root: &Path, relative: &Path) -> Result<Vec<u8>> {
     read(root, &root.join(relative), 4096, 4097)
 }
 
+/// Look at one place below a source root that is known by its `identity`, and
+/// hash the file there when `expected` names its content.
+///
+/// The root is held open and compared before the first byte is read, and again
+/// after a place was not found. So `Missing` says that nothing lies at this
+/// place of this very directory: a link on the way, another directory at the
+/// root's path and a traversal that did not end are `Unreadable` or
+/// `Unsupported`, never `Missing`. Without `expected` nothing is read, and
+/// whatever lies there is `Unreadable`.
+pub fn verify_admitted_source(
+    root: &Path,
+    identity: &RootIdentity,
+    relative: &Path,
+    expected: Option<airk_core::identity::Sha256Digest>,
+    max_bytes: u64,
+    deadline: std::time::Instant,
+    cancelled: &dyn Fn() -> bool,
+) -> airk_core::verification::SourceCheck {
+    use airk_core::verification::{SourceCheck, SourceCheckState as State};
+    let hold = || -> Result<Opened> {
+        let held = open_directory(root)?;
+        ensure!(
+            RootIdentity::of_opened(&held.file, Path::new(&identity.path))?.same(identity),
+            "another directory is at the path of the source root"
+        );
+        Ok(held)
+    };
+    let unproved = |bytes| SourceCheck::unchecked(State::Unreadable, bytes, "source_root_unproved");
+    let Ok(held) = hold() else {
+        return unproved(0);
+    };
+    let check = saved_source(
+        root,
+        relative,
+        expected,
+        max_bytes,
+        deadline,
+        cancelled,
+        &|opened| {
+            let below = opened
+                ._directories
+                .get(held._directories.len())
+                .context("a source has no root handle")?;
+            ensure!(
+                self::identity(below)? == self::identity(&held.file)?,
+                "another directory is at the path of the source root"
+            );
+            Ok(())
+        },
+    );
+    if check.state == State::Missing && hold().is_err() {
+        return unproved(check.bytes_read);
+    }
+    check
+}
+
 /// Hash a complete saved source without discovery, extraction or publication work.
 /// The caller supplies current authorized roots/policy and retains its read permit
 /// until this cooperative operation returns, even when a filesystem call blocks.
@@ -61,6 +118,27 @@ pub fn verify_saved_source(
     max_bytes: u64,
     deadline: std::time::Instant,
     cancelled: &dyn Fn() -> bool,
+) -> airk_core::verification::SourceCheck {
+    saved_source(
+        root,
+        relative,
+        Some(expected),
+        max_bytes,
+        deadline,
+        cancelled,
+        &|_| Ok(()),
+    )
+}
+
+/// `admits` sees the open handles before any byte is read.
+fn saved_source(
+    root: &Path,
+    relative: &Path,
+    expected: Option<airk_core::identity::Sha256Digest>,
+    max_bytes: u64,
+    deadline: std::time::Instant,
+    cancelled: &dyn Fn() -> bool,
+    admits: &dyn Fn(&Opened) -> Result<()>,
 ) -> airk_core::verification::SourceCheck {
     use airk_core::verification::{STREAM_BYTES, SourceCheck, SourceCheckState as State};
     use sha2::{Digest, Sha256};
@@ -84,9 +162,26 @@ pub fn verify_saved_source(
         return SourceCheck::unchecked(State::BudgetExhausted, 0, "deadline_or_cancellation");
     }
     let mut bytes_read = 0;
+    // Only the protected traversal says that nothing is there.
+    let opened = std::cell::Cell::new(false);
     let attempt = (|| -> Result<SourceCheck> {
-        require_nonarchive(&root.join(relative))?;
+        // A dangling link has no canonical path, and still stands at its place.
+        require_nonarchive(&root.join(relative)).or_else(|error| {
+            if not_found(&error) {
+                return Ok(());
+            }
+            Err(error)
+        })?;
         let mut held = open(root, relative)?;
+        opened.set(true);
+        admits(&held)?;
+        let Some(expected) = expected else {
+            return Ok(SourceCheck::unchecked(
+                State::Unreadable,
+                0,
+                "source_not_read",
+            ));
+        };
         require_nonarchive(&root.join(relative))?;
         let before = held.file.metadata()?;
         ensure!(before.is_file(), "source is not a regular file");
@@ -240,10 +335,12 @@ pub fn verify_saved_source(
             .chain()
             .find_map(|cause| cause.downcast_ref::<std::io::Error>())
             .map_or(State::Unsupported, |cause| {
-                if cause.kind() == std::io::ErrorKind::NotFound {
-                    State::Missing
-                } else {
+                if cause.kind() != std::io::ErrorKind::NotFound {
                     State::Unreadable
+                } else if opened.get() {
+                    State::ChangedDuringCheck
+                } else {
+                    State::Missing
                 }
             });
         SourceCheck::unchecked(state, bytes_read, "protected_source_capture_failed")
@@ -331,28 +428,66 @@ pub(crate) fn missing_protected_path(path: &Path) -> Result<bool> {
     let relative = path.strip_prefix(root)?;
     match open(root, relative) {
         Ok(_) => Ok(false),
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            Ok(true)
-        }
+        Err(error) if not_found(&error) => Ok(true),
         Err(error) => Err(error),
     }
+}
+
+fn not_found(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
 pub(crate) fn read(root: &Path, path: &Path, limit: usize, remaining: usize) -> Result<Vec<u8>> {
     read_with_alias_policy(root, path, limit, remaining, false)
 }
 
-fn read_with_alias_policy(
+/// Read a source and its values from the opened file, before and after its
+/// content. The values are those to keep (`crate::file_checks::settle`);
+/// `started_ns` is the wall clock at the start of the check.
+pub(crate) fn read_observed(
     root: &Path,
     path: &Path,
     limit: usize,
     remaining: usize,
-    require_single_link: bool,
-) -> Result<Vec<u8>> {
+    values: &mut dyn crate::file_checks::ValueSource,
+    started_ns: i64,
+) -> Result<(Vec<u8>, Option<crate::file_checks::FileValues>)> {
+    let relative = source_relative(root, path)?;
+    let (bytes, readings) = read_opened(
+        open(root, relative)?,
+        path,
+        limit,
+        remaining,
+        false,
+        || open(root, relative),
+        Some(values),
+    )?;
+    Ok((
+        bytes,
+        readings.and_then(|(before, after)| crate::file_checks::settle(before, after, started_ns)),
+    ))
+}
+
+/// The values of a source now, without its content: the file is opened
+/// through the same protected traversal as a read, and the values and the
+/// verdict on its file system come from that handle. A file that cannot be
+/// opened so has no reliable values; the protected read then decides.
+pub(crate) fn probe(
+    root: &Path,
+    path: &Path,
+    values: &mut dyn crate::file_checks::ValueSource,
+) -> crate::file_checks::Observation {
+    let _stage = airk_core::stage_timing::scope("scan.probe");
+    crate::read_counts::probe();
+    match source_relative(root, path).and_then(|relative| open(root, relative)) {
+        Ok(held) => values.file(&held.file, path),
+        Err(_) => crate::file_checks::Observation::Unreliable,
+    }
+}
+
+fn source_relative<'a>(root: &Path, path: &'a Path) -> Result<&'a Path> {
     let relative = path
         .strip_prefix(root)
         .context("source escaped workspace")?;
@@ -362,16 +497,38 @@ fn read_with_alias_policy(
             .all(|part| matches!(part, Component::Normal(_))),
         "invalid source path"
     );
-    read_opened(
+    Ok(relative)
+}
+
+fn read_with_alias_policy(
+    root: &Path,
+    path: &Path,
+    limit: usize,
+    remaining: usize,
+    require_single_link: bool,
+) -> Result<Vec<u8>> {
+    let relative = source_relative(root, path)?;
+    Ok(read_opened(
         open(root, relative)?,
         path,
         limit,
         remaining,
         require_single_link,
         || open(root, relative),
-    )
+        None,
+    )?
+    .0)
 }
 
+type Readings = (
+    crate::file_checks::Observation,
+    crate::file_checks::Observation,
+);
+
+/// Read a held source. With `values`, also read its values from the open file
+/// before and after the content, and from the reopened path. Two reliable
+/// readings that differ, or a reliable reopened identity that differs, are a
+/// change during the read.
 fn read_opened(
     mut held: Opened,
     path: &Path,
@@ -379,36 +536,67 @@ fn read_opened(
     remaining: usize,
     require_single_link: bool,
     reopen: impl Fn() -> Result<Opened>,
-) -> Result<Vec<u8>> {
+    mut values: Option<&mut dyn crate::file_checks::ValueSource>,
+) -> Result<(Vec<u8>, Option<Readings>)> {
     require_nonarchive(path)?;
     let before = held.file.metadata()?;
     ensure!(before.is_file(), "source is not a regular file");
     if require_single_link {
         require_unaliased(&held.file)?;
     }
+    let first = values
+        .as_deref_mut()
+        .map(|values| values.file(&held.file, path));
     let mut bytes = Vec::new();
     held.file
         .by_ref()
         .take(limit.saturating_add(1).min(remaining) as u64)
         .read_to_end(&mut bytes)?;
     let after = held.file.metadata()?;
+    let second = values
+        .as_deref_mut()
+        .map(|values| values.file(&held.file, path));
+    if let (
+        Some(crate::file_checks::Observation::Reliable(first)),
+        Some(crate::file_checks::Observation::Reliable(second)),
+    ) = (first, second)
+    {
+        ensure!(
+            first == second,
+            "source changed during scan; retry indexing"
+        );
+    }
     ensure!(
         before.len() == after.len()
             && before.modified()? == after.modified()?
             && unchanged(&before, &after),
         "source changed during scan; retry indexing"
     );
-    // Check the pathname still names the held file, using the same protected traversal.
+    // Check the pathname still names the held file, using the same protected
+    // traversal. The full native identity decides where the file system
+    // supplies it reliably; the older identity query is the fallback, so its
+    // failure never blocks the full comparison.
     let current = reopen()?;
-    ensure!(
-        identity(&held.file)? == identity(&current.file)?,
-        "source replaced during scan; retry indexing"
-    );
+    let full = match (
+        second,
+        values.map(|values| values.file(&current.file, path)),
+    ) {
+        (
+            Some(crate::file_checks::Observation::Reliable(read)),
+            Some(crate::file_checks::Observation::Reliable(now)),
+        ) => Some(read.identity == now.identity),
+        _ => None,
+    };
+    let same = match full {
+        Some(same) => same,
+        None => identity(&held.file)? == identity(&current.file)?,
+    };
+    ensure!(same, "source replaced during scan; retry indexing");
     ensure!(
         bytes.len() as u64 == before.len() || bytes.len() > limit,
         "workspace raw source read budget exhausted; previous generation retained"
     );
-    Ok(bytes)
+    Ok((bytes, first.zip(second)))
 }
 
 /// Only the fixed control owner supplies this already-validated directory FD.
@@ -421,14 +609,16 @@ pub(crate) fn read_control_at(
     limit: usize,
     remaining: usize,
 ) -> Result<Vec<u8>> {
-    read_opened(
+    Ok(read_opened(
         open_control_at(directory, relative)?,
         original,
         limit,
         remaining,
         false,
         || open_control_at(directory, relative),
-    )
+        None,
+    )?
+    .0)
 }
 #[cfg(target_os = "macos")]
 fn open_control_at(directory: &File, relative: &Path) -> Result<Opened> {
@@ -513,8 +703,17 @@ struct Opened {
     _directories: Vec<File>,
 }
 
-#[cfg(unix)]
 fn open(root: &Path, relative: &Path) -> Result<Opened> {
+    traverse(root, relative, false)
+}
+
+/// The root itself, held like the directories above it.
+fn open_directory(root: &Path) -> Result<Opened> {
+    traverse(root, Path::new(""), true)
+}
+
+#[cfg(unix)]
+fn traverse(root: &Path, relative: &Path, to_directory: bool) -> Result<Opened> {
     use std::{
         ffi::CString,
         os::{
@@ -539,7 +738,8 @@ fn open(root: &Path, relative: &Path) -> Result<Opened> {
             anyhow::bail!("invalid source traversal");
         };
         let name = CString::new(name.as_bytes())?;
-        let directory = index + 1 != components.len();
+        let last = index + 1 == components.len();
+        let directory = !last || to_directory;
         let flags = libc::O_RDONLY
             | libc::O_NOFOLLOW
             | libc::O_CLOEXEC
@@ -558,7 +758,7 @@ fn open(root: &Path, relative: &Path) -> Result<Opened> {
                 .context("open source without following links");
         }
         let file = unsafe { File::from_raw_fd(fd) };
-        if directory {
+        if !last {
             directories.push(file);
         } else {
             return Ok(Opened {
@@ -571,7 +771,7 @@ fn open(root: &Path, relative: &Path) -> Result<Opened> {
 }
 
 #[cfg(windows)]
-fn open(root: &Path, relative: &Path) -> Result<Opened> {
+fn traverse(root: &Path, relative: &Path, to_directory: bool) -> Result<Opened> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -591,7 +791,8 @@ fn open(root: &Path, relative: &Path) -> Result<Opened> {
         if matches!(part, Component::Prefix(_)) {
             continue;
         }
-        let directory = index + 1 != parts.len();
+        let last = index + 1 == parts.len();
+        let directory = !last || to_directory;
         let file = std::fs::OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ | if directory { FILE_SHARE_WRITE } else { 0 })
@@ -618,7 +819,7 @@ fn open(root: &Path, relative: &Path) -> Result<Opened> {
             },
             "source traversal changed type"
         );
-        if directory {
+        if !last {
             directories.push(file);
         } else {
             return Ok(Opened {
@@ -918,6 +1119,81 @@ mod tests {
         Ok(())
     }
 
+    /// A directory link: a junction on Windows, which needs no privilege.
+    fn link_directory(link: &Path, target: &Path) -> Result<()> {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link)?;
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .stdout(std::process::Stdio::null())
+                .status()?;
+            ensure!(status.success(), "no junction");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_admitted_source_is_judged_only_in_the_very_directory_that_was_admitted() -> Result<()> {
+        use airk_core::{identity::Sha256Digest, verification::SourceCheckState as State};
+        use sha2::{Digest, Sha256};
+        let holder = tempfile::tempdir()?;
+        let holder = holder.path().canonicalize()?;
+        let root = holder.join("root");
+        std::fs::create_dir_all(root.join("sub"))?;
+        std::fs::write(root.join("sub/kept.rs"), b"kept")?;
+        let hash = Sha256Digest::from_bytes(Sha256::digest(b"kept").into());
+        let identity = RootIdentity::of(&root)?;
+        let look = |path: &str, expected| {
+            let check = verify_admitted_source(
+                &root,
+                &identity,
+                Path::new(path),
+                expected,
+                u64::MAX,
+                std::time::Instant::now() + std::time::Duration::from_secs(30),
+                &|| false,
+            );
+            (check.state, check.bytes_read)
+        };
+        assert_eq!(look("sub/kept.rs", Some(hash)), (State::Matched, 4));
+        assert_eq!(look("sub/gone.rs", Some(hash)), (State::Missing, 0));
+        assert_eq!(look("gone/kept.rs", None), (State::Missing, 0));
+        // Without content to compare, no byte is read.
+        assert_eq!(look("sub/kept.rs", None), (State::Unreadable, 0));
+        assert_eq!(look("sub", None), (State::Unreadable, 0));
+        // A link stands at its place, whether or not it leads anywhere.
+        let elsewhere = holder.join("elsewhere");
+        std::fs::create_dir(&elsewhere)?;
+        link_directory(&root.join("link"), &elsewhere)?;
+        for expected in [None, Some(hash)] {
+            for path in ["link", "link/kept.rs"] {
+                assert_ne!(look(path, expected).0, State::Missing, "{path}");
+            }
+        }
+        std::fs::remove_dir(&elsewhere)?;
+        for expected in [None, Some(hash)] {
+            for path in ["link", "link/kept.rs"] {
+                let (state, bytes) = look(path, expected);
+                assert!(matches!(state, State::Unreadable | State::Unsupported));
+                assert_eq!(bytes, 0, "{path}");
+            }
+        }
+        // The same files in another directory at the same path prove nothing.
+        std::fs::rename(&root, holder.join("first"))?;
+        std::fs::create_dir_all(root.join("sub"))?;
+        std::fs::write(root.join("sub/kept.rs"), b"kept")?;
+        for path in ["sub/kept.rs", "sub/gone.rs"] {
+            assert_eq!(look(path, Some(hash)), (State::Unreadable, 0), "{path}");
+        }
+        std::fs::remove_dir_all(&root)?;
+        assert_eq!(look("sub/kept.rs", Some(hash)), (State::Unreadable, 0));
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn verification_rejects_links_and_detects_writes_during_a_check() -> Result<()> {
@@ -1044,6 +1320,71 @@ mod tests {
         held.file.read_to_end(&mut bytes)?;
         assert_eq!(bytes, b"stable");
         assert!(open(&root, Path::new("source.txt")).is_err());
+        Ok(())
+    }
+
+    /// Answers every file it is shown with the same values, and counts them.
+    struct AnyValues(usize);
+
+    impl crate::file_checks::ValueSource for AnyValues {
+        fn file(&mut self, _file: &std::fs::File, _path: &Path) -> crate::file_checks::Observation {
+            self.0 += 1;
+            crate::file_checks::Observation::Reliable(crate::file_checks::FileValues {
+                size: 6,
+                modified_ns: 100,
+                changed_ns: 100,
+                identity: [1; crate::file_checks::IDENTITY_BYTES],
+            })
+        }
+        fn now_unix_ns(&mut self) -> i64 {
+            0
+        }
+        fn elapsed_ns(&mut self) -> i64 {
+            0
+        }
+    }
+
+    // Ruling 4 of T06d r1: a probe takes its values from a file opened through
+    // the protected traversal, so a folder replaced by a link to another
+    // folder yields no values, however equal they would be.
+    #[test]
+    fn a_probe_through_a_replaced_directory_reports_no_values() -> Result<()> {
+        let source = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        let root = source.path().canonicalize()?;
+        std::fs::create_dir(root.join("nested"))?;
+        std::fs::write(root.join("nested/source.txt"), b"stable")?;
+        std::fs::write(outside.path().join("source.txt"), b"stable")?;
+        let mut values = AnyValues(0);
+        assert!(matches!(
+            probe(&root, &root.join("nested/source.txt"), &mut values),
+            crate::file_checks::Observation::Reliable(_)
+        ));
+        assert_eq!(values.0, 1);
+        std::fs::rename(root.join("nested"), root.join("moved"))?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.path(), root.join("nested"))?;
+        #[cfg(windows)]
+        {
+            // Junctions need no symlink privilege. The command receives only fixture paths.
+            let status = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .arg(root.join("nested"))
+                .arg(outside.path())
+                .output()?;
+            ensure!(status.status.success(), "junction fixture creation failed");
+        }
+        assert_eq!(
+            probe(&root, &root.join("nested/source.txt"), &mut values),
+            crate::file_checks::Observation::Unreliable
+        );
+        assert_eq!(values.0, 1, "no file was shown to the value source");
+        assert_eq!(
+            probe(&root, &outside.path().join("source.txt"), &mut values),
+            crate::file_checks::Observation::Unreliable,
+            "a path outside the root is not probed"
+        );
+        assert_eq!(values.0, 1);
         Ok(())
     }
 }
