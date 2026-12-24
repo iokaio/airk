@@ -153,6 +153,7 @@ def main():
     parser.add_argument("--fixture-directory", type=Path, required=True, help="New short fictional folder outside the user profile")
     parser.add_argument("--output", type=Path, default=ROOT / "site" / "screenshots")
     parser.add_argument("--replace", action="store_true", help="Replace screenshots already in --output")
+    parser.add_argument("--vscode-only", action="store_true", help="Capture only the Workbench in the private VS Code window")
     parser.add_argument("--what-if", action="store_true", help="Print the plan and change nothing")
     args = parser.parse_args()
     if sys.platform != "win32":
@@ -167,11 +168,12 @@ def main():
         parser.error("--directory must be outside your user profile so no private path appears on screen")
     if directory.exists() or demo.exists() or demo.is_relative_to(directory) or directory.is_relative_to(demo):
         parser.error("--directory and --fixture-directory must name separate new directories")
-    existing = [name for name in SHOTS if (args.output / name).exists()]
+    shots = ("airk-workbench-vscode.png",) if args.vscode_only else SHOTS
+    existing = [name for name in shots if (args.output / name).exists()]
     if existing and not args.replace:
         parser.error("Screenshots already exist in --output; pass --replace to recapture them")
     browser = os.environ.get("AIRK_BROWSER", "")
-    plan = {"directory": str(directory), "output": str(args.output.resolve()), "shots": SHOTS, "browser": browser,
+    plan = {"directory": str(directory), "output": str(args.output.resolve()), "shots": shots, "browser": browser,
             "fixture_directory": str(demo), "folders": [item["name"] for item in FIXTURE["folders"]],
             "query": FIXTURE["query"], "version": args.version}
     if args.what_if:
@@ -217,6 +219,8 @@ def main():
                        "run": str(directory / "vscode"), "editor": str(args.editor.resolve(strict=True)),
                        "vsix": str(args.vsix.resolve(strict=True)), "vsixSha256": args.vsix_sha256, "version": args.version},
         }
+        if args.vscode_only:
+            del inputs["web"]
         (directory / "vscode").mkdir()
         for label, values in inputs.items():
             file = directory / f"{label}-input.json"
@@ -225,13 +229,13 @@ def main():
                 run(["node", str(HERE / f"capture-{label}.mjs"), str(file)], label, directory, 420)
             except Exception as error:  # Keep going so every surface reports its own result.
                 summary["errors"].append(f"{label}: {error}")
-        for name in SHOTS:
+        for name in shots:
             if (staging / name).is_file():
                 summary["captured"][name] = check_png(staging / name)
-        if summary["errors"] or set(summary["captured"]) != set(SHOTS):
+        if summary["errors"] or set(summary["captured"]) != set(shots):
             raise RuntimeError("Not every screenshot was captured; nothing was copied to --output")
         args.output.mkdir(parents=True, exist_ok=True)
-        for name in SHOTS:
+        for name in shots:
             shutil.copyfile(staging / name, args.output / name)
             if check_png(args.output / name) != summary["captured"][name]:
                 raise RuntimeError(f"{name} changed while copying")

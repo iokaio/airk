@@ -29,7 +29,7 @@ python -B scripts/release-screenshots/capture.py @capture --what-if
 python -B scripts/release-screenshots/capture.py @capture
 ```
 
-Review all three proposed images before copying them to `site/screenshots/` and `docs/design/screens/release-1.10/`. The two copies must be byte-identical. The GitHub release includes the three product screenshots in `SHA256SUMS`. Older releases retain their original versioned listings.
+The `--vscode-only` option recaptures the VS Code image while retaining the existing browser pictures. Review the proposed images before copying them to `site/screenshots/` and `docs/design/screens/release-1.10/`. The two copies must be byte-identical. The GitHub release includes the three product screenshots in `SHA256SUMS`. Older releases retain their original versioned listings.
 
 ## Private content trial
 
