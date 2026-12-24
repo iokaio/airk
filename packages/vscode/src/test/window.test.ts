@@ -15,7 +15,7 @@ const ROOT = path.resolve(__dirname, '..', '..');
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 type Answer = (text: string, choices: string[]) => string | undefined;
 /** A window on a computer without AIRK. */
-async function opened(t: TestContext, change: { answer?: Answer; trusted?: boolean; native?: boolean; later?: string; remote?: string; bare?: boolean } = {}) {
+async function opened(t: TestContext, change: { answer?: Answer; trusted?: boolean; native?: boolean; later?: string; remote?: string; bare?: boolean; configure?: (host: ReturnType<typeof fakeVscode>) => void } = {}) {
     const vscode = fakeVscode(), home = fs.mkdtempSync(path.join(os.tmpdir(), 'airk-window-')), before = process.env.AIRK_TEST_INSTALL_HOME;
     process.env.AIRK_TEST_INSTALL_HOME = home;
     fs.cpSync(path.join(ROOT, 'images'), path.join(home, 'images'), { recursive: true });
@@ -24,6 +24,7 @@ async function opened(t: TestContext, change: { answer?: Answer; trusted?: boole
     vscode.workspace.isTrusted = change.trusted ?? true;
     vscode.env.remoteName = change.remote;
     if (change.native === false) { vscode.settings.set('airk.runtime.nativeExecution', false); }
+    change.configure?.(vscode);
     if (change.answer) { vscode.answer = change.answer; }
     const context = fakeContext(vscode, home), module = withVscode(vscode, () => require('../serviceExtension') as typeof import('../serviceExtension'));
     if (change.later) { await context.globalState.update('airk.setup.later', change.later); }
@@ -40,6 +41,41 @@ async function opened(t: TestContext, change: { answer?: Answer; trusted?: boole
     return { vscode, context, module, api };
 }
 const settled = async () => { for (let turn = 0; turn < 20; turn++) { await new Promise<void>(resolve => setImmediate(resolve)); } };
+
+const ROUTING = 'chat.agentHost.experimental.mcpToolRouting';
+
+test('activation turns off unconfigured MCP routing globally and logs the change once', async t => {
+    const { vscode } = await opened(t, { trusted: false, configure: host => host.defaults.set(ROUTING, true) });
+    assert.deepEqual(vscode.writes, [{ key: ROUTING, value: false, target: vscode.ConfigurationTarget.Global }]);
+    assert.deepEqual(vscode.output, [`AIRK set ${ROUTING} to false in User settings.`]);
+    assert.deepEqual(vscode.messages, []);
+});
+
+for (const choice of ['unknown', 'false', 'true', 'workspace', 'folder']) {
+    test(`activation leaves MCP routing alone: ${choice}`, async t => {
+        const { vscode } = await opened(t, { trusted: false, configure(host) {
+            if (choice !== 'unknown') { host.defaults.set(ROUTING, true); }
+            if (choice === 'true' || choice === 'false') { host.settings.set(ROUTING, choice === 'true'); }
+            if (choice === 'workspace') { host.workspaceSettings.set(ROUTING, false); }
+            if (choice === 'folder') {
+                host.workspace.workspaceFolders = ['first', 'second'].map(name => ({ uri: host.Uri.file(name) }));
+                host.folderSettings.set('second', new Map([[ROUTING, true]]));
+            }
+        } });
+        assert.deepEqual(vscode.writes, []);
+        assert.deepEqual(vscode.output, []);
+    });
+}
+
+test('a refused MCP routing write logs the error and leaves the window available', async t => {
+    const { vscode } = await opened(t, { trusted: false, configure(host) {
+        host.defaults.set(ROUTING, true);
+        host.refuseSettings = true;
+    } });
+    assert.ok(vscode.registered.has('airk.setup'));
+    assert.deepEqual(vscode.output, [`AIRK could not set ${ROUTING}: Error: User settings are read-only`]);
+    assert.deepEqual(vscode.messages, []);
+});
 
 test('the extension registers exactly the commands, views and tab of its manifest', async t => {
     const { vscode } = await opened(t);

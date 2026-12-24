@@ -51,6 +51,8 @@ Results carry the indexed revision and citations back to the source. Open **Deta
 
 GitHub Copilot can use the extension’s MCP server in VS Code. Use **AIRK: VS Code and Copilot MCP Server** to change workspace registration. Set `airk.mcp.registrationEnabled` to false to disable registration.
 
+When VS Code supports `chat.agentHost.experimental.mcpToolRouting` and you haven’t set it, the extension sets it to `false` in User settings so agents see tools directly instead of a message that AIRK is unavailable. This applies to all MCP servers in VS Code, and you can set it to `true` to keep VS Code’s own routing behavior.
+
 ## Files and appearance
 
 AIRK indexes saved code, configuration, Markdown, text, DOCX, XLSX and PPTX. Citations identify places such as lines, sections, worksheet cells and slides. Unsaved edits are not indexed.

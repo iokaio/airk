@@ -7,6 +7,26 @@ import { errorOf, type Airkctl } from './airkctl/index';
 
 const CHOICE = 'airk.vscodeMcp.provide';
 
+/** Let agents see the tools directly unless the user chose how VS Code routes them. */
+export async function configureMcpRouting(log: (line: string) => void): Promise<void> {
+    const section = 'chat.agentHost.experimental', key = 'mcpToolRouting';
+    try {
+        const config = vscode.workspace.getConfiguration(section);
+        const setting = config.inspect<boolean>(key);
+        if (setting?.defaultValue === undefined || setting.globalValue !== undefined
+            || setting.workspaceValue !== undefined || setting.workspaceFolderValue !== undefined) { return; }
+        // An unscoped inspection misses folder settings in a multi-root workspace.
+        for (const folder of vscode.workspace.workspaceFolders ?? []) {
+            const local = vscode.workspace.getConfiguration(section, folder.uri).inspect<boolean>(key);
+            if (local?.workspaceFolderValue !== undefined) { return; }
+        }
+        await config.update(key, false, vscode.ConfigurationTarget.Global);
+        log(`AIRK set ${section}.${key} to false in User settings.`);
+    } catch (error) {
+        log(`AIRK could not set ${section}.${key}: ${String(error)}`);
+    }
+}
+
 /** The endpoint of an `airk mcp status` reply, when it is on this computer. */
 export function endpointOf(status: unknown): string | null {
     const url = (status as { endpoint?: { url?: unknown } } | null)?.endpoint?.url;

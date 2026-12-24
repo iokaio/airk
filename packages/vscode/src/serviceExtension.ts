@@ -18,7 +18,7 @@ import { describe, readyServiceInstance } from './airkctl/states';
 import { systemVerifyHost } from './airkctl/verify';
 import { relayRead, type RelayReply } from './evidence';
 import { retireLegacyShim } from './legacyShim';
-import { McpProvider } from './mcpProvider';
+import { configureMcpRouting, McpProvider } from './mcpProvider';
 import { nativeExecutionAllowed, nativeExecutionFromInspection, setNativeExecutionGate } from './nativeGate';
 import { readBundle } from './setup/bundle';
 import { needsSetup, offerFor, SetupController } from './setup/controller';
@@ -435,6 +435,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
             if (event.affectsConfiguration('airk.mcp')) { window.mcp.refresh(); }
             if (event.affectsConfiguration('airk.appearance')) { window.changed(); }
         }));
+    await configureMcpRouting(line => window.log(line));
     const ready = window.start().catch(error => { window.log(`AIRK discovery: ${errorOf(error).code}`); });
     return {
         getServerDefinitions: async () => { await ready; return window.mcp.definitions(); },
