@@ -6,8 +6,9 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { answers, at, cite, context, never, output, read, refusal, relationships, revisions } from '../../../admin/test/evidenceFixture.mjs';
+import { answers, at, changed, cite, context, ids, never, output, read, refusal, relationships, revisions } from '../../../admin/test/evidenceFixture.mjs';
 import { browserHarness, browserSkip } from '../../../ui/test/browserHarness.mjs';
+import { captureExpression } from '../../../ui/test/searchExpressionCases.mjs';
 import { editorSteps } from '../../../../scripts/ui-review/editor-steps.mjs';
 import { button, field, workbenchSteps } from '../../../../scripts/ui-review/workbench-steps.mjs';
 import { control, editorPage, held, INTERNAL, investigation, originals, overflow, RUNNING } from './editorPage.mjs';
@@ -649,4 +650,19 @@ test('the steps of the journeys read this page as the CLI answers, and notice ev
   await f.user.see(`document.querySelector('.ev-row') === null`);
   await steps.again(page);
   await steps.list(page, answer);
+});
+
+test('coverage gaps stay in Details in the editor webview', options, async t => {
+  const coverage_gaps = [{ reason: 'unsupported_format', index_id: ids.exporter, files: 267 }, { reason: 'size_budget' }];
+  const { f, browser, w } = await found(t, { size: { width: 900, height: 720 }, exchange(operation, body) {
+    if (operation === 'evidence.read' && body.operation.op === 'search') return changed(body, { coverage: 'partial', coverage_gaps });
+  } });
+  await f.says('Partly searched');
+  await captureExpression(browser, 'editor-results-dark');
+  assert.doesNotMatch(await f.text(), /267 files|The size limit ended|more gaps?/);
+  await w.press('Details');
+  await f.says('267 files in Exporter have formats that AIRK does not read.');
+  await f.says('The size limit ended the read before everything was examined.');
+  await f.user.key('Escape');
+  await f.user.see("!document.querySelector('dialog[open]')");
 });

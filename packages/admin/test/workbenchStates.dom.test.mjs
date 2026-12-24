@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { browserSkip } from '../../ui/test/browserHarness.mjs';
 import { button, field } from '../../../scripts/ui-review/workbench-steps.mjs';
-import { answers, everyRead, freshness, matches, output, refusal, without } from './evidenceFixture.mjs';
+import { answers, everyRead, freshness, ids, matches, output, refusal, without } from './evidenceFixture.mjs';
 import { held, workbenchPage } from './workbenchPageTest.mjs';
+import { captureExpression } from '../../ui/test/searchExpressionCases.mjs';
 
 const options = { skip: browserSkip, timeout: 60_000 }, EVIDENCE = /payout\.submitted_at|bank posts the payout/;
 /** Evidence, the names of its files and the folders of the list. */
@@ -57,7 +58,7 @@ test('a partial answer names what was not searched and leads to its index status
   const gaps = cause => (operation, body) => operation === 'evidence.read' ? without('importer', body, cause, [{ reason: 'time_budget' }]) : undefined;
   const owner = await asking(t, { exchange: gaps({ cause: 'not_indexed' }) });
   await owner.see('Importer has no index yet, so it was not searched.');
-  await owner.see('1 more gap');
+  assert.doesNotMatch(await shown(owner), /more gap|time limit ended/);
   // The folders that answered are current. The whole is not, because one of them did not answer.
   await owner.see('Partly searched · Freshness unknown');
   assert.doesNotMatch(await owner.read(), /Index current|All results listed/);
@@ -95,6 +96,7 @@ test('no match says where AIRK looked, and a filter that hides every match says 
   const hidden = await asking(t, { exchange: none({ hid_every_match: true, hidden: ['code'] }) });
   await hidden.see('No matches with these filters');
   await hidden.see('Matches exist outside them.');
+  assert.doesNotMatch(await shown(hidden), /filters? hide code/);
   await hidden.read();
 });
 
@@ -271,4 +273,25 @@ test('a refresh whose answer was lost is told as unknown', options, async t => {
   const text = await page.read();
   assert.ok(text.includes('Exporter: the answer was lost, so it is not known whether the refresh ran.'), text);
   assert.doesNotMatch(text, /from the earlier index/);
+});
+
+test('coverage details keep the unsupported-format and size gaps off Overview, Find and Map', options, async t => {
+  const gaps = [{ reason: 'unsupported_format', index_id: ids.exporter, files: 267 }, { reason: 'size_budget' }];
+  const warning = /267 files|The size limit ended|more gaps?|Part of the selected locations was not examined/;
+  const page = await asking(t, { exchange: everyRead({ coverage: 'partial', coverage_gaps: gaps }) });
+  await page.settled();
+  await page.see('Partly searched');
+  await captureExpression(page.browser, 'browser-results-dark');
+  assert.doesNotMatch(await shown(page), warning);
+  await page.press('Details');
+  await page.see('267 files in Exporter have formats that AIRK does not read.');
+  await page.see('The size limit ended the read before everything was examined.');
+  await page.user.key('Escape');
+
+  await page.tab('Overview');
+  await page.settled();
+  assert.doesNotMatch(await shown(page), warning);
+  await page.map('settlement_date');
+  await page.settled();
+  assert.doesNotMatch(await shown(page), warning);
 });

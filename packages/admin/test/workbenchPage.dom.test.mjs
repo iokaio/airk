@@ -146,14 +146,14 @@ test('a keyboard alone reaches the tabs, the question, a result and its preview'
   assert.match(await page.focused(), /^Payments\.xlsx/);
 });
 
-test('a filter that hides evidence says so, and its label removes it', options, async t => {
+test('the filter chip removes a filter without a warning above the results', options, async t => {
   const page = await investigation(t);
   await page.press('Filter');
   await page.user.choose(field('File types'), 'only');
   await page.user.type(field('Only these file types'), '.xlsx');
   await page.press('Apply filters');
   await page.settled();
-  await page.see('This filter hides code, tests and documents.');
+  assert.doesNotMatch(await page.read(), /This filter hides code, tests and documents/);
   assert.deepEqual(page.reads('search').at(-1).operation.input.filters, { extensions: ['.xlsx'] });
   assert.equal((await page.rows()).length, 2);
   await page.press('Remove the filter Only .xlsx');
@@ -279,4 +279,18 @@ test('a passage with a wrong folder, path, revision, line or text does not pass'
   for (const wrong of [{ folder: 'Specs' }, { path: 'csv.rs' }, { revision: revisions.specs }, { start: 86 }, { lines: PASSAGE.lines.slice(1) }, { lines: [...PASSAGE.lines, ''] }, { lines: PASSAGE.lines.toReversed() }]) {
     assert.notDeepEqual(passageDifferences(shown, { ...PASSAGE, ...wrong }), [], JSON.stringify(wrong));
   }
+});
+
+test('Map keeps its filtered roles out of the results warnings', options, async t => {
+  const page = await workbenchPage(t);
+  await page.choose('Payments');
+  await page.settled();
+  await page.map('settlement_date');
+  await page.press('Filter');
+  await page.press('Code only');
+  await page.press('Apply filters');
+  await page.settled();
+  assert.ok((await page.rows()).length > 0);
+  assert.deepEqual(page.reads('map').at(-1).operation.input.filters.categories, ['code', 'tests']);
+  assert.doesNotMatch(await page.read(), /filters? hides? /);
 });

@@ -65,7 +65,7 @@ test('the combobox uses Core values, Tab inserts only the active option, and Esc
   await page.user.key('Enter');
   await page.settled();
   await page.user.see("document.querySelector('.ev-code .ev-cited')");
-  await page.see('These filters hide tests');
+  assert.doesNotMatch(await page.read(), /These filters hide tests/);
   assert.deepEqual(await page.browser.evaluate("Array.from(document.querySelectorAll('.ev-chip-fixed'), node => node.innerText)"),
     ['Exclude Tests', 'Only rust', 'These words', 'Only references']);
   await captureExpression(page.browser, 'browser-results-dark');

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// Find and Map change: the rows, the notices about hidden or missing evidence,
+// Find and Map change: the rows, the notices about unsearched folders,
 // and paging. Counts are the service's own.
 import { PAGE_SIZES, type PageSize } from './host';
 import { icon } from './icons';
 import { citationText, isRoot, positionText } from './locator';
 import type { EvidenceRow } from './rows';
 import { baseParts, baseScope, wholeFolders } from './selection';
-import { filterCount, strayed, type ListPane } from './state';
+import { strayed, type ListPane } from './state';
 import { arrowKeys, button, message, notice, problemMessage, select, type Child, type Context } from './view';
-import type { ReadStatus, ResultCategory } from './wire';
-import { CATEGORIES, checkText, emptyText, exclusions, filterChips, folderName, gapText, hiddenText, HITS, isCut, listingText, listOf, MAP_FOCUS, MATCHES, missingText, plural, ROLES, totalText } from './words';
+import type { ReadStatus } from './wire';
+import { CATEGORIES, checkText, emptyText, exclusions, filterChips, folderName, gapText, HITS, isCut, listingText, listOf, MAP_FOCUS, MATCHES, missingText, plural, ROLES, totalText } from './words';
 
 function rowView<N>(context: Context<N>, row: EvidenceRow, pane: ListPane): N {
   const { h, c } = context, { source } = row, open = pane.preview?.row === row.key, search = row.role === null;
@@ -70,10 +70,10 @@ export function searchedText(status: ReadStatus): string {
   return `${listOf([repositories ? plural(repositories, 'repository', 'repositories') : '', include.length - repositories ? plural(include.length - repositories, 'folder') : ''].filter(Boolean))} searched`;
 }
 export function coverageNotice<N>(context: Context<N>, status: ReadStatus): Child<N> {
-  const gaps = status.coverage_gaps ?? [], [first] = gaps;
-  if (!isCut(status)) return null;
-  return notice(context, first ? gapText(first, status, context.s.scopes.list) : 'Part of the selected locations was not examined.',
-    gaps.some(gap => gap.reason === 'member_unavailable' && gap.cause === 'not_indexed') ? button(context, 'Index status', () => context.c.navigate('folders'), { kind: 'link' }) : null,
+  const gaps = (status.coverage_gaps ?? []).filter(gap => gap.reason === 'member_unavailable'), [first] = gaps;
+  if (!first) return null;
+  return notice(context, gapText(first, status, context.s.scopes.list),
+    gaps.some(gap => gap.cause === 'not_indexed') ? button(context, 'Index status', () => context.c.navigate('folders'), { kind: 'link' }) : null,
     gaps.length > 1 ? button(context, `${plural(gaps.length - 1, 'more gap')}`, context.c.openDetails, { kind: 'link', focus: 'gaps' }) : null);
 }
 
@@ -104,7 +104,6 @@ export function resultsView<N>(context: Context<N>): N {
   const { h, c, s } = context, tab = s.tab as 'find' | 'map', pane = s.panes[tab], { status } = pane;
   const expression = tab === 'find' && s.findMode === 'expression', search = pane.sent?.operation;
   const asked = expression ? search?.op === 'search' ? search.input.query : null : s[tab].asked;
-  const active = filterCount(expression && search?.op === 'search' ? search.input.filters : s.filters);
   const wrap = (...children: Child<N>[]) => h('section', { class: 'ev-results', 'data-scroll': 'results', 'aria-label': 'Results', 'aria-busy': String(pane.phase === 'loading' || pane.phase === 'more'),
     onKeyDown: arrowKeys('.ev-row-open'), onScroll: (event: Event) => c.setScroll((event.currentTarget as HTMLElement).scrollTop) }, ...children);
   if (pane.phase === 'loading' && pane.rows.length === 0) {
@@ -116,12 +115,11 @@ export function resultsView<N>(context: Context<N>): N {
     return wrap(tab === 'find' ? message(context, 'search', 'Find evidence', 'Search code, configuration and Office documents together. Press Enter to search.')
       : message(context, 'branch', 'Map a change', 'Name a symbol, a file and line, or a requirement ID. AIRK lists the edit site, the requirement, the tests and possible consumers.'));
   }
-  const hidden = tab === 'find' ? hiddenText(pane.hiddenCategories as ResultCategory[], active) : pane.hiddenRoles?.text ?? null;
   // An opening can carry a page size of its own. It is shown as it is.
   const perPage: number = tab === 'map' ? s.preferences.per_page_map : s.find.limit ?? s.preferences.per_page_find;
   const { group } = baseScope(s.base, s.scopes.list), excluded = exclusions(status, pane.sent?.locations, s.scopes.list);
   const open = tab === 'map' ? [...new Set(pane.missing.map(missingText))] : [];
-  return wrap(chipRow(context), hidden ? notice(context, hidden) : null, coverageNotice(context, status),
+  return wrap(chipRow(context), coverageNotice(context, status),
     ...(pane.rows.length ? rowList(context, pane) : [emptyView(context, pane, status)]),
     pane.problem ? h('div', { class: 'ev-notice', role: 'alert' }, icon(h, 'warning'), h('div', { class: 'ev-notice-text' }, `${pane.problem.title}. ${pane.problem.text}`),
       pane.problem.action === 'reload' ? button(context, 'Load current results', c.reload, { kind: 'link', icon: 'refresh', focus: 'reload' })
