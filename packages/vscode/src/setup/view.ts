@@ -29,7 +29,8 @@ export const choiceFits = (action: SetupAction, choice: ShortcutChoice | undefin
     action === 'install' ? choice !== undefined && (choice.kind !== 'named' || shortcutName(choice.name)) : choice === undefined;
 
 /** What this window offers for the installed state (vsix-setup-interface.md section 2). */
-export type SetupOffer = 'connected' | 'install' | 'upgrade' | 'repair' | 'start' | 'update_extension' | 'wait' | 'none';
+export const DOWNLOADS = 'https://airk.ioka.io/#downloads';
+export type SetupOffer = 'standalone' | 'connected' | 'install' | 'upgrade' | 'repair' | 'start' | 'update_extension' | 'wait' | 'none';
 export type SetupStep =
     | { readonly kind: 'idle' }
     | { readonly kind: 'reviewing' }

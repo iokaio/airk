@@ -52,12 +52,13 @@ Run `airk doctor` for the versions and service status, or `airk doctor --json` f
 action: If you already installed the VS Code extension
 words: existing vsix, already installed, extension first, vs code, reuse, check again, set up airk, service missing, versions differ, extension and installer
 
-Open **AIRK**, then **Admin**, in a local VS Code window. Check the extension version, the service version, the program folder and the service status. Then choose the case that matches.
+In a local VS Code window, select AIRK Nav in the Activity Bar, then **Open Admin**. Check the extension version, the service version, the program folder and the service status. Then choose the case that matches.
 
 - **The service is running and compatible.** Select **Open Workbench**. The `airk` command and the browser pages are ready. If you run the matching standalone installer, it offers **Reuse** and keeps your locations, settings, indexes and shortcut.
 - **The service and its command are missing.** Approve the setup shown in Admin. You can also run the standalone installer once and then select **Check again**.
-- **The service is stopped.** Select **Start service**. A stopped service never needs a new installation.
+- **A compatible service is stopped.** Select **Start service**.
 - **The installation is damaged.** Review **Repair** at the recorded location.
+- If AIRK 1.9 is installed, this extension cannot use or upgrade it. Download the AIRK 1.10 standalone installer for your computer from https://airk.ioka.io/#downloads and run it. Return to VS Code and choose **Check again**. Setup leaves the old indexes and settings in place and starts with empty storage. Add your folders again to rebuild the indexes and review agent access.
 - **The versions differ.** Read the compatibility result. Keep a compatible service, or follow the steps in `airk help upgrades`. If the installed service is newer than the extension, keep it and update the extension.
 - **You want to try the portable ZIP.** Stop the installed service first and close AIRK windows. Your installed copy keeps its own indexes and settings.
 
@@ -120,7 +121,7 @@ Run the same installer again. It continues the saved operation or prints the com
 
 ### Moving from AIRK 1.9
 
-Setup replaces the managed 1.9 program and opens with an empty folder list. For the old folders and what happens to them after uninstall, see `airk help upgrade-installer`. Approve your source folders again, review what agents can read and wait for the indexes. A new portable ZIP starts with its own storage. If Setup refuses a portable registration, see `airk help portable-registration`. For scripts, see `airk help moving-to-1-10`.
+Run the standalone installer from https://airk.ioka.io/#downloads. It replaces AIRK 1.9 and starts with an empty folder list. For old storage, see `airk help upgrade-installer`. Approve your source folders again, review what agents can read and wait for the indexes. A new portable ZIP starts with its own storage. If Setup refuses a portable registration, see `airk help portable-registration`. For scripts, see `airk help moving-to-1-10`.
 
 ## portable-registration
 action: Setup refuses an old portable registration
@@ -135,6 +136,8 @@ action: Upgrade with the standalone installer
 words: upgrade installer, newer installer, run setup again, upgrade at the recorded location, linux upgrade, mac upgrade, windows upgrade
 
 Run the newer installer for the same platform. It offers **Upgrade** at the recorded location. If you also use the extension, open **Admin** in VS Code and check compatibility. When both packages are new, the second one finds the finished upgrade and reuses it.
+
+If another tab, such as Chat, disappears when you select AIRK, right-click the tab row and select that tab in the list. VS Code hides an unticked tab while another tab is open.
 
 Before and after the upgrade, follow the checks in `airk help upgrades`.
 
@@ -170,7 +173,13 @@ Use the launcher with `open`, `doctor` and `service stop`. To read bundled skill
 action: Upgrade when the VS Code package came first
 words: update extension, upgrade vsix, install from vsix, offline extension update, review upgrade, extension version, reload
 
-Update the extension in VS Code. Offline, open **Extensions**, choose **Install from VSIX** and select the new package for your platform. Reload if VS Code asks. Open **Admin** and compare the versions. If an upgrade is needed, select **Review upgrade** and approve it. The extension uses the installer inside the package.
+Update the extension in VS Code. Offline, open **Extensions**, choose **Install from VSIX** and select the new package for your platform. Reload if VS Code asks.
+
+If AIRK 1.9 is installed, this extension cannot use or upgrade it. Download the AIRK 1.10 standalone installer for your computer from https://airk.ioka.io/#downloads and run it. Return to VS Code and choose **Check again**. Setup leaves the old indexes and settings in place and starts with empty storage. Add your folders again to rebuild the indexes and review agent access.
+
+For AIRK 1.10 or later, open **Admin** and compare the versions. If an upgrade is needed, select **Review upgrade** and approve it. The extension uses the installer inside the package.
+
+If another tab, such as Chat, disappears when you select AIRK, right-click the tab row and select that tab in the list. VS Code hides an unticked tab while another tab is open.
 
 Before and after the upgrade, follow the checks in `airk help upgrades`.
 

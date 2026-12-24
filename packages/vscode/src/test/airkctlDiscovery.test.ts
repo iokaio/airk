@@ -240,6 +240,34 @@ const serviceStatus = (installId?: string): ServiceStatus => ({ schema: 'airkctl
 /** A successful public command: one `airk.cli/1` document. */
 const commandResult = (data: unknown, command = 'status') => ({ exitCode: 0, signal: null, stdout: Buffer.from(JSON.stringify({ schema: 'airk.cli/1', command, ok: true, data })),
     stderr: Buffer.alloc(0), timedOut: false, overflow: false });
+test('managed AIRK 1.9.14 rejects the version probe before a running or stopped service can be queried', async () => {
+    for (const running of [true, false]) {
+        const { host, installId, pointerFile, recordFile } = sessionInstall();
+        const pointer = decodePointer(pointerFile.bytes!), record = decodeRecord(recordFile.bytes!, pointer);
+        recordFile.bytes = Buffer.from(canonical({ ...record, version: '1.9.14' }));
+        pointerFile.bytes = Buffer.from(canonical({ ...pointer, version: '1.9.14', record_sha256: createHash('sha256').update(recordFile.bytes).digest('hex') }));
+        const calls: string[][] = [];
+        const airkctl = new Airkctl({
+            clientVersion: '1.10.0', verifyHost: host, gate: () => undefined, noticePollMs: 0,
+            spawner: async (_file, argv) => {
+                calls.push([...argv]);
+                if (argv[0] === 'version') {
+                    return { exitCode: 2, signal: null, stdout: Buffer.alloc(0), stderr: Buffer.from('unexpected argument --json'), timedOut: false, overflow: false };
+                }
+                const status = serviceStatus(installId);
+                return commandResult(running ? status : { ...status, service: { state: 'not_running', explicitly_stopped: true } }, 'service status');
+            },
+        });
+        try {
+            const state = await airkctl.check();
+            assert.deepEqual(calls, [['version', '--json']]);
+            assert.equal(state.kind, 'incompatible');
+            assert.deepEqual([state.reason, state.airkctlVersion, state.installed], ['unsupported_commands', '1.9.14', 'older']);
+            assert.match(describe(state), /AIRK 1\.9 is installed.*cannot use or upgrade it/);
+        } finally { airkctl.dispose(); }
+    }
+});
+
 const VERSION = ['version', '--json'], STATUS = ['service', 'status', '--json'];
 test('compatibility matrix rows decide from the contract and capabilities, never product order', () => {
     // Row 1: product versions differ; same contract, superset of capabilities.

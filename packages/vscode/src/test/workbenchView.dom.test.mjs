@@ -155,6 +155,7 @@ test('the page follows the theme of the editor until the user chooses one, and h
 test('the Workbench header keeps every action available even before connecting', options, async t => {
   const { f, browser } = await workbench(t, { view: AWAY, size: { width: 240, height: 320 } });
   await f.says('AIRK Workbench');
+  assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('button[aria-haspopup=menu]')].map(button => button.title)`), ['Appearance', 'More actions']);
   await f.user.press(control('More actions'));
   const labels = ['Open Admin', 'Open Help', 'Report a problem', 'Join the community', 'Show Log'];
   assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('[role=menuitem]')].map(node => node.innerText)`), labels);

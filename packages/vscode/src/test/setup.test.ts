@@ -216,6 +216,14 @@ test('an interrupted setup keeps its folder and has no known result', async t =>
 // ---- What the window offers ----
 const state = (kind: string, more: object = {}) => ({ kind, version: '1.9.201', ...more }) as unknown as AirkctlState;
 const READY = state('ready', { capabilities: [], disabled: [], signature: 'signed' });
+test('only the unsupported 1.9 CLI gets the separate 1.10 installer instructions', () => {
+    const offer = (airkctlVersion: string, reason: string) => offerFor(state('incompatible', { installed: 'older', extensionVersion: '1.10.1', airkctlVersion, reason }));
+    assert.equal(offer('1.9.14', 'unsupported_commands'), 'standalone');
+    assert.equal(offer('1.8.9', 'unsupported_commands'), 'upgrade');
+    assert.equal(offer('1.9.14', 'contract'), 'upgrade');
+    assert.equal(offer('1.10.0', 'unsupported_commands'), 'upgrade');
+});
+
 const incompatible = (installed: 'older' | 'newer') => state('incompatible', { reason: 'contract', extensionVersion: '1.9.201', extensionContracts: [2], airkctlVersion: installed === 'older' ? '1.9.12' : '1.10.0', airkctlContracts: [1], installed });
 test('a running or stopped service is reused, and a newer one is kept', () => {
     assert.deepEqual([READY, state('stopped'), incompatible('newer'), incompatible('older'), state('not_installed', { predecessor: false }), state('unverified', { code: 'digest', detail: '' }),

@@ -4,7 +4,7 @@ If you are moving from a published AIRK 1.9 release, start with the next section
 
 ## Moving from AIRK 1.9
 
-For published AIRK 1.9 releases, Setup replaces the 1.9 program and creates new storage. Earlier data stays in its original folders. Approve your source folders again, review agent access, and let AIRK build new indexes. Search has no results until they are built. A new portable ZIP always starts with its own storage.
+The VS Code extension cannot use or upgrade AIRK 1.9. Download the AIRK 1.10 standalone installer for your computer from https://airk.ioka.io/#downloads and run it. If you use VS Code, return to it and select Check again. Setup replaces the 1.9 program and creates new storage. Earlier indexes and settings stay in their original folders. Approve your source folders again, review agent access, and let AIRK build new indexes. Search has no results until they are built. A new portable ZIP always starts with its own storage.
 
 ## Updating a compatible installation
 
@@ -16,7 +16,7 @@ An update needs stored data that the new version can read. If setup stops with s
 
 ## The VS Code package came first
 
-Update the extension in VS Code. Offline, open Extensions, choose Install from VSIX and select the new package for your platform. Reload if VS Code asks. Open Admin and compare the versions. If an upgrade is needed, select Review upgrade and approve it. The extension uses the installer inside the package.
+Update the extension in VS Code. Offline, open Extensions, choose Install from VSIX and select the new package for your platform. Reload if VS Code asks. For AIRK 1.10 and later, open Admin and compare the versions. If an upgrade is needed, select Review upgrade and approve it. The extension uses the installer inside the package.
 
 ## The standalone installer came first
 

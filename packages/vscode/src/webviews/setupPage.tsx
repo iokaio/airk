@@ -7,7 +7,7 @@ import { pathOf } from '../../../admin/src/address';
 import { Icon } from '../../../admin/src/icons';
 import { Button, Field, Notice, Pill } from '../../../admin/src/manage/parts';
 import type { Go } from '../../../admin/src/navigation';
-import { shortcutName, type SetupAction, type ShortcutChoice } from '../setup/view';
+import { DOWNLOADS, shortcutName, type SetupAction, type ShortcutChoice } from '../setup/view';
 import { useWindow } from './parts';
 import { act } from './port';
 import { APPROVE, receiptFor, reviews, wordsFor } from './setupWords';
@@ -46,6 +46,7 @@ export function SetupPage({ go, asked }: { go: Go; /** The user chose setup in t
     if (review?.action === 'reuse') return offer === 'connected' ? openAdmin : again;
     if (review) return review.action === 'install' ? <Button look="primary" icon="arrow" disabled={review.needsAcknowledgement && !accepted} onClick={() => setShortcut(true)}>Choose shortcut</Button>
       : <Button look="primary" disabled={review.needsAcknowledgement && !accepted} onClick={() => approve(review.action)}>{APPROVE[review.action]}</Button>;
+    if (offer === 'standalone') return again;
     if (offer === 'connected') return openAdmin;
     if (offer === 'start') return <Button look="primary" onClick={() => act({ kind: 'start' })}>Start service</Button>;
     if (offer === 'update_extension') return updateExtension;
@@ -61,6 +62,10 @@ export function SetupPage({ go, asked }: { go: Go; /** The user chose setup in t
       <table><thead><tr><th scope="col">Component</th><th scope="col">Installed</th><th scope="col">Bundled</th></tr></thead>
         <tbody>{[['Local service', 'airksvc'], ['Command line', 'airk']].map(([name, file]) => <tr key={file}><td>{name} · <span class="mono">{file}</span></td>
           <td class="mono">{installed}</td><td class="mono">{view.bundled?.version ?? (looking ? 'Checking' : 'Not included')}</td></tr>)}</tbody></table>
+      {offer === 'standalone' && <div class="part">
+        <p>Setup leaves your 1.9 indexes and settings in place. AIRK 1.10 starts with empty storage. Add your folders again to rebuild the indexes and review agent access.</p>
+        <a class="button primary" href={DOWNLOADS}>Download AIRK 1.10</a>
+      </div>}
       {program && <div class="part"><h3>Installation folder</h3><p class="path">{program}</p></div>}
       {review?.installed?.shortcut && <p>The command shortcut <code>{review.installed.shortcut.name}</code> stays as it is.</p>}
       {step.kind === 'reviewed' && step.changed && <Notice>The computer changed after the last review, so nothing was done. This is the current review.</Notice>}

@@ -30,6 +30,7 @@ export function stepFor({ service, setup: { offer, bundle, unavailable } }: View
   if (reviews(offer) && unavailable === undefined && bundle !== 'present') return { title: lacking, text: 'Looking for AIRK setup in this extension.', action: null };
   if (unavailable !== undefined && reviews(offer)) return { title: lacking,
     text: service.kind === 'not_installed' ? unavailable : `${service.sentence} ${unavailable}`, action: { label: 'Help', run: () => act({ kind: 'admin', path: pathOf('help') }) } };
+  if (offer === 'standalone') return { title: 'Install AIRK 1.10 separately', text: service.sentence, action: { label: 'View instructions', run: setup } };
   if (offer === 'update_extension') return { title: 'Update the extension', text: service.sentence, action: { label: 'Review versions', run: setup } };
   switch (service.kind) {
     case 'ready': return null;
@@ -90,7 +91,7 @@ export function ActionMenu({ label, items, children }: { label: string; items: r
     event.preventDefault(); rows[next]!.focus();
   };
   return <div class="appearance more" ref={box} onKeyDown={keys}>
-    <button ref={button} type="button" aria-haspopup="menu" aria-expanded={open ? 'true' : 'false'} aria-label={label} onClick={() => setOpen(now => !now)}>{children}</button>
+    <button ref={button} type="button" aria-haspopup="menu" aria-expanded={open ? 'true' : 'false'} aria-label={label} title={label} onClick={() => setOpen(now => !now)}>{children}</button>
     {open && <div class="menu" popover="manual" ref={panel} role="menu" aria-label={label}>{items.map(item => <button key={item.label} type="button" role="menuitem" tabIndex={-1} onClick={() => { setOpen(false); button.current?.focus({ preventScroll: true }); item.run(); }}><span>{item.label}</span></button>)}</div>}
   </div>;
 }
