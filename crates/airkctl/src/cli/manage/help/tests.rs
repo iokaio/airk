@@ -75,6 +75,28 @@ fn no_words_shows_the_overview_and_all_lists_everything() {
     assert!(!text.contains("airk editor") && !text.contains("airk session"));
 }
 
+#[test]
+fn support_guides_are_available_in_terminal_help() {
+    for (id, title, url) in [
+        (
+            "report-a-problem",
+            "Report a problem",
+            "https://github.com/iokaio/airk/issues/new/choose",
+        ),
+        (
+            "join-the-community",
+            "Join the community",
+            "https://discord.gg/vNufWM3NV",
+        ),
+    ] {
+        let (document, text) = shown(&[id], false);
+        assert_eq!(document["topic"], id);
+        assert_eq!(document["title"], title);
+        assert_eq!(document["truncated"], false);
+        assert!(text.contains(url), "{text}");
+    }
+}
+
 /// Both spellings of a topic, and its browser address.
 #[test]
 fn a_topic_is_found_by_its_id() {

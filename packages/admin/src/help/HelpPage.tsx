@@ -55,6 +55,10 @@ function Home({ manual, go }: { manual: Manual; go: Go }): JSX.Element {
   return <>
     <h2>Start here</h2>
     <ul class="starts">{START.map(item => <li key={item.topic}><Link to={topicPath(item.topic)} go={go} look="card start"><span class="tile"><Icon name={item.icon} size={22} /></span><Icon name="next" /><h3>{item.title}</h3><p>{item.text}</p></Link></li>)}</ul>
+    <div class="card-row">
+      {manual.find('report-a-problem') && <Link to={topicPath('report-a-problem')} go={go}>Report a problem</Link>}
+      {manual.find('join-the-community') && <Link to={topicPath('join-the-community')} go={go}>Join the community</Link>}
+    </div>
     <h2>Common questions</h2>
     <ul class="card questions">{QUESTIONS.map(([id, question]) => { const found = manual.find(id); return found && <li key={id}><Link to={topicPath(id)} go={go}><strong class="grow">{question}</strong><span class="muted">{titleOf(found.section)}</span><Icon name="next" /></Link></li>; })}</ul>
   </>;

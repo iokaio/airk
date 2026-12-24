@@ -30,7 +30,9 @@ await installManual([
   { id: 'indexing', title: 'Index a folder', text: INDEXING },
   { id: 'ignore-files', title: 'Ignore files', text: 'Hide patterns such as `*.md` with an ignore file.' },
   { id: 'searching', title: 'Search your folders', text: 'Search by words, by exact text or by meaning.' },
-  { id: 'troubleshooting', title: 'Troubleshooting', text: 'Find out why AIRK does not answer.' },
+  { id: 'troubleshooting', title: 'Troubleshooting', text: 'Find out why AIRK does not answer. See `airk help report-a-problem`.' },
+  { id: 'report-a-problem', title: 'Report a problem', text: 'Open https://github.com/iokaio/airk/issues/new/choose. See `airk help join-the-community`.' },
+  { id: 'join-the-community', title: 'Join the community', text: 'Join https://discord.gg/vNufWM3NV. See `airk help report-a-problem`.' },
   { id: 'not-in-a-section', title: 'Left over', text: 'A topic that no section names.' },
 ], { 'ignore-files': ['hide markdown files', 'exclude pdf'] }, { status: STATUS, 'folder add': 'Approve a folder and show its status' });
 const words = text => text.match(/[\p{L}\p{N}]+/gu);
@@ -54,6 +56,27 @@ test('Help needs no service, index or sign-in, and a search asks nobody', option
   await page.see('Signed out');
   await page.see('Common questions');
   assert.ok(page.requests.every(call => call.operation === 'service.health'));
+});
+
+test('Help home opens both support guides without visiting their external links', options, async t => {
+  const page = await shellPage(t, { path: '/admin/help', state: none(), stopped: true });
+  const links = () => page.browser.evaluate(`[...${ARTICLE}.querySelectorAll('a[target]')].map(link =>
+    [link.getAttribute('href'), link.target, link.rel])`);
+
+  await page.see('Join the community');
+  await page.press('Report a problem');
+  await page.user.see(`location.pathname === '/admin/help/report-a-problem'`);
+  assert.deepEqual(await links(), [['https://github.com/iokaio/airk/issues/new/choose', '_blank', 'noopener noreferrer']]);
+  await page.press('airk help join-the-community');
+  await page.user.see(`location.pathname === '/admin/help/join-the-community'`);
+  assert.deepEqual(await links(), [['https://discord.gg/vNufWM3NV', '_blank', 'noopener noreferrer']]);
+  await page.press('airk help report-a-problem');
+  await page.see('Report a problem');
+
+  await page.press('Help home', 'Help sections');
+  await page.press('Join the community');
+  await page.user.see(`location.pathname === '/admin/help/join-the-community'`);
+  assert.deepEqual(page.requests, []);
 });
 
 test('a topic shows the words of the terminal, keeps its commands exact and copies them', options, async t => {

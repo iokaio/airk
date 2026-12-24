@@ -39,6 +39,18 @@ test('each article names the terminal command that shows it, and such a command 
   assert.equal(namedArticle(manual, 'airk service start'), null);
 });
 
+test('reporting and community guides are listed in their sections with terminal commands', () => {
+  const support = openManual({ version: '1.10.0',
+    topics: [guide('report-a-problem', 'Report a problem', 'Open the bug report form.'),
+      guide('join-the-community', 'Join the community', 'Join the Ioka Discord community.')],
+    cliCommands: {}, tools: [],
+    presentation: { search: { stopWords: [], stemSuffixes: [], minimumStemBytes: 3, aliases: {} } } });
+  assert.deepEqual(support.of('troubleshooting').map(({ id }) => id), ['report-a-problem']);
+  assert.deepEqual(support.of('getting-started').map(({ id }) => id), ['join-the-community']);
+  assert.equal(terminalCommand(support.find('report-a-problem')), 'airk help report-a-problem');
+  assert.equal(terminalCommand(support.find('join-the-community')), 'airk help join-the-community');
+});
+
 test('each topic that a person wrote is in exactly one section, and a section names no other topic', () => {
   const written = readFileSync(new URL('../../../crates/airk-mcp/src/help/docs.md', import.meta.url), 'utf8').match(/^## (?=[a-z0-9-]+$).+$/gm).map(line => line.slice(3));
   assert.ok(written.length > 30, `${written.length} topics`);

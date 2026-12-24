@@ -54,6 +54,34 @@ test('the extension registers exactly the commands, views and tab of its manifes
     assert.equal(manifest.contributes.viewsContainers.secondarySidebar[0].id, 'airk-workbench');
 });
 
+test('the Help commands appear together and open their pages in one Admin tab', async t => {
+    const expected = [
+        { command: 'airk.openHelp', title: 'Open Help', path: '/admin/help' },
+        { command: 'airk.reportAProblem', title: 'Report a problem', path: '/admin/help/report-a-problem' },
+        { command: 'airk.joinTheCommunity', title: 'Join the community', path: '/admin/help/join-the-community' },
+    ];
+    for (const view of ['airk.folders', 'airk.workbench']) {
+        const menu = manifest.contributes.menus['view/title']
+            .filter((entry: { when: string; group: string }) => entry.when === `view == ${view}` && entry.group.startsWith('2_help@'));
+        assert.deepEqual(menu.slice(0, 3), expected.map(({ command }, index) => ({ command, when: `view == ${view}`, group: `2_help@${index + 1}` })));
+    }
+    for (const { command, title } of expected) {
+        assert.deepEqual(manifest.contributes.commands.find((entry: { command: string }) => entry.command === command),
+            { command, title, category: 'AIRK' });
+    }
+
+    const { vscode } = await opened(t);
+    await vscode.commands.executeCommand('airk.openHelp');
+    const [tab] = vscode.panels;
+    assert.match(tab.webview.html, /&#34;path&#34;:&#34;\/admin\/help&#34;/);
+    tab.webview.send({ type: 'ready' });
+    for (const { command, path } of expected.slice(1)) {
+        await vscode.commands.executeCommand(command);
+        assert.deepEqual(tab.webview.posts.at(-1), { type: 'go', path });
+    }
+    assert.equal(vscode.panels.length, 1);
+});
+
 test('a computer without AIRK gets one offer, and nothing starts by itself', async t => {
     const { vscode, api } = await opened(t);
     assert.deepEqual(vscode.messages, [{ kind: 'info', text: 'AIRK is not installed on this computer.', choices: ['Set up AIRK', 'Not now'] }]);

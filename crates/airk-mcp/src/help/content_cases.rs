@@ -156,6 +156,8 @@ fn help_content_manifest_matches_native_owners() {
         "agents",
         "skills",
         "troubleshooting",
+        "report-a-problem",
+        "join-the-community",
         "service",
     ] {
         assert!(
@@ -213,6 +215,27 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
     // What a person must find in each guide, written from the approved text and
     // the parser, and not taken from the catalog.
     for (topic, required) in [
+        (
+            "report-a-problem",
+            vec![
+                "https://github.com/iokaio/airk/issues/new/choose",
+                "GitHub account",
+                "Copy diagnostics",
+                "The issue is public",
+                "AIRK sends nothing by itself",
+                "Report a vulnerability",
+                "private reporting route",
+                "airk help join-the-community",
+            ],
+        ),
+        (
+            "join-the-community",
+            vec![
+                "Ioka Discord community",
+                "https://discord.gg/vNufWM3NV",
+                "airk help report-a-problem",
+            ],
+        ),
         (
             "installation",
             vec!["share one AIRK installation", "`rk`", "airk doctor"],

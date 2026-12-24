@@ -1079,7 +1079,42 @@
         "troubleshooting"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Solve a problem\n\nStart with a check. It changes nothing.\n\n```\nairk doctor\n```\n\nIt shows the versions, service and service state folder. Use `--json` for the exact installed paths under `data.location`, or add `--in Exporter` to check one folder. **Admin**, then **Diagnostics**, shows the same facts and can copy them as a report.\n\n- The service does not run: `airk help ts-service-down`\n- A folder gives no results: `airk help ts-not-indexed`\n- Results look old: `airk help ts-stale`\n- Your agent shows no AIRK tools: `airk help ts-agent-no-tools`\n- The program files are damaged: `airk help repair`\n\nIf you need to ask someone, copy the report and read it first. It can hold folder names and paths. Problems can be reported at https://github.com/iokaio/airk/issues."
+      "body": "# Solve a problem\n\nStart with a check. It changes nothing.\n\n```\nairk doctor\n```\n\nIt shows the versions, service and service state folder. Use `--json` for the exact installed paths under `data.location`, or add `--in Exporter` to check one folder. **Admin**, then **Diagnostics**, shows the same facts and can copy them as a report.\n\n- The service does not run: `airk help ts-service-down`\n- A folder gives no results: `airk help ts-not-indexed`\n- Results look old: `airk help ts-stale`\n- Your agent shows no AIRK tools: `airk help ts-agent-no-tools`\n- The program files are damaged: `airk help repair`\n\nIf the problem persists, see Report a problem with `airk help report-a-problem`."
+    },
+    {
+      "id": "report-a-problem",
+      "title": "Report a problem",
+      "area": "guidance",
+      "aliases": [
+        "report a bug",
+        "github issue",
+        "bug report",
+        "problem report",
+        "security vulnerability"
+      ],
+      "applicability": "implemented",
+      "relatedAirkHelp": [
+        "report-a-problem"
+      ],
+      "source": "crates/airk-mcp/src/help/content.json",
+      "body": "# Report a problem\n\nOpen https://github.com/iokaio/airk/issues/new/choose and choose the bug report form. You need a GitHub account.\n\nIn **Admin**, open **Diagnostics** and choose **Copy diagnostics**, or run `airk doctor`. Read the report before you paste it yourself. It can contain folder names and paths. The issue is public, so leave out private source, indexes, tokens and passwords. AIRK sends nothing by itself.\n\nFor a security problem, use GitHub’s Security → Report a vulnerability if available. Otherwise open an issue asking for a private reporting route and leave out the vulnerability and affected data.\n\nFor questions and feedback, see Join the community with `airk help join-the-community`."
+    },
+    {
+      "id": "join-the-community",
+      "title": "Join the community",
+      "area": "guidance",
+      "aliases": [
+        "ioka community",
+        "discord",
+        "ask a question",
+        "share feedback"
+      ],
+      "applicability": "implemented",
+      "relatedAirkHelp": [
+        "join-the-community"
+      ],
+      "source": "crates/airk-mcp/src/help/content.json",
+      "body": "# Join the community\n\nJoin the Ioka Discord community for questions and feedback at https://discord.gg/vNufWM3NV.\n\nFor bugs, see Report a problem with `airk help report-a-problem`."
     },
     {
       "id": "ts-stale",
@@ -3712,6 +3747,12 @@
             "shortcut",
             "rk"
           ],
+          "join-the-community": [
+            "ioka community",
+            "discord",
+            "ask a question",
+            "share feedback"
+          ],
           "map-change": [
             "map",
             "change map",
@@ -3848,6 +3889,13 @@
             "reinstall",
             "checksum",
             "sha256"
+          ],
+          "report-a-problem": [
+            "report a bug",
+            "github issue",
+            "bug report",
+            "problem report",
+            "security vulnerability"
           ],
           "requirements": [
             "requirement",
@@ -5087,8 +5135,18 @@
       },
       {
         "id": "troubleshooting",
-        "text": "Start with a check. It changes nothing.\n\n```\nairk doctor\n```\n\nIt shows the versions, service and service state folder. Use `--json` for the exact installed paths under `data.location`, or add `--in Exporter` to check one folder. **Admin**, then **Diagnostics**, shows the same facts and can copy them as a report.\n\n- The service does not run: `airk help ts-service-down`\n- A folder gives no results: `airk help ts-not-indexed`\n- Results look old: `airk help ts-stale`\n- Your agent shows no AIRK tools: `airk help ts-agent-no-tools`\n- The program files are damaged: `airk help repair`\n\nIf you need to ask someone, copy the report and read it first. It can hold folder names and paths. Problems can be reported at https://github.com/iokaio/airk/issues.",
+        "text": "Start with a check. It changes nothing.\n\n```\nairk doctor\n```\n\nIt shows the versions, service and service state folder. Use `--json` for the exact installed paths under `data.location`, or add `--in Exporter` to check one folder. **Admin**, then **Diagnostics**, shows the same facts and can copy them as a report.\n\n- The service does not run: `airk help ts-service-down`\n- A folder gives no results: `airk help ts-not-indexed`\n- Results look old: `airk help ts-stale`\n- Your agent shows no AIRK tools: `airk help ts-agent-no-tools`\n- The program files are damaged: `airk help repair`\n\nIf the problem persists, see Report a problem with `airk help report-a-problem`.",
         "title": "Solve a problem"
+      },
+      {
+        "id": "report-a-problem",
+        "text": "Open https://github.com/iokaio/airk/issues/new/choose and choose the bug report form. You need a GitHub account.\n\nIn **Admin**, open **Diagnostics** and choose **Copy diagnostics**, or run `airk doctor`. Read the report before you paste it yourself. It can contain folder names and paths. The issue is public, so leave out private source, indexes, tokens and passwords. AIRK sends nothing by itself.\n\nFor a security problem, use GitHub’s Security → Report a vulnerability if available. Otherwise open an issue asking for a private reporting route and leave out the vulnerability and affected data.\n\nFor questions and feedback, see Join the community with `airk help join-the-community`.",
+        "title": "Report a problem"
+      },
+      {
+        "id": "join-the-community",
+        "text": "Join the Ioka Discord community for questions and feedback at https://discord.gg/vNufWM3NV.\n\nFor bugs, see Report a problem with `airk help report-a-problem`.",
+        "title": "Join the community"
       },
       {
         "id": "ts-stale",

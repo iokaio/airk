@@ -104,6 +104,12 @@ fn folder_picker_keeps_its_controls_in_the_private_browser_and_editor() -> Resul
     browser_and_editor("folder-picker-live.mjs", "/admin/manage/folders")
 }
 
+#[test]
+#[ignore = "needs the private I4 console, node and Playwright Chromium"]
+fn support_guides_open_in_the_private_browser() -> Result<()> {
+    browser_and_editor("help-support-live.mjs", "/admin/help")
+}
+
 fn browser_and_editor(driver: &str, page: &str) -> Result<()> {
     let client = journey_client()?;
     let parent = std::env::temp_dir().canonicalize()?;

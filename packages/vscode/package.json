@@ -231,14 +231,24 @@
           "group": "2_help@1"
         },
         {
-          "command": "airk.setup",
+          "command": "airk.reportAProblem",
           "when": "view == airk.folders",
           "group": "2_help@2"
         },
         {
-          "command": "airk.showOutput",
+          "command": "airk.joinTheCommunity",
           "when": "view == airk.folders",
           "group": "2_help@3"
+        },
+        {
+          "command": "airk.setup",
+          "when": "view == airk.folders",
+          "group": "2_help@4"
+        },
+        {
+          "command": "airk.showOutput",
+          "when": "view == airk.folders",
+          "group": "2_help@5"
         },
         {
           "command": "airk.workbench.appearance",
@@ -256,9 +266,19 @@
           "group": "2_help@1"
         },
         {
-          "command": "airk.showOutput",
+          "command": "airk.reportAProblem",
           "when": "view == airk.workbench",
           "group": "2_help@2"
+        },
+        {
+          "command": "airk.joinTheCommunity",
+          "when": "view == airk.workbench",
+          "group": "2_help@3"
+        },
+        {
+          "command": "airk.showOutput",
+          "when": "view == airk.workbench",
+          "group": "2_help@4"
         }
       ],
       "commandPalette": [
@@ -304,6 +324,16 @@
       {
         "command": "airk.openHelp",
         "title": "Open Help",
+        "category": "AIRK"
+      },
+      {
+        "command": "airk.reportAProblem",
+        "title": "Report a problem",
+        "category": "AIRK"
+      },
+      {
+        "command": "airk.joinTheCommunity",
+        "title": "Join the community",
         "category": "AIRK"
       },
       {

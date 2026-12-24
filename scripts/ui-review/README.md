@@ -35,6 +35,8 @@ The ignored Rust test `expression_journey_reads_two_pages_in_the_private_browser
 
 The ignored test `folder_picker_keeps_its_controls_in_the_private_browser_and_editor` uses the same private-service harness for Add folder. It clicks into a synthetic list with 88 children, an indexed folder and a semicolon in one name, at several viewport sizes and display scales in Browser Admin and the compiled Management webview with its live session. Set `AIRK_PICKER_CAPTURES` to an empty private directory to save screenshots. `AIRK_PICKER_REAL_PARENT` optionally names an existing directory containing a `Github` child for a read-only pass.
 
+The ignored test `support_guides_open_in_the_private_browser` follows the Help home links to Report a problem and Join the community. It checks the external link addresses and tab behavior by reading the links without opening them. Set `AIRK_HELP_CAPTURES` to an existing private directory to save three PNGs of Help home and the two guides.
+
 ## Captures
 
 `node scripts/ui-review/admin-captures.mjs <empty directory> [scene…]` draws the header, Admin and Help. `node scripts/ui-review/workbench-captures.mjs <empty directory> [scene…]` draws the Workbench. Each view is drawn at 1080 × 720 and 390 × 844, in light and dark. The Workbench scene `side-bar` shows the narrowest side bars of an editor, 240 and 300 pixels, also in high contrast. The Workbench pages have a clipboard of their own, so a run never touches yours. The images show the design and prove nothing about a real service. Compare them with the studies in [docs/drastically-simplify](../../docs/drastically-simplify/README.md).

@@ -374,6 +374,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
         addFolder: () => window.surfaces.openAdmin(ADD_FOLDER),
         openAgentSetup: () => window.surfaces.openAdmin(AGENTS),
         openHelp: () => window.surfaces.openAdmin(HELP),
+        reportAProblem: () => window.surfaces.openAdmin(HELP + '/report-a-problem'),
+        joinTheCommunity: () => window.surfaces.openAdmin(HELP + '/join-the-community'),
         mapChange: () => window.mapChange(),
         setup: () => window.surfaces.openAdmin(SETUP_PATH),
         startService: () => window.startService(),
