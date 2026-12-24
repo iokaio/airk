@@ -2,7 +2,7 @@
 
 **AIRK is a local, deterministic indexing and retrieval service.** It helps developers, architects and AI coding agents understand projects, find relevant evidence and discover what a change might affect. AIRK works without AI models, cloud services, accounts or subscriptions.
 
-This is the product plan for `feat/1.10-trim`, revised 19 December 2026 from the simplification proposal at `819d11d97`. [Decision 175](campaigns/workbench-v2/decisions.md) paused the 1.9.x repair campaign after the private 1.9.15 installer. The next internal installer is **1.9.201**. Each subsequent internal installer advances by one patch number, including corrections. **1.10.0** is the public release target. The three [distribution formats](#required-distributions) are mandatory. The screens, commands, tool changes and performance targets remain proposals. No 1.10 build or qualification is implied.
+This design record explains the work behind AIRK 1.10.0, based on the 19 December 2026 revision of the simplification proposal at 819d11d97. Its mockups, proposed milestones and performance targets describe the design. See the [release notes](releases/release-1.10.0.md) for behavior and known issues, and the [implementation ledger](campaigns/trim/ledger.md) for the builds and their evidence.
 
 This page sets the product direction and release scope. The [detailed specifications](#detailed-specifications) explain the proposed behavior and how to test it. [Browse all 71 designs](drastically-simplify/README.md) or [jump to the installer sequence](#internal-installer-sequence).
 
@@ -154,6 +154,7 @@ Use active-file orientation, a user-reviewed Markdown handoff, citation reopenin
 
 ## Internal installer sequence
 
+This is the planned sequence. The implementation ledger records the actual build numbers and their scope.
 | Private build | Main result to verify |
 | --- | --- |
 | 1.9.201 | Reduced native service and CLI, deterministic search, installer replacement, `rk` and fresh rebuild |

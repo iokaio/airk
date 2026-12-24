@@ -4,7 +4,7 @@ AIRK 1.9 used portable v3 record bundles and produced v4 private archives with s
 
 **Published 13 December 2026.** AIRK 1.9.0 is available on GitHub, the downloads site and the VS Code Marketplace. [Publication record](release-1.9.0.md#publication-2026-12-13) · [Known issues](release-1.9.0.md#known-issues)
 
-- [1.10.0](release-1.10.0.md) describes the release changes. **1.9.207** is the final-round private Trim build for 1.10.0.
+- [1.10.0](release-1.10.0.md) covers deterministic local search, the simplified Workbench, agent setup and upgrading from 1.9.
 - [1.9.12 release notes](release-1.9.12.md) cover first-run setup, Workbench approvals and recorded turns.
 - [1.9.0 release notes](release-1.9.0.md): Workbench and its four role flows, per-turn AIRK tools, five agent CLIs, appearance switching, multi-index Records, offline CPU scoring with the embedded gte model and the registry upgrade to WAL. The notes preserve the earlier candidate record under Development history.
 - [1.8.219 Workbench source candidate](release-1.8.219.md) fixed implicit CLI scope and reinstall with leftover predecessor state. The [signed Windows uninstaller file lock](../campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use) is a separate issue in 1.9.0.

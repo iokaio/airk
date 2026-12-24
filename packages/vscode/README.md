@@ -1,76 +1,58 @@
 # AIRK: Local Search for Coding Agents
 
-AIRK indexes the folders that you approve and finds cited evidence in your code and documents. Indexing and search run on this computer. They need no cloud service and no API key.
+AIRK 1.10.0 indexes folders you approve and finds cited passages in code and documents. Indexing and search run on your computer, without a cloud service or API key.
 
 ## Set up AIRK
 
-This package contains the AIRK service, the `airk` command line and their installer for your platform. Setup needs no download and no second package.
+1. In a local VS Code window, open **Extensions**, search for “AIRK: Local Search for Coding Agents” by Ioka (`iokaio.airk`) and choose **Install** from the Marketplace. Use VS Code 1.140 or later and a workspace you trust.
+2. Open **AIRK** in the Activity Bar and choose **Set up AIRK**. This package includes the service, command line and installer for your platform. Setup needs no download and no second package.
+3. Choose **Review setup** if it is offered. Check the version and installation folder, then open **View setup details** to see the storage folders. Nothing is installed before you approve it.
+4. Select **Choose shortcut** and keep `rk` or select **No shortcut**, then choose **Install**. When the service is ready, choose **Add folder** and approve your first folder.
 
-1. In a local VS Code window, open **AIRK** in the Activity Bar and select **Set up AIRK**.
-2. Read the review. It shows the version, the program folder and the shortcut choice. Nothing is installed before you approve it.
-3. Select **Install**. AIRK installs the service and connects to it.
-4. Select **Add folder** and approve the first folder.
+Already have AIRK? The extension reuses a compatible installation. A stopped service offers **Start service** and a damaged installation offers **Review repair**. An older installation can offer **Review upgrade**. Updating the extension alone leaves the installed service in place. A newer service offers **Update extension**. Setup never installs an older version over a newer one.
 
-- **AIRK is already installed.** The extension reuses a compatible installation, whichever package installed it. A stopped service offers **Start**. A damaged installation offers **Review repair**.
-- **The installed version is older.** The extension offers **Review upgrade**. Updating the extension alone never changes the installed service.
-- **The installed version is newer.** The extension keeps it and offers **Update extension**. It never installs an older version over a newer one.
-- **You are not ready.** Select **Not now**. The command **AIRK: Set Up or Repair AIRK** opens the same review later.
-- **A remote window.** Setup works on this computer only. Open a local VS Code window to set up AIRK here.
+Choose **Not now** to leave Setup. **AIRK: Set Up or Repair AIRK** opens the review later. Set up the service in a local window. A remote window cannot run this setup for the local computer.
 
-AIRK also comes as a standalone installer and as a portable ZIP for use without VS Code. Get them from the [AIRK downloads page](https://airk.ioka.io/index.html) or [GitHub Releases](https://github.com/iokaio/airk/releases). A portable copy stays separate, and the extension does not connect to it.
-
-Removing the extension leaves the service, your folders, your indexes and your agent settings in place. Use the uninstaller of AIRK to remove the service.
+To use AIRK without VS Code, choose a standalone installer or portable ZIP from the [AIRK downloads page](https://airk.ioka.io/index.html) or [GitHub Releases](https://github.com/iokaio/airk/releases). A portable copy keeps its own storage. The extension connects to the managed service.
 
 ## Install the VS Code extension from a VSIX
 
-AIRK 1.9.207 is the final-round private Trim build for AIRK 1.10.0. Use the VSIX that matches your VS Code platform. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the file.
+For an offline installation, get the 1.10.0 VSIX for your platform. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the file. Continue with **Set up AIRK**.
 
-If a managed AIRK 1.9 installation is present, the setup review explains the replacement. Add your source folders again to build fresh indexes. If Setup refuses an old portable registration, it identifies the metadata that needs review and leaves the extracted copy in place.
+## Upgrade from AIRK 1.9
+
+When upgrading from a published 1.9 release, approve the service replacement in Setup. It keeps the program location and creates fresh storage. Your old indexes, settings and source files stay where they are. Add and approve the folders again to rebuild the indexes, then review agent access and reconnect your clients. Check the [1.10.0 upgrade notes](https://github.com/iokaio/airk/blob/main/docs/releases/release-1.10.0.md#install-or-upgrade) if Setup reports a retired portable registration.
 
 ## Search with the Workbench
 
-The Workbench opens in the Secondary Side Bar. You can move it, and AIRK opens it where you put it. It has three tabs:
+Select an indexed folder in the AIRK view to open Workbench. Use **Where to search** to choose folders, parts of a folder or a saved group.
 
-- **Overview** shows the structure of the selected folders and good places to start.
-- **Find** shows cited passages for a few words that stand together, a name or an ID. Filter them by category, language and file type.
-- **Map change** shows what a change to a symbol could reach.
+- **Overview** shows what the selected folders contain and where to start reading.
+- **Find** searches for words, names or IDs. Filter by category, language or file type and open a match at its cited passage.
+- **Map change** shows a symbol’s edit sites, possible consumers and related tests or requirements where it finds evidence. Select a symbol in a saved file and choose **Map Change** to start from the editor.
 
-**Where to search** selects a group, folders or parts of a folder. Select a result to read the passage, and open the original beside the list. Results show when their files have changed since the index was built.
+Results carry the indexed revision and citations back to the source. Open **Details** for coverage and freshness. In Find, **Expression** and **Query builder** are a Preview. Plain search is the default.
 
-**Search expressions (Preview).** In Find, choose **Expression** from **Input**, or use **Query builder** to assemble the expression. The syntax may change. Open Help and look for **Use search expressions (Preview)**.
+## Manage folders and connect agents
 
-To start from code, select a symbol and choose **Map Change** from the context menu, or press `Ctrl+K Alt+M` (`Cmd+K Alt+M` on macOS). AIRK reads saved files. The Workbench says so when the file has unsaved changes.
+**AIRK: Open Admin** opens folders, groups, service controls and diagnostics in an editor tab. Add folders, choose exclusions, watch for saved changes and decide what AI agents may search. **AIRK: Open Admin in Browser** opens Admin in your browser.
 
-## Manage folders, groups and the service
+**Usage** shows agent tool calls and failures by agent program, tool and indexed folder over the last 7 or 30 UTC days. You can copy the current view as CSV.
 
-The AIRK view in the Activity Bar lists your folders and groups. **AIRK: Open Admin** opens the full page in an editor tab, with the same steps and reviews as Admin in the browser:
+**Agent setup** lets you review and test the MCP entry for Claude Code, Codex, GitHub Copilot, Grok or Google Antigravity, and manage optional skills. Open it with **AIRK: Open Agent Setup**. Start agents in their own clients. When an agent reads evidence, its provider’s privacy rules apply.
 
-- Add a folder, choose what to leave out and watch it for changes.
-- Combine folders into a group.
-- Choose which folders AI agents may search.
-- Check the service, index status, storage and diagnostics.
-- Review calls and failures by agent program, tool and indexed folder in **Usage**. Choose 7 or 30 UTC days and copy the selected view as CSV.
+GitHub Copilot can use the extension’s MCP server in VS Code. Use **AIRK: VS Code and Copilot MCP Server** to change workspace registration. Set `airk.mcp.registrationEnabled` to false to disable registration.
 
-**AIRK: Open Admin in Browser** opens the same Admin in your default browser.
+## Files and appearance
 
-## Connect a coding agent
+AIRK indexes saved code, configuration, Markdown, text, DOCX, XLSX and PPTX. Citations identify places such as lines, sections, worksheet cells and slides. Unsaved edits are not indexed.
 
-Open **Agent setup** in Management with **AIRK: Open Agent Setup**. Review and test AIRK's MCP entry for Claude Code, Codex, GitHub Copilot, Grok or Google Antigravity. The page also manages optional skills. An agent can search only the folders that you share with AI agents. AIRK starts no agent programs.
+AIRK follows the editor theme. Use `airk.appearance` or the appearance menu to choose light or dark. A high contrast theme takes priority. The browser keeps its own appearance choice.
 
-GitHub Copilot in VS Code can use AIRK without a configuration file. **AIRK: VS Code and Copilot MCP Server** turns this on or off for a workspace. The setting `airk.mcp.registrationEnabled` removes the entry everywhere.
+## Help and feedback
 
-## Appearance
+Open AIRK Help and choose **Report a problem** or **Join the community**. [File an issue](https://github.com/iokaio/airk-feedback/issues/new) or [join the Ioka Discord](https://discord.gg/hZXq6HgdYx). Check any copied diagnostics before sharing them.
 
-AIRK follows the color theme of the editor. The setting `airk.appearance` or the appearance menu of a view can keep AIRK light or dark. AIRK in a browser keeps its own choice. A high contrast theme takes priority.
+Removing the extension leaves the service, indexes and settings in place. To remove the service, use AIRK’s uninstaller. AIRK is licensed under Apache-2.0.
 
-## Code and documents
-
-AIRK reads source code, Markdown, text, PDF, DOCX, XLSX and PPTX. Citations keep the place in the original, such as lines, pages, slides and worksheet cells. Unsaved edits are not indexed. Code references are candidates and do not prove an impact.
-
-## Privacy
-
-AIRK sends no source text to a remote service. When a coding agent reads evidence from AIRK, the privacy rules of that agent and its provider apply.
-
-AIRK stands for **Artifact Indexing and Retrieval Kernel**. It is licensed under Apache-2.0.
-
-[Website](https://airk.ioka.io/) · [Source](https://github.com/iokaio/airk) · [Feedback](https://github.com/iokaio/airk-feedback/issues/new)
+[Website](https://airk.ioka.io/) · [Source](https://github.com/iokaio/airk)

@@ -188,8 +188,9 @@ class BuiltPage(unittest.TestCase):
             self.assertNotIn("<!-- PRODUCT_SCREENSHOTS -->", html)
             self.assertNotIn("placeholder", html.lower())
             self.assertIn("https://airk.ioka.io/", html)
-            self.assertIn("Choose AIRK style or follow your VS Code theme", html)
-            self.assertIn("gte reranker runs on your CPU", html)
+            self.assertIn("Follow your VS Code theme or choose Light or Dark", html)
+            self.assertIn("Indexing and search run on your computer.", html)
+            self.assertNotIn("gte reranker", html)
             self.assertIn("marketplace.visualstudio.com/items?itemName=iokaio.airk", html)
             with self.assertRaises(FileExistsError):
                 site.build([], output)

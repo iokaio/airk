@@ -22,7 +22,7 @@ Run the gate against the coordinator's candidate and predecessor in a disposable
 | <a id="portable-record-transfer-automated"></a>9. Records | 6.10–6.12 | A v3 round trip with sender and citations intact, an import-store/4 marker, and immediate retirement after a transfer and record removal in the same service instance. |
 | 10. Fixes and exit records | 8.5–8.6 | Observe a clean stop and a separately verified-PID forced stop in the health reply of the next service process. |
 | 11. UI fidelity | `admin-captures.mjs`, `workbench-captures.mjs` and `editor-captures.mjs` | Compare the captures of each designed view with its study in [docs/drastically-simplify](../../drastically-simplify/README.md). |
-| 12. Release images | Four outputs of `release-screenshots/capture.py` | The Workbench and Admin, each in the browser and in VS Code, with fictional files. Each image passes the visible-text privacy guard. |
+| 12. Release images | `release-screenshots/capture.py` | Three approved images with fictional files: Admin in the browser, Workbench in the browser and Workbench in VS Code. Each image passes the visible-text privacy guard. |
 
 ### Verdicts and evidence
 

@@ -1,16 +1,16 @@
 # Protected PRs, GitHub downloads and extension release
 
-AIRK 1.9 is the first release using a single, manually nominated candidate.
-The maintainer qualifies the source locally, merges it through the protected
-checks, rehearses on the exact main commit and publishes the approved signed
+The maintainer nominates one exact source commit for a release.
+Qualify the source locally, merge it through the protected
+checks, rehearse on the exact main commit and publish the approved signed
 assembly. Keep main at the nominated SHA for both dispatches. A newer main
-commit needs its own qualification and rehearsal. [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) · [CI and builds](ci-and-builds.md) · [1.9 release notes](../releases/release-1.9.0.md)
+commit needs its own qualification and rehearsal. [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) · [CI and builds](ci-and-builds.md) · [1.10.0 release notes](../releases/release-1.10.0.md)
 
 ## Versioned GitHub Releases
 
 1. Complete local Windows, WSL, Mac Neo, installed and manual qualification.
    Check the synchronized source version with
-   `python scripts/release-version.py check --expected 1.9.12`. The source must include the reviewed product
+   `python scripts/release-version.py check --expected 1.10.0`. The source must include the reviewed product
    screenshots required by release preflight. Record the full 40-character
    SHA on protected main after its free checks pass.
 2. Dispatch **GitHub release** from **main** with that `candidate_sha` and
@@ -46,8 +46,7 @@ gh workflow run github-release.yml --ref main -f candidate_sha="$SHA" -f channel
 
 The rehearsal runs four independent build/test jobs on standard Linux x64,
 Windows x64, Apple Silicon and Intel macOS. Each builds the split pair once,
-including the build's model self-test, runs the real-model indexing and
-retrieval canary, then packages and uploads the tested payload. Install
+runs the local indexing and retrieval canary, then packages and uploads the tested payload. Install
 lifecycle and abrupt-kill recovery run in local qualification only
 ([Before a release PR](../../CONTRIBUTING.md#before-a-release-pr)). The extension
 job builds one platform-independent base extension, which is a build input and
@@ -57,7 +56,7 @@ target VSIX around that installer, and the portable ZIP with the same pair and a
 copy of that VSIX.
 The release builds no container image (owner decision, 13 December 2026). [Workflow source](../../.github/workflows/github-release.yml)
 
-## Standalone installers and artifact provenance (in progress)
+## Standalone installers and artifact provenance
 
 The Windows `native-signing` job authenticates via Azure OIDC. The
 `macos-signing` jobs sign the nested images and app and notarize through
@@ -100,7 +99,7 @@ assembly is retained for seven days. The download checks the exact versioned fil
 
 The [Downloads page workflow](../../.github/workflows/downloads.yml) publishes AIRK's own GitHub Pages site at **https://airk.ioka.io/**. It uses [the page template](../../site/index.html), local CSS/SVG assets and [the static builder](../../scripts/build-downloads.py). No visitor-side API calls, third-party scripts, external fonts or website runtime are needed.
 
-The page shows the latest published release with the twelve-package set (1.9.201 or later) in each channel, with stable first. Until such a release is public, a deployment from `main` stops and the earlier page stays online. For each platform it links to the VSIX, the installer and the portable ZIP, plus the developer payloads, records, release notes, checksums and the installation guide. Pages requires all four public release PNGs and checks their URLs, sizes and GitHub SHA-256 digests. A publication-triggered refresh uses the PNGs from the exact published tag, including when a stable release is already featured. An independent refresh uses the latest stable release if available. The page builds Product Help from the verified Windows VSIX. All four hold the same Help, because assembly compares each with the one tested base extension. Source previews can show placeholders while captures are pending. A missing verified release, malformed asset or failed download stops deployment and keeps the previous page.
+The page shows the latest published release with the twelve-package set (1.9.201 or later) in each channel, with stable first. Until such a release is public, a deployment from `main` stops and the earlier page stays online. For each platform it links to the VSIX, the installer and the portable ZIP, plus the developer payloads, records, release notes, checksums and the installation guide. Pages requires all three public release PNGs and checks their URLs, sizes and GitHub SHA-256 digests. A publication-triggered refresh uses the PNGs from the exact published tag, including when a stable release is already featured. An independent refresh uses the latest stable release if available. The page builds Product Help from the verified Windows VSIX. All four hold the same Help, because assembly compares each with the one tested base extension. Source previews can show placeholders while captures are pending. A missing verified release, malformed asset or failed download stops deployment and keeps the previous page.
 
 Once that release is public, website changes on `main` deploy automatically. For an independent refresh use **Actions → Downloads page → Run workflow → main**. Each successful **GitHub release** publication calls the same workflow explicitly; it does not depend on a `release` event from `GITHUB_TOKEN` starting another workflow. If only website deployment fails after a release is public, rerun **Downloads page**, not the full signed release. Retracted/deleted releases require a manual page refresh.
 
@@ -152,7 +151,7 @@ and channel recorded by that assembly. An authorized maintainer can first
 stage and verify the four target VSIXs without publishing.
 
 ```sh
-gh workflow run extension-release.yml --ref main -f version=1.9.12 -f channel=stable -f signed_run_id="$REHEARSAL_ID" -f publish=false
+gh workflow run extension-release.yml --ref main -f version=1.10.0 -f channel=stable -f signed_run_id="$REHEARSAL_ID" -f publish=false
 ```
 
 After GitHub publication, use the same inputs with `-f publish=true` when

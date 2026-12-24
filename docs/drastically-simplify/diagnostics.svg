@@ -21,7 +21,7 @@
 <text x="198" y="265" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">AIRK Service</text>
 <rect x="358" y="242" width="92" height="28" rx="14" fill="#d9f4ed" stroke="none" stroke-width="1"/>
 <text x="404.0" y="261" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#006c60" text-anchor="middle" xml:space="preserve">Running</text>
-<text x="475" y="264" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Service and CLI   1.9.207</text>
+<text x="475" y="264" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Service and CLI   1.10.0</text>
 <rect x="1121" y="235" width="159" height="40" rx="7" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
 <text x="1200.5" y="261.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#142f3c" text-anchor="middle" xml:space="preserve">Stop service</text>
 <rect x="154" y="297" width="1125" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>

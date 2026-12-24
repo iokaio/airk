@@ -6,6 +6,8 @@ AIRK indexes approved folders and searches their code and documents locally. Thi
 
 - Workbench has **Overview**, **Find** and **Map change**. Select a folder or a group, search its contents and open cited source at its original location.
 - **Search expressions (Preview)** combine words and filters in one line. Find in the browser and VS Code offers **Expression**, suggestions and **Query builder**. In a terminal, use `airk search --expr`. A connected agent can pass a person's expression to `search`. Plain search is the default and the expression syntax may change. Run `airk help search-expressions` for examples.
+- **Quieter results.** Filter notices and warnings about unsupported files or size limits stay in **Details**. Workbench still names any selected folder it could not search. **Folders** in Admin shows the count of files left out.
+- **Easier folder browsing.** Dialogs, menus and folder lists stay within the available window. In **Add folder → Browse**, a long list scrolls and the action buttons stay within reach.
 - The CLI groups folder, index and job operations under `airk folder`, `airk index` and `airk job`. Use `airk overview`, `airk search`, `airk read`, `airk map` and `airk verify` to work with evidence. [CLI reference](../cli-reference.md)
 - MCP offers `project_overview`, `search`, `read_source`, `map_change`, `related_code` and `airk_help`. [MCP tools](../product/interfaces/mcp.md)
 
@@ -18,7 +20,7 @@ AIRK indexes approved folders and searches their code and documents locally. Thi
 
 Choose a standalone installer, a VSIX that contains the matching platform installer, or a portable ZIP. The portable launcher runs the extracted copy without registering it with Setup.
 
-Setup replaces the managed 1.9 program on Windows, macOS and Linux and starts 1.10 with an empty folder list. The upgrade leaves the 1.9 indexes and service state in place without reading them, and uninstalling 1.10 leaves them there too. Once 1.10 works, you can delete the old folders at the defaults below or at the locations you configured in 1.9.
+Setup replaces the program from a published AIRK 1.9 release on Windows, macOS and Linux and starts 1.10 with an empty folder list. The upgrade leaves the 1.9 indexes and service state in place without reading them, and uninstalling 1.10 leaves them there too. Once 1.10 works, you can delete the old folders at the defaults below or at the locations you configured in 1.9.
 
 | Default 1.9.0 folders | Index data | Service state |
 | --- | --- | --- |
@@ -32,8 +34,17 @@ Approve your source folders again to rebuild their indexes. Setup refuses retire
 
 On Windows, a new installation uses the data of the last uninstall with **Keep my indexes and settings** again. Your folders, groups, settings and indexes are back. If an index has an older format, AIRK indexes its folder again, and the new index replaces the old one. If Setup cannot use the data of another version, it says so, leaves the files in place and starts with new storage; add your folders again. Setup shows its choice and the folders in its review. Choose other folders to start empty. This also holds after the uninstall of AIRK 1.8.213 or earlier, where Setup used to ask for a reset of the old data. [Keep indexes and settings](../product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
 
+### Service lifetime
+
+On Windows, the AIRK service normally keeps running when you close the terminal or editor that started it. **Stop service** still stops it deliberately. With **Keep running** off, AIRK ends after three minutes without work, a watched folder, or a connection or signed-in browser that needs it.
+
+### Help and feedback
+
+**Report a problem** and **Join the community** are on the Help home page, in VS Code and in terminal Help. Run `airk help report-a-problem` for the issue link and diagnostics guidance, or `airk help join-the-community` for the Ioka Discord.
+
 ## Known issues
 
+- **A Windows job can still stop AIRK when its starter closes.** Some terminals, editors and other host programs run in a Windows job that forbids child processes from leaving it. If Windows refuses the breakaway, AIRK starts inside that job and warns: “A Windows job may stop AIRK when the program that started it closes, even with Keep running on.” Start AIRK from a regular terminal outside the restricted job if you need it to stay running.
 - **A disconnected drive or private network folder can block agent reads.** If a folder you added becomes unreachable, or an online network folder is withheld from agents, agents can lose access to other folders too. AIRK cannot prove that the folders do not overlap, so it refuses the reads to protect your private files. Searching other folders yourself still works. Reconnect the network folder or drive, or remove the folder from AIRK if it needs to stay private or you no longer need it there. For more help, run `airk help ts-agent-no-tools`.
 - **AIRK does not change agent settings through a link.** `airk mcp connect`, Agent setup and skill installs refuse when a settings file, a folder on the way to it or your home folder path is a link. This happens with dotfiles that are linked into place, and on Linux systems where `/home` points to `/var/home`. Add the entry yourself: `airk mcp config <client> --in folder:<name>` prints it and names its file, and `airk skills guide <client>` gives the steps for skills. On Linux, Setup can also refuse a home folder that is itself a link. Make the real folder your account's home folder, then run Setup again.
 - **Plain `airk index status` does not say why a refresh failed.** After a failed automatic refresh it shows only `unknown` or `changes detected`. Open the folder in **Admin**, which names the reason when AIRK knows it, or add `--json` to the command.
@@ -48,3 +59,7 @@ On Windows, a new installation uses the data of the last uninstall with **Keep m
 - **AIRK does not run inside a Docker container.** A container's own files are on overlayfs, a filesystem that AIRK does not support. The AIRK service does not start there, and its log shows `registry_wal_local_volume_required`. With the home folder on an ext4 volume the service starts, but adding a folder still fails with `index_setup_paths_overlap`. Install AIRK on Ubuntu itself or in Ubuntu under WSL, not in a container. Your own containers can keep running beside it.
 - **Upgrading a default Mac installation of 1.9.0.** Setup can stop with “AIRK is still open” because the 1.9.0 login item keeps starting the AIRK service again. Turn off AIRK in **System Settings > General > Login Items & Extensions**, then run the installer again. This workaround has not been tested end to end. If Setup still stops, [open an issue](https://github.com/iokaio/airk-feedback/issues/new).
 - **Windows uninstall can stop part way.** If it reports `inno_program_cleanup_incomplete`, start the AIRK uninstaller again to continue the saved removal. Let it finish before you run Setup.
+
+## Downloads and verification
+
+For the installer, VS Code package or portable ZIP, choose your platform on the [AIRK downloads page](https://airk.ioka.io/#downloads) or in [GitHub Releases](https://github.com/iokaio/airk/releases). Check the filename and SHA-256 before installation. The [artifact verification guide](../product/setup/release-verification.md) explains the manifests and signatures. In VS Code, you can also install AIRK from the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=iokaio.airk).

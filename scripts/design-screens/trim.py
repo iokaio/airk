@@ -267,8 +267,8 @@ def setup(state):
     app()
     heading, status, button, caption, version = {
         'install': ('Install AIRK on this computer', 'No installation found', 'Choose shortcut', 'The extension includes both programs. No download is needed.', 'Not installed'),
-        'reuse': ('Use your existing installation', 'Compatible', 'Open Admin', 'The standalone installer already set up the service and CLI. Keep both in place.', '1.9.207'),
-        'stopped': ('Start the local service', 'Stopped', 'Start service', 'Start the service to search approved folders.', '1.9.207'),
+        'reuse': ('Use your existing installation', 'Compatible', 'Open Admin', 'The standalone installer already set up the service and CLI. Keep both in place.', '1.10.0'),
+        'stopped': ('Start the local service', 'Stopped', 'Start service', 'Start the service to search approved folders.', '1.10.0'),
         'upgrade': ('Update the service and CLI', 'Incompatible', 'Review upgrade', 'The extension needs a newer connection protocol. Update both programs together.', '1.9.15'),
         'repair': ('Resume an interrupted install', 'Action needed', 'Resume setup', 'Setup stopped before activation. The previous installation is still available.', '1.9.15'),
     }[state]
@@ -285,7 +285,7 @@ def setup(state):
         y = 455+46*i
         t(330, y, label, 18)
         code(686, y, version, 17)
-        code(899, y, '1.9.207', 17)
+        code(899, y, '1.10.0', 17)
     rule(329, 533, 780)
     t(329, 575, 'Installation folder', 16, 'sub', 600)
     code(329, 610, r'C:\Users\Alex\AppData\Local\AIRK', 18)
@@ -342,7 +342,7 @@ def diagnostics():
     icon('server', 154, 243, 'teal', 27)
     t(198, 265, 'AIRK Service', 22, 'ink', 600)
     badge(358, 242, 'Running', 92)
-    t(475, 264, 'Service and CLI   1.9.207', 16, 'sub')
+    t(475, 264, 'Service and CLI   1.10.0', 16, 'sub')
     action(1121, 235, 159, 'Stop service')
     rule(154, 297, 1125)
     for i, (label, desc) in enumerate([('Start at sign-in', 'Otherwise, start AIRK from Admin or the CLI.'), ('Keep running for agents', 'MCP is available on this computer while the service runs.')]):

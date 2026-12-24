@@ -1,8 +1,8 @@
 {
   "name": "airk",
   "displayName": "AIRK: Local Search for Coding Agents",
-  "description": "AIRK 1.9.207 local search and cited change maps. MCP setup for Claude Code, Codex, GitHub Copilot, Grok and Antigravity. Install from VSIX for your platform. https://airk.ioka.io/index.html",
-  "version": "1.9.207",
+  "description": "AIRK 1.10.0 searches local code and documents with citations and change maps. Connect Claude Code, Codex, GitHub Copilot, Grok or Antigravity. Install from the Marketplace or a VSIX.",
+  "version": "1.10.0",
   "icon": "images/icon.png",
   "galleryBanner": {
     "color": "#112e3c",
@@ -34,8 +34,6 @@
     "copilot",
     "grok",
     "antigravity",
-    "cursor",
-    "cline",
     "coding agent",
     "code search",
     "local index",
@@ -46,7 +44,8 @@
     "local search",
     "document search",
     "code indexing",
-    "semantic search",
+    "change impact",
+    "offline search",
     "workbench"
   ],
   "main": "./out/extension.js",

@@ -27,11 +27,11 @@
 <text x="686" y="411" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#4c6471" text-anchor="start" xml:space="preserve">Installed</text>
 <text x="899" y="411" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#4c6471" text-anchor="start" xml:space="preserve">Bundled</text>
 <text x="330" y="455" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Local service   ·   airksvc</text>
-<text x="686" y="455" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">1.9.207</text>
-<text x="899" y="455" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">1.9.207</text>
+<text x="686" y="455" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">1.10.0</text>
+<text x="899" y="455" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">1.10.0</text>
 <text x="330" y="501" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Command line   ·   airk</text>
-<text x="686" y="501" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">1.9.207</text>
-<text x="899" y="501" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">1.9.207</text>
+<text x="686" y="501" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">1.10.0</text>
+<text x="899" y="501" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">1.10.0</text>
 <rect x="329" y="533" width="780" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
 <text x="329" y="575" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#4c6471" text-anchor="start" xml:space="preserve">Installation folder</text>
 <text x="329" y="610" font-family="Consolas, monospace" font-size="18" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">C:\Users\Alex\AppData\Local\AIRK</text>
