@@ -54,17 +54,24 @@ test('the extension registers exactly the commands, views and tab of its manifes
     assert.equal(manifest.contributes.viewsContainers.secondarySidebar[0].id, 'airk-workbench');
 });
 
+test('the secondary sidebar keeps a short AIRK tab and leaves the tab row free of Workbench actions', () => {
+    const { viewsContainers, views, menus } = manifest.contributes;
+    assert.deepEqual(viewsContainers.activitybar, [{ id: 'airk', title: 'AIRK Nav', icon: 'images/airk.svg' }]);
+    assert.equal(views.airk[0].name, 'Folders');
+    assert.deepEqual(viewsContainers.secondarySidebar, [{ id: 'airk-workbench', title: 'AIRK', icon: 'images/airk.svg' }]);
+    assert.equal(views['airk-workbench'][0].name, 'AIRK Workbench');
+    assert.ok(menus['view/title'].every((item: { when: string }) => item.when === 'view == airk.folders'));
+});
+
 test('the Help commands appear together and open their pages in one Admin tab', async t => {
     const expected = [
         { command: 'airk.openHelp', title: 'Open Help', path: '/admin/help' },
         { command: 'airk.reportAProblem', title: 'Report a problem', path: '/admin/help/report-a-problem' },
         { command: 'airk.joinTheCommunity', title: 'Join the community', path: '/admin/help/join-the-community' },
     ];
-    for (const view of ['airk.folders', 'airk.workbench']) {
-        const menu = manifest.contributes.menus['view/title']
-            .filter((entry: { when: string; group: string }) => entry.when === `view == ${view}` && entry.group.startsWith('2_help@'));
-        assert.deepEqual(menu.slice(0, 3), expected.map(({ command }, index) => ({ command, when: `view == ${view}`, group: `2_help@${index + 1}` })));
-    }
+    const menu = manifest.contributes.menus['view/title']
+        .filter((entry: { group: string }) => entry.group.startsWith('2_help@'));
+    assert.deepEqual(menu.slice(0, 3), expected.map(({ command }, index) => ({ command, when: 'view == airk.folders', group: `2_help@${index + 1}` })));
     for (const { command, title } of expected) {
         assert.deepEqual(manifest.contributes.commands.find((entry: { command: string }) => entry.command === command),
             { command, title, category: 'AIRK' });

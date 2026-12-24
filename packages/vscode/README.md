@@ -5,7 +5,7 @@ AIRK 1.10.0 indexes folders you approve and finds cited passages in code and doc
 ## Set up AIRK
 
 1. In a local VS Code window, open **Extensions**, search for “AIRK: Local Search for Coding Agents” by Ioka (`iokaio.airk`) and choose **Install** from the Marketplace. Use VS Code 1.140 or later and a workspace you trust.
-2. Open **AIRK** in the Activity Bar and choose **Set up AIRK**. This package includes the service, command line and installer for your platform. Setup needs no download and no second package.
+2. Open **AIRK Nav** in the Activity Bar and choose **Set up AIRK**. This package includes the service, command line and installer for your platform. Setup needs no download and no second package.
 3. Choose **Review setup** if it is offered. Check the version and installation folder, then open **View setup details** to see the storage folders. Nothing is installed before you approve it.
 4. Select **Choose shortcut** and keep `rk` or select **No shortcut**, then choose **Install**. When the service is ready, choose **Add folder** and approve your first folder.
 
@@ -33,7 +33,7 @@ When upgrading from a published 1.9 release, approve the service replacement in 
 
 ## Search with the Workbench
 
-Select an indexed folder in the AIRK view to open Workbench. Use **Where to search** to choose folders, parts of a folder or a saved group.
+Select an indexed folder in **AIRK Nav** to open Workbench on the **AIRK** tab in the Secondary Side Bar. Use **Where to search** to choose folders, parts of a folder or a saved group.
 
 - **Overview** shows what the selected folders contain and where to start reading.
 - **Find** searches for words, names or IDs. Filter by category, language or file type and open a match at its cited passage.

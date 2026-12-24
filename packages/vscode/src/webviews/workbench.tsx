@@ -3,6 +3,7 @@
 // carries reads to the window session and opens originals in the editor.
 import { h, render, type JSX } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
+import { pathOf, topicPath } from '../../../admin/src/address';
 import { call, callReviewed, reviewOf } from '../../../admin/src/api';
 import { createBrowserEvidenceHost } from '../../../admin/src/evidenceHost';
 import { setPageHost } from '../../../admin/src/pageHost';
@@ -15,7 +16,7 @@ import { withdraws, type ActiveFile, type Ask, type ShownEvidence, type Workbenc
 import { AppearanceMenu, followTheme } from './appearance';
 import { activeSourceOf, openingFor } from './mapChange';
 import { editorPages } from './pages';
-import { Away, ServiceStep, useConnection, useWindow } from './parts';
+import { ActionMenu, Away, ServiceStep, useConnection, useWindow } from './parts';
 import { act, app, ask, connected, followService, forgetService, initial, keep, kept, onCommand, onConnection, onWindowState, ready } from './port';
 import './workbench.css';
 
@@ -161,6 +162,21 @@ function watch(workbench: WorkbenchHandle, host: EvidenceHost): void {
   if (!visible) workbench.suspend('hidden');
 }
 
+function WorkbenchHeader(): JSX.Element {
+  const open = (path: string) => act({ kind: 'admin', path });
+  return <header class="workbench-header">
+    <strong>AIRK Workbench</strong>
+    <AppearanceMenu button />
+    <ActionMenu label="More actions" items={[
+      { label: 'Open Admin', run: () => open(pathOf('folders')) },
+      { label: 'Open Help', run: () => open(pathOf('help')) },
+      { label: 'Report a problem', run: () => open(topicPath('report-a-problem')) },
+      { label: 'Join the community', run: () => open(topicPath('join-the-community')) },
+      { label: 'Show Log', run: () => act({ kind: 'setup-log' }) },
+    ]}><span aria-hidden="true">•••</span></ActionMenu>
+  </header>;
+}
+
 function Panel(): JSX.Element {
   const root = useRef<HTMLDivElement>(null), connection = useConnection();
   useWindow();
@@ -174,7 +190,7 @@ function Panel(): JSX.Element {
     watch(workbench, host);
   }, [connection.open]);
   return <>
-    <AppearanceMenu button={false} />
+    <WorkbenchHeader />
     {!connection.open && (usable ? <Away /> : <main><ServiceStep compact /></main>)}
     <div class="workbench-page" ref={root} hidden={!usable} />
   </>;

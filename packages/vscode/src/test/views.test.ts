@@ -98,6 +98,7 @@ const MESSAGES: [string, object, string][] = [
     ['copy', ask({ kind: 'copy', text: 'a' }), 'workbench admin'], ['save', ask({ kind: 'save', name: 'a.md', text: '' }), 'admin'],
     ['appearance', act({ kind: 'appearance', value: 'dark' }), 'folders workbench admin'], ['preferences', act({ kind: 'preferences', value: {} }), 'workbench'],
     ['an Admin page', act({ kind: 'admin', path: '/admin/manage/folders#add' }), 'folders workbench admin'], ['the Workbench', act({ kind: 'workbench', opening: NAMED }), 'folders admin'],
+    ['Show Log', act({ kind: 'setup-log' }), 'workbench admin'],
     ['a check', act({ kind: 'check' }), 'folders workbench admin'], ['a start', act({ kind: 'start' }), 'folders workbench admin'], ['trust', act({ kind: 'trust' }), 'folders workbench admin'],
     ['the extension page', act({ kind: 'update-extension' }), 'admin'], ['a review', act({ kind: 'setup-review' }), 'admin'], ['an approval', act(APPROVAL), 'admin'],
     ['the folder list', calls('catalog.page'), 'folders workbench admin'], ['a folder state', calls('indexes.status'), 'folders admin'], ['progress', calls('indexes.progress'), 'folders workbench admin'],

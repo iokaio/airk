@@ -27,7 +27,7 @@ Workbench searches the selected indexes and opens cited source passages at their
 
 1. In VS Code, install [AIRK: Local Search for Coding Agents](https://marketplace.visualstudio.com/items?itemName=iokaio.airk) from **Extensions**. The extension includes the AIRK installer for your platform.
 2. For offline installation, choose **Extensions → … → Install from VSIX…** and select the package for your platform. To use AIRK without VS Code, choose a standalone installer or a portable ZIP. [Downloads](https://airk.ioka.io/#downloads) · [Installation](docs/product/setup/service-installation.md)
-3. In VS Code, open **AIRK** in the Activity Bar, choose **Set up AIRK** and approve the review.
+3. In VS Code, open **AIRK Nav** in the Activity Bar, choose **Set up AIRK** and approve the review.
 4. Add a folder in Admin under **Folders**, or run `airk folder add <path> --name <name>`. Opening a folder alone does not index it.
 5. Open the Workbench with `airk open workbench` or **AIRK: Open Workbench** in VS Code.
 

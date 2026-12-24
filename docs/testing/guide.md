@@ -56,12 +56,12 @@ Both routes use the same installation for your account.
 2. In **Extensions**, choose **… → Install from VSIX…** and select your file. Alternatively, install
    [AIRK: Local Search for Coding Agents](https://marketplace.visualstudio.com/items?itemName=iokaio.airk)
    from the Marketplace. Check that the extension version is 1.10.0.
-3. Open **AIRK** in the Activity Bar and choose **Set up AIRK**. If you dismissed setup, press F1 and run
+3. Open **AIRK Nav** in the Activity Bar and choose **Set up AIRK**. If you dismissed setup, press F1 and run
    **AIRK: Set Up or Repair AIRK**.
 4. Check the version and installation folder. Select **Choose shortcut**, keep `rk` or select
    **No shortcut**, then select **Install**. A compatible installation is reused. If stopped, choose
    **Start service**.
-5. Look for **Service running** in the AIRK view. Opening a project alone leaves it unindexed. Continue with
+5. Look for **Service running** in **AIRK Nav**. Opening a project alone leaves it unindexed. Continue with
    the [VS Code cases](#vs-code-cases).
 
 ### Install the service alone
@@ -109,7 +109,7 @@ editor tab. After case 1, select **Trip** under **Indexed folders** to open Work
 
 ### 1. Check which files AIRK will search
 
-1. In the AIRK view, choose **Add folder**. Beside **Source folder**, select **Browse**, open your test
+1. In **AIRK Nav**, choose **Add folder**. Beside **Source folder**, select **Browse**, open your test
    folder and choose **Use this folder**.
 2. Set **Name** to `Trip`. Check the exclusions and index storage. Leave **Watch for saved changes** on.
    **Available to AI agents** starts off.
@@ -121,7 +121,7 @@ it?
 
 ### 2. Get your bearings in a project
 
-1. Select **Trip** under **Indexed folders** in the AIRK view.
+1. Select **Trip** under **Indexed folders** in **AIRK Nav**.
 2. In Workbench, open **Overview**. Look for a familiar part of your project. With just the sample files,
    look for Rust under **Languages** and little else.
 3. Choose **Copy briefing**, review the preview and select **Copy Markdown**. Paste into an empty editor.
@@ -160,8 +160,8 @@ Expect `trail_pass_fee` and its caller, `pair_pass_fee`. Could you tell why a pr
 ### 6. See when an edit becomes searchable
 
 1. Add a second line, `Bring a lantern.`, to `trip.txt` and save it.
-2. In **Find**, search Trip for `lantern`. If the line is missing, rest the pointer on Trip in the AIRK
-   view until its state reads **Ready**, then search again.
+2. In **Find**, search Trip for `lantern`. If the line is missing, rest the pointer on Trip in **AIRK Nav**
+   until its state reads **Ready**, then search again.
 3. If the new line still hasn't appeared, open Admin → **Folders**. Expand Trip with the arrow if needed,
    check **Watch files** and try **Refresh now**.
 
@@ -173,7 +173,7 @@ caught up?
 1. In Admin, open **Groups → New group**. Enter `Visits` for **Name**.
 2. Choose **Trip** under **Indexed folder**. Enter `notes` in **Path in this folder**, then choose
    **Add location → Create group**.
-3. In the AIRK view, select **Visits** under **Saved groups**. In **Find**, search for `orchard`. Select
+3. In **AIRK Nav**, select **Visits** under **Saved groups**. In **Find**, search for `orchard`. Select
    **Trip** again and repeat.
 
 Only the gate should appear from the samples in Visits. Both should appear in Trip. Did **Where** make the
@@ -193,7 +193,7 @@ question you had during a search?
 
 1. Finish any active work. In Admin → **Diagnostics**, choose **Stop service** and confirm **Stop AIRK**.
    Wait for AIRK to disconnect.
-2. Choose **Start service** in the AIRK view. When you see **Service running**, run `airk service status` in
+2. Choose **Start service** in **AIRK Nav**. When you see **Service running**, run `airk service status` in
    a terminal outside VS Code. If the terminal can't find `airk`,
    [use its full path](#if-your-terminal-cant-find-airk). Note the instance.
 3. Save your work, quit VS Code and run `airk service status` again in that terminal. Reopen VS Code and

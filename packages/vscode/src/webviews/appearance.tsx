@@ -30,11 +30,11 @@ export function AppearanceMenu({ button }: { button: boolean }): JSX.Element {
   const [choice, setChoice] = useState(windowState().appearance), [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null), opener = useRef<HTMLButtonElement>(null), before = useRef<Element | null>(null);
   useEffect(() => onWindowState(state => setChoice(state.appearance)), []);
-  useLayoutEffect(() => button ? undefined : onCommand(command => {
+  useLayoutEffect(() => onCommand(command => {
     if (command.type !== 'appearance-menu') return;
     before.current = document.activeElement;
     setOpen(now => !now);
-  }), [button]);
+  }), []);
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!open || !panel.current) return;
