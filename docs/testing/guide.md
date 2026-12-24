@@ -3,7 +3,8 @@
 AIRK makes a searchable copy of the text in folders you choose. It finds code and documents and shows where
 each match came from. Your files stay unchanged, and AIRK sends nothing off your computer on its own.
 
-Allow about 15 minutes to install AIRK and try a search, or up to an hour to explore. Choose
+Allow about 15 minutes to install AIRK and try a search, or up to an hour to explore. As you go, note
+anything that feels wrong, confusing or slow. That is as useful to us as a failure. Choose
 **[VS Code](#install-in-vs-code)** or **[the service alone](#install-the-service-alone)**. After
 installation, start with case 1 on your route. Then try any of the others, including
 [an optional agent test](#try-an-agent-on-either-route). Stop after any case to
@@ -11,20 +12,26 @@ installation, start with case 1 on your route. Then try any of the others, inclu
 
 ## Choose a folder
 
-Use a small local copy of a project you know and can discuss in public. Check hidden files for secrets
-first. An index contains text from your files. You can also start with an empty folder. If your project
-contains code, pick a function whose callers you know for **Map change**.
+Use a small local copy of a project you can discuss in public, or an empty folder. Check hidden files for
+secrets first. An index contains text from your files. You won't need an agent or an API key.
 
-Use a text editor to add these two files to your copy. Create the `notes` subfolder first. Pick a different
-copy if either file already exists.
+Create a `notes` subfolder. Save these files in a text editor. If any already exist, use a new folder.
 
 | File | Save this line |
 | --- | --- |
 | `trip.txt` | `The orchard opens at nine.` |
 | `notes/visit.md` | `Meet at the orchard gate.` |
 
-We'll call the folder that contains `trip.txt` **Trip** in AIRK. Choose a folder where neither file is
-ignored. You won't need an agent or an API key.
+Save this third file as `fees.rs` beside `trip.txt`. You don't need to install Rust or run the code.
+
+```rust
+pub fn trail_pass_fee() -> u32 { 3 }
+pub fn pair_pass_fee() -> u32 {
+    2 * trail_pass_fee()
+}
+```
+
+We'll call the folder containing `trip.txt` **Trip** in AIRK. Make sure none of the three files is ignored.
 
 ## Choose one download
 
@@ -45,7 +52,7 @@ Both routes use the same installation for your account.
 ### Install in VS Code
 
 1. Use VS Code 1.140 or later. Open your test folder in a local window. Setup needs a trusted workspace. If
-   you're unsure about the project, use the two sample files in a new folder instead.
+   you're unsure about the project, use the three sample files in a new folder instead.
 2. In **Extensions**, choose **… → Install from VSIX…** and select your file. Alternatively, install
    [AIRK: Local Search for Coding Agents](https://marketplace.visualstudio.com/items?itemName=iokaio.airk)
    from the Marketplace. Check that the extension version is 1.10.0.
@@ -64,10 +71,11 @@ installer as yourself.
 
 - **Windows** — Open the `.exe`. Review the program and data folders and shortcut, then finish setup. Leave
   **Open AIRK Management to add your first folder** selected to open Admin. Open a new PowerShell window.
-- **macOS** — Open the `.dmg` and double-click `Install AIRK.command`. Review the locations in Terminal,
-  confirm the plan and eject the disk image when setup finishes.
-- **Ubuntu** — Open a terminal in the download folder. Run these commands without `sudo`. Review the
-  locations and confirm the plan.
+- **macOS** — Open the `.dmg` and double-click `Install AIRK.command`. Terminal asks for the program folder
+  and four storage folders. Press Enter at each to keep the location shown in brackets. Setup then prints
+  its plan and installs. Eject the disk image when it finishes.
+- **Ubuntu** — Open a terminal in the download folder. Run these commands without `sudo`. Press Enter at
+  each folder question to keep the location shown in brackets, then press Enter at `Continue? [Y/n]`.
 
   ```sh
   tar -xzf airk-1.10.0-x86_64-unknown-linux-gnu-installer.tar.gz
@@ -114,15 +122,16 @@ it?
 ### 2. Get your bearings in a project
 
 1. Select **Trip** under **Indexed folders** in the AIRK view.
-2. In Workbench, open **Overview**. Look for a familiar part of your project.
+2. In Workbench, open **Overview**. Look for a familiar part of your project. With just the sample files,
+   look for Rust under **Languages** and little else.
 3. Choose **Copy briefing**, review the preview and select **Copy Markdown**. Paste into an empty editor.
 
 The pasted briefing should match the preview. Would it help a newcomer decide where to start reading?
 
 ### 3. Narrow a search and check the original
 
-1. In **Find**, set **Input** to **Plain**. Enter `orchard` and choose **Search**. Look for both sample
-   files.
+1. In **Find**, set **Input** to **Plain**. Enter `orchard` and choose **Search**. Look for `trip.txt`
+   and `notes/visit.md`.
 2. Choose **Filter**, set **File types** to **Only**, enter `.md` and choose **Apply filters**. Select the
    match in `visit.md`.
 3. Choose **Open original** and compare the saved text with the preview. Use **Back to results** if needed,
@@ -143,20 +152,16 @@ The syntax may change in a future release.
 
 ### 5. See what a change could affect
 
-1. Open a saved source file in Trip. Select a function name, right-click and choose **Map Change**. With
-   just the sample files, open **Map change** in Workbench, choose **Symbol or location**, enter `trip.txt`
-   and press Enter.
-2. Open a result. Compare its explanation with the file. Look for a caller or test you already know about if
-   you used a function.
+1. In `fees.rs`, select just `trail_pass_fee` on the first line, right-click and choose **Map Change**.
+2. Open **Edit site** and **Possible consumer** in turn. Use **Back to results** between them if needed.
 
-Expect possible places to check and reasons for them. A short map doesn't prove a change is safe. What would
-you have checked that AIRK missed?
+Expect `trail_pass_fee` and its caller, `pair_pass_fee`. Could you tell why a price change affects both?
 
 ### 6. See when an edit becomes searchable
 
 1. Add a second line, `Bring a lantern.`, to `trip.txt` and save it.
-2. In **Find**, search Trip for `lantern`. If needed, run the search again after the folder returns to
-   **Ready**.
+2. In **Find**, search Trip for `lantern`. If the line is missing, rest the pointer on Trip in the AIRK
+   view until its state reads **Ready**, then search again.
 3. If the new line still hasn't appeared, open Admin → **Folders**. Expand Trip with the arrow if needed,
    check **Watch files** and try **Refresh now**.
 
@@ -189,13 +194,17 @@ question you had during a search?
 1. Finish any active work. In Admin → **Diagnostics**, choose **Stop service** and confirm **Stop AIRK**.
    Wait for AIRK to disconnect.
 2. Choose **Start service** in the AIRK view. When you see **Service running**, run `airk service status` in
-   a terminal outside VS Code. Note the instance.
+   a terminal outside VS Code. If the terminal can't find `airk`,
+   [use its full path](#if-your-terminal-cant-find-airk). Note the instance.
 3. Save your work, quit VS Code and run `airk service status` again in that terminal. Reopen VS Code and
    search Trip.
 
-By default the same instance should still be running and your index should survive. Windows can prevent AIRK
-from staying open. In that case expect a warning and choose **Start service** again if needed. Was it clear
-which action actually stopped the service?
+By default the same instance should still be running. Windows can tie AIRK to VS Code and close both
+together. If so, look for this notification in VS Code when you start the service.
+
+> “A Windows job may stop AIRK when the program that started it closes, even with Keep running on.”
+
+If AIRK stopped, choose **Start service** again. Was it clear which action stopped the service?
 
 You can also [try an agent](#try-an-agent-on-either-route) or [send feedback](#send-feedback).
 
@@ -222,7 +231,8 @@ its progress?
 2. Run `airk overview --in Trip`. Compare a fact you recognize with the browser. Choose **Details** to check
    what AIRK searched.
 
-Both views should describe Trip. What would you look at first to understand the project?
+Both views should describe Trip. With just the sample files, both have little to show. What would you
+look at first to understand the project?
 
 ### 3. Check a citation against the file
 
@@ -248,13 +258,10 @@ All three should find the gate and leave out `trip.txt`. Which way felt easiest 
 
 ### 5. Investigate a possible change
 
-1. In **Map change**, select **Symbol or location**. Enter `trip.txt` and choose **Map change**. For a code
-   project, try a familiar function too.
-2. Run `airk map trip.txt --in Trip`. Compare the suggested locations and reasons with the browser for the
-   same target.
+1. In **Map change**, select **Symbol or location**. Enter `trail_pass_fee` and choose **Map change**.
+2. Run `airk map trail_pass_fee --in Trip`. Compare the suggested locations and reasons with the browser.
 
-Look for an explanation of each suggested location. A file with no links may give you little to check. Could
-you tell which connections AIRK found in the files and which it guessed?
+Expect `trail_pass_fee` and its caller, `pair_pass_fee`, in `fees.rs`. Did both views explain the link?
 
 ### 6. Refresh after a saved change
 
@@ -266,7 +273,8 @@ Both searches should now find your new line. Was it clear when the refresh finis
 
 ### 7. Search just the notes
 
-1. Run `airk group create Visits --path Trip:notes`. Check the proposed location before approving it.
+1. Run `airk group create Visits --path Trip:notes`. Check the proposed location, then type `y` and press
+   Enter at `Apply this change? [y/N]`. Enter alone cancels.
 2. Run `airk search orchard --in group:Visits`.
 3. Run `airk open admin`. In **Groups**, choose **Open Workbench** on Visits. Search for `orchard` again.
 
@@ -290,9 +298,12 @@ write a search of your own?
 3. Close that terminal. In a new one, repeat the `export PATH=` line if needed. Check `airk service status`
    again, then run `airk open workbench --in Trip` and repeat your first search.
 
-By default the same service should keep running after the terminal closes. If Windows prevents this, expect
-a warning. If needed, run `airk service start` again. Your index should still work. Was it clear how to
-reconnect?
+By default the same instance should keep running. If Windows might close AIRK along with the terminal,
+look for this warning in the terminal at startup or in Setup.
+
+> “A Windows job may stop AIRK when the program that started it closes, even with Keep running on.”
+
+If AIRK stopped, run `airk service start` again. Was it clear how to reconnect?
 
 ## Try an agent on either route
 
