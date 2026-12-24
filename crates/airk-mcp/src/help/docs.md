@@ -895,7 +895,7 @@ For questions and feedback, see Join the community with `airk help join-the-comm
 action: Join the community
 words: ioka community, discord, ask a question, share feedback
 
-Join the Ioka Discord community for questions and feedback at https://discord.gg/vNufWM3NV.
+Join the Ioka Discord community for questions and feedback at https://discord.gg/hZXq6HgdYx.
 
 For bugs, see Report a problem with `airk help report-a-problem`.
 

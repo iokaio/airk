@@ -57,7 +57,7 @@ try {
   await user.press(internalLink(community));
   await seePage(community, 'Join the community');
   assert.deepEqual(await externalLinks(), [
-    ['https://discord.gg/vNufWM3NV', '_blank', 'noopener noreferrer'],
+    ['https://discord.gg/hZXq6HgdYx', '_blank', 'noopener noreferrer'],
   ]);
   await capture('join-the-community');
   await user.press(internalLink(report));

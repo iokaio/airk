@@ -32,7 +32,7 @@ await installManual([
   { id: 'searching', title: 'Search your folders', text: 'Search by words, by exact text or by meaning.' },
   { id: 'troubleshooting', title: 'Troubleshooting', text: 'Find out why AIRK does not answer. See `airk help report-a-problem`.' },
   { id: 'report-a-problem', title: 'Report a problem', text: 'Open https://github.com/iokaio/airk-feedback/issues/new. See `airk help join-the-community`.' },
-  { id: 'join-the-community', title: 'Join the community', text: 'Join https://discord.gg/vNufWM3NV. See `airk help report-a-problem`.' },
+  { id: 'join-the-community', title: 'Join the community', text: 'Join https://discord.gg/hZXq6HgdYx. See `airk help report-a-problem`.' },
   { id: 'not-in-a-section', title: 'Left over', text: 'A topic that no section names.' },
 ], { 'ignore-files': ['hide markdown files', 'exclude pdf'] }, { status: STATUS, 'folder add': 'Approve a folder and show its status' });
 const words = text => text.match(/[\p{L}\p{N}]+/gu);
@@ -69,7 +69,7 @@ test('Help home opens both support guides without visiting their external links'
   assert.deepEqual(await links(), [['https://github.com/iokaio/airk-feedback/issues/new', '_blank', 'noopener noreferrer']]);
   await page.press('airk help join-the-community');
   await page.user.see(`location.pathname === '/admin/help/join-the-community'`);
-  assert.deepEqual(await links(), [['https://discord.gg/vNufWM3NV', '_blank', 'noopener noreferrer']]);
+  assert.deepEqual(await links(), [['https://discord.gg/hZXq6HgdYx', '_blank', 'noopener noreferrer']]);
   await page.press('airk help report-a-problem');
   await page.see('Report a problem');
 

@@ -1114,7 +1114,7 @@
         "join-the-community"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Join the community\n\nJoin the Ioka Discord community for questions and feedback at https://discord.gg/vNufWM3NV.\n\nFor bugs, see Report a problem with `airk help report-a-problem`."
+      "body": "# Join the community\n\nJoin the Ioka Discord community for questions and feedback at https://discord.gg/hZXq6HgdYx.\n\nFor bugs, see Report a problem with `airk help report-a-problem`."
     },
     {
       "id": "ts-stale",
@@ -5145,7 +5145,7 @@
       },
       {
         "id": "join-the-community",
-        "text": "Join the Ioka Discord community for questions and feedback at https://discord.gg/vNufWM3NV.\n\nFor bugs, see Report a problem with `airk help report-a-problem`.",
+        "text": "Join the Ioka Discord community for questions and feedback at https://discord.gg/hZXq6HgdYx.\n\nFor bugs, see Report a problem with `airk help report-a-problem`.",
         "title": "Join the community"
       },
       {

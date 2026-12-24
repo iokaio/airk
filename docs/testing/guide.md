@@ -381,7 +381,7 @@ Here's a sample report for the title above.
 > the list. The terminal expression found only visit.md. No error appeared.
 
 For conversation, open **Join the community** in Help or visit the
-[Ioka Discord](https://discord.gg/vNufWM3NV).
+[Ioka Discord](https://discord.gg/hZXq6HgdYx).
 
 ## When you're done
 

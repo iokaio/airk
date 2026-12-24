@@ -86,7 +86,7 @@ fn support_guides_are_available_in_terminal_help() {
         (
             "join-the-community",
             "Join the community",
-            "https://discord.gg/vNufWM3NV",
+            "https://discord.gg/hZXq6HgdYx",
         ),
     ] {
         let (document, text) = shown(&[id], false);

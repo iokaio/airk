@@ -237,7 +237,7 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
             "join-the-community",
             vec![
                 "Ioka Discord community",
-                "https://discord.gg/vNufWM3NV",
+                "https://discord.gg/hZXq6HgdYx",
                 "airk help report-a-problem",
             ],
         ),
