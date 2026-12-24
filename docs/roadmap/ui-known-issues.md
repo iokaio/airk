@@ -105,3 +105,20 @@ The sweep of the CI failure classes is recorded in the [Workbench ledger](../cam
 
 AIRK cannot scan a source folder that is itself a Git worktree or submodule
 when the folder has an index exclusion.
+
+## Remove the second-copy warning for skills
+
+Owner decision, 24 December 2026, on 1.10.1: remove this warning. "It's scary and serves no purpose."
+
+When a client can read two folders that hold the same AIRK skills, **Agent setup → AIRK skills** shows a
+yellow warning with one sentence per skill, such as "Navigate is also in
+C:\Users\NAME\.agents\skills\airk-navigate. Copilot CLI does not say which copy it uses." Installing all 11
+skills for both Codex and Copilot CLI gives 11 such sentences. Matching copies are harmless, and the warning
+names nothing to do.
+
+- **Page:** remove the warning built by `otherCopies` in `packages/admin/src/manage/skills.ts`, with its
+  callers and tests.
+- **Terminal:** `other_copies` in `crates/airkctl/src/cli/manage/skills.rs` prints the same facts as
+  `Second copy` lines. Remove them too, so that both views agree.
+- **Testing guide:** remove the sentences about this warning from case 4 of the agent part in
+  [the guide](../testing/guide.md#4-install-the-skills).
