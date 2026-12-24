@@ -95,18 +95,14 @@ def cases():
     yield case("failure_registry_response_unknown", "registry_response_unknown_retry_with_key is unknown", "enqueue",
                "job", "unknown", "registry_response_unknown_retry_with_key",
                failure("registry_response_unknown_retry_with_key"))
-    for method, status in [("catalog_apply", "catalog_applied"), ("catalog_source_change_resolve", "catalog_source_change_resolved")]:
-        yield case(f"failure_invalid_registry_request_{method}",
-                   "invalid_registry_request after a catalog mutation may hide an applied change", method, status,
-                   "unknown", "invalid_registry_request", failure("invalid_registry_request"))
+    yield case("failure_invalid_registry_request_catalog_apply",
+               "invalid_registry_request after a catalog mutation may hide an applied change",
+               "catalog_apply", "catalog_applied", "unknown", "invalid_registry_request",
+               failure("invalid_registry_request"))
     yield case("catalog_outcome_unknown", "a native unknown-outcome reply is not the expected acceptance",
                "catalog_apply", "catalog_applied", "unknown", "unexpected_service_response",
                {"status": "catalog_outcome_unknown", "code": "catalog_apply_outcome_unknown", "caller": RECEIPT["caller"],
                 "key": RECEIPT["key"], "request_digest": RECEIPT["request_digest"]})
-    yield case("source_change_resolution_outcome_unknown", "a native unknown resolution is not the expected acceptance",
-               "catalog_source_change_resolve", "catalog_source_change_resolved", "unknown", "unexpected_service_response",
-               {"status": "source_change_resolution_outcome_unknown", "code": "source_change_resolution_outcome_unknown",
-                "begin_operation": "15" * 16})
     yield case("transport_lost_after_send", "transport loss after send leaves the outcome unknown", "catalog_apply",
                "catalog_applied", "unknown", "native_session_disposed", transport="lost_after_send")
     crossed = copy.deepcopy(APPLIED)

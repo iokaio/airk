@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 const patterns = require('./visible-text.json');
 
-function assertPublicText(text, forbidden, surface) {
+const END = String.raw`(?=$|[\s<>"'\x60),;]|[.!?](?=$|\s))`;
+
+/** `own` are the folders that the capture made itself. Exactly these may be shown, and nothing below them. */
+function assertPublicText(text, forbidden, surface, own = []) {
     const normalize = value => value.toLowerCase().replaceAll('\\', '/');
     const visible = normalize(text);
     const local = visible.replace(/\/{2,}/g, run => run.slice(0, 2));
-    const withoutFixture = local.replace(new RegExp(patterns.fixturePath, 'gi'), '');
+    const made = own.map(path => normalize(path).replace(/[.*+?^${}()|[\]]/g, '\\$&') + END);
+    const withoutFixture = local.replace(new RegExp([patterns.fixturePath, ...made].join('|'), 'gim'), '');
     if (forbidden.some(value => visible.includes(normalize(value))) ||
         new RegExp(patterns.localPath, 'im').test(withoutFixture)) {
         throw Error(surface + ' shows another catalog entry or a local path. Capture refused.');

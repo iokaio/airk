@@ -83,7 +83,7 @@ tests still select and pass.
 | Consumers | `airk` (one-shots and session), the admin dispatcher (in-process, same handlers), `airk` composition root |
 | Surfaces | Owner pipe only. The operation table (§4.3) decides which methods the session relay and `/admin` may reach |
 | Authorization | Same OS user by owner/peer check [V `require_owner_private`, `caller_identity`]; per-method rules below; checkpoint admission unchanged (`runtime_upgrade_in_progress`, `service_runtime.rs:157-185` [V]) |
-| Version | `PROTOCOL_VERSION = 1` kept [P]: additions are new variants. `airksvc`/`airk` keep exact pair equality (plan §4.2): `Health.version` equals the client version and `Health.executable_sha256` equals the I4 record's `airk` digest, checked before any mutation |
+| Version | `PROTOCOL_VERSION = 3` serves typed reads and exact selections. Protocol 2 removed the M10 model-catalog request and reply under Decision 180. `airksvc`/`airk` keep exact pair equality (plan §4.2): `Health.version` equals the client version and `Health.executable_sha256` equals the I4 record's `airk` digest, checked before any mutation |
 | Unknown fields | `deny_unknown_fields` on every new record and enum, as today [V `service.rs:122,430,503`]. Unknown variant → request refused before dispatch |
 | Limits | One request per connection, request read deadline 5 s [V `service_runtime.rs:138`]; default frame ≤ `MAX_FRAME_BYTES` 65,536 both ways [V `service.rs:14`, `local_ipc.rs:257,291`]; per-method raised budgets in §2.8 |
 | Deadlines | Client deadlines 5/10/20/30 s and `registry_busy` retry ≤ 6 within 3 s [V dependencies.md A2, `service_runtime.rs:808-871`]; long reads carry `ReadAttemptBudget` |
@@ -106,17 +106,17 @@ current classes, `session_commands.rs:102` [V]).
 | # | Method { request fields } | Response { fields } | Wraps | Adm. | Idempotency |
 |---|---|---|---|---|---|
 | M1 [3c.1: binding and registration; 3c.4c: catalog session, served; amended] | `ResolveProject { target: Binding{project} \| Registration{root, data_root, collection} \| Catalog{request: ScopedConnectRequest} }` (absolute paths; `airk` supplies `data_root`, by default the install record's `locations.data`, U39) | `Resolved { registration }` | `service_frontend::saved` :444 (read-only registry lookup; `planned_registration` for a registration); `service_frontend::resolve_scoped` :287 for a catalog session (the `CatalogDetail` read and its readiness checks; the index's backing project, as the CLI resolved it before `tools shell`; a session that does not resolve answers `RegistrationRefused { message }` with the CLI's error chain, since the reason is the user's next step); the service never starts or elects another. `RootScope{root}` and the `observation`/`planned` fields land with their first caller, `runtime source-scope`'s consumer (Phase 6; no `airk` command, commands.md); `init` needs only M4 (3c.4) | R | Read |
-| M2 [landed: `airk_core::service`, fixture `fixtures/split/i1/control_methods.json`] | `ToolsCatalog { detail: List{schemas: bool} \| Help{tool}, combined?: CombinedConnectRequest }` (3a.2d: a combined session's catalog, served after the session resolves) | `ToolsCatalog { document: String }`: the exact pretty JSON text `tools list --json` / `tools help --json` printed, carried as text so a client keeps the help document's field order (list documents are key-sorted values); an unknown tool → `unknown_tool` | `tools::inspect_catalog` `tools.rs:225`; `airk_mcp::unified::tools` | R | Read |
-| M3 [contract landed 3a.2a: `airk_core::service`, group `tools_call` in `fixtures/split/i1/control_methods.json`] | `ToolsCall { tool, arguments: Map, selection: Unselected \| Project{binding} \| Catalog{request: ScopedConnectRequest} \| Combined{request: CombinedConnectRequest, project_ids?, index_ids?, member_availability?} (3a.2d; the service adds the narrowing defaults to the arguments and refuses a conflicting argument): Terse \| Full, usage_client }`. Without a catalog session the help tool is answered in process before any resolution, as `main.rs:1536` does (`Unselected` serves only it; another tool fails `project binding required`). `Window{..}` with W4 (3f), `Admin` (a unit selection, `"admin"`; the calling admin session's A2 grant, resolved only by the admin plane; on the pipe `admin_scope_not_granted`; amended Phase 5b). No `read_budget`: the service runs the CLI's own call path, whose per-exchange `ReadAttemptBudget` and selection-admission retry stay inside `project_client` unchanged | `ToolResult { result: Value }` (the complete unified envelope the CLI printed) or `ToolCallFailed { message }` (the CLI's `operation_failed` message, full error chain ≤ 4,096 characters) | `tools::run_remote_selected` :391 with `public_project_backend` :435, `RemoteSession::call` (response-mode insertion, `remote::call_observed`); `Catalog` via `service_frontend::resolve_scoped` :287; status cache `project_client.rs:756` | R | Read; read-retry rules unchanged |
-| N1 [contract landed 3c.5c-1; amended] | `UsageDocument { project, catalog?: ScopedConnectRequest, read: Settings{view} \| ValidateSettingsFile{view, path} \| Report{days, format} \| ReportFile{days, format, price_scenario_path} \| Policy }`: one complete document instead of per-page scoped reads, so the CLI's pager and reassembly (`usage_client::collect_selected`) run once, in the service, unchanged, and `airk` mirrors nothing; paths absolute | `UsageDocument { document }` (the value `airk` printed; a CSV or Markdown report is a string) or `UsageReadFailed { message, native? }` (error chain ≤ 4,096 characters; `native` is a failed native read's complete result, which `airk` printed on stdout before its error line) | `usage_client::{settings_selected, validate_settings_file_selected, render_selected, render_file_selected}` and the `UsagePolicy` read (`main.rs:1799`) | R | Read |
+| M2 · retired in T15 | The former ToolsCatalog method | Agent discovery uses the shared MCP and JSON catalog or the local CLI tool list. | airk_core::agent_tools | R | Read |
+| M3 [contract landed 3a.2a: `airk_core::service`, group `tools_call` in `fixtures/split/i1/control_methods.json`] | `ToolsCall { tool, arguments: Map, selection: Unselected \| Project{binding} \| Catalog{request: ScopedConnectRequest} \| Combined{request: CombinedConnectRequest, project_ids?, index_ids?, member_availability?} (3a.2d; the service adds the narrowing defaults to the arguments and refuses a conflicting argument): Terse \| Full, usage_client }`. Without a catalog session the help tool is answered in process before any resolution, as `main.rs:1536` does (`Unselected` serves only it; another tool fails `project binding required`). `Window{..}` with W4 (3f). No `read_budget`: the service runs the CLI's own call path, whose per-exchange `ReadAttemptBudget` and selection-admission retry stay inside `project_client` unchanged | `ToolResult { result: Value }` (the complete unified envelope the CLI printed) or `ToolCallFailed { message }` (the CLI's `operation_failed` message, full error chain ≤ 4,096 characters) | `tools::run_remote_selected` :391 with `public_project_backend` :435, `RemoteSession::call` (response-mode insertion, `remote::call_observed`); `Catalog` via `service_frontend::resolve_scoped` :287; status cache `project_client.rs:756` | R | Read; read-retry rules unchanged |
+| N1 [retired in T03c] | The old usage recorder and its complete-document request are retired. Native settings and selected-file validation continue through the typed settings read. | — | — | — | — |
 | M4a [served 3c.4b; amended] | `PlanRegistration { root, data_root, collection, storage: Planned \| Existing }` (absolute paths; `airk` supplies `data_root` as for M1, U39; `Planned` for `init`/`service prepare-registration`, `Existing` for `service register`, as the CLI chose) | `RegistrationPlan { registration }`, or `RegistrationRefused { message }` (full error chain ≤ 4,096 characters, as the CLI's `operation_failed` line) | `service_registration::prepare` :7 (`planned_registration`); `service_projects::registration` | R | Read |
 | M4b [served 3c.4b; amended] | `PrepareStorage { project: ProjectBinding }` (the binding the CLI's `--project` named; the registry supplies the reservation) | `StoragePrepared { registration }` or `RegistrationRefused { message }`; no `created` flag (the canonical function does not observe it) | `service_registration::prepare_storage` :13 | M, X | Idempotent: a repeat finds the storage and answers the same registration |
 | M5 [served 3c.3b] | `ClientRequestPrepare { caller, key: RequestKey, request: ControlMethod (Enqueue \| ConfigureProject only) }` | `ClientRequestPrepared { nonce, project, kind, duplicate: bool }` | `request_journal::prepare_keyed` over `persist_locked` (journal owner `request_journal.rs`; epoch acquisition and key generation move to the client, §2.4) | M | Keyed (§2.4) |
 | M6 [served 3c.3b] | `ClientRequestList {}` | `ClientRequests { pending: [Pending{nonce, project, kind}], capacity }` | `request_journal::list` | R | Read |
 | M7 [served 3c.3b] | `ClientRequestSubmit { nonce }` | existing `Job { job }` or `Failure { code }` | `request_journal::saved` + `check_receipt` (crossed-receipt check kept) | M | Keyed by the saved key |
 | M8 [served 3c.3b] | `ClientRequestForget { nonce }` | `ClientRequestForgotten { nonce, existed }` | `request_journal::forget_existed` | M | Absent → `existed:false` |
-| M9 [served 3c.5b; amended] | `PrepareConfiguration { project, draft: ConfigurationDraft }`: the typed `configure --file` draft, now owned by `airk_core::service_configuration` (moved from `airk-cli`'s `Draft` by `scripts/dev/split_3c5a_configuration_draft.py`, same JSON), so `airk` builds the `usage` drafts without a mirror; paths are absolute | `ConfigurationPrepared { request: ConfigurationRequest }` or `ConfigurationRefused { message }` (the CLI's error chain, ≤ 4,096 characters) | `service_configuration::prepare` :175 | R | No effect |
-| M10 [served 3c.5d; amended] | `ModelCatalog {}` (the command takes no CPU argument; the kernel inspects the host) | `ModelCatalog { document: Value }` (≈4.5 KiB; the default frame), or `UsageReadFailed { message }` with the error chain | `airk_retrieval::model_catalog::inspect_catalog` :260; `bundled_assets::manifest` :72 | R | Read |
+| M9 [served 3c.5b; amended] | `PrepareConfiguration { project, draft: ConfigurationDraft }`: the typed `configure --file` draft, now owned by `airk_core::service_configuration` (moved from `airk-cli`'s `Draft` by `scripts/dev/split_3c5a_configuration_draft.py`, same JSON); paths are absolute | `ConfigurationPrepared { request: ConfigurationRequest }` or `ConfigurationRefused { message }` (the CLI's error chain, ≤ 4,096 characters) | `service_configuration::prepare` :175 | R | No effect |
+| M10 [retired in I1 protocol 2] | — | — | The predecessor model policy remains a retained fixture. | — | — |
 | M13 [amended U88: not added] | — (recent pages use the existing `Logs { limit }`) | `Logs { page }` | `service_logs::recent` :496 for recent; `--all`/`--raw` stay local reads in `airk` through `airk_core::service_logs` (U86), never over IPC | R | Read |
 | M14 [amended 3b.2: the CLI's own inputs] | `RecordClientError { operation, input }` (`input` is the `{code, detail}` JSON text, ≤ 16 KiB; request budget 128 KiB for escaping) | `ClientErrorRecorded` | `service_logs::record_client_error` `raw.rs:122`, unchanged; while the service is down `airk` runs the private role `record-error`, which appends through the same writer (U75). No nonce/dedup: the canonical function has none | M | Append |
 | M15a [served 3e.2; added] | `AgentEndpoint {}` (`agents endpoint`) | `AgentEndpoint { endpoint }` or `AgentRefused { message }` | `http_commands::endpoint` :139 (the service's own `Health` and `HttpEndpoint`, then `check_endpoint` against the installation binding), split as `endpoint_at(control)` | R | Read |
@@ -126,11 +126,11 @@ current classes, `session_commands.rs:102` [V]).
 | M18 [contract 3e.5: `Status` only; amended] | `HttpIssuerRotation { action: Status }` (`service issuer-rotation status`) | `HttpIssuerRotation { result: Value }` or `HttpIssuerRotationRefused { message }` | `http_endpoint::rotation::output` (moved from `http_rotation.rs` by `scripts/dev/split_u90b_cert_trust.py`), the `--action status` document. Not served: `Prepare` (install lock, managed policy, pending activation, settled lifecycle and selected-runtime checks need the install record, Phase 7) and `Commit` (the service would stop and restart itself; needs the U85 restart path); `TrustNew`, `Abort` and `Finalize` change OS trust and stay local to the CLI (U75) but need `TlsIdentity` and the rotation record, which `airk` cannot link yet | R | Read |
 | M19 [split-native, U85; lands 3b.1e] | `Lifecycle { action: Stop \| Restart, caller: Incarnation, key: RequestKey }`; the key comes from `RequestEpoch` as every keyed mutation's does | `LifecycleAccepted { record: LifecycleRecord, service_instance, process_id }` | The existing lifecycle ledger (`airk-store` `begin_lifecycle`/`advance_lifecycle`, unchanged format) with `LifecycleRequest { caller, key, action, expected_instance: this instance, runtime: this executable's digest, manager: false }`; the drain path advances Draining → Complete (Stop) or → Starting (Restart); the next admitted start completes a pending record, including one left by a crashed predecessor. `airk` waits for `process_id` to exit, then Restart runs `service start`. OS-manager ownership and forced stop: Phase 7 | M, X | Keyed by `(caller, key)`; a replay returns the same record |
 | M20 [served 3e-m20; amended, U80] | `AbandonLifecycle { id: Sha256Digest }` | `LifecycleAbandoned { record }` | `lifecycle::abandon` :86's rule on the control-root ledger (`airk-store` `lifecycle_by_id`, `advance_lifecycle`, unchanged format); a record this instance is draining is refused `lifecycle_request_in_progress`, an unknown id `lifecycle_request_unknown` | M | Already terminal → same record [V :91-96] |
-| M21 | (U101) `LoginStartup { action: Status \| Install \| Uninstall }` | `LoginStartup { login: LoginStartupStatus }` (Windows; elsewhere `supported: false`) | `commands.rs:288-328`, `install_login_startup` :872, `stop_login` `runtime_install.rs:2634`, `ServiceManager::plan/status/start` | R / M, X | Install/uninstall converge [I] |
+| M21 | (U101) `LoginStartup { action: Status \| Install \| Uninstall }` | `LoginStartup { login: LoginStartupStatus }` (Windows and macOS; elsewhere `supported: false`) | `commands.rs:288-328`, `install_login_startup` :872, `stop_login` `runtime_install.rs:2634`, `ServiceManager::plan/status/start` | R / M, X | Install/uninstall converge [I]; ownership refusal is typed |
+| M25 | (T16c) `KeepRunning { change?: {from, to} }` | `KeepRunning { keep_running, needed_by: [watched_folders \| work \| connection \| browser_session] }`, or `Failure { code: settings_changed }` when `from` is not the saved value | `service_runtime/keep_running.rs`; saved in `service_lifecycle_state` | R / M | Mutation: the same change again answers `settings_changed` |
 | M22 | (U100) `StorageInventory {}` | `StorageInventory { inventory }`: the install record's five locations in order, sizes, reviewed purge rule each (`airk_core::storage_admin`) | `inventory::inventory` :110 | R | Read |
 | M24 | `FolderBrowse { path?, show_hidden?, after? }` | `FolderListing { listing }` (`airk_core::folder_browse`): the folders in `path` (never files; links and junctions listed, never entered, and a path through one, or with `.`/`..`, is refused), or without a path the starting list (drives, home, the installation's data location); at most 200 entries and 48 KiB per page, continued after the last name; marks for installation locations and index roots; failure codes `folder_not_found`, `folder_not_a_folder`, `folder_link_not_followed`, `folder_not_readable`, `folder_path_not_absolute`, `folder_request_invalid`. Admin row `files.browse`, `airk folders` | `service_runtime/folders.rs` | R | Read |
 | — | Setup review refusals (`CatalogIndexSetupDraft`, 1.8.33) | A review that refused its folders answers `Failure { code }` with `index_setup_path_missing`, `index_setup_paths_overlap`, `index_setup_storage_occupied`, `index_setup_path_redirected`, `index_setup_path_not_a_folder` or `index_setup_alias_unavailable` (`catalog_index_setup_control::setup_refusal`) instead of the generic `invalid_registry_request` | `catalog_index_setup_control.rs` | R | Read |
-| — | Setup creates the index set (`CatalogIndexSetupApply`, 1.8.34, U103) | Completing a setup also creates one index set named after the index, with a whole-source `subtree` membership for every source root, in the same registry transaction. The set ID is `QueryProjectId::from_identity(operation_id)`, so an exact retry finds it. `IndexSetupReceipt` and every persisted format are unchanged (rows in existing tables). An index that predates this has no set: `catalog.preview`/`catalog.apply` with `create_project` and `set_membership` make it readable (Admin "Make readable") | `airk-store` `catalog/setup.rs` | R | Mutation |
 | — | Installed first start (1.8.32/1.8.33) | An admitted start (`serve_admitted`) on a control root without a catalog runs fresh Genesis before the lifecycle and stop checks; an interrupted Genesis completes on the next admitted start. A root already used without a catalog fails the start with `catalog_genesis_refused`; a Genesis that could not run now fails it with `catalog_genesis_failed` | `service_runtime/first_start.rs` | — | — |
 | M23 | (U100) `StoragePurgePlan { kind }` → `StoragePurgePlan { plan, plan_digest }`; `StoragePurge { kind, plan_digest }` → `StoragePurged { receipt }` | Cache contents or closed logs only; the purge applies exactly the current plan the digest names; planned files that stay are listed | `inventory::purge` :267 | M, X | Apply only with the preview digest |
 | V1 [served 3e.9] | `AgentConnectionVerify { connection_id }` | `AgentConnectionVerified { result: {schema, connection_id, url, verified, http_status?, protocol_version?, server?, detail?} }` or `AgentRefused { message }` | `http_commands::verify_connection_at`: one MCP `initialize` over HTTPS pinned to the installation's public issuer with the stored credential, then `DELETE` of that session; the token never leaves the service (replaces the extension's HTTPS `verifyMcp`) | R | Read |
@@ -141,6 +141,15 @@ Existing methods reused unchanged: `Health`, `Shutdown`, `Register`,
 `ConfigureProject`, `Job`, `Inspection`, `RequestEpoch`, `RequestReceipt`,
 `NativeRead`, `CatalogDetail` and the rest of the catalog family, `Events`,
 `HttpEndpoint`, `HttpEnroll`, `HttpRevoke`, `Logs` [V `service.rs:123-427`, 78 variants].
+
+M21 replies with `login_startup_refused { code, message }` when ownership
+cannot be proved (`login_startup_ownership_unproven`). The owner
+`StartupSettings` review uses that reply for `login_startup_unsupported`
+and includes the platform or portable detail already shown in status.
+The message carries only AIRK's guidance and any entry or path known to the
+owner. It is bounded like other native messages, and renderers escape
+control characters. It settles as a refusal without successful mutation
+progress. The I1 protocol remains version 3.
 
 ### 2.3 How C2 lands variants before handlers
 
@@ -305,10 +314,10 @@ project refuses the whole read (`scoped_read_unavailable`).
 
 ### 2.6 Event subscription basis (C3)
 
-No new I1 method: sessions and the admin stream poll the existing `Events`
-(`EventPage { retained_prefix_lost, next, tail }`, errors
-`event_cursor_expired`/`event_scope_changed` [V `service_events.rs`]) and
-`Health`; buffering and resynchronization are I2 (§3.7) and I3 (§4.8) rules.
+Sessions poll the existing `Events` (`EventPage { retained_prefix_lost,
+next, tail }`, errors `event_cursor_expired`/`event_scope_changed` [V
+`service_events.rs`]) and `Health`. I2 owns buffering and resynchronization
+(§3.7).
 
 ### 2.7 Admin launch code (C3)
 
@@ -326,28 +335,9 @@ appears in logs, `Debug` output or errors; the code appears only in the A1
 reply, in the one-shot `airk admin url|open` URL fragment and in the §4.5
 exchange body.
 
-**A2 (amendment, Phase 5b; §4.6, U77).** `AdminScopeGrant { selection:
-WindowScopeSelection }` → `AdminScopeGranted { scope_identity,
-catalog_revision, expires_at_ms }` [contract landed: `airk_core::service`,
-group `admin_scope_grant` in `fixtures/split/i1/control_methods.json`; M3
-case `admin_selection`]. The W4 selection without a lease: served only by
-the service's admin plane, which checks it with the catalog check W4 shares
-(`service_runtime::scope_grant`: existing, non-retired indexes; the current
-catalog revision exactly, an older one is stale; with projects selected,
-every index a member of one; refusal `scoped_read_unavailable`) and binds the
-grant in memory to the calling session and service instance. `expires_at_ms`
-is the session's current expiry; logout, expiry, eviction and restart drop
-the grant, and a failed check leaves the previous one. The pipe has no admin
-session: `AdminScopeGrant` → `admin_session_required`; the metadata relay
-refuses it (`console_method_not_reviewed`) and `airk session`'s `control`
-relay refuses it by method. Reads under a W4 grant are served (§2.5
-amendment, step S1b). Each stored A2 grant now carries an in-memory
-selection authority (step S2a): a fresh nonce registered live with the
-scoped-read admission gate inside the admin plane's lock, revoked after that
-lock is released on replacement, logout, expiry, eviction, a store whose
-session ended, and service end. Reads under an A2 grant are served (step
-S2b): the admin plane's injected `SelectionReader` runs the same
-`selection_read` path W4 uses, in process, with the session's selection ref.
+**A2 (historical, Phase 5b, U77).** Trim t13n retired Admin session grant
+service and kept the native `AdminScopeGrant` / `AdminScopeGranted` wire
+types pending T03c. Current browser evidence admission is specified in §4.6.
 
 ### 2.8 Per-method byte budgets [P]
 
@@ -355,7 +345,6 @@ S2b): the admin plane's injected `SelectionReader` runs the same
 |---|---|---|---|
 | default | 64 KiB | 64 KiB | `MAX_FRAME_BYTES` [V] |
 | M3 `ToolsCall` [amended 3a.2a] | 128 KiB (arguments ≤ 64 KiB as the CLI bounded them, plus selection and re-encoding room) | 4 MiB | The control frame reader refuses budgets above 4 MiB [V `airk-ipc` `endpoint.rs`], the public tool envelope is bounded to 1 MiB (`PUBLIC_TOOL_ENVELOPE_BYTES` [V `remote.rs:25`]) and the HTTPS canonical response limit is configurable to at most 4 MiB [V `remote/http.rs:61`]; the earlier 16 MiB (`MAX_CODEC_BYTES`) belongs to the session codec, not this transport. A larger result fails the frame write and is never truncated |
-| N1 | 64 KiB | 4 MiB (`MAX_USAGE_DOCUMENT_RESPONSE_BYTES`, 3c.5c-1b): the `airk-ipc` frame ceiling | The CLI reassembled ≤ 8 MiB of records; a document above 4 MiB encoded is refused (`invalid native frame length`). Recorded gap; raising the ceiling is a user decision |
 | M2 | 64 KiB | 1 MiB | Catalog with schemas |
 | M13 | — | — | Not added (U88): recent pages use `Logs`, full and raw exports stay local |
 
@@ -371,8 +360,8 @@ reads whole and takes precedence for that index in mixed selections.
 > session is the built-in local agent session, and `list_indexes` is renamed
 > `list_scopes`. The open-read path, name resolution, descriptions, combined
 > open basis and refusal codes below remain the read path; the ledger
-> `Record.open`, `AgentConnectionDefaults` and `ToolsCatalog.connection_id`
-> rows stay compiled but are unused by agents.
+> The historical control rows below describe the U110 transition. T15 retired
+> the tool catalog control method.
 
 Spec: `docs/split/open-agent-access.md` step 1. D8 is recorded by U105 and
 U106: these are wire, persisted-record, catalog-field and provenance
@@ -387,24 +376,16 @@ absent. Every consumer refuses the new values until its step lands.
 | `SelectionOwnerKind::Agent` | `airk_core::scoped_reads` | `"agent"`; `ScopeObservation::validate` admits empty memberships only for it | Step 3: minted only by the service agent plane (`service_runtime::agent_plane`), not yet called (step 5) |
 | `OpenReadAuthority` | `airk_kernel::scoped_reads` | `{schema, backing, index_id, selection (owner agent), sources (≥ 1), source_revision, policy_epoch, policy_digest}`, domain `airk/scoped-read-authority/open/1`, one Subtree `""` atom per source; `Kernel::with_open_reads` | Step 3: built by `catalog_authority::build_open_read_authority`, admitted by `NativeCatalogAdmission::reserve_open_scope`, installed by the worker (`Scopes::install_open`, selection ledger) and opened by `LocalTools::open_session_with_client`. Source attribution names the index and source with no project |
 | Descriptions | `airk_core::index_catalog` | `IndexDefinition.description`, `QueryProject.description`: `default` + `skip_serializing_if`, ≤ 1 KiB, not blank, no control characters except `
-` | Served (step 2): loaded from `catalog_descriptions` only when that table exists |
-| `CatalogOperation::SetIndexDescription` / `SetProjectDescription` | `airk_core::catalog_management` | `{operation, id, expected_definition_revision, description: string\|null}`; no typed confirmation, no worker drain, no authority fence | Served (step 2): fenced by `expected_definition_revision` (bumps it; tombstoned index refused); the first `Some` installs the layer, `null` clears and never installs it |
+` | Served (step 2): loaded from `catalog_descriptions` |
+| `CatalogOperation::SetIndexDescription` / `SetProjectDescription` | `airk_core::catalog_management` | `{operation, id, expected_definition_revision, description: string\|null}`; no typed confirmation, no worker drain, no authority fence | Served (step 2): fenced by `expected_definition_revision` (bumps it; tombstoned index refused); `null` clears the text |
 | `ControlMethod::AgentConnectionDefaults` → `ControlResponse::AgentConnectionDefaults` | `airk_core::service` | `{connection_id, expected_defaults_revision, index_ids?, index_set_ids?, agent_choice?}` (typed ids; `null` refused) → `{connection_id, open: OpenConnectionState}`; group `agent_connection_defaults` in `control_methods.json`; metadata relay `console_method_not_reviewed` | Step 5: served; I3 row `agents.connection_defaults` (surfaces pipe, airk, session) so the Explorer session relays it |
-| `ControlMethod::ToolsCatalog.connection_id` | `airk_core::service` | optional `connection_id` (`default` + `skip_serializing_if`, `null` refused; cases in `control_methods.json`): the open connection's catalog, `airk_mcp::open::catalog(agent_choice)`; never with `combined` (`invalid_tool_catalog_selection`) | Step 5: served |
+| Former ToolsCatalog connection selector | Retired in T15 | See the agent tool contract for current scope selection. | Retired |
 | Refusal codes | `airk_core::service_http::open_refusal` | `agent_scope_choice_disabled`, `agent_default_scope_unset`, `scope_name_ambiguous`, `scope_name_unknown`; step 5 adds `agent_scope_too_large` (> 32 indexes after expansion), `agent_connection_not_open`, `agent_defaults_conflict`, `list_cursor_expired` | Step 5: used by M3 and `AgentConnectionDefaults`; the service also answers `agent_selection_capacity` (agent lease budget full) and `scoped_read_unavailable` (empty or unavailable scope) |
 
-Description layer (step 2): `service_catalog_descriptions_v1.sql` adds
-`catalog_descriptions(kind, id, description)` (`kind` `index`/`project`,
-≤ 1 KiB, ≤ 2048 rows), a project-delete cascade trigger and the
-`catalog_write_*` barriers. It sits over any authority-1 layout (base or
-adopted, policy 0-3) with no marker change: `physical_catalog_layout` removes
-its exact compiled objects before matching the base layout, so retained
-`airk-state/1` fixtures are recognized unchanged and an untouched installation
-keeps its identity. Authority 0 refuses it. A predecessor refuses the layer as
-an unsupported physical shape (fail closed). Reviewed fixture:
-`fixtures/split/agents/registry-policy3-descriptions.{objects,meta}.json`
-(retained policy3 objects plus the layer DDL, rendered by Python `sqlite3`
-with the `s3_capture_schema.py` renderer).
+Descriptions live in `catalog_descriptions(kind, id, description)` (`kind`
+`index`/`project`, at most 1 KiB each and 2048 rows), with a project-delete
+cascade trigger. The table is part of the registry schema
+(`service_catalog_schema.sql`).
 
 Open admission (step 3, single index): `OpenConnectRequest {selection_ref
 (owner agent), namespace, index_id}` reaches the supervisor only in process
@@ -412,7 +393,7 @@ Open admission (step 3, single index): `OpenConnectRequest {selection_ref
 requires the exact current revision, an activated authority-1 catalog, a live
 complete index and a ready policy; disabled sources are not read, a foreign
 source refuses. Agent nonces have their own gate budget,
-`MAX_AGENT_SELECTIONS` = 32 (W4/A2 keep 160), and agent installations are
+`MAX_AGENT_SELECTIONS` = 32 (W4 keeps 160), and agent installations are
 counted apart in the gate (32 live / 32 revoked per worker) and the worker
 ledger (64). The agent plane leases one nonce per (connection, resolved scope
 identity `airk/open-agent-scope/1`, catalog revision), at most 4 per
@@ -566,7 +547,7 @@ absent.
 | Workspace defaults file | `airk_core::agent_workspace` | `agent-workspace-defaults.json` in the service's private HTTP directory: `{schema: 1, namespace, entries: [{folder, index_ids, index_set_ids, applied_unix_ms}]}`, ≤ 256 entries, ≤ 4 MiB | New file; no existing format changes |
 | `ControlMethod::WorkspaceScopeDefault` / `WorkspaceScopeDefaults` → `ControlResponse::WorkspaceScopeDefaults` | `airk_core::service` | `{folders, index_ids, index_set_ids}` (no ids clears) / `{}` → `{entries}` | Served; `airk scope default --workspace <folder>… [--index id]… [--set id]…` and `airk scope defaults` print `{"schema":1,"entries":[…]}`. The Explorer sets the default of every folder of its window from its applied search scope |
 | MCP roots | HTTPS MCP session | When a read names no selectors and no `workspace` and the client declared `roots`, the session sends `roots/list` (once per session after initialization, refreshed on `notifications/roots/list_changed`, bounded 2 s wait) and uses the first `file:` root as `workspace`; no roots leaves the call unchanged | Served. Roots are deprecated by SEP-2577 in newer MCP protocol versions; explicit `workspace` is the primary path |
-| Agent configuration | `airkctl::agents::config` | `agents connect` writes only the URL and `X-AIRK-Response-Mode: terse`; entries are recognized by URL. `agents list` classifies an entry still carrying `Authorization`, `headersHelper`, `http_headers_helper` or `bearer_token_env_var` as `https_unknown_connection` with a repair detail; `agents repair` strips those fields and the unused VS Code credential input. `--connection-id`/`--selection-file` on connect are refused; `--open` is accepted and ignored | Served |
+| Agent configuration | `airk_ipc::agent_clients` | `agents connect` writes only the URL and the configured `X-AIRK-Scope`; entries are recognized by URL. `agents list` classifies an entry still carrying `Authorization`, `headersHelper`, `http_headers_helper` or `bearer_token_env_var` as `https_unknown_connection` with a repair detail; `agents repair` strips those fields and the unused VS Code credential input. `--connection-id`/`--selection-file` on connect are refused; `--open` is accepted and ignored | Served |
 
 
 **Open Workbench authority (Arbiter final plan, Steps 2–3).** The native
@@ -655,7 +636,7 @@ service, so it works when the service is down.
 
 ```json
 {"schema": "airkctl-version/1", "product": "AIRK Service", "version": "1.9.0", "channel": "stable",
- "i2_contract": 1, "i2_contracts_supported": [1], "i1_protocol": 1,
+ "i2_contract": 1, "i2_contracts_supported": [1], "i1_protocol": 3,
  "capabilities": ["session/2", "events/1", "journal/1", "tools/1", "window-scope/1",
    "agents/1", "agents-launch/1", "agents-verify/1", "admin-launch/1",
    "offline-recovery/1"],
@@ -774,227 +755,34 @@ The crate that owns these OS adapters under U27's edge limit is Q3.
   widened only if no false types appear (u64, `Option` presence, pilot W2/W4).
   Semantic rules stay hand-written and fixture-tested.
 
-### 3.12 Exact agent-entry removal input (R01)
+### 3.12 Agent-entry shape (R01)
 
-The additive `airk agents remove --entry <JSON>` input landed before its
-handler and extension consumer. Each repeatable argument is one complete
-native `agents list` `entries` row (`Entry`, owned by
-`crates/airkctl/src/agents/config/classify.rs`), not a finding or a reduced
-path/key object. The existing camel-case report representation is unchanged:
-`agent`, `scope`, `file`, `containerPath`, `serverKey`, `transport` and explicit
-`status` (including null), with the existing optional `command`, `url`,
-`connectionId`, `root` and `collection`. Strict input decoding rejects unknown
-fields, missing required fields, unknown enum values and noncanonical IDs.
-Custom server/container keys remain exact strings: a proven helper or launcher
-can establish ownership without an `airk` key prefix. The same Rust type emits
-the I2 schema and generated TypeScript; consumers add no handwritten mirror.
+The Core `Entry` type supplies the agent settings rows in `airk mcp status`,
+the I2 schema and the generated TypeScript. Its camel-case representation
+requires `agent`, `scope`, `file`, `containerPath`, `serverKey`, `transport` and
+`status`, including explicit null for an unknown status. Optional fields are
+`command`, `url`, `connectionId`, `root` and `collection`. Container and server
+keys preserve their exact strings. The decoder rejects unknown fields, missing
+required fields, duplicate keys, unknown enum values and noncanonical identities.
 
-The selected-removal handler and extension consumer enforce these rules:
-
-- `--entry` conflicts with `--connection-id`. Every supplied row must identify
-  exactly one current recognized row in the files enumerated by the command's
-  project/user scope. Duplicate, absent, changed and out-of-scope targets are
-  refused without widening selection; an empty or failed selector never falls
-  back to removal of all entries. Existing explicit removal forms remain.
-- Revalidate the complete observed row against live source inside the existing
-  config-edit boundary before deletion. Match all observed fields, including
-  transport, status and optional identities/locations. This is observed
-  identity/classification equality, not arbitrary declaration-byte equality.
-  Preserve unselected source bytes and retain the existing VS Code credential
-  input cleanup rule: remove an owned input only when no surviving entry uses it.
-- Existing session limits remain: 64 invocation arguments, 32 KiB per argument
-  and 192 KiB per request frame. Validate raw selector size before decoding in
-  one-shot and session commands. Refuse an oversized row, rather than omitting
-  fields or splitting into broader deletion requests. No source parser limit
-  or result representation changes in this step.
-- Preserve the existing `schema: 1`, `actions` and `blockers` removal result.
-  Every selected target's error remains visible; partial action errors are not
-  an overall success message or a reason to try unrestricted removal.
-- Advertise `agents-entry-remove/1` in version/session capabilities only once
-  the actual handler is served. Extension consumers require that capability
-  from the verified CLI and refuse selected removal on older clients, with
-  a clear reason and no unrestricted fallback. Product-version comparison is
-  not a capability check.
-
-The contract-only step added the native schema and independent decoding cases
-in `fixtures/split/agents/entry_remove_cases.json`; the following handler step
-serves `--entry` and advertises its capability. It preserves I1/MCP, persisted
-state and existing list/removal output shapes. Actual subprocess/session and
-configuration-edit regressions cover selected removal and source revalidation.
-Composed Reconnect preserves the pre-confirmation removal rows, rejects changed
-targets, and reports partial errors or unavailable evidence without success.
+`fixtures/split/agents/entry_remove_cases.json` retains the independent
+round-trip and rejection cases for that shape. Its historical schema and
+capability strings identify the R01 fixture. The selected-removal command and
+its version capability were retired in Trim. The fixture also pins the
+session limits of 64 invocation arguments, 32 KiB per argument and 192 KiB
+per request frame.
 
 ### 3.13 Approved D8 decision: retaining displaced agent configuration
 
-**Option A approved by the user, 13 November 2026; not implemented.** The P1
-late-publication observation selected five tests: the absent-target no-clobber
-and no-op observer controls passed; in-place user edits and editor replacements
-were overwritten, and a user deletion was recreated, each reported `Ok(true)`.
-The existing check-before-staging is not content compare-and-swap. This section
-defines the approved private state/workflow boundary. Land the Rust-owned
-receipt and independent recovery fixtures before writer consumers; the privacy,
-exclusion and native recovery proof gates below remain prerequisites. Approval
-does not qualify an OS/filesystem or change the current I2 schema.
-
-The user selected “Retain displaced files with private recovery receipts
-(proposed option A)” in response to the concrete A/B decision. This satisfies
-[AGENTS.md](../../AGENTS.md)'s requirement to ask before changing a persisted
-format without a recorded contract decision. The contract adds separately
-identified state beside agent files; it neither adopts nor rewrites an existing
-installation format. Preserve the explicit refusal/manual workflow on paths
-where the required privacy, exclusion or native guarantees cannot be proved.
-
-#### Approved option A: retain the displaced object and report conflicts
-
-The owner remains `airkctl::agents::config::io`; the service, extension and MCP
-never write these files. A later implementation must land the owning Rust
-receipt and independent recovery fixtures before its writer. Automatic
-replacement of an existing configuration is permitted only with the following
-retention protocol. Absent-target creation keeps no-clobber publication.
-
-| Decision | Proposed value |
-| --- | --- |
-| Location | `<target parent>/.airk/agent-edits/v1/<transaction-id>/`, on the same filesystem/volume as the target, under the existing reserved `.airk` path component. Own only the new `agent-edits/v1` subtree: never adopt, replace or change an existing `.airk` owner, state, permissions or unrelated contents. One transaction owns `receipt.json`, `prepared` and the actual displaced object, named `before` (Windows) or occupying `prepared` after Unix exchange. A subtree ownership marker binds the user, root identity and schema; never adopt an existing unmarked or inconsistent subtree. An unsafe or incompatible existing `.airk` root causes refusal. |
-| Privacy and identity | Verify/open the parent and retention directories without following redirects; Unix root/transaction directories are 0700 and metadata is 0600; Windows uses an owner-private native boundary. Refuse when that boundary cannot be established. Record directory and file identities using native stable identifiers, not path equality alone. Retained contents, paths and hashes are private and never telemetry. |
-| Receipt identity | New schema `airk.agent-config-edit/1`, random 128-bit transaction ID, owner SID/UID, root and parent directory identities, exact target basename, operation (`connect`, `repair`, `remove`), observed original identity/length/SHA-256, prepared identity/length/SHA-256, primitive, state and sequence. Post-operation observations add retained/target identities, lengths, bounded content observations and native error code. Relative artifact names are fixed; no receipt-supplied arbitrary restore/delete path. A receipt is evidence to revalidate, not authorization to mutate the target. |
-| Bounds before effects | Per target-parent retention root: at most 16 undiscarded transactions, 64 MiB of observed retained/staged content and a 64 KiB receipt bound. Reserve 2 MiB plus 128 KiB metadata headroom and check available disk before staging/publication; account for pending reservations under one local admission lock. Each original/prepared input retains the existing 1 MiB limit. Refuse excess admission before touching the target; do not evict old transactions. |
-| Lifetime | No expiry, age-based deletion, startup sweep or automatic cleanup, including successful replacements. Existing open writers can still modify the displaced object. The user explicitly discards a named transaction directory through their OS file manager/terminal after reviewing its location and risk; v1 adds no native discard command or automatic restore. Ordinary uninstall/reset does not imply permission to remove these archives. |
-| Unsupported hosts/volumes | Refuse existing-file modification with an actionable manual-edit message when private retention, same-filesystem placement, required native semantics or durability cannot be established. No fallback to overwrite rename, copy/delete, cross-volume move or a lock that other editors do not honor. Initially qualify local filesystems only; do not infer network/FUSE/filesystem-extension support from the OS name. |
-
-**Exclusion proof is required before writing source-derived bytes or metadata.**
-The live ingestion walker deliberately uses `hidden(false)` in
-`crates/airk-ingest/src/source_scope.rs`; a dot-prefixed archive name is not
-an exclusion. `airk_ingest::excluded` in `crates/airk-ingest/src/lib.rs`
-already reserves the `.airk` component. That observation motivates the location
-above; it does not prove every ingestion/read route applies the exclusion.
-Directory mode 0700 or an owner-private DACL also does not keep a same-user
-indexer out.
-
-Before creating a receipt, staged configuration or before-image, prove that
-the actual subtree is excluded from ordinary discovery, bounded/direct-file
-indexing, explicitly selected roots and auxiliary extraction/indexing paths.
-The proof must also cover public read/discovery/API scope: retained contents,
-original locations, basenames, hashes, receipt metadata and derived evidence
-must not become source inventory, source counts, symbols, chunks, search hits,
-continuations or directly addressable indexed reads. Only the authorized
-native edit result/manual recovery guidance may disclose the private
-transaction location; these archives never become an MCP evidence source.
-
-Independently prove the subtree is excluded from ordinary Git staging and
-packaging/publishing eligibility at that target location before retaining any
-content. A kernel hard exclusion does not establish Git ignore or package
-rules. Do not edit user ignore files automatically, weaken ignore rules, rely
-on a developer remembering not to stage the directory, or silently change the
-target location. If any required exclusion cannot be proved, or root/private
-ownership is unsafe, refuse automatic existing-file editing and offer the
-manual workflow. Exact mechanisms and per-path regressions remain prerequisites
-for implementation; no new kernel behavior or complete exclusion qualification
-is claimed by this proposal.
-
-The 2 MiB reservation follows the existing 1 MiB input and prepared-output
-bounds, rather than raising a parser limit. These are **admission bounds**:
-a previously open writer can enlarge the displaced object after retention,
-including beyond 1 MiB or the root budget. Preserve that whole object, stop
-new admission when the observed budget is exceeded, and disclose the excess;
-never truncate it, reject its writes or delete it to enforce a quota. This
-proposal cannot promise a hard disk cap against uncooperative external writers,
-nor a global cap across arbitrarily many target-parent directories. Approval
-must explicitly accept these limits and the manual-discard burden.
-
-The root marker and receipt are new versioned private formats, with exact
-encoding/identity fixtures required before consumers. Their proposed fields
-are not another handwritten I2 mirror. Unknown versions, missing artifacts,
-identity mismatches and incomplete receipts cause refusal and preserve all
-objects; they never trigger an inferred restore, replay or deletion.
-
-#### Native publication and recovery obligations
-
-The Windows candidate is `ReplaceFileW` with a transaction-owned backup path
-on the same volume. Its documented failures distinguish 1175/1176, which can
-leave original names, from 1177, which can leave the displaced file under the
-backup name while the replacement remains separate. The implementation must
-observe those identities after failure and retain both files; an error is not
-proof that nothing changed. `REPLACEFILE_WRITE_THROUGH` is documented as
-unsupported, so durable receipt/directory ordering needs separate proof.
-Do not ignore ACL/attribute merge errors. [Microsoft ReplaceFileW reference](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew).
-
-The Linux candidate is `renameat2(RENAME_EXCHANGE)` through opened directories;
-it exchanges existing names and therefore retains the displaced object at the
-staged name. Missing target, unsupported flags/filesystem and cross-mount
-operations refuse. Open descriptors survive a rename: retaining the displaced
-object does not make its future contents immutable. [Linux man-pages rename reference](https://man7.org/linux/man-pages/man2/rename.2.html).
-
-The macOS candidate is `renamex_np`/`renameatx_np` with `RENAME_SWAP`, only on a
-qualified volume supporting swap rename. Apple exposes a per-volume support
-key and documents flagged swaps as unsupported for the cited FSKit handler;
-do not substitute ordinary rename when a swap is unavailable. These are API
-and capability references, not AIRK tests of macOS behavior. [Apple swap support](https://developer.apple.com/documentation/foundation/urlresourcekey/volumesupportsswaprenamingkey),
-[Apple FSKit rename limitations](https://developer.apple.com/documentation/fskit/fsvolume/handler/renameitem(_:indirectory:named:to:indirectory:overitem:context:replyhandler:)).
-
-Before publication, stage/sync the proposed bytes and write/sync a `prepared`
-receipt. Persist `publication_started` before invoking the native primitive.
-Then inspect the current target, staged path and retained object; update/sync
-one of the following states without removing any artifact:
-
-- `published_retained`: observed publication matches the prepared object and
-  the retained before-image matches the reviewed original at that observation.
-  This records an observation, not permanent immutability or future ownership.
-- `conflict_retained`: the actual displaced identity/bytes differ from those
-  reviewed, including a replacement or later write. Keep the actual displaced
-  object, report its private location and stop; the proposed bytes may already
-  be at the target. Never claim that nothing was written.
-- `outcome_unknown`: publication, durable recording or identity reconciliation
-  cannot be established. Keep all objects and the native error; no retry or
-  automatic rollback. A crash at `publication_started` enters reconciliation
-  of the existing artifacts, never replay of the original edit.
-- `refused_retained`: observations prove publication did not occur. Preserve
-  the transaction for explicit user discard; leave the current target alone.
-
-A late deletion must not be recreated: exchange/replace requires the existing
-target. An oversized, continuously changing or unreadable displaced object is
-retained intact with incomplete-observation/conflict status; bounded readers
-must not manufacture a complete hash. Later inspection revalidates live
-identity/content instead of treating an earlier hash as an immutable archive.
-No state authorizes moving a before-image over a newer target. Recovery is
-human-directed review, not blind rollback, automatic merging or automatic
-discard. Exact error/durability handling remains an implementation proof gate.
-
-Existing I2 `ErrorLine`, exit classes and `schema: 1` action/result shapes can
-remain unchanged: use the existing refusal/error fields for a known conflict
-and outcome-unknown class where an operation result permits it, with bounded
-transaction/path guidance in the existing message. Partial action errors remain
-visible. Do not add fields, claim overall success, leak content or mint a new
-capability until the protocol and each caller's unknown-outcome handling pass.
-If existing result shapes cannot represent the distinction faithfully, stop
-for a separate I2 contract step instead of silently collapsing it.
-
-#### Alternative and required acceptance evidence
-
-**Option B:** refuse automatic edits of existing agent files; preserve list/read
-and safe absent-file creation, and require the user to apply the proposed edit
-manually. This avoids retained source copies but changes Connect/Repair/Remove
-and Reconnect behavior and therefore needs an explicit product/workflow choice.
-Adding another last-byte check or advisory lock alone closes neither option.
-
-The present late-write regressions require concurrent bytes/deletion to remain
-at the canonical path. Option A deliberately allows an already-published
-proposal there while preserving the actual displaced source separately and
-reporting conflict. Its expectations may change only in a distinct behavior
-step implementing this approved archive contract, retaining the original failed
-receipt and adding independent target/archive/outcome expectations; never
-relabel their current failures as passes. Deletion remains canonical absence.
-
-Before calling option A implemented, qualify actual target/archive identities,
-in-place writes, editor replacements, deletion, absent-target creation,
-retained open-writer changes, repeated/concurrent edits, privacy and metadata,
-all indexing/read-scope and Git/package exclusions before retention, capacity
-refusal, unsupported volumes, every native failure phase, interruption
-between durable states, receipt failure after publication and explicit manual
-discard. Windows/Linux/macOS results are separate. Whether the native
-primitives, durability and privacy guarantees satisfy every failure case is
-**unproven**; a failed proof blocks that platform/volume rather than weakening
-preservation. No platform campaign or protocol implementation accompanies this
-proposal.
+Replaced. Decision 190 of 21 December 2026 ends the retained records of edits
+of agent settings, together with the amendments of Decisions 120, 122 and 172
+and the copies of Decision 171. A change is now a review and one atomic
+exchange that puts back a version that another program saved in the same
+moment. The contract is
+[Settings files of agent clients](../../crates/airk-ipc/src/agent_clients/CONTRACT.md#writer-writer-native).
+From Decision 171 stays that Connect works in a shared Windows project folder
+with ordinary inherited grants. Archives in `.airk/agent-edits` of an earlier
+version stay on disk and out of every index.
 
 ## 4. I3 — Admin HTTP contract
 
@@ -1028,13 +816,18 @@ critical finding stops for the user.**
 | `/admin/launch` | GET | no | Static entry page for the code exchange (§4.5) |
 | `/admin/assets/<name>` | GET | no | Embedded files looked up by exact name in the sealed inventory; no filesystem path, so no traversal |
 | `/admin/api/v1/session` | POST | no (code) | Exchange code → cookie + anti-forgery token |
-| `/admin/api/v1/session/logout` | POST | yes | End session |
-| `/admin/api/v1/call/<operation>` | POST | yes | Every read and mutation in the operation table |
-| `/admin/api/v1/events` | POST | yes | Bounded streamed NDJSON (fetch stream, so the anti-forgery header can be sent) |
+| `/admin/api/v1/session/logout` | POST | valid browser cookie | Expire that cookie under decision 142. No parameters or body. |
+| `/admin/api/v1/call/<operation>` | POST | yes | Operations with the `admin` surface (`evidence.read`, `evidence.locations` and `airk.search-expression/1` require a signed-in browser) |
 
 Any other path under `/admin` → 404. Path rules: ASCII only; refuse `..`,
 `%2e`, `%2f`, `%5c`, backslash, `//`, trailing dot segments, query on API
 routes.
+
+Decision 142 restores only the browser logout route. It uses the current local
+Host, Origin, Fetch Metadata, `X-AIRK-Request` and same-account admission rules.
+Success returns 204 and expires the browser cookie using its existing scope and
+attributes. Refusal sets no cookie. Logout does not rotate the token, revoke other
+browser profiles, affect Bearer or MCP clients, or cancel work.
 
 ### 4.3 Operation table schema
 
@@ -1043,7 +836,7 @@ One checked-in Rust table in the admin module, compared with the reviewed
 
 | Column | Meaning |
 |---|---|
-| `operation` | Stable id, for example `service.stop`, `search.call`, `storage.purge` |
+| `operation` | Stable id, for example `service.stop`, `evidence.read`, `storage.purge` |
 | `method` | The `ControlMethod` variant or canonical read handler it calls (one handler; no browser copy) |
 | `plane` | `management` \| `evidence` (evidence never queues behind the metadata actor, plan §4.5) |
 | `surfaces` | Subset of `pipe`, `airk`, `session`, `admin` |
@@ -1071,17 +864,15 @@ no `never_over_http` row has a route.
   `StoragePurge` and `LoginStartup.*` → `not_yet_served` (Phase 7: no service
   handler; login startup is offline in `airk`, U75). Every other admin
   row's `method` is a `ControlMethod` variant (checked by the same test).
-- **Keys.** For `Enqueue`, `ConfigureProject`, `Retry`, `PlanCreate`,
-  `CatalogPolicyResume` and `Lifecycle` the admin handler reads
+- **Keys.** For `Enqueue`, `PlanCreate` and `Lifecycle` the admin handler reads
   `RequestEpoch` and generates `caller` and `nonce`; a body naming `caller`
-  or `key` is 400 `admin_malformed_request`. `Enqueue` and
-  `ConfigureProject` go through M5 → M7 → M8 as `airk` sends them; the
+  or `key` is 400 `admin_malformed_request`. `Enqueue` goes through M5 →
+  M7 → M8 as `airk` sends it; the
   other keyed methods carry their key directly. A lost reply is resent once
   with the same key or nonce; a second loss is 503
   `service_request_outcome_unknown` (`retryable: false`).
 - **`request` in the success envelope** is present on every successful
-  mutation: the key's nonce for keyed methods, the named journal nonce for
-  `requests.submit`/`requests.forget`, and otherwise a server-generated nonce
+  mutation: the key's nonce for keyed methods, and otherwise a server-generated nonce
   that names the admin request only (no journal entry). `state` is
   `accepted` for a job without an outcome or `LifecycleAccepted`, else
   `completed`; a refusal carries no `request`.
@@ -1091,16 +882,33 @@ no `never_over_http` row has a route.
   result carries no added note.
 - **Destructive rows** answered `not_yet_served` until U98 (§4.3b) defined
   the typed confirmation.
-- **Search** (`search.call`) accepts only the `unselected` (help) and `admin`
-  selections from the browser; any other is 400.
+- A signed-in browser uses `airk.search-expression/1` to parse or format search
+  expressions. Core checks the request independently of the index and scope.
+- A signed-in browser uses `evidence.read` and `evidence.locations`. Each request names its own base.
+
+#### 4.3d Amendment (decision 124, 13 December 2026): watch state in Admin
+
+- `admin` is added to the surfaces of the read row `indexes.watch_state`
+  (`Watch`), and `admin_local` to its authorization. Its request, its reply and
+  its pipe, airkctl and session rows do not change. The service admits it as it
+  admits `indexes.progress`: same-user loopback peer, origin, credential and
+  draining checks first, then the reviewed row.
+- This corrects §4.3c, which said that the admin pages read watch state through
+  `indexes.progress`. That reply carries `project_paused` but no watch state, so
+  an admin page could not show whether AIRK watches a folder for changes.
+- `indexes.watch` remains the only way to turn watching on or off. A client
+  reads the state again after that call instead of assuming the result.
 
 #### 4.3c Amendment (U103, 13 November 2026): the Explorer's status, usage and job actions
 
-- `session` is added to `catalog.policy_status`, `catalog.split_status`,
+At U103, the relay added the rows below. For current serving surfaces,
+use the [operation table](../../fixtures/split/i3/admin_operations.json).
+
+- `session` was added to `catalog.policy_status`, `catalog.split_status`,
   `usage.document`, `logs.recent`, `indexes.watch`, `indexes.pause`,
   `jobs.enqueue`, `jobs.retry` and `jobs.cancel`, and a read row
-  `indexes.watch_state` (`Watch`; pipe, airk, session) is added. The
-  admin pages read watch state through `indexes.progress`.
+  `indexes.watch_state` (`Watch`; pipe, airk, session) is added. §4.3d
+  corrects how the admin pages read watch state.
 - The session column is enforced by the `airk` session relay (§3.8).
 - Status: a read that the catalog refuses for lack of read authority answers
   `index_error.code = "index_read_unavailable"` with `index_state:"unknown"`
@@ -1108,6 +916,9 @@ no `never_over_http` row has a route.
   `index_worker_unavailable`.
 
 #### 4.3b Amendment (U98, 12 November 2026): request identities and typed confirmation
+
+U98 introduced the columns and original row assignments below. For
+current serving surfaces, use the [operation table](../../fixtures/split/i3/admin_operations.json).
 
 Two optional columns, both in the reviewed fixture:
 
@@ -1168,97 +979,36 @@ Two optional columns, both in the reviewed fixture:
 ### 4.4 Envelopes [P]
 
 - Success: `{"schema":"airk-admin/1","ok":true,"operation":…,"result":<complete native result>,"request"?:{nonce,state},"review"?:<token>}` (`review` per §4.3b).
-- Failure: `{"schema":"airk-admin/1","ok":false,"error":{"code","class","retryable","retry_after_ms"?,"native"?:<complete native response>},"review"?:<receipt-only recovery handle>}` (`review` only under §4.4.1).
+- Failure: `{"schema":"airk-admin/1","ok":false,"error":{"code","class","retryable","retry_after_ms"?,"native"?:<complete native response>},"review"?:<prepared mutation handle>}` (`review` only under §4.4.1).
 - HTTP status: 200 ok; 409 native refusal; 400 malformed; 401 no or expired
   session; 403 host/origin/fetch-site/anti-forgery; 404 unknown route or
   operation; 413 too large; 503 draining or `not_yet_served`; 500 internal.
   The body is always the envelope (no HTML error pages).
 
-R04 conformance target (handler repair pending): native catalog/source-change
-unknown outcomes are nonretryable `unavailable` failures (503), not completed
-mutations; source-change busy is a refusal (409). Keep complete native evidence
-except session-owned caller/key fields. Reviewed Make readable/setup applies
-retain their existing receipt token. Independent typed cases and accepted/
-completed controls are in `fixtures/split/i3/native_outcomes.json`.
+R04 classifies reviewed catalog and setup unknown outcomes as nonretryable
+`unavailable` failures (503). A native busy refusal keeps its refusal class.
+Keep complete native evidence except session-owned caller/key fields.
+Reviewed catalog and setup applies retain the original review for receipt
+lookup. Independent typed cases and accepted/completed controls are in
+`fixtures/split/i3/native_outcomes.json`.
 
-#### 4.4.1 Approved R04 receipt-only recovery handle
+#### 4.4.1 Handling a lost reply
 
-**Narrow D8 exception approved by the user, 13 November 2026.** This
-authorizes the optional I3 failure handle and capacity code below, with their
-receipt-only custody and existing capacity/lifetime. It changes no I1/MCP,
-digest input, persisted format, installer identity or other wire contract.
-The contract step lands before adapter/UI consumers; contract availability
-alone does not mean that the running handler has implemented recovery custody.
+An unknown outcome answers 503 with `class: "unavailable"` and
+`retryable: false`. It carries the complete observed native evidence with the
+original request identity redacted. A prepared mutation failure may carry its 32-hex preparation handle in `review`. A lost reply supplies no additional native evidence.
 
-Source review found a further required recovery boundary: `catalog.policy_resume`
-and `catalog.split_recover` generate their mutation identity before dispatch,
-while `catalog.policy_resume_receipt` and `catalog.split_recovery_receipt` require
-a session review token. A native unknown result or double-lost reply currently
-returns without that token. Redacting and discarding the identity prevents the
-supported receipt lookup. A generated-read preview returning an unexpected
-unknown response is defensive coverage, not evidence of this mutation route.
+Generated non-journaled mutations return a preparation result containing
+only `preparation`. Submit, recovery and acknowledgment use that identity at
+the original operation. Recovery returns a known cached response in full.
+When the service has no cached answer, it reports the uncertainty and never
+repeats the mutation.
 
-Approved boundary:
-
-- Add optional top-level `review` to `FailureEnvelope`, a canonical opaque
-  32-hex handle. Keep `ok:false`, 503/`unavailable`, `retryable:false`, complete
-  redacted native evidence when observed, and no completed `request` progress.
-  A lost reply invents no native answer. Existing failure fixtures stay valid
-  when the field is absent; the current browser parser already retains extra
-  envelope fields, but older UI does not gain receipt controls automatically.
-- Initially cover the two generated mutation/receipt pairs above. Pin their
-  applicability independently. Bind an unknown-result handle to its original
-  caller/key, session/service lifetime and the matching receipt operation only;
-  it cannot authorize apply, recovery mutation, a different receipt or replay.
-  Existing reviewed calls continue using their original token.
-- Reserve recovery custody before the mutation is sent, within the existing
-  review/session capacity and lifetime. Refuse before effects if custody cannot
-  be reserved; do not enlarge limits. Use a typed `admin_review_capacity`
-  refusal (409/`refused`, nonretryable) for this pre-dispatch condition. On normal success preserve the
-  existing success-token behavior; ordinary no-effect refusals and failed
-  generate/read drafts receive no recovery handle. Release unused reservations.
-- Preserve current keyed resend rules and exact identities. Receipt lookup is
-  read-only; the handle never creates a new key, replays a mutation, persists a
-  browser secret or survives the existing session/service lifetime. Session
-  end/expiry invalidates it; this is not a new durable recovery-state contract.
-- Land the Rust-owned I3 definition, code/applicability fixtures and generated
-  schema/TypeScript before adapter/UI consumers. Validate actual native handler
-  outcomes, both lost replies, capacity-before-effect refusal, redaction,
-  cross-operation/session rejection, expiry, and old/new envelope parsing.
-  UI reports unknown and offers the matching receipt read; it never advances
-  setup/Make readable or offers replay based on this handle.
-
-The owning Rust I3 definition validates the optional field, unknown-outcome
-class/retry semantics and capacity code. The independent applicability and
-code cases are `fixtures/split/i3/recovery_reviews.json`; envelope/schema cases
-extend the existing I3 pilot. Unsupported mutations receive no recovery handle.
-Native classification, pre-dispatch reservation and receipt-only custody are
-implemented in the following handler step, with actual Admin handler regression
-coverage. Receipt-only handles remain pinned for the existing session lifetime,
-including after a known receipt; earlier reclamation is a follow-up. UI receipt
-consumers preserve the original intent and use matching receipt reads. Existing installer/VSIX receipts retain their
-original source identities; this source checkpoint rebuilds neither artifact.
-
-The browser consumer retains pending admission and unresolved original intent
-in a surviving in-memory owner for the exact live session. Switching pages,
-closing index details or selecting another index must not discard custody or
-allow the same unresolved generated action to mint a new key. Remounting its
-workflow recovers the original method, receipt handle and complete observed
-result. Receipt reads use that original method even after form edits; only a
-matching native receipt can acknowledge the uncertainty. A late reply updates
-that owner without advancing an unmounted workflow's next mutation. Session
-replacement isolates custody. This navigation guarantee adds no durable state
-and does not establish recovery after document reload or browser reply loss.
-
-Browser transport observations do not establish that a mutation had no effect.
-Both API and session-exchange body readers settle read failures using the
-existing local transport result and retain the observed HTTP status. An
-observed 401 ends only the session that sent the request, before body decoding;
-a late response cannot clear a replacement session. Reviewed mutations retain
-their original review for receipt lookup. Generated mutations whose response
-is lost remain unresolved without inventing a recovery handle or another key;
-status/Activity guidance does not claim receipt-based acknowledgment. Bootstrap
-has a final visible error path instead of leaving the loading view indefinitely.
+Reviewed catalog and setup workflows retain the original review for
+`catalog.receipt` and `catalog.index_setup_receipt`. The browser preserves
+an observed HTTP status on a lost body. An observed 401 ends only the
+session that made the request. See the operation and envelope fixtures in
+`fixtures/split/i3`.
 
 ### 4.5 Launch-code exchange [P, for review]
 
@@ -1290,27 +1040,13 @@ has a final visible error path instead of leaving the loading view indefinitely.
    memory once (single use, 60 s). The review decides whether that is
    acceptable or `airk admin open` must open the browser itself.
 
-### 4.6 Session, anti-forgery and admin read grant [P]
+### 4.6 Session and evidence authority
 
-- Cookie `__Host-airk_admin=<256-bit random>; Secure; HttpOnly; SameSite=Strict; Path=/`,
-  no `Domain`, no `Max-Age`. Idle expiry 30 min, absolute 12 h, ≤ 16 sessions
-  (oldest evicted), bound to the service instance, in memory.
-- Anti-forgery token: returned in the session-exchange body, kept in page
-  memory, sent as `X-AIRK-CSRF` on every API POST, compared in constant time
-  with the session's value.
-- Planes stay separate: any `Authorization` header on `/admin` → 401
-  `admin_bearer_refused`; an admin cookie on `/mcp` or `/api/v1` →
-  `cookie_on_bearer_plane`; their existing `Origin` refusal and bearer rules
-  stay byte-for-byte [V `http_gateway.rs:358-394`]. Since U110 the bearer
-  plane takes no credential and strips `Authorization` (§2.11).
-- Admin read grant: the browser's index selection becomes a W4-style grant
-  bound to the session id and instance; never sent to the browser; revoked at
-  logout, expiry or restart. Q6 applies. Landed as A2 (§2.7 amendment):
-  the grant is checked and stored, and reads under it are served through the
-  in-memory selection admission (S2).
-- Review item: cookies are not port-scoped, so any other HTTPS server on
-  `127.0.0.1` the browser visits receives this cookie. The review decides
-  whether the anti-forgery token requirement on every API call is sufficient.
+Browser authentication follows the local-access contract. The native Admin
+transport has its own session permits. A signed-in browser names the base
+on each `evidence.read` or `evidence.locations` request. The service supplies
+owner authority and holds it through delivery. Native evidence uses the
+owner pipe.
 
 ### 4.7 Host, Origin and Fetch-Metadata rules [P]
 
@@ -1318,13 +1054,13 @@ has a final visible error path instead of leaving the loading view indefinitely.
 |---|---|---|---|---|---|---|
 | Static GET (`/admin/`, `/admin/launch`, assets) | exact `127.0.0.1:<port>` | absent or exact | `none` (top-level navigation launched by the OS opener) or `same-origin`; `same-site`/`cross-site` → 403 | not required | no | `Sec-Fetch-Site` missing → allowed (static, no data) |
 | Session exchange POST | exact | required, exact | `same-origin` | — | — (code is the proof) | 403 |
-| API and events POST | exact | required, exact | `same-origin` | required | required | 403 (fail closed) |
+| API POST | exact | required, exact | `same-origin` | required | required | 403 (fail closed) |
 
 No CORS headers are ever sent; preflights get 403. `Sec-Fetch-Mode`/`Dest`
 are recorded in fixtures but not required (`navigate`/`document` for pages,
 `cors`/`empty` for API) [P].
 
-### 4.8 Response headers and the event stream [P]
+### 4.8 Response headers [P]
 
 | Header | Value |
 |---|---|
@@ -1336,10 +1072,8 @@ are recorded in fixtures but not required (`navigate`/`document` for pages,
 | `Permissions-Policy` | All features disabled |
 
 Indexed evidence is rendered as text data, never as HTML (U25 review list).
-Events: ≤ 2 streams per session, ≤ 16 total; buffer 256 events / 1 MiB; the
-server closes each stream after 120 s (existing `STREAM_SECONDS` [V
-`http_gateway.rs:69`]); reconnect with the last cursor; `resync` semantics as
-§3.7, cursor scoped to the service instance and session.
+The former Admin events route answers 404. Native event observation remains
+available through the service pipe and I2 session.
 
 ### 4.9 Never over HTTP
 
@@ -1438,7 +1172,7 @@ beside `AIRK.app`, U78):
 |---|---|
 | `schema` | `airk-install-record/1` |
 | `install_id`, `version`, `channel`, `target` | Identity of this installation |
-| `contracts` | `{ "i1_protocol": 1, "i2_contract": 1, "i3_admin": 1, "i4_record": 1, "state": "airk-state/1" }` |
+| `contracts` | `{ "i1_protocol": 3, "i2_contract": 1, "i3_admin": 1, "i4_record": 1, "state": "airk-state/1" }` |
 | `executables` | `{ "airkctl": {path, sha256, bytes}, "airk": {path, sha256, bytes} }`, paths relative to the program folder (plan §9.5 layout) |
 | `admin_assets` | `{ inventory_sha256, bundle_sha256 }` (C7) |
 | `locations` | Absolute `program`, `data`, `state`, `cache`, `logs` (U39) |
@@ -1455,10 +1189,40 @@ setup receipt, not in I4, so one action's success cannot hide another's failure.
 1. Pointer and its folder: owner, not writable by others, no link/reparse,
    size bound, schema. 2. Record: same checks, `record_sha256` matches the
    pointer, `install_id` matches. 3. Executables: path inside `program`, no
-   link, digest matches; Windows Authenticode and macOS `codesign --verify
-   --strict` against C10 (Linux: digest only, documented weaker). 4. Any
+   link at `program`, inside it or at the file, digest matches; Windows
+   Authenticode and macOS `codesign --verify --strict` against C10 (Linux:
+   digest only, documented weaker). A folder above `program` may be a link, as
+   a home or profile folder sometimes is. 4. Any
    mismatch → `installation_unverified` (exit 7) or, while an operation
    receipt is open, `installation_incomplete` (exit 4).
+
+**One-shot requests to a running service.** An `airk` command that only sends
+requests to the installed service makes checks 1 and 2 in full. For check 3 it
+confirms that both executables are regular files of the recorded size inside
+`program`. It reads neither file's content or signature. It then sends `Health`
+and nothing else. The answer must give the recorded version and the recorded
+`airksvc` digest, or the command refuses with `pair_mismatch` (exit 4). Every
+later request of the command, fallbacks included, names that service instance
+in `expected_instance`. A failed check is a refusal. No lighter check follows
+it.
+
+The service reports its own digest. The comparison finds a service that does
+not belong to the record, for example one left running by another version. It is
+a consistency check beside the endpoint's user check. It does not prove
+identity against another program running as the same user.
+
+What this gives up: an ordinary read no longer notices that a file on disk was
+changed to other content of the same size while the service runs. The next
+start, doctor, status or setup still refuses it.
+
+All of check 3 still applies before the service is started, stopped, restarted
+or removed, and in `doctor`, `service status` and `version`. It also applies
+when a command finds the service stopped and would start it. Raw `service rpc`
+requests, commands that control recording or disclosure, and drafts that take
+the installation's default data folder make it as well. The extension's own
+reader always makes every check. The [command
+table](../../crates/airkctl/src/contract/CONTRACT.md#installation-checks-by-command)
+lists each command and its check.
 
 ### 5.5 Setup operation file [P]
 
@@ -1485,7 +1249,7 @@ separately [P]:
 | 6 | `pointer_written` | Pointer durable | Installation discoverable |
 | 7 | `login_registered` / `login_failed` | Login receipt | Reported separately |
 | 8 | `trust_applied` / `trust_declined` / `trust_unsupported` | Trust receipt | Reported separately |
-| 9 | `started` → `healthy` | `Health` with exact pair | Readiness failure reported, not hidden |
+| 9 | `started` → `healthy`, or `started` with the outcome `stays_stopped` alone when the user had stopped AIRK | `Health` with exact pair, or the saved Stop | Readiness failure reported, not hidden |
 | 10 | `complete` | Receipt closed | — |
 
 **Replacement notice (1.8.30).** Before phase 3 stops an installed service
@@ -1518,6 +1282,7 @@ nothing.
 | `service-detached` | `airk` with no arguments, or `airk service start` | `--start-request <nonce>`: owner-private file in `state/service/start/`, ≤ 30 s old, consumed atomically; `mode: explicit` clears a saved Stop, `automatic` honors it (exits `service_explicitly_stopped`) |
 | `service-foreground` [served, Phase 4] | Development, tests and an external supervisor (was `airk serve`) | `--runtime-dir <absolute>` `[--idle-exit-seconds 1..3600]`: the service's own admission as `serve` had it (owner-only control root for the current user, single-instance lease); reads no installation |
 | `observe-runtime-build` | Standalone package verification | No arguments. The running service image returns the same path-free build observation used by health. It opens only its own image and payload evidence. |
+| `saved-service-state` | `airk mcp test` while the service is down | `--runtime-dir <absolute>` alone, an owner-only control root. It opens the existing registry read-only, without the service lease, a migration or a new file, prints `{"explicitly_stopped": <bool>}` and ends |
 | `pdf-child` (today `__airk_pdf_worker`, admission-free [V `airk-ingest/src/pdf_worker.rs:26`]) | The service | stdin/stdout are pipes, not a console; first frame `{schema:"airk-pdf-child/1", parent_instance, nonce}` within 5 s; opens no file |
 | `setup` | Installer wrapper or `airk service uninstall` | `--operation <path>` passes §5.5 checks; own signature or pinned digest verified; single use |
 | Others kept as private roles (P0 decision) | Workers, guardian, foreground/container entries, build verification | Each gets a row in `role_admission.json` with its authority |
@@ -1538,7 +1303,7 @@ not establish native transport parity.
 | Inventory | |
 |---|---|
 | Owner | `packages/ui` (shared view state, events, display components); editor-only types stay in `packages/vscode` |
-| Consumers | Extension webview shell (postMessage adapter + I2 host facade); admin shell (I3 adapter + event stream) |
+| Consumers | Extension webview shell (postMessage adapter + I2 host facade); admin shell (I3 adapter) |
 | Surfaces | TypeScript types and a message catalog; no transport |
 | Authorization | None in UI; adapters call native operations whose authorization is native |
 | Version / unknown fields | `MESSAGE_VERSION` (export #10 [V]) per message catalog; unknown message types refused by `parseWebviewMessage`-style parsers in each adapter |
@@ -1687,7 +1452,7 @@ Hosted receipts keep `AZURE_SIGNING` byte-identical; local receipts use the
 | Owner | `scripts/split_receipts.py` (C7: pure validators for every split receipt schema; existing pre-split decoders stay unchanged and refuse the new schemas). Consumers in Phases 5 and 7 (`build-service-runtime.py`, packagers, `ci-candidates.py`, `github-release.py`) call it |
 | Consumers | `package-native.py`, `ci-runtime.py`, `sign-native.py`, `package-standalone-*.py`, `package-extension.py`, release workflows, `verify-published-release.py`, the I4 record writer |
 | Version | Every changed receipt bumps its schema; pre-split decoders stay unchanged and version-gated; no pre-split receipt qualifies a split payload |
-| Fixtures | `fixtures/split/receipts/{pair_metadata_4.json, build_receipt_3.json, admin_assets_1.json, native_candidate_4.json, ci_runtime_2.json, vsix_universal.json, release_catalog.json, *-local.json}`; Python tests with independent expectations |
+| Fixtures | `fixtures/split/receipts/{pair_metadata_4.json, build_receipt_4.json, admin_assets_1.json, native_candidate_5.json, ci_runtime_2.json, vsix_universal.json, release_catalog.json, *-local.json}`; Python tests with independent expectations |
 | Generation | Fixtures-only |
 | Lands in | C7 (contract and fixtures), consumers in Phases 5 and 7 |
 
@@ -1696,7 +1461,7 @@ Hosted receipts keep `AZURE_SIGNING` byte-identical; local receipts use the
 | Pair metadata `airk-runtime.json` | schema 2, `airk_sha256` | schema 4 with exact keys `schema`, `version`, `os`, `arch`, `airk_sha256`, `airkctl_sha256`, `i1_protocol`, `i2_contract` and `admin_inventory_sha256` |
 | Build receipt `airk-build.json` | schema 1, ≤ 16 KiB | schema 3 binds both executable import reports, the Admin inventory and a schema 2 smoke report from the embedded CPU models |
 | Admin inventory `admin-assets.json` | none | `airk-admin-assets/1`: `files[{name, sha256, bytes, content_type}]`, `bundle_sha256`, toolchain; produced by one `scripts/build-admin-assets.py` |
-| Native candidate | `airk-native-candidate/2` (`vsix_target`) | `airk-native-candidate/4` binds both image hashes, the Admin inventory and the schema 2 embedded-model smoke. The universal VSIX has its own receipt. |
+| Native candidate | `airk-native-candidate/2` (`vsix_target`) | `airk-native-candidate/5` binds both image hashes, the Admin inventory and the interface versions. The universal VSIX has its own receipt. |
 | CI runtime seal | `airk-ci-runtime/1` | `/2`: binds both executables and the admin digest; `restore` re-verifies against `source_identity()` including frontend inputs |
 | VSIX | per-target | universal (U29): `{target:"universal", i2_contracts:[1], required_capabilities, ui_inventory_sha256}`; no native entry |
 | Release catalog | 8 artifacts, 12 inputs, 16 assets | 4 native targets + 1 universal VSIX + installers; recounted from the reviewed fixture, not from code |
@@ -1707,7 +1472,7 @@ The build receipt's exact `profile` enum is `debug`, `release`, or
 force-build installer wrapper; it is recorded literally, never relabeled as a
 published `release` build. This additive C7 decision is authorized by the
 13 November end-to-end plan instruction. The independent
-`build_receipt_3.json` fixture retains refusal of unknown profile values.
+`build_receipt_4.json` fixture retains refusal of unknown profile values.
 
 The runtime source seal includes the compiled signing policy and conservatively
 resolves literal and `CARGO_MANIFEST_DIR` data includes from Rust source into
@@ -1970,7 +1735,7 @@ including JSON-looking source excerpts, stays literal.
 |---|---|
 | Actual native primitive `/request_id`, including exact `/members/N/result` roots of `airk.combined-read/1` | Validate the observed Incarnation and register only `/request_id` with the strict normalizer. Never search descendants. |
 | Typed Core PublicationVector or `airk.saved-source-verification/1` receipt | Validate the typed object and ordered unsigned `/observed_from_unix_ms`–`/observed_to_unix_ms` interval. Normalize exactly those two roots; retain unknown fields or refuse an unsupported typed shape. |
-| Typed FreshnessObservation at exact member `/freshness` | Normalize only its unsigned `/observed_unix_ms`. State, watermarks, source job, last-success/index times and all other fields stay exact. |
+| Typed `FolderFreshness` at exact member `/freshness` | Normalize only its unsigned `/checked_unix_ms`. The coverage word `describes`, state, reason, last reconciliation, change count, job, failure and all other fields stay exact. |
 | `airk.combined-read/1` member header | Normalize only unsigned `/members/N/elapsed_ms`. Allocation semantic deadlines/counts/bytes remain exact; the raw body's existing aggregate 30,000ms ceiling is a bound, not permission to erase deadlines. |
 | Exact Status case's native cache observer | Only the complete observed-time/cache-age/cached trio is eligible: unsigned observation/age, boolean flag, age below the owner's five-second lifetime. Normalize these exact member-result roots; no `future.cached` or nested timing is eligible. |
 | Existing typed member saved-source verification limits | The existing admitted-member/source/byte/deadline validation precedes normalization of the two documented remaining verification timing allowances. Configured budgets and every other receipt field remain visible. |
@@ -2066,8 +1831,7 @@ behavior only. The actual Search component consumes all three Rust-emitted
 combined Answer cases and a Rust-emitted context packet, preserving unknown
 fields and disambiguating equal record hashes by original member position.
 The direct-packet case adds an explicitly synthetic I3 scope observation; it
-does not establish native grant or transport qualification. Actual A2/native
-transport, packaged browser/editor, viewport and source-verification
+does not establish native grant or transport qualification. Native transport, packaged browser/editor, viewport and source-verification
 qualification remain separate.
 
 The existing Explorer catalog generation adds `search/tools` to the accepted
@@ -2109,9 +1873,10 @@ failure is diagnostic data. Names never exclude a member or alter waiting,
 cleanup, the original five-second bound or qualification. This additive
 observer does not turn earlier forced cleanup into natural settlement.
 
-### Browser guided evidence workflows (current implementation)
+### Browser guided evidence workflows (historical)
 
-Search → Evidence tools offers nine guided browser routes. Browser routes share the existing management Search catalog and applied
+Trim t13n retired the A2 owner. The current browser evidence contract is §4.6.
+The earlier Search → Evidence tools design offered nine guided browser routes. Browser routes share the existing management Search catalog and applied
 A2 scope owner, not an editor-window selection or agent default. Switching tools
 keeps their form state and full receipts in that captured session. The visible
 scope is selected by names; scope/session replacement revokes any captured

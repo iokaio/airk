@@ -53,15 +53,6 @@ fn portable_contract_has_explicit_ownership_and_no_implicit_os_integration() {
         ),
         Err(Refusal::Malformed),
     );
-    if let Some(output) = std::env::var_os("AIRK_PORTABLE_CASE_OUTPUT") {
-        let emitted = serde_json::json!({
-            "record_text": String::from_utf8(canonical(&record)).unwrap(),
-            "pointer_text": String::from_utf8(canonical(&pointer)).unwrap(),
-            "record_accepted": true,
-            "installer": record.installed_by.installer,
-        });
-        std::fs::write(output, serde_json::to_vec_pretty(&emitted).unwrap()).unwrap();
-    }
     use sha2::Digest;
     assert_eq!(
         format!(

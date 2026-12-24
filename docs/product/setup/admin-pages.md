@@ -1,22 +1,20 @@
 # AIRK admin pages
 
-The AIRK service serves a small management web interface at
-`http://127.0.0.1:<port>/admin/` on its loopback HTTP listener (split plan §7,
-contract I3). The listener runs when the service's catalog has been
-initialized; a control root that never completed catalog setup has no
-listener.
+Run `airk open admin` to open browser Admin on loopback. In VS Code, use **AIRK: Open Admin** to open the same management pages in an editor tab or **AIRK: Open Admin in Browser** to use your default browser.
 
 ## Opening the pages
 
-```console
-airk open    # opens the pages in your default browser
-airk admin url     # prints a one-time sign-in URL (a secret; valid for 60 seconds, once)
-```
+- **Folders** adds and removes indexed folders and sets which paths are available to agents. **Groups** saves named selections over folders and subtrees.
+- **Agent setup** reviews the AIRK MCP entry, tests it against AIRK and manages optional skills. It works in browser Admin and VS Code Management. [Agent setup](agent-integration.md)
+- **Usage** shows agent calls and failures by program, tool and indexed folder. Select a date window and copy the selected view as CSV. [Usage](../usage/usage-reporting.md)
+- **Folders → Removed folders** lets you review and purge a removed folder's stored index. [Folder removal and purge](service-project-retirement.md)
+- **Diagnostics** shows service status, index health, jobs and logs. Within it, **Storage** shows service locations and provides cache and closed-log cleanup. Open Diagnostics with `airk open diagnostics`. [Operations](../../operations.md)
 
-`admin open` writes an owner-only redirect file and opens it, so the sign-in
-code never appears in a command line. It refuses on a remote or headless
-session. Bookmarks do not work: the port can change after a restart, and a
-restart ends every session.
+Admin browser access uses the same-account peer check and AIRK's browser credential. MCP clients use separate admission. [Current Admin access contract](../../../crates/airk-https/src/admin_plane/CONTRACT.md#local-access)
+
+## Earlier Admin pages
+
+The sections below record previous browser trust and management flows.
 
 ## How sign-in works
 
@@ -59,23 +57,22 @@ recovery. Actual CLI/schema definitions remain authoritative for control inputs.
 
 ## What works in this version
 
-Reads go through the same service handlers as `airk`: service health and
-resources, the index list, workers, events, requests, jobs, recovery plans,
-logs and agent connection details.
+Admin uses the same service handlers as `airk` for service health, catalog
+pages, index status and progress, jobs, recovery plans, storage and logs.
 
-Ordinary changes run as `airk` runs them: indexing, configuration, retry,
-pause and resume, plan creation, policy resume, stop and restart. The
+The pages can start and cancel indexing, pause and resume indexes, change
+watching, create recovery plans, and stop or restart the service. The
 service generates each request's identity (never the browser), journals it
 where `airk` journals it, and the reply carries `request: {nonce, state}`.
 If the service's answer is lost twice the page reports the outcome as unknown
 instead of retrying. After **Restart** the service exits and every admin
 session ends; open the pages again once it is running.
 
-A search scope can be chosen among existing indexes (`search.select_scope`);
-the grant lives only in the browser session.
+**Workbench** searches indexed evidence within the selected base. Each
+request names its base and the service checks it through delivery.
 
 **Index library** (U6, U97, U98). The index library lists indexes, index
-sets, with their sources, memberships and policy state.
+sets, with their sources, rules and policy state.
 
 - **Set up an index:** fill in the name, folder, data location, collection,
   extra folders and watching. **Browse…** beside each path opens a folder
@@ -86,18 +83,15 @@ sets, with their sources, memberships and policy state.
   location; the setup creates it. The service's full review is shown, then
   **Create index** applies exactly that review. Index names must be unique
   across live indexes, regardless of case. A refusal identifies the index
-  that already holds the name. Setup also creates an index set named after
-  the index (1.8.34, U103), so agents and Workbench can read it at once.
-- **Make readable** (1.8.34): an index that belongs to no index set (created
-  before 1.8.34) gets the set named after it, created or reused, with every
-  enabled source root, through the same preview and apply as **Index sets**.
+  that already holds the name. A new index is read by its own name.
+  Setup creates no group.
 - **Indexing progress** (1.8.34, `indexes.progress`): on Overview and in an
   index's detail, the running job's phase, files committed of files found,
   publications, elapsed time, stalled and paused flags, and the pending and
   queued jobs; refreshed about every 2 seconds while work runs, with the
   complete result kept.
 - **Index sets:** create, rename, add or remove member indexes, delete.
-- **Index changes:** rename, source changes, policy resume and retire.
+- **Index changes:** rename, source changes and retirement.
   Rename checks the same name rule as setup. If another live index uses
   the requested name, regardless of case, the refusal identifies that index.
 
@@ -109,37 +103,13 @@ Removing or retiring something asks you to type the target's name. A wrong
 name is refused and nothing is sent.
 
 The page can be opened on a route: `airk open --page index-library
---for-folder <folder>` prefills a new index for that folder. In VS Code, run **AIRK: Manage Indexes and Sources** for index management or **AIRK: Open AIRK Admin** to open the standalone console in your browser.
+--for-folder <folder>` prefills a new index for that folder, and `airk open --page index-library --show-index <name>` opens one index. In VS Code, run **AIRK: Manage Indexes and Sources** for index management or **AIRK: Open AIRK Admin** to open the standalone console in your browser.
 
-**Usage** shows whether usage recording is on and what it keeps, then the
-report for a chosen index and period (1, 7, 14 or 30 days): calls and
-failures, per-client and per-operation tables, a daily history with bars,
-estimates labelled as estimates ("not available" when the service has none)
-and recording health. Changing the recording mode is an `airk` command,
-shown ready to copy.
+**Agent setup** links to folder sharing and shows `airk mcp config` for
+printing the settings for your MCP client.
 
-**Agents** shows your MCP endpoint (`http://127.0.0.1:<port>/mcp` and its
-state), how to connect
-an agent automatically (**AIRK: Connect and Repair Agents** or
-`airk agents connect --client codex` for Codex), how the service resolves the configured `--scope` or the workspace
-default saved with `airk scope default`, and how to configure
-one by hand: ready-to-copy entries for Claude Code (`.mcp.json`), Codex
-(`config.toml`), VS Code / Copilot (`mcp.json`) and any other MCP client (URL,
-Streamable HTTP); no certificate trust step is needed. The snippets contain
-only the endpoint URL and the `X-AIRK-Response-Mode` header, the same entries
-`airk agents connect` writes; no token, credential or connection id is
-involved (U110).
-
-**Activity** loads the recent events as a table (local time, what happened,
-index, job), with an index filter and older pages; a job opens as a card with
-retry or cancel; saved requests and pause or resume of an index chosen by
-name.
-
-**Help** lists the help topics and tools with a filter; a topic or a tool's
-parameters are shown as readable text and tables.
-
-Every page keeps the complete native result available under **Complete result
-(JSON)**.
+**Help** searches the installed guides, commands and examples. The help
+corpus works when the service is stopped.
 
 **Storage** lists the service's locations with their sizes (U100):
 program, data, state, cache and logs.
@@ -155,20 +125,9 @@ location's path. Indexes are removed in the Index library, never here.
 off login startup. Turning it off is refused while the service itself was
 started at sign-in; stop it and run `airk service login uninstall`.
 
-**Search** under the chosen scope is served: the service holds the scope as
-an in-memory read authority, revoked on sign-out, expiry and re-selection,
-and searches through the same canonical handlers as `airk` and VS Code.
-
-**Not yet served** (the API answers `not_yet_served`): the live event
-stream. Indexed evidence is always shown as text.
-
-**Not in 1.8.31–1.8.34** (U102; planned for a later candidate):
-
-- the Overview's version, activity and leftovers;
-- plans on the Activity page;
-- running a recovery plan from the Recovery page;
-- code, document and evidence-inspector views beside Search (`packages/ui`);
-- admin rate limits and the operation-table coverage test.
+Read event history and usage reports from the private CLI. The [operation
+table](../../../fixtures/split/i3/admin_operations.json) lists the current
+serving surfaces.
 
 The pages are built from `packages/admin` (`npm run build`; `npm run check`
 fails when the committed bundle in `crates/airk-cli/admin-assets/` differs

@@ -54,7 +54,7 @@ class LocalHttpExamplesTests(unittest.TestCase):
                     pass
 
             def reply(self, arguments=None):
-                observed.append((self.command, self.path, self.headers.get("Authorization"), arguments))
+                observed.append((self.command, self.path, self.headers.get("Authorization"), arguments, self.headers.get("X-AIRK-Scope")))
                 if mode == "redirect":
                     self.send_response(302)
                     self.send_header("Location", "http://127.0.0.1:1/api/v1/tools/search")
@@ -90,9 +90,9 @@ class LocalHttpExamplesTests(unittest.TestCase):
             self.assertFalse(thread.is_alive())
 
     def clients(self):
-        yield "node", [NODE, str(ROOT / "examples/local_http_client.cjs")], ["--control-dir", "--tool", "--arguments", "--index", "--set", "--workspace"]
+        yield "node", [NODE, str(ROOT / "examples/local_http_client.cjs")], ["--control-dir", "--tool", "--arguments", "--scope"]
         if os.name == "nt" and PWSH:
-            yield "pwsh", [PWSH, "-NoLogo", "-NoProfile", "-File", str(ROOT / "examples/local_http_client.ps1")], ["-ControlDir", "-Tool", "-Arguments", "-Index", "-Set", "-Workspace"]
+            yield "pwsh", [PWSH, "-NoLogo", "-NoProfile", "-File", str(ROOT / "examples/local_http_client.ps1")], ["-ControlDir", "-Tool", "-Arguments", "-Scope"]
         else:
             with self.subTest(client="pwsh"):
                 self.skipTest("PowerShell Windows protected-file reader requires Windows and pwsh")
@@ -110,9 +110,8 @@ class LocalHttpExamplesTests(unittest.TestCase):
         name, command, flags = client
         run_id = uuid.uuid4().hex
         command = [*command, flags[0], self.control(connection, prefix)]
-        for flag, values in zip(flags[3:], scope or ()):
-            for value in ([values] if isinstance(values, str) else values):
-                command += [flag, value]
+        if scope is not None:
+            command += [flags[3], scope]
         if arguments is not None:
             encoded = json.dumps(arguments)
             if len(encoded) > 20000:
@@ -131,7 +130,7 @@ class LocalHttpExamplesTests(unittest.TestCase):
         for client in self.clients():
             for mode in ("full", "refused", "tool_error"):
                 with self.subTest(client=client[0], mode=mode), self.server(mode) as (connection, observed):
-                    args = {"query": "original fictional evidence", "response_mode": "full"}
+                    args = {"query": "original fictional evidence"}
                     result = self.run_client(client, connection, args)
                     self.assertEqual(result.returncode, 0 if mode == "full" else 1, result.stderr)
                     body = json.loads(result.stdout)
@@ -139,30 +138,21 @@ class LocalHttpExamplesTests(unittest.TestCase):
                         self.assertEqual(body, {"error": {"code": "fixture_refused", "future_detail": {"retained": True}}})
                     else:
                         self.assertEqual(body, {"content": [], "structuredContent": {"arguments": args, "future_field": {"retained": True}}, "isError": mode == "tool_error"})
-                    self.assertEqual(observed, [("POST", "/api/v1/tools/search", None, args)])
+                    self.assertEqual(observed, [("POST", "/api/v1/tools/search", None, args, None)])
             with self.subTest(client=client[0], mode="catalog"), self.server() as (connection, observed):
                 result = self.run_client(client, connection)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(observed, [("GET", "/api/v1/tools", None, None)])
+                self.assertEqual(observed, [("GET", "/api/v1/tools", None, None, None)])
 
-    def test_scope_options_are_merged_into_tool_arguments(self):
-        workspace = str(self.root)
+    def test_scope_header_keeps_tool_arguments_unchanged(self):
         for client in self.clients():
-            # PowerShell -File binds one value per parameter; Node repeats flags.
-            indexes = ["alpha"] if client[0] == "pwsh" else ["alpha", "beta"]
             with self.subTest(client=client[0]), self.server() as (connection, observed):
-                args = {"query": "original fictional evidence", "index_ids": ["alpha"]}
-                result = self.run_client(client, connection, args, scope=(indexes, "team", workspace))
+                arguments = {"query": "original fictional evidence"}
+                result = self.run_client(client, connection, arguments, scope="team")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                expected = {"query": "original fictional evidence", "index_ids": indexes, "index_set_ids": ["team"], "workspace": workspace}
-                self.assertEqual(observed, [("POST", "/api/v1/tools/search", None, expected)])
-            for scope in ((["alpha"], (), "relative-folder"), ((), (), str(self.root) + "-other")):
-                with self.subTest(client=client[0], refused=scope), self.server() as (connection, observed):
-                    result = self.run_client(client, connection, {"workspace": str(self.root)}, scope=scope)
-                    self.assertEqual(result.returncode, 1)
-                    self.assertEqual(observed, [])
+                self.assertEqual(observed, [("POST", "/api/v1/tools/search", None, arguments, "team")])
             with self.subTest(client=client[0], refused="scope without tool"), self.server() as (connection, observed):
-                result = self.run_client(client, connection, scope=(["alpha"],))
+                result = self.run_client(client, connection, scope="team")
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(observed, [])
 

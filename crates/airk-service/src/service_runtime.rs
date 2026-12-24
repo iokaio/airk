@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native foreground service control loop, independent of project stores and queries.
 use crate::local_ipc::{self, Listener, Stream};
+use crate::service_management::UnregisteredAdministrativeBinding;
 use airk_core::identity::Incarnation;
 use airk_core::service::{
     ControlMethod, ControlRequest, ControlResponse, PROTOCOL_VERSION, ServiceHealth,
@@ -16,32 +17,38 @@ use tokio::{
     sync::{Notify, Semaphore},
     task::JoinSet,
 };
-mod agent_hooks;
 mod agent_plane;
+mod agent_settings;
+mod agent_usage;
 mod agents;
-mod browser_workbench;
-mod case_receipts;
+mod browser_evidence;
 pub(crate) mod checkpoint;
 mod configuration;
+mod evidence_read;
+/// The `EvidenceRead` delivery seam of a disposable I4 service (tests only).
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub use evidence_read::delivery_gate::ENV as EVIDENCE_DELIVERY_GATE_ENV;
 mod first_start;
 mod folders;
+pub(crate) use folders::shown as display_path;
 mod http;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 mod i4_fixture;
 mod journal;
+mod keep_running;
 mod lifecycle;
+mod location_tree;
 mod login;
 mod native_admin;
 mod open_reads;
 mod policy_writer;
 mod read_delivery;
-mod record_transfer;
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-mod recording;
 mod registration;
 mod resolve;
+mod root_probes;
 mod scope_grant;
 mod scoped_logs;
+mod setup_preview;
 mod source_delivery;
 mod stop_budget;
 mod storage;
@@ -49,17 +56,14 @@ mod terminal;
 #[cfg(test)]
 mod terminal_tests;
 mod tools_call;
-mod usage;
 mod window_plane;
-mod workbench_reads;
-mod workbench_scoring;
-#[cfg(feature = "local-inference")]
-pub(crate) use workbench_scoring::qualification::run as verify_workbench_runtime;
-#[cfg(feature = "local-inference")]
-pub(crate) use workbench_scoring::qualification::run_threads as verify_workbench_threads;
 
 fn connection_failure_code<'a>(error: &anyhow::Error, fallback: &'a str) -> &'a str {
-    if error
+    if error.is::<tools_call::RegistrySetupBusy>()
+        || airk_store::service::registry::source_scope_retryable(error)
+    {
+        "registry_busy"
+    } else if error
         .downcast_ref::<airk_catalog_control::catalog_coordinator::CatalogRevisionChanged>()
         .is_some()
     {
@@ -75,6 +79,8 @@ fn connection_failure_code<'a>(error: &anyhow::Error, fallback: &'a str) -> &'a 
         pending.code()
     } else if error.is::<airk_catalog_control::catalog_admission::CatalogAdmissionPending>() {
         airk_catalog_control::catalog_admission::CatalogAdmissionPending::CODE
+    } else if let Some(code) = airk_core::group_rules::refusal_code(error) {
+        code
     } else if error.is::<airk_core::scoped_reads::ScopeReadRefused>() {
         "scoped_read_unavailable"
     } else {
@@ -86,15 +92,19 @@ pub use airk_frontend::usage_client::administrative_read;
 
 struct State {
     draining: std::sync::atomic::AtomicBool,
-    #[cfg(feature = "local-inference")]
-    scoring_runtime: workbench_scoring::runtime::Owner,
     http: std::sync::OnceLock<Arc<http::Owner>>,
     checkpoint: Arc<checkpoint::Coordinator>,
     control_root: std::path::PathBuf,
+    portable_locations: Option<airk_core::install_record::Locations>,
     instance: airk_core::identity::Incarnation,
     policy: Arc<Mutex<Broker>>,
     started: Instant,
     last_client_activity: Mutex<Instant>,
+    /// The saved choice, as the running service uses it.
+    keep_running: Mutex<bool>,
+    /// The admitted requests that only read the startup settings.
+    settings_reads: std::sync::atomic::AtomicUsize,
+    login_startup: Mutex<()>,
     user: String,
     executable_sha256: String,
     runtime_sha256: Option<String>,
@@ -118,13 +128,12 @@ struct State {
     admin: Arc<airk_https::admin_plane::AdminPlane>,
     /// U105/U106(d): open agent selection leases, in memory.
     agents: Mutex<agent_plane::AgentPlane>,
-    /// Client hook sessions (`agent_hooks`): working state in memory, supplied facts also in a file.
-    agent_hooks: Mutex<agent_hooks::Hooks>,
-    workbench_reads: crate::workbench_records::reads::Owner,
-    browser_workbench: browser_workbench::Registry,
-    record_transfer_reviews: record_transfer::Reviews,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    recording: std::sync::OnceLock<Arc<recording::Recording>>,
+    /// Looks at registered roots, whose drives may not answer.
+    root_probes: Arc<root_probes::RootProbes>,
+    /// Looks at the registered directories for the catalog, with those probes.
+    eyes: airk_store::service::registry::catalog::look::Eyes,
+    /// How often agents called AIRK, for the owner.
+    usage: Arc<agent_usage::Usage>,
 }
 
 /// The system clock in Unix milliseconds, as the planes read it.
@@ -148,8 +157,14 @@ fn agents(
         Box::new(|| new_instance_id().expect("the OS random source is available")),
         Box::new(
             move |selection: &airk_core::scoped_reads::SelectionScopeRef| match &gate {
-                Some(gate) => gate.register_selection(selection).map_err(|_| ()),
-                None => Err(()),
+                Some(gate) => gate.register_selection(selection).map_err(|error| {
+                    if error.is::<airk_catalog_control::catalog_admission::SelectionLeaseFull>() {
+                        agent_plane::LeaseRefused::Capacity
+                    } else {
+                        agent_plane::LeaseRefused::Unavailable
+                    }
+                }),
+                None => Err(agent_plane::LeaseRefused::Unavailable),
             },
         ),
     )
@@ -226,14 +241,6 @@ fn revoke_dropped(state: &State, dropped: window_plane::Dropped) {
     revoke_scopes(state, revoke_in_gate(state.catalog_gate.as_ref(), dropped));
 }
 
-/// [`revoke_dropped`] for the agent plane's dropped leases.
-fn revoke_agent_dropped(state: &State, dropped: agent_plane::Dropped) {
-    revoke_scopes(
-        state,
-        revoke_nonces_in_gate(state.catalog_gate.as_ref(), dropped.into_nonces()),
-    );
-}
-
 /// `RevokeScope` for each pair on a blocking thread.
 fn revoke_scopes(
     state: &State,
@@ -305,8 +312,7 @@ async fn blocking_scope_check(
     }
 }
 
-/// The admin plane's A2 read (selection authority S2): the W4 selection read
-/// path under the session's grant, in process.
+/// The admin plane's status read of one index, in process.
 fn admin_selection_reader(
     state: Arc<std::sync::OnceLock<std::sync::Weak<State>>>,
 ) -> airk_https::admin_plane::SelectionReader {
@@ -318,81 +324,23 @@ fn admin_selection_reader(
                     code: "service_draining".into(),
                 };
             };
-            let decoded = match tools_call::read_context(&read.tool, read.read_attempt) {
-                Ok(context) => context,
-                Err(error) => return tools_call::failed(&error),
-            };
-            let context = read.parent_context.map_or_else(
-                || decoded.clone(),
-                |parent| parent.narrowed(decoded.deadline()),
-            );
-            if let Err(error) = tools_call::require_live(&context) {
+            if let Err(error) = tools_call::require_live(&read.context) {
                 return tools_call::failed(&error);
             }
             let grant = tools_call::SelectionGrant {
                 selection: read.selection,
-                scope_identity: read.scope_identity,
                 selection_ref: read.selection_ref,
             };
-            if matches!(
-                read.tool.as_str(),
-                record_transfer::BROWSER_PREVIEW | record_transfer::BROWSER_DETAIL
-            ) {
-                return record_transfer::browser_read(
-                    &state,
-                    &grant,
-                    &read.tool,
-                    read.arguments,
-                    context,
-                )
-                .await;
-            }
-            let caller = match read.caller {
-                airk_https::admin_plane::SelectedReadCaller::Browser => {
-                    crate::workbench_records::reads::Caller::Browser
-                }
-                airk_https::admin_plane::SelectedReadCaller::BrowserDetail(reference) => {
-                    crate::workbench_records::reads::Caller::BrowserDetail(reference)
-                }
-                airk_https::admin_plane::SelectedReadCaller::NativeOwner => {
-                    crate::workbench_records::reads::Caller::OwnerWindow(
-                        grant.selection_ref.grant_nonce,
-                    )
-                }
-                airk_https::admin_plane::SelectedReadCaller::BrowserIndexStatus => {
-                    return match tools_call::admin_index_status(&state, &grant, context).await {
-                        Ok(result) => ControlResponse::ToolResult { result },
-                        Err(tools_call::SelectionRead::Refused(code)) => {
-                            ControlResponse::Failure { code: code.into() }
-                        }
-                        Err(tools_call::SelectionRead::Failed(error)) => tools_call::failed(&error),
-                    };
-                }
-            };
-            match tools_call::selection_read(
-                &state,
-                &grant,
-                read.tool,
-                read.arguments,
-                read.mode,
-                read.client,
-                context,
-                caller,
-            )
-            .await
-            {
+            match tools_call::admin_index_status(&state, &grant, read.context).await {
                 Ok(result) => ControlResponse::ToolResult { result },
-                Err(tools_call::SelectionRead::Refused(code)) => {
-                    ControlResponse::Failure { code: code.into() }
-                }
-                Err(tools_call::SelectionRead::Failed(error)) => tools_call::failed(&error),
+                Err(error) => error.into_response(),
             }
         })
     })
 }
 
-/// The admin plane's A2 catalog check: the shared `scope_grant` check, off
-/// the async workers.
+/// The admin plane's catalog check: the shared `scope_grant` check, off the
+/// async workers.
 fn admin_scope_check(control: std::path::PathBuf) -> airk_https::admin_plane::ScopeCheck {
     Arc::new(move |selection, context| {
         let control = control.clone();
@@ -460,6 +408,11 @@ where
     };
     let result = match produce.await {
         Ok(result) => result,
+        Err(error) if error.is::<UnregisteredAdministrativeBinding>() => {
+            return Ok(Some(ControlResponse::Failure {
+                code: "scoped_read_unavailable".into(),
+            }));
+        }
         Err(error) => {
             native_admin_rebind_diagnostic("producer", &error);
             return Ok(unavailable());
@@ -477,15 +430,30 @@ where
     Ok(None)
 }
 
-async fn connection(
-    mut stream: Stream,
-    state: Arc<State>,
-    #[cfg(windows)] peer: Option<local_ipc::NativePeer>,
-) -> Result<()> {
-    #[cfg(windows)]
-    let peer = peer.map(Arc::new);
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    let hook_deadline = Instant::now() + Duration::from_secs(5);
+/// Drives one read and cancels it when its caller closes the connection. A
+/// caller sends one request and then only reads, so anything that ends this
+/// read of the stream means nobody waits for the reply. The work still runs to
+/// its own end, which releases its guards in order.
+async fn until_closed<S, T>(
+    stream: &mut S,
+    cancel: impl FnOnce(),
+    work: impl std::future::Future<Output = T>,
+) -> T
+where
+    S: tokio::io::AsyncRead + Unpin,
+{
+    use tokio::io::AsyncReadExt as _;
+    tokio::pin!(work);
+    let mut unexpected = [0; 1];
+    tokio::select! {
+        biased;
+        finished = &mut work => return finished,
+        _ = stream.read(&mut unexpected) => cancel(),
+    }
+    work.await
+}
+
+async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
     let Some((request, length)): Option<(ControlRequest, usize)> = local_ipc::read_message_sized(
         &mut stream,
         Duration::from_secs(5),
@@ -501,83 +469,71 @@ async fn connection(
         length <= request.method.request_frame_budget(),
         "invalid native frame length"
     );
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let attestation = if matches!(
-        &request.method,
-        ControlMethod::WorkbenchRegisterHelper { .. }
-            | ControlMethod::WindowOpen { .. }
-            | ControlMethod::WindowScopeGrant { .. }
-            | ControlMethod::AgentHookReceipt { .. }
-    ) {
-        Some(local_ipc::server_peer(&stream))
-    } else {
-        None
-    };
-    #[cfg(target_os = "linux")]
-    let proof_unavailable = attestation.as_ref().is_some_and(|result| {
-        result
-            .as_ref()
-            .is_err_and(|error| error.is::<airk_process::unix_peer::SocketPeerProofUnavailable>())
-    });
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let peer = attestation.and_then(Result::ok).map(Arc::new);
     let instance_matches = request
         .expected_instance
         .is_none_or(|expected| expected == state.instance);
-    if request.protocol == PROTOCOL_VERSION
-        && request.expected_instance == Some(state.instance)
-        && let ControlMethod::WorkbenchRegisterHelper {
-            project,
-            working_directory,
-            owner_id,
-        } = &request.method
-    {
-        #[cfg(target_os = "linux")]
-        if proof_unavailable {
-            return local_ipc::write_message(
-                &mut stream,
-                &ControlResponse::Failure {
-                    code: "workbench_helper_peer_proof_unavailable".into(),
-                },
-                airk_ipc::workbench::HELPER_FRAME_DEADLINE,
-            )
-            .await;
-        }
-        return browser_workbench::register(
-            stream,
-            state,
-            *project,
-            working_directory,
-            *owner_id,
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            peer,
-        )
-        .await;
-    }
     let mut delivery_context = if request.protocol == PROTOCOL_VERSION && instance_matches {
-        match &request.method {
-            ControlMethod::ToolsCall {
-                tool, read_attempt, ..
-            } => match tools_call::read_context(tool, *read_attempt) {
-                Ok(context) => {
-                    Some(context.with_delivery_guard_factory(read_delivery::factory(&state)))
-                }
+        let minted = match &request.method {
+            ControlMethod::IndexStatus { read_attempt, .. } => Some(tools_call::read_context(
+                airk_core::read_attempt::INDEX_STATUS_OPERATION,
+                *read_attempt,
+            )),
+            ControlMethod::LocationTree { request } => Some(location_tree::read_context(request)),
+            ControlMethod::AgentTool {
+                name, read_attempt, ..
+            } => match evidence_read::agent::read_context(name, *read_attempt) {
+                Ok(context) => Some(Ok(context)),
                 Err(error) => {
+                    let result = evidence_read::agent::refused(*error);
                     return local_ipc::write_message_limited(
                         &mut stream,
-                        &tools_call::failed(&error),
+                        &ControlResponse::ToolResult { result },
                         Duration::from_secs(5),
                         request.method.response_frame_budget(),
                     )
                     .await;
                 }
             },
+            ControlMethod::EvidenceRead { request: read } => {
+                match evidence_read::native_read_context(
+                    read,
+                    state.catalog_gate.as_ref(),
+                    state.supervisor.read_settlement_requester(),
+                ) {
+                    Ok(context) => Some(Ok(context)),
+                    // The typed refusal of section 5, never the legacy tool form.
+                    Err(error) => {
+                        return local_ipc::write_message_limited(
+                            &mut stream,
+                            &ControlResponse::EvidenceReadFailed { error },
+                            Duration::from_secs(5),
+                            request.method.response_frame_budget(),
+                        )
+                        .await;
+                    }
+                }
+            }
             _ => None,
+        };
+        match minted {
+            None => None,
+            Some(Ok(context)) => {
+                Some(context.with_delivery_guard_factory(read_delivery::factory(&state)))
+            }
+            Some(Err(error)) => {
+                return local_ipc::write_message_limited(
+                    &mut stream,
+                    &tools_call::failed(&error),
+                    Duration::from_secs(5),
+                    request.method.response_frame_budget(),
+                )
+                .await;
+            }
         }
     } else {
         None
     };
-    let mut window_read = None;
+    let reply_form = policy_writer::Form::of_method(&request.method);
     let admin_delivery = match &request.method {
         ControlMethod::AdminNativeCall {
             session,
@@ -593,12 +549,7 @@ async fn connection(
     };
     if request.protocol == PROTOCOL_VERSION
         && instance_matches
-        && !matches!(
-            request.method,
-            ControlMethod::Health
-                | ControlMethod::AgentHookCapabilities {}
-                | ControlMethod::AgentHookPromptContext { .. }
-        )
+        && !keep_running::is_question(&request.method)
         && let Ok(mut activity) = state.last_client_activity.lock()
     {
         *activity = Instant::now();
@@ -628,6 +579,9 @@ async fn connection(
     } else {
         None
     };
+    let _settings_read = _checkpoint_admission
+        .as_ref()
+        .and_then(|_| keep_running::SettingsRead::of(&state, &request.method));
     let response = if request.protocol != PROTOCOL_VERSION {
         ControlResponse::Incompatible {
             protocol: PROTOCOL_VERSION,
@@ -690,151 +644,45 @@ async fn connection(
                     }
                 }
             }
-            ControlMethod::WorkbenchRecordsOwner { request } => {
-                record_transfer::respond(state.clone(), request).await
-            }
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            ControlMethod::WindowOpen { label, owner_pid } => {
-                let (response, shutdown) = canonical_control(
-                    state.clone(),
-                    ControlMethod::WindowOpen { label, owner_pid },
-                    None,
-                    delivery_context.clone(),
-                    &mut window_read,
-                )
-                .await?;
-                if let (
-                    ControlResponse::WindowOpened {
-                        window_id, lease, ..
-                    },
-                    Some(peer),
-                ) = (&response, &peer)
-                    && let Ok(mut windows) = state.windows.lock()
-                {
-                    windows.pin_recording_peer(*window_id, lease, peer.clone());
-                }
-                debug_assert!(!shutdown);
-                response
-            }
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            ControlMethod::WindowScopeGrant {
-                window_id,
-                lease,
-                selection,
-            } => {
-                if let Ok(mut windows) = state.windows.lock() {
-                    windows.check_recording_grant_peer(window_id, &lease, peer.as_deref());
-                }
-                canonical_control(
-                    state.clone(),
-                    ControlMethod::WindowScopeGrant {
-                        window_id,
-                        lease,
-                        selection,
-                    },
-                    None,
-                    delivery_context.clone(),
-                    &mut window_read,
-                )
-                .await?
-                .0
-            }
-            ControlMethod::WorkbenchPermissionApply { update } => {
-                agent_hooks::permission_apply(&update)
-            }
             ControlMethod::AgentSettingsApplyOwner { request } => {
-                #[cfg(feature = "local-inference")]
-                {
-                    if request.changes_workbench_scoring() {
-                        let (response, ticket) = state.scoring_runtime.apply_settings(&request);
-                        if let Some(ticket) = ticket {
-                            workbench_scoring::runtime::prewarm(&state, ticket);
-                        }
-                        response
-                    } else {
-                        agent_hooks::settings_apply(&request, true)
-                    }
-                }
-                #[cfg(not(feature = "local-inference"))]
-                agent_hooks::settings_apply(&request, true)
+                agent_settings::apply(&request, true)
             }
-            ControlMethod::AgentHookReceipt {
-                service_sha256,
-                mut event,
-            } => {
-                use crate::workbench_records::binding::{ReceiptFence, qualify_legacy_receipt};
-                match qualify_legacy_receipt(
-                    &event,
-                    ReceiptFence::InstalledImage {
-                        expected: service_sha256,
-                        actual: &state.executable_sha256,
-                    },
-                    cfg!(any(windows, target_os = "linux", target_os = "macos")),
-                    agent_hooks::recording_receipts_enabled(&state),
-                ) {
-                    Ok(qualified) => {
-                        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-                        if let (Some(recording), Some(peer), Some(receipt)) =
-                            (state.recording.get(), peer.as_deref(), qualified.as_ref())
-                        {
-                            recording.hook(peer, receipt, hook_deadline).await;
-                        }
-                        if qualified.is_none() {
-                            event.command_result = None;
-                        }
-                        event.failure_link = None;
-                        ControlResponse::AgentHook {
-                            reply: agent_hooks::event(&state, event).await,
-                        }
-                    }
-                    Err(code) => ControlResponse::Failure { code: code.into() },
-                }
-            }
-            mut method => {
-                if let ControlMethod::AgentHook { event } = &mut method {
-                    use crate::workbench_records::binding::{ReceiptFence, qualify_legacy_receipt};
-                    let fence = if request.expected_instance.is_some() {
-                        ReceiptFence::Instance
-                    } else {
-                        ReceiptFence::Ordinary
-                    };
-                    if qualify_legacy_receipt(
-                        event,
-                        fence,
-                        cfg!(any(windows, target_os = "linux", target_os = "macos")),
-                        false,
-                    )
-                    .ok()
-                    .flatten()
-                    .is_none()
-                    {
-                        event.command_result = None;
-                    }
-                    event.failure_link = None;
-                }
-                let (response, requested_shutdown) = canonical_control(
-                    state.clone(),
+            method => {
+                let watched = matches!(
                     method,
-                    None,
-                    delivery_context.clone(),
-                    &mut window_read,
+                    ControlMethod::EvidenceRead { .. }
+                        | ControlMethod::AgentTool { .. }
+                        | ControlMethod::LocationTree { .. }
                 )
-                .await?;
+                .then_some(())
+                .and(delivery_context.as_ref())
+                .map(|context| context.cancellation().clone());
+                let work = canonical_control(state.clone(), method, None, delivery_context.clone());
+                let (response, requested_shutdown) = match watched {
+                    Some(cancellation) => {
+                        until_closed(&mut stream, || cancellation.cancel(), work).await?
+                    }
+                    None => work.await?,
+                };
                 shutdown |= requested_shutdown;
                 response
             }
         }
     };
-    if matches!(response, ControlResponse::AdminNativeChunk { .. })
+    if let ControlResponse::AdminNativeChunk { .. } = &response
         && let Some((session, id)) = admin_delivery
     {
-        delivery_context = state.admin.native_delivery_context(&session, id)?;
+        let context = state.admin.native_delivery(&session, id)?;
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        let _ =
+            evidence_read::delivery_gate::hold(evidence_read::delivery_gate::Step::Chunk, &context)
+                .await;
+        delivery_context = Some(context);
     }
     if let ControlResponse::Failure { code, .. }
     | ControlResponse::CatalogOutcomeUnknown { code, .. }
     | ControlResponse::CatalogIndexNameConflict { code, .. }
-    | ControlResponse::SourceChangeBusy { code, .. }
-    | ControlResponse::SourceChangeResolutionOutcomeUnknown { code, .. } = &response
+    | ControlResponse::SourceChangeBusy { code, .. } = &response
     {
         state.log.record_code(
             airk_core::service_logs::LogKind::ControlFailed,
@@ -855,7 +703,7 @@ async fn connection(
             policy_writer::write_response(
                 &mut stream,
                 context,
-                window_read.as_deref(),
+                reply_form,
                 &response,
                 response_budget,
             )
@@ -873,31 +721,63 @@ async fn connection(
     .await
 }
 
+fn portable_data_root(locations: &airk_core::install_record::Locations, path: &Path) -> bool {
+    let normalize = airk_process::user_folders::canonical_location;
+    path.is_absolute()
+        && normalize(Path::new(&locations.data))
+            .is_ok_and(|root| normalize(path).is_ok_and(|path| path.starts_with(root)))
+}
+
 /// Canonical control behavior shared by the authenticated pipe and native Admin.
 /// Boxed at this boundary so the private facade cannot form an async type cycle.
-type ControlFuture<'a> = std::pin::Pin<
-    Box<dyn std::future::Future<Output = Result<(ControlResponse, bool)>> + Send + 'a>,
->;
+type ControlFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(ControlResponse, bool)>> + Send>>;
+
+/// The future of one operation, on the heap. It is built in the frame of this
+/// function, which ends before the future runs. Built where it is awaited, an
+/// unoptimized build keeps copies of it in the frame of the dispatcher, and the
+/// frames of every other operation then lie on top of them.
+#[inline(never)]
+fn on_heap<'a, T, F>(
+    make: impl FnOnce() -> F,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>
+where
+    F: std::future::Future<Output = T> + Send + 'a,
+{
+    Box::pin(make())
+}
+
 fn canonical_control(
     state: Arc<State>,
     method: ControlMethod,
     effect_check: Option<airk_https::admin_plane::NativeDispatchCheck>,
     captured_context: Option<airk_mcp::read_attempt::ReadAttemptContext>,
-    window_read: &mut Option<Arc<window_plane::ReadGrant>>,
-) -> ControlFuture<'_> {
+) -> ControlFuture {
     Box::pin(async move {
         if let Some(check) = &effect_check
             && let Err(code) = check()
         {
             return Ok((ControlResponse::Failure { code: code.into() }, false));
         }
-        if effect_check.is_some() && scoring_owner_control(&method) {
-            return Ok((
-                ControlResponse::Failure {
-                    code: "owner_control_required".into(),
-                },
-                false,
-            ));
+        if let Some(locations) = &state.portable_locations {
+            let data_root = match &method {
+                ControlMethod::CatalogIndexSetupDraft { selection } => Some(&selection.data_root),
+                ControlMethod::CatalogIndexMoveDraft { selection } => Some(&selection.data_root),
+                ControlMethod::CatalogIndexSetupApply { draft } => {
+                    Some(&draft.request.registration.data_root)
+                }
+                _ => None,
+            };
+            if data_root
+                .is_some_and(|data_root| !portable_data_root(locations, Path::new(data_root)))
+            {
+                return Ok((
+                    ControlResponse::Failure {
+                        code: "data_root_scope_conflict".into(),
+                    },
+                    false,
+                ));
+            }
         }
         let mut shutdown = matches!(method, ControlMethod::Shutdown);
         let response = match method {
@@ -908,16 +788,13 @@ fn canonical_control(
             | ControlMethod::AdminNativeClose { .. }) => {
                 native_admin::response(state.clone(), method).await
             }
-            ControlMethod::WorkbenchRegisterHelper { .. } => ControlResponse::Failure {
-                code: "workbench_owner_unverified".into(),
-            },
             ControlMethod::ScopedLogs { request } => {
                 if effect_check.is_some() {
                     ControlResponse::Failure {
                         code: "admin_scope_not_granted".into(),
                     }
                 } else {
-                    scoped_logs::read(state.control_root.clone(), request, None).await
+                    scoped_logs::read(state.control_root.clone(), request).await
                 }
             }
             ControlMethod::HttpEndpoint => ControlResponse::HttpEndpoint {
@@ -998,24 +875,15 @@ fn canonical_control(
             ControlMethod::RestartProject { project, expected } => {
                 state.supervisor.restart_project(project, expected).await
             }
-            ControlMethod::StartEmbedding => state.supervisor.start_embedding().await,
-            ControlMethod::EmbeddingStatus => state.supervisor.embedding_status().await,
-            ControlMethod::StopEmbedding { worker, force } => {
-                state.supervisor.stop_embedding(worker, force).await
-            }
             ControlMethod::SourceStatus => state.sources.status(),
             ControlMethod::Resources => state.supervisor.resource_status(),
             ControlMethod::ConfigureResources { configuration } => {
-                update_resources(
-                    &state,
-                    airk_supervisor::project_supervisor::ResourceUpdate::Replace(configuration),
-                )
-                .await
-            }
-            ControlMethod::ToolsCatalog { detail } => {
-                let mut catalog = airk_mcp::unified::tools();
-                catalog.extend(airk_mcp::workbench_reads::owner_tools());
-                airk_frontend::tool_catalog::response_from(&detail, catalog)?
+                state
+                    .supervisor
+                    .update_resources(
+                        airk_supervisor::project_supervisor::ResourceUpdate::Replace(configuration),
+                    )
+                    .await
             }
             ControlMethod::ClientRequestPrepare {
                 caller,
@@ -1035,21 +903,6 @@ fn canonical_control(
                 collection,
                 storage,
             } => registration::plan(&root, &data_root, &collection, storage),
-            // M10: the report `model-catalog` printed, unchanged.
-            ControlMethod::ModelCatalog {} => {
-                match airk_kernel::inspect_model_catalog().and_then(|catalog| {
-                    let mut document = serde_json::to_value(catalog)?;
-                    document["bundled_model"] =
-                        serde_json::json!({"manifest": airk_host::bundled_assets::manifest()?});
-                    Ok(document)
-                }) {
-                    Ok(document) => ControlResponse::ModelCatalog { document },
-                    Err(error) => ControlResponse::UsageReadFailed {
-                        message: tools_call::failure_message(&error),
-                        native: None,
-                    },
-                }
-            }
             // W4 (U77, selection authority S1b): the catalog check runs with
             // the windows lock released; the stored grant's nonce is
             // registered live, and every dropped nonce is revoked after the
@@ -1073,9 +926,6 @@ fn canonical_control(
             }
             // A2 belongs to an admin session, which the pipe never has; the
             // admin plane serves it without this endpoint.
-            ControlMethod::AdminScopeGrant { .. } => ControlResponse::Failure {
-                code: "admin_session_required".into(),
-            },
             // W1-W3 and W4b (split step 3f.2): in memory.
             method @ (ControlMethod::WindowOpen { .. }
             | ControlMethod::WindowRenew { .. }
@@ -1101,9 +951,6 @@ fn canonical_control(
                         code: "window_plane_unavailable".into(),
                     },
                 }
-            }
-            ControlMethod::UsageDocument { project, read } => {
-                usage::document(&state.control_root, project, read).await
             }
             ControlMethod::PrepareConfiguration { project, draft } => {
                 configuration::prepare(&state.control_root, project, draft).await
@@ -1137,9 +984,10 @@ fn canonical_control(
             // async workers; a failure carries its leading code.
             ControlMethod::StorageInventory {} => {
                 let control = state.control_root.clone();
+                let portable = state.portable_locations.clone();
                 let answer = tokio::task::spawn_blocking(move || {
                     native_admin::check_effect(effect_check.as_ref())?;
-                    storage::inventory(&storage::served_locations(&control)?)
+                    storage::inventory(storage::served_locations(&control, portable)?.paths())
                 })
                 .await;
                 match answer {
@@ -1154,10 +1002,14 @@ fn canonical_control(
             }
             ControlMethod::StoragePurgePlan { kind } => {
                 let (control, log) = (state.control_root.clone(), state.log.clone());
+                let portable = state.portable_locations.clone();
                 let answer = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
                     native_admin::check_effect(effect_check.as_ref())?;
-                    let plan =
-                        storage::purge_plan(kind, &storage::served_locations(&control)?, &log)?;
+                    let plan = storage::purge_plan(
+                        kind,
+                        &storage::served_locations(&control, portable)?,
+                        &log,
+                    )?;
                     let digest = plan.digest()?;
                     Ok((plan, digest))
                 })
@@ -1176,12 +1028,13 @@ fn canonical_control(
             }
             ControlMethod::StoragePurge { kind, plan_digest } => {
                 let (control, log) = (state.control_root.clone(), state.log.clone());
+                let portable = state.portable_locations.clone();
                 let answer = tokio::task::spawn_blocking(move || {
                     native_admin::check_effect(effect_check.as_ref())?;
                     storage::purge(
                         kind,
                         plan_digest,
-                        &storage::served_locations(&control)?,
+                        &storage::served_locations(&control, portable)?,
                         &log,
                     )
                 })
@@ -1197,21 +1050,13 @@ fn canonical_control(
                 }
             }
             ControlMethod::LoginStartup { action } => {
-                let control = state.control_root.clone();
-                let answer = tokio::task::spawn_blocking(move || {
-                    native_admin::check_effect(effect_check.as_ref())?;
-                    login::login_startup(action, &control)
-                })
-                .await;
-                match answer {
-                    Ok(Ok(login)) => ControlResponse::LoginStartup { login },
-                    Ok(Err(error)) => ControlResponse::Failure {
-                        code: storage::failure_code(&error, login::UNAVAILABLE),
-                    },
-                    Err(_) => ControlResponse::Failure {
-                        code: login::UNAVAILABLE.into(),
-                    },
-                }
+                login::answer(&state, action, None, effect_check).await
+            }
+            ControlMethod::StartupSettings { request } => {
+                login::owner_startup(state.clone(), request, effect_check).await
+            }
+            ControlMethod::KeepRunning { change } => {
+                keep_running::answer(&state, change, effect_check).await
             }
             // M24: folders only, off the async workers; a failure carries its
             // leading code (`folder_not_found`, `folder_link_not_followed`, …).
@@ -1221,9 +1066,16 @@ fn canonical_control(
                 after,
             } => {
                 let control = state.control_root.clone();
+                let portable = state.portable_locations.clone();
                 let answer = tokio::task::spawn_blocking(move || {
                     native_admin::check_effect(effect_check.as_ref())?;
-                    folders::browse(&control, path.as_deref(), show_hidden, after.as_deref())
+                    folders::browse(
+                        &control,
+                        portable,
+                        path.as_deref(),
+                        show_hidden,
+                        after.as_deref(),
+                    )
                 })
                 .await;
                 match answer {
@@ -1287,135 +1139,84 @@ fn canonical_control(
                     code: lifecycle::failure_code(&error),
                 },
             },
-            ControlMethod::WorkbenchRecordDisclosure { full_text } => {
-                workbench_reads::policy(&state, full_text).await
-            }
-            // M3 under a window's W4 grant (selection authority §3.2).
-            ControlMethod::ToolsCall {
-                tool,
+            // Only the native pipe captures this context and delivers the page
+            // under its guards. Any other caller of this function is refused.
+            ControlMethod::LocationTree { request } => match captured_context {
+                Some(context) => {
+                    on_heap(|| location_tree::response(&state, *request, context)).await
+                }
+                None => ControlResponse::Failure {
+                    code: scope_grant::SCOPE_UNAVAILABLE.into(),
+                },
+            },
+            // The protected pipe reads as the owner. Only it captures the
+            // context, and delivers the reply under its guards.
+            ControlMethod::EvidenceRead { request } => match captured_context {
+                Some(context) => {
+                    on_heap(|| {
+                        evidence_read::response(
+                            &state,
+                            *request,
+                            context,
+                            airk_core::read_scope::ReadAudience::Owner,
+                        )
+                    })
+                    .await
+                }
+                None => ControlResponse::EvidenceReadFailed {
+                    error: Box::new(
+                        airk_core::evidence_read::EvidenceRefused::ScopedReadUnavailable.error(),
+                    ),
+                },
+            },
+            ControlMethod::IndexStatus { project, .. } => match captured_context {
+                Some(context) => {
+                    on_heap(|| tools_call::index_status(&state, project, context)).await
+                }
+                None => ControlResponse::Failure {
+                    code: scope_grant::SCOPE_UNAVAILABLE.into(),
+                },
+            },
+            // The same entry as the loopback agent routes. Only the native pipe
+            // captures the context and delivers the reply under its guards.
+            ControlMethod::AgentTool {
+                name,
                 arguments,
-                selection: airk_core::service::ToolSelection::Window { window_id, lease },
-                response_mode,
+                scope,
+                workspace,
                 usage_client,
-                read_attempt,
-            } => {
-                let context = match captured_context
-                    .map_or_else(|| tools_call::read_context(&tool, read_attempt), Ok)
-                {
-                    Ok(context) => context,
-                    Err(error) => return Ok((tools_call::failed(&error), false)),
-                };
-                let (response, hold) = tools_call::window_response(
-                    &state,
-                    (window_id, lease),
-                    tool,
-                    arguments,
-                    response_mode,
-                    usage_client,
-                    context,
-                )
-                .await;
-                *window_read = hold;
-                response
-            }
-            // U105: an open read (named indexes and sets, or a workspace
-            // default), leased through the agent plane.
-            ControlMethod::ToolsCall {
-                tool,
-                arguments,
-                selection:
-                    airk_core::service::ToolSelection::Open {
-                        index_ids,
-                        index_set_ids,
-                        workspace,
-                    },
-                response_mode,
-                usage_client,
-                read_attempt,
-            } => {
-                let context = match captured_context
-                    .map_or_else(|| tools_call::read_context(&tool, read_attempt), Ok)
-                {
-                    Ok(context) => context,
-                    Err(error) => return Ok((tools_call::failed(&error), false)),
-                };
-                open_reads::response_with_context(
-                    &state,
-                    open_reads::OpenCall {
-                        index_names: index_ids,
-                        set_names: index_set_ids,
-                        workspace,
-                        configured_scope: None,
-                        tool,
-                        arguments,
-                        mode: response_mode,
-                        client: usage_client,
-                    },
-                    context,
-                )
-                .await
-            }
-            ControlMethod::ToolsCall {
-                tool,
-                arguments,
-                selection,
-                response_mode,
-                usage_client,
-                read_attempt,
-            } => {
-                let context = match captured_context
-                    .map_or_else(|| tools_call::read_context(&tool, read_attempt), Ok)
-                {
-                    Ok(context) => context,
-                    Err(error) => return Ok((tools_call::failed(&error), false)),
-                };
-                tools_call::response(
-                    &state.control_root,
-                    tool,
-                    arguments,
-                    selection,
-                    response_mode,
-                    usage_client,
-                    context,
-                )
-                .await
-            }
-            ControlMethod::AgentHookCapabilities {} => ControlResponse::AgentHookCapabilities {
-                instance: state.instance,
-                command_result: agent_hooks::recording_receipts_enabled(&state),
+                read_attempt: _,
+            } => ControlResponse::ToolResult {
+                result: match captured_context {
+                    Some(context) => {
+                        let call = evidence_read::agent::AgentCall {
+                            tool: name,
+                            arguments,
+                            selection: airk_mcp::read_attempt::AgentSelection {
+                                scope,
+                                workspaces: workspace.into_iter().collect(),
+                            },
+                            client: usage_client,
+                        };
+                        on_heap(|| evidence_read::agent::answer(&state, call, context)).await
+                    }
+                    None => evidence_read::agent::refused(
+                        airk_core::evidence_read::EvidenceRefused::ScopedReadUnavailable.error(),
+                    ),
+                },
             },
-            ControlMethod::AgentHookPromptContext {
-                cwd,
-                profile,
-                budget_ms,
-            } => ControlResponse::AgentHookPromptContext {
-                instance: state.instance,
-                detectors: agent_hooks::prompt_context(&state, &cwd, profile.as_deref(), budget_ms)
-                    .await,
-            },
-            // Client hook events (agent_assist decision A4): answered in the service, never failed.
-            ControlMethod::AgentHook { event } => ControlResponse::AgentHook {
-                reply: agent_hooks::event(&state, event).await,
-            },
-            ControlMethod::AgentHookReceipt { .. } => ControlResponse::Failure {
-                code: "console_method_not_reviewed".into(),
-            },
-            ControlMethod::AgentSessions { .. } => ControlResponse::Failure {
-                code: "workbench_trail_scope_required".into(),
-            },
-            ControlMethod::WorkbenchScoring { request } => {
-                workbench_scoring::response(&state, request, effect_check.is_none()).await
-            }
-            ControlMethod::AgentSettings { section } => agent_hooks::settings_read(&section),
-            ControlMethod::AgentSettingsApply { request } => {
-                agent_hooks::settings_apply(&request, false)
-            }
-            ControlMethod::WorkbenchRecordsOwner { .. }
-            | ControlMethod::WorkbenchPermissionApply { .. }
-            | ControlMethod::AgentSettingsApplyOwner { .. } => ControlResponse::Failure {
+            ControlMethod::AgentSettings { section } => agent_settings::read(&section),
+            ControlMethod::AgentSettingsApply { request } => agent_settings::apply(&request, false),
+            ControlMethod::AgentSettingsApplyOwner { .. } => ControlResponse::Failure {
                 code: "settings_owner_required".into(),
             },
-            method => state.management.request_guarded(method, effect_check).await,
+            method => {
+                let response = agent_usage::management_reply(&state.usage, method, |request| {
+                    state.management.request_guarded(request, effect_check)
+                })
+                .await;
+                setup_preview::attach(response).await
+            }
         };
         if shutdown {
             state
@@ -1426,22 +1227,15 @@ fn canonical_control(
     })
 }
 
-/// Accepted shutdown belongs to the service, independently of reply delivery.
-async fn update_resources(
-    state: &Arc<State>,
-    update: airk_supervisor::project_supervisor::ResourceUpdate,
-) -> ControlResponse {
-    #[cfg(feature = "local-inference")]
-    let before = workbench_scoring::runtime::resource_policy(state);
-    let response = state.supervisor.update_resources(update).await;
-    #[cfg(feature = "local-inference")]
-    if before != workbench_scoring::runtime::resource_policy(state) {
-        let ticket = state.scoring_runtime.reset_resources();
-        workbench_scoring::runtime::prewarm(state, ticket);
-    }
-    response
+#[cfg(test)]
+pub(crate) fn usage_retirement_for_test(
+    root: std::path::PathBuf,
+    log: airk_host::service_logs::Log,
+) -> impl Fn(airk_core::index_catalog::IndexId) + Send + Sync {
+    agent_usage::retirement_hook(Arc::new(agent_usage::Usage::new(root, log)))
 }
 
+/// Accepted shutdown belongs to the service, independently of reply delivery.
 async fn deliver_control_response(
     shutdown: &Notify,
     requested_shutdown: bool,
@@ -1453,66 +1247,89 @@ async fn deliver_control_response(
     write.await
 }
 
-fn scoring_owner_control(method: &ControlMethod) -> bool {
-    match method {
-        ControlMethod::WorkbenchScoring { request } => request.requires_owner(),
-        ControlMethod::AgentSettingsApply { request } => request.changes_workbench_scoring(),
-        _ => false,
-    }
-}
-
 /// The admin plane's calls reach this instance's own control endpoint, so
 /// they run the same canonical handlers as every pipe client.
 fn admin_dispatch(
     control: std::path::PathBuf,
     instance: airk_core::identity::Incarnation,
-    log: Option<airk_host::service_logs::Log>,
 ) -> airk_https::admin_plane::Dispatch {
     Arc::new(move |method: ControlMethod| {
         let control = control.clone();
-        let log = log.clone();
         Box::pin(async move {
             if matches!(
                 &method,
                 ControlMethod::AgentSettingsApplyOwner { .. }
-                    | ControlMethod::WorkbenchPermissionApply { .. }
-                    | ControlMethod::WorkbenchRegisterHelper { .. }
                     | ControlMethod::AgentSettingsApply { .. }
-                    | ControlMethod::WorkbenchRecordsOwner { .. }
-                    | ControlMethod::WorkbenchRecordDisclosure { .. }
-            ) || scoring_owner_control(&method)
-            {
+            ) {
                 return Ok(ControlResponse::Failure {
                     code: "owner_control_required".into(),
                 });
             }
-            let usage_document = matches!(method, ControlMethod::UsageDocument { .. });
-            let started = Instant::now();
-            let result = request_for_instance(&control, method, instance).await;
-            if usage_document && let (Some(log), Err(error)) = (log, &result) {
-                log.try_record_service_error(
-                    "admin_usage_dispatch",
-                    "admin_usage_i1_exchange_failed",
-                    format!(
-                        "forwarding elapsed_ms={} error={error:#}",
-                        started.elapsed().as_millis()
-                    ),
-                );
-            }
-            result
+            request_for_instance(&control, method, instance).await
         })
     })
 }
 
 pub async fn serve(root: &Path) -> Result<()> {
-    serve_with_idle(root, None).await
+    serve_foreground(root, None).await
 }
 
 /// Serve as an admitted private role (split step 3b.1e-2): once this instance
 /// holds the single-instance lease, a predecessor's pending lifecycle record
 /// is completed and an explicit start clears the saved Stop.
 pub async fn serve_admitted(root: &Path, mode: airk_core::install_record::StartMode) -> Result<()> {
-    serve_with_admission(root, None, Some(mode)).await
+    serve_with_admission(
+        root,
+        keep_running::IDLE_LIMIT,
+        Some(mode),
+        ServiceSource::Standard,
+    )
+    .await
+}
+
+/// The package verifies its own executable and private layout before
+/// requesting the same first-start, lifecycle and catalog admission.
+pub async fn serve_portable(
+    package: &airk_ipc::portable::Package,
+    mode: airk_core::install_record::StartMode,
+) -> Result<()> {
+    airk_ipc::portable::require_managed_service_stopped().await?;
+    serve_with_admission(
+        &package.control(),
+        keep_running::IDLE_LIMIT,
+        Some(mode),
+        ServiceSource::Portable(package),
+    )
+    .await
+}
+
+/// A scheduled login uses automatic admission, including the saved Stop.
+pub(crate) async fn serve_login_admitted(root: &Path) -> Result<()> {
+    let result = serve_admitted(root, airk_core::install_record::StartMode::Automatic).await;
+    login_start_result(result)
+}
+
+fn login_start_result(result: Result<()>) -> Result<()> {
+    match result {
+        Err(error)
+            if error.is::<ServiceAlreadyRunning>()
+                || error.is::<lifecycle::ServiceExplicitlyStopped>() =>
+        {
+            Ok(())
+        }
+        result => result,
+    }
+}
+
+#[derive(Debug)]
+struct ServiceAlreadyRunning;
+
+impl std::fmt::Display for ServiceAlreadyRunning {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(
+            "service_already_running: another AIRK service owns this control directory; use the running service (`airk service status`) instead of starting a second one",
+        )
+    }
 }
 
 /// Exactly one service owns a control root. While a live service holds the
@@ -1528,9 +1345,7 @@ fn acquire_single_instance(root: &Path) -> Result<airk_store::service::ServiceLe
             )
         });
         if held {
-            error.context(
-                "service_already_running: another AIRK service owns this control directory; use the running service (`airk runtime ensure`) instead of starting a second one",
-            )
+            error.context(ServiceAlreadyRunning)
         } else {
             error
         }
@@ -1549,7 +1364,9 @@ pub fn admit_required_runtime_fixture(control: &Path) -> Result<()> {
         .context("role_admission_refused: private runtime fixture root is invalid")
 }
 
-pub async fn serve_with_idle(root: &Path, idle_grace: Option<Duration>) -> Result<()> {
+/// `idle_limit` replaces the idle time after which a service that need not
+/// keep running ends.
+pub async fn serve_foreground(root: &Path, idle_limit: Option<Duration>) -> Result<()> {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     if airk_process::user_folders::i4_fixture_root().is_none()
         && let Some(fixture) =
@@ -1557,7 +1374,13 @@ pub async fn serve_with_idle(root: &Path, idle_grace: Option<Duration>) -> Resul
     {
         i4_fixture::admit_runtime(Path::new(&fixture), root)?;
     }
-    serve_with_admission(root, idle_grace, None).await
+    serve_with_admission(
+        root,
+        idle_limit.unwrap_or(keep_running::IDLE_LIMIT),
+        None,
+        ServiceSource::Standard,
+    )
+    .await
 }
 
 /// Run the regular foreground service with its disposable I4 record pinned.
@@ -1565,24 +1388,79 @@ pub async fn serve_with_idle(root: &Path, idle_grace: Option<Duration>) -> Resul
 pub async fn serve_i4_fixture(
     control: &Path,
     root: &Path,
-    idle_grace: Option<Duration>,
+    idle_limit: Option<Duration>,
 ) -> Result<()> {
     let _metadata = i4_fixture::admit(root, control)?;
-    #[cfg(feature = "test-support")]
-    airk_kernel::agent_code_fixture_clock::enable_for_admitted_i4();
-    serve_with_idle(control, idle_grace).await
+    evidence_read::delivery_gate::enable_for_admitted_i4();
+    let start = first_start::fixture_rendezvous_port()?
+        .map(|_| airk_core::install_record::StartMode::Explicit);
+    serve_with_admission(
+        control,
+        idle_limit.unwrap_or(keep_running::IDLE_LIMIT),
+        start,
+        ServiceSource::I4ForegroundFixture,
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+enum ServiceSource<'a> {
+    Standard,
+    Portable(&'a airk_ipc::portable::Package),
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    I4ForegroundFixture,
 }
 
 async fn serve_with_admission(
     root: &Path,
-    idle_grace: Option<Duration>,
+    idle_limit: Duration,
     admission: Option<airk_core::install_record::StartMode>,
+    source: ServiceSource<'_>,
 ) -> Result<()> {
-    let setup_start_guard = crate::setup_role::start_gate(root)?;
+    let mut admission = admission;
+    loop {
+        match serve_once(root, idle_limit, admission, source).await {
+            Err(error) if error.is::<checkpoint::LeaseExpired>() => {
+                admission = admission.map(|_| airk_core::install_record::StartMode::Automatic);
+            }
+            result => return result,
+        }
+    }
+}
+
+async fn serve_once(
+    root: &Path,
+    idle_limit: Duration,
+    admission: Option<airk_core::install_record::StartMode>,
+    source: ServiceSource<'_>,
+) -> Result<()> {
+    let started = Instant::now();
+    let (portable_locations, setup_start_guard) = match source {
+        ServiceSource::Standard => (None, crate::setup_role::start_gate(root)?),
+        ServiceSource::Portable(package) => {
+            let locations = package.locations()?;
+            airk_host::service_locations::adopt(airk_host::service_locations::installed(
+                &locations,
+            )?)?;
+            (Some(locations), None)
+        }
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        ServiceSource::I4ForegroundFixture => {
+            (None, crate::setup_role::start_gate_for_i4_fixture(root)?)
+        }
+    };
+    airk_store::service::registry::catalog::genesis::refuse_retired_upgrade(root)?;
     airk_host::install_layout::validate_control_root(root)?;
-    airk_installer::runtime_install::require_baseline_service(root)?;
+    if portable_locations.is_none() {
+        airk_installer::runtime_install::require_baseline_service(root)?;
+    }
     local_ipc::prepare_root(root)?;
     let lease = acquire_single_instance(root)?;
+    checkpoint::recover_expired_predecessor(
+        lease.root(),
+        std::time::SystemTime::now(),
+        airk_host::runtime_pair::current_executable_sha256,
+    )?;
     let instance = new_instance_id()?;
     // A legacy control ownership receipt may need to open the registry.
     let startup =
@@ -1619,20 +1497,25 @@ async fn serve_with_admission(
     }
     lifecycle::require_saved_start(root)?;
     let ownership = Arc::new(lease);
-    let started = Instant::now();
     let (log, log_guard) = startup.start();
     service_startup_diagnostic(started, "service_started");
     let result = run_resident(
-        root,
-        idle_grace,
+        idle_limit,
         &ownership,
         setup_start_guard,
         instance,
         &log,
+        portable_locations,
         started,
     )
     .await;
     drop(log_guard);
+    if result
+        .as_ref()
+        .is_err_and(|error| error.is::<checkpoint::LeaseExpired>())
+    {
+        return result;
+    }
     terminal::record(&log, result)
 }
 
@@ -1646,14 +1529,15 @@ fn service_startup_diagnostic(started: Instant, phase: &'static str) {
 }
 
 async fn run_resident(
-    root: &Path,
-    idle_grace: Option<Duration>,
+    idle_limit: Duration,
     ownership: &Arc<airk_store::service::ServiceLease>,
     setup_start_guard: Option<airk_ipc::private_record::PrivateLock>,
     instance: Incarnation,
     log: &airk_host::service_logs::Log,
+    portable_locations: Option<airk_core::install_record::Locations>,
     started: Instant,
 ) -> Result<()> {
+    let root = ownership.root();
     ownership
         .prepare_control_endpoint()
         .context(terminal::Failure::ControlBind)?;
@@ -1696,6 +1580,10 @@ async fn run_resident(
                             "catalog_authority_not_ready"
                         );
                             registry.record_service_instance(ownership, instance)?;
+                            if let Some(installed) = airk_host::service_locations::adopted(root)? {
+                                registry
+                                    .record_installed_locations(ownership, installed.paths())?;
+                            }
                             airk_host::install_layout::record_registry_root(
                                 ownership,
                                 catalog.namespace,
@@ -1713,7 +1601,11 @@ async fn run_resident(
         Err(error) if error.is::<airk_store::service::registry::catalog::AdmissionPending>() => {
             return Err(error);
         }
-        Err(error) if error.is::<airk_store::service::registry::RegistryWalRefusal>() => {
+        Err(error)
+            if error.is::<airk_store::service::registry::RegistryWalRefusal>()
+                || error
+                    .is::<airk_store::service::registry::catalog::RegistrySchemaUnsupported>() =>
+        {
             return Err(error);
         }
         Err(_) => None,
@@ -1729,14 +1621,17 @@ async fn run_resident(
         root.canonicalize()?,
         instance,
         policy.clone(),
-        sources.process_id.clone(),
         sources.telemetry_complete.clone(),
+        sources.continuity(),
         log.clone(),
         ownership.clone(),
         airk_supervisor::runtime_metadata::project_worker_hooks(),
     )?;
+    let root_probes = Arc::new(root_probes::RootProbes::default());
+    let eyes = root_probes::eyes(root_probes.clone());
     // The listener still waits for exact predecessor recovery through Attach
     // and for saved fence restoration by the registry actor.
+    let usage = Arc::new(agent_usage::Usage::new(root.canonicalize()?, log.clone()));
     let catalog_binding = match catalog_at_start {
         Some((gate, registry)) => {
             service_startup_diagnostic(started, "catalog_attach_begin");
@@ -1746,6 +1641,8 @@ async fn run_resident(
                 control,
                 gate,
                 registry,
+                eyes: eyes.clone(),
+                on_missing_retired: Some(Arc::new(agent_usage::retirement_hook(usage.clone()))),
             })
         }
         None => {
@@ -1778,42 +1675,14 @@ async fn run_resident(
     service_startup_diagnostic(started, "control_bound");
     let plane = windows(instance, root.canonicalize()?, catalog_gate.clone());
     let catalog_gate_for_agents = catalog_gate.clone();
-    // The A2 read runs in process; `State` is bound once it exists.
+    // These reads run in process; `State` is bound once it exists.
     let reader_state: Arc<std::sync::OnceLock<std::sync::Weak<State>>> =
         Arc::new(std::sync::OnceLock::new());
-    let usage_state = reader_state.clone();
     let admin = airk_https::admin_plane::AdminPlane::new(
-        admin_dispatch(root.canonicalize()?, instance, Some(log.clone())),
+        admin_dispatch(root.canonicalize()?, instance),
         instance,
     )
-    .with_usage_document(Arc::new(move |method| {
-        let state = usage_state.get().and_then(std::sync::Weak::upgrade);
-        Box::pin(async move {
-            let Some(state) =
-                state.filter(|state| !state.draining.load(std::sync::atomic::Ordering::Acquire))
-            else {
-                return Ok(ControlResponse::Failure {
-                    code: "service_draining".into(),
-                });
-            };
-            let ControlMethod::UsageDocument { project, read } = method else {
-                anyhow::bail!("expected a usage document read");
-            };
-            Ok(usage::document(&state.control_root, project, read).await)
-        })
-    }))
     .with_scope_check(admin_scope_check(root.canonicalize()?));
-    let log_catalog = root.canonicalize()?;
-    let log_state = reader_state.clone();
-    let admin = admin.with_scoped_log_reader(
-        Arc::new(move |request, selection, grant, context| {
-            let state = log_state.get().and_then(std::sync::Weak::upgrade);
-            Box::pin(scoped_logs::read_selected(
-                state, request, selection, grant, context,
-            ))
-        }),
-        Arc::new(move || Box::pin(open_reads::listing_for_logs(log_catalog.clone()))),
-    );
     let catalog_state = reader_state.clone();
     let admin = admin.with_browser_catalog(Arc::new(move || {
         let state = catalog_state.get().and_then(std::sync::Weak::upgrade);
@@ -1822,9 +1691,56 @@ async fn run_resident(
             open_reads::listing(&state, true).await
         })
     }));
-    let admin = admin
-        .with_browser_workbench(browser_workbench::admin_handler(reader_state.clone()))
-        .with_browser_event_source(browser_workbench::event_source(reader_state.clone()));
+    let evidence_state = reader_state.clone();
+    let admin = admin.with_browser_evidence(Arc::new(move |read, context| {
+        let state = evidence_state.get().and_then(std::sync::Weak::upgrade);
+        Box::pin(async move {
+            match state {
+                Some(state) => browser_evidence::response(&state, read, context).await,
+                None => ControlResponse::Failure {
+                    code: "service_draining".into(),
+                },
+            }
+        })
+    }));
+    // Personal skills need no index, source or catalog, so they need no `State`.
+    let skill_state = root.canonicalize()?;
+    let admin = admin.with_browser_skills(Arc::new(move || {
+        let profile = airk_ipc::personal_skills::Profile::of_account()?;
+        Ok(airk_ipc::personal_skills::PersonalSkills::of_release(
+            profile,
+            skill_state.clone(),
+        ))
+    }));
+    let startup_state = reader_state.clone();
+    let admin = admin.with_browser_agent_setup(
+        {
+            use airk_ipc::agent_clients::setup::ClientSettings;
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            if let Some(root) = airk_process::user_folders::i4_fixture_root() {
+                let home = root.join("profile");
+                use airk_ipc::agent_clients::UserEnv;
+                ClientSettings::new(UserEnv {
+                    home: Some(home.to_string_lossy().into_owned()),
+                    appdata: Some(home.join("AppData/Roaming").to_string_lossy().into_owned()),
+                    ..UserEnv::default()
+                })
+            } else {
+                ClientSettings::of_process()
+            }
+            #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
+            ClientSettings::of_process()
+        },
+        Arc::new(move |change, allowed| {
+            let state = startup_state.get().and_then(std::sync::Weak::upgrade);
+            Box::pin(async move { login::startup_settings(state, change, allowed).await })
+        }),
+    );
+    let usage_state = reader_state.clone();
+    let admin = admin.with_agent_usage(Arc::new(move || {
+        let state = usage_state.get().and_then(std::sync::Weak::upgrade);
+        Box::pin(async move { agent_usage::read(&*state.ok_or("service_draining")?).await })
+    }));
     let policy_state = reader_state.clone();
     let admin = admin.with_delivery_guard_factory(Arc::new(move |context| {
         let state = policy_state
@@ -1839,22 +1755,27 @@ async fn run_resident(
             .with_selection_reader(admin_selection_reader(reader_state.clone())),
         None => admin,
     };
+    let is_portable = portable_locations.is_some();
     let state = Arc::new(State {
         draining: std::sync::atomic::AtomicBool::new(false),
-        #[cfg(feature = "local-inference")]
-        scoring_runtime: Default::default(),
         http: std::sync::OnceLock::new(),
-        checkpoint: Arc::new(checkpoint::Coordinator::new(root)?),
+        checkpoint: Arc::new(checkpoint::Coordinator::new(root, started)?),
         control_root: root.canonicalize()?,
+        portable_locations,
         instance,
         policy: policy.clone(),
         started: Instant::now(),
         last_client_activity: Mutex::new(Instant::now()),
+        keep_running: Mutex::new(lifecycle::keep_running(root)),
+        settings_reads: Default::default(),
+        login_startup: Mutex::new(()),
         user: local_ipc::current_user()?,
         executable_sha256: airk_host::runtime_pair::current_executable_sha256()?,
-        runtime_sha256: airk_installer::runtime_install::installed_identity(
-            &std::env::current_exe()?,
-        )?,
+        runtime_sha256: if is_portable {
+            None
+        } else {
+            airk_installer::runtime_install::installed_identity(&std::env::current_exe()?)?
+        },
         shutdown: Notify::new(),
         management,
         supervisor,
@@ -1869,18 +1790,11 @@ async fn run_resident(
         selection_control,
         admin: Arc::new(admin),
         agents: Mutex::new(agents(instance, catalog_gate_for_agents)),
-        agent_hooks: Mutex::new(agent_hooks::Hooks::default()),
-        workbench_reads: crate::workbench_records::reads::Owner::new()?,
-        browser_workbench: browser_workbench::Registry::default(),
-        record_transfer_reviews: record_transfer::Reviews::default(),
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        recording: std::sync::OnceLock::new(),
+        root_probes,
+        eyes,
+        usage,
     });
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    let _recording = recording::Recording::start(&state).ok();
-    agent_hooks::install_settings(&state.control_root);
-    #[cfg(feature = "local-inference")]
-    workbench_scoring::runtime::prewarm(&state, state.scoring_runtime.ticket());
+    agent_settings::install_settings(&state.control_root);
     let _ = reader_state.set(Arc::downgrade(&state));
     let mut http_task = if let Some((owner, task)) =
         http::Owner::start(&state, ownership.clone()).context(terminal::Failure::HttpStart)?
@@ -1912,6 +1826,10 @@ async fn run_resident(
     agent_sweep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut idle_tick = tokio::time::interval(Duration::from_secs(1));
     idle_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut usage_tick = tokio::time::interval(agent_usage::SAVE_EVERY);
+    usage_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut usage_save = JoinSet::new();
+    let mut restart_after_checkpoint = false;
     loop {
         tokio::select! {
             _ = http_maintenance.tick(), if http_task.is_some() => {
@@ -1924,12 +1842,7 @@ async fn run_resident(
                 terminal::Failure::HttpOwner.join(outcome)?;
                 return Err(terminal::Failure::HttpOwner.into());
             },
-            stream = async {
-                #[cfg(windows)]
-                { listener.accept_observed().await }
-                #[cfg(not(windows))]
-                { listener.accept().await }
-            } => {
+            stream = listener.accept() => {
                 let stream = match stream {
                     Ok(stream) => stream,
                     Err(error) if error.downcast_ref::<local_ipc::PeerRejected>().is_some() => {
@@ -1937,48 +1850,50 @@ async fn run_resident(
                     },
                     Err(error) => return Err(error.context(terminal::Failure::ControlAccept)),
                 };
-                #[cfg(windows)]
-                let (stream, peer) = stream;
                 if let Ok(permit) = admission.clone().try_acquire_owned() {
                     let state = state.clone();
                     let connection_log=log.clone();
                     connections.spawn(async move { let _permit = permit;
-                        let result=connection(stream, state, #[cfg(windows)] peer).await;
+                        let result=on_heap(|| connection(stream, state)).await;
                         if result.is_err(){connection_log.record(airk_core::service_logs::LogKind::ConnectionFailed,None,None);}
                         result
                     });
                 } else {log.record(airk_core::service_logs::LogKind::ControlCapacity,None,None);}
             },
             _ = agent_sweep.tick() => {
-                let dropped = state.agents.lock().map(|mut agents| agents.sweep());
-                if let Ok(dropped) = dropped {
-                    revoke_agent_dropped(&state, dropped);
+                // Lease admission uses the same plane-then-gate order.
+                let revoked = state.agents.lock().map(|mut agents| {
+                    revoke_nonces_in_gate(state.catalog_gate.as_ref(), agents.sweep().into_nonces())
+                });
+                if let Ok(revoked) = revoked {
+                    revoke_scopes(&state, revoked);
                 }
             },
             _ = state.shutdown.notified() => {log.record(airk_core::service_logs::LogKind::ShutdownRequested,None,None);break},
-            _ = idle_tick.tick(), if idle_grace.is_some() => {
-                if state.checkpoint.has_active_requests() || !state.management.can_idle_exit() || !state.supervisor.can_idle_exit() || !state.sources.can_idle_exit() {
-                    if let Ok(mut activity)=state.last_client_activity.lock() { *activity=Instant::now(); }
-                    continue;
+            _ = idle_tick.tick() => {
+                if let Some(restart) = state.checkpoint.expire_fence(
+                    &state.executable_sha256, Instant::now(), std::time::SystemTime::now(),
+                )? {
+                    restart_after_checkpoint = restart;
+                    log.record(airk_core::service_logs::LogKind::ShutdownRequested, None,None);
+                    break;
                 }
-                if state.management.can_idle_exit() && state.supervisor.can_idle_exit() && state.sources.can_idle_exit() && connections.is_empty() && !workbench_scoring::busy(&state)
-                    && state.last_client_activity.lock().is_ok_and(|activity| activity.elapsed() >= idle_grace.unwrap_or(Duration::MAX)) {
+                if keep_running::idle_ended(&state, !connections.is_empty(), idle_limit) {
                     log.record(airk_core::service_logs::LogKind::IdleExit,None,None);
                     break;
                 }
             },
             signal = tokio::signal::ctrl_c() => { signal.context(terminal::Failure::Signal)?; log.record(airk_core::service_logs::LogKind::SignalExit,None,None);break; },
             _ = connections.join_next(), if !connections.is_empty() => {},
+            _ = usage_tick.tick(), if usage_save.is_empty() => {
+                usage_save.spawn(agent_usage::tick(state.clone()));
+            },
+            _ = usage_save.join_next(), if !usage_save.is_empty() => {},
         }
     }
     state
         .draining
         .store(true, std::sync::atomic::Ordering::Release);
-    #[cfg(feature = "local-inference")]
-    {
-        state.scoring_runtime.close().await;
-    }
-    state.browser_workbench.close();
     if let Some(owner) = state.http.get() {
         owner.stop().context(terminal::Failure::Drain)?;
     }
@@ -1991,6 +1906,11 @@ async fn run_resident(
     })
     .await;
     connections.shutdown().await;
+    // No call is answered any more, so this save has the last counts.
+    usage_save.shutdown().await;
+    let usage = state.usage.clone();
+    let last = tokio::task::spawn_blocking(move || usage.save(agent_usage::today()));
+    let _ = tokio::time::timeout(stop_budget::USAGE_SAVE, last).await;
     // Service end (selection authority §3.3): revoke every window grant's
     // nonce before the workers drain; no handler holds the windows lock now.
     let ended = match state.windows.lock() {
@@ -2028,6 +1948,10 @@ async fn run_resident(
     // Supervisors and workers have drained: the accepted record advances.
     if let Some(record) = accepted {
         lifecycle::finish_drain(root, &record).context(terminal::Failure::Drain)?;
+        return Ok(());
+    }
+    if restart_after_checkpoint {
+        return Err(checkpoint::LeaseExpired.into());
     }
     Ok(())
 }
@@ -2060,15 +1984,20 @@ mod connection_failure_tests {
     use tokio::io::AsyncReadExt;
 
     #[tokio::test]
-    async fn web_forwarder_rejects_record_policy_before_opening_owner_pipe() -> Result<()> {
+    async fn web_forwarder_rejects_an_owner_change_before_opening_the_owner_pipe() -> Result<()> {
         let temp = airk_host::test_support::tempdir()?;
         let forward = admin_dispatch(
             temp.path().join("unavailable-owner-control"),
             Incarnation::from_bytes([15; 16]),
-            None,
         );
-        let denied = forward(ControlMethod::WorkbenchRecordDisclosure {
-            full_text: Some(true),
+        let denied = forward(ControlMethod::AgentSettingsApplyOwner {
+            request: airk_core::agent_assist::settings::SettingsApply {
+                expected_revision: "1".into(),
+                section: String::new(),
+                changes: Vec::new(),
+                restore_all: true,
+                remove_section: false,
+            },
         })
         .await?;
         assert!(matches!(
@@ -2392,6 +2321,21 @@ mod connection_setup_contract_tests {
             connection_failure_code(&error, "scoped_connection_unavailable"),
             "catalog_connection_busy"
         );
+    }
+    /// A look at the registered folders that did not come in time, or that no
+    /// longer fits the rows, says nothing about the scope. The agent may repeat
+    /// its call.
+    #[test]
+    fn a_look_that_did_not_come_in_time_may_be_repeated() {
+        use airk_store::service::registry::{SavedScopeExpired, catalog::look::LookMissing};
+        let expired = anyhow::Error::new(SavedScopeExpired);
+        let missing = anyhow::Error::new(LookMissing(Default::default()));
+        for error in [expired, missing] {
+            let error = error.context("catalog_connection_outcome_unknown");
+            for fallback in ["scoped_connection_unavailable", "scoped_read_unavailable"] {
+                assert_eq!(connection_failure_code(&error, fallback), "registry_busy");
+            }
+        }
     }
     #[test]
     fn only_known_typed_pre_query_pending_errors_become_busy_codes() {

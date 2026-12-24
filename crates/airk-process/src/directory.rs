@@ -10,14 +10,18 @@ use std::{
     sync::Arc,
 };
 
+mod entries;
+#[cfg(target_os = "linux")]
+mod host_link;
 mod mutation;
 mod pending;
+pub use entries::EntryKind;
 pub use pending::PendingFileProof;
 pub mod publication;
 #[cfg(windows)]
 mod streams;
 #[cfg(windows)]
-pub use streams::require_default_stream;
+pub use streams::{directory_has_streams, require_default_stream};
 
 /// Native identity facts from an open handle, without a persisted encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +42,13 @@ pub fn identity(file: &File) -> io::Result<ObjectIdentity> {
     platform::identity(file)
 }
 
+/// Mark an exclusively created file for deletion using the creation handle.
+/// The handle must still be held by its creator and grant DELETE access.
+#[cfg(windows)]
+pub fn discard_created_file(file: &File) -> io::Result<()> {
+    platform::dispose(file)
+}
+
 #[derive(Debug)]
 struct Node {
     file: File,
@@ -46,13 +57,70 @@ struct Node {
     parent: Option<Arc<Node>>,
 }
 
-/// A directory opened without following any path component's redirection.
+/// A directory opened without following any path component's redirection,
+/// except that `open` on Linux follows a host link above it (`host_link`).
 /// Children open relative to its pinned object on Unix. Windows retains
 /// no-delete-share handles for every component to pin their names as well.
 #[derive(Clone, Debug)]
 pub struct OpenedDirectory {
     node: Arc<Node>,
     path: PathBuf,
+}
+
+/// Shares equivalent open objects within one directory observation on Unix.
+/// Each name still opens relative to its freshly checked parent. Weak cache
+/// entries never extend custody.
+#[derive(Default)]
+pub struct DirectoryHandles {
+    #[cfg(unix)]
+    live: std::collections::BTreeMap<PathBuf, std::sync::Weak<Node>>,
+}
+
+impl DirectoryHandles {
+    pub fn open(&mut self, path: &Path) -> io::Result<OpenedDirectory> {
+        #[cfg(unix)]
+        {
+            OpenedDirectory::open_with(path, |directory| self.retain(directory))
+        }
+        #[cfg(windows)]
+        OpenedDirectory::open(path)
+    }
+
+    pub fn open_child(
+        &mut self,
+        parent: &OpenedDirectory,
+        name: &OsStr,
+    ) -> io::Result<OpenedDirectory> {
+        let directory = parent.open_child(name)?;
+        #[cfg(unix)]
+        {
+            self.retain(directory)
+        }
+        #[cfg(windows)]
+        Ok(directory)
+    }
+
+    #[cfg(unix)]
+    fn retain(&mut self, mut directory: OpenedDirectory) -> io::Result<OpenedDirectory> {
+        if let Some(previous) = self
+            .live
+            .get(&directory.path)
+            .and_then(std::sync::Weak::upgrade)
+        {
+            let same_parent = match (&previous.parent, &directory.node.parent) {
+                (Some(old), Some(now)) => Arc::ptr_eq(old, now),
+                (None, None) => true,
+                _ => false,
+            };
+            if same_parent && identity(&previous.file)? == directory.identity()? {
+                directory.node = previous;
+                return Ok(directory);
+            }
+        }
+        self.live
+            .insert(directory.path.clone(), Arc::downgrade(&directory.node));
+        Ok(directory)
+    }
 }
 
 #[cfg(windows)]
@@ -156,31 +224,63 @@ fn require_directory(file: &File) -> io::Result<()> {
     Ok(())
 }
 
+/// The directory `name` below `parent`, opened without following a link.
+fn open_node(parent: &Arc<Node>, name: &OsStr, path: &Path) -> io::Result<Arc<Node>> {
+    let file = platform::open_child(&parent.file, name, path)?;
+    require_directory(&file)?;
+    Ok(Arc::new(Node {
+        file,
+        parent: Some(Arc::clone(parent)),
+    }))
+}
+
 impl OpenedDirectory {
     pub fn open(path: &Path) -> io::Result<Self> {
+        Self::open_with(path, Ok)
+    }
+
+    fn open_with(path: &Path, retain: impl FnMut(Self) -> io::Result<Self>) -> io::Result<Self> {
+        Self::walk(
+            path,
+            retain,
+            #[cfg(target_os = "linux")]
+            host_link::administrators,
+        )
+    }
+
+    fn walk(
+        path: &Path,
+        mut retain: impl FnMut(Self) -> io::Result<Self>,
+        #[cfg(target_os = "linux")] trust: host_link::Trust,
+    ) -> io::Result<Self> {
         let (root, names) = split_absolute(path)?;
         let file = platform::open_root(&root)?;
         require_directory(&file)?;
-        let mut directory = Self {
+        let mut directory = retain(Self {
             node: Arc::new(Node { file, parent: None }),
             path: root,
+        })?;
+        let Some((last, above)) = names.split_last() else {
+            return Ok(directory);
         };
-        for name in names {
-            directory = directory.open_child(&name)?;
+        #[cfg(target_os = "linux")]
+        let mut links = host_link::LINKS;
+        for name in above {
+            let child = directory.open_child(name);
+            #[cfg(target_os = "linux")]
+            let child = child
+                .or_else(|refused| host_link::follow(&directory, name, refused, &mut links, trust));
+            directory = retain(child?)?;
         }
-        Ok(directory)
+        // The opened folder itself is never reached through a link.
+        retain(directory.open_child(last)?)
     }
 
     pub fn open_child(&self, name: &OsStr) -> io::Result<Self> {
         validate_child_name(name)?;
         let path = self.path.join(name);
-        let file = platform::open_child(&self.node.file, name, &path)?;
-        require_directory(&file)?;
         Ok(Self {
-            node: Arc::new(Node {
-                file,
-                parent: Some(Arc::clone(&self.node)),
-            }),
+            node: open_node(&self.node, name, &path)?,
             path,
         })
     }
@@ -189,7 +289,9 @@ impl OpenedDirectory {
         identity(&self.node.file)
     }
 
-    /// Pinned ancestors, starting with the immediate parent.
+    /// Pinned ancestors, starting with the immediate parent. These are the
+    /// folders that the walk opened: behind a host link they are those of the
+    /// link's target, not the components of the requested path.
     pub fn ancestor_files(&self) -> impl Iterator<Item = &File> {
         std::iter::successors(self.node.parent.as_deref(), |node| node.parent.as_deref())
             .map(|node| &node.file)
@@ -246,25 +348,12 @@ impl OpenedDirectory {
         validate_child_name(name)?;
         #[cfg(windows)]
         {
-            use std::os::windows::fs::OpenOptionsExt;
-            use windows_sys::Win32::Storage::FileSystem::{
-                DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-                FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
-                READ_CONTROL,
-            };
-            let child = std::fs::OpenOptions::new()
-                .read(true)
-                .access_mode(DELETE | FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | READ_CONTROL)
-                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(self.path.join(name))?;
-            require_directory(&child)?;
-            if identity(&child)? != expected {
-                return Err(invalid("directory removal identity mismatch"));
+            let is_expected = |child: &File| Ok(identity(child)? == expected);
+            if self.remove_verified_directory(name, is_expected)? {
+                Ok(())
+            } else {
+                Err(invalid("directory removal identity mismatch"))
             }
-            platform::dispose(&child)?;
-            drop(child);
-            self.sync_all()
         }
         #[cfg(unix)]
         {
@@ -286,42 +375,8 @@ impl OpenedDirectory {
         validate_child_name(name)?;
         #[cfg(windows)]
         {
-            use std::os::windows::fs::OpenOptionsExt;
-            use windows_sys::Win32::Storage::FileSystem::{
-                DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_SHARE_READ,
-            };
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .access_mode(DELETE | FILE_GENERIC_READ)
-                .share_mode(FILE_SHARE_READ)
-                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(self.path.join(name))?;
-            mutation::require_file(&file)?;
-            let original_identity = identity(&file)?;
-            // Pending deletion freezes every stream name; default-stream share
-            // exclusion alone does not prevent a concurrent new ADS.
-            platform::set_disposition(&file, true)?;
-            let mut pending = PendingRemoval {
-                file,
-                restore: true,
-            };
-            let checked = (|| {
-                let proof = PendingFileProof::new(&pending.file, original_identity)?;
-                self.require_default_stream(name, &pending.file)?;
-                predicate(&mut pending.file, &proof)
-            })();
-            match checked {
-                Ok(true) => {}
-                other => {
-                    platform::set_disposition(&pending.file,false).map_err(|restore|io::Error::new(restore.kind(),format!("file deletion refusal could not restore pending state: {restore}; original result: {other:?}")))?;
-                    pending.restore = false;
-                    return other;
-                }
-            }
-            pending.restore = false;
-            drop(pending);
-            self.sync_all()?;
-            Ok(true)
+            let file = self.open_for_removal(name)?;
+            self.dispose_if(name, file, predicate)
         }
         #[cfg(unix)]
         {
@@ -331,6 +386,57 @@ impl OpenedDirectory {
                 "exact opened-file disposition is unqualified on Unix",
             ))
         }
+    }
+
+    #[cfg(windows)]
+    fn open_for_removal(&self, name: &OsStr) -> io::Result<File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_SHARE_READ,
+        };
+        validate_child_name(name)?;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .access_mode(DELETE | FILE_GENERIC_READ)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(self.path.join(name))?;
+        mutation::require_file(&file)?;
+        Ok(file)
+    }
+
+    #[cfg(windows)]
+    fn dispose_if(
+        &self,
+        name: &OsStr,
+        file: File,
+        predicate: impl FnOnce(&mut File, &PendingFileProof) -> io::Result<bool>,
+    ) -> io::Result<bool> {
+        let original_identity = identity(&file)?;
+        // Pending deletion freezes every stream name; default-stream share
+        // exclusion alone does not prevent a concurrent new ADS.
+        platform::set_disposition(&file, true)?;
+        let mut pending = PendingRemoval {
+            file,
+            restore: true,
+        };
+        let checked = (|| {
+            let proof = PendingFileProof::new(&pending.file, original_identity)?;
+            self.require_default_stream(name, &pending.file)?;
+            predicate(&mut pending.file, &proof)
+        })();
+        match checked {
+            Ok(true) => {}
+            other => {
+                platform::set_disposition(&pending.file,false).map_err(|restore|io::Error::new(restore.kind(),format!("file deletion refusal could not restore pending state: {restore}; original result: {other:?}")))?;
+                pending.restore = false;
+                return other;
+            }
+        }
+        pending.restore = false;
+        drop(pending);
+        self.sync_all()?;
+        Ok(true)
     }
 }
 

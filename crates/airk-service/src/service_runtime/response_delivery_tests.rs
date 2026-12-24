@@ -7,6 +7,40 @@ use airk_core::{
 };
 use airk_store::service::registry::ServiceRegistry;
 
+/// A caller that waits keeps its read; one that closes its connection ends it.
+#[tokio::test]
+async fn a_closed_connection_cancels_the_read_and_a_waiting_one_does_not() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let cancelled = AtomicBool::new(false);
+    let (mut service, caller) = tokio::io::duplex(64);
+    let answer = until_closed(
+        &mut service,
+        || cancelled.store(true, Ordering::SeqCst),
+        async {
+            tokio::task::yield_now().await;
+            "complete"
+        },
+    )
+    .await;
+    assert_eq!(answer, "complete");
+    assert!(!cancelled.load(Ordering::SeqCst));
+
+    drop(caller);
+    let stopped = tokio::sync::Notify::new();
+    let answer = tokio::time::timeout(
+        Duration::from_secs(5),
+        until_closed(&mut service, || stopped.notify_one(), async {
+            // The work ends only because it is told to.
+            stopped.notified().await;
+            "cancelled"
+        }),
+    )
+    .await
+    .expect("the closed connection did not end the read");
+    assert_eq!(answer, "cancelled");
+}
+
 async fn accepted_lifecycle_survives_failed_delivery(action: LifecycleAction) -> Result<()> {
     let directory = airk_host::test_support::tempdir()?;
     let root = directory.path().canonicalize()?;
@@ -75,7 +109,14 @@ async fn native_delivery_diagnostics_follow_the_final_admin_chunk() -> Result<()
                 done,
             },
         };
-        super::policy_writer::write_response(&mut writer, &context, None, &response, 1024).await?;
+        super::policy_writer::write_response(
+            &mut writer,
+            &context,
+            super::policy_writer::Form::Other,
+            &response,
+            1024,
+        )
+        .await?;
         if done {
             observed.try_recv()?;
         } else {

@@ -87,13 +87,6 @@ pub enum SourceRelation {
     ContainedBy,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RootObservationBasis {
-    LegacyOwnerAndWatchCache,
-    CatalogSources,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceRelationship {
@@ -161,14 +154,12 @@ pub struct SourceRelationships {
     pub namespace: Incarnation,
     pub observed_unix_ms: u64,
     pub root: String,
-    pub basis: RootObservationBasis,
     pub selected_bindings: Option<Vec<ProjectBinding>>,
     pub relationships: Vec<SourceRelationship>,
     pub matching_roots: usize,
     pub inspected_roots: usize,
     pub root_metadata_bytes: usize,
-    pub cached_alias_metadata_bytes: usize,
-    /// Legacy watcher caches cannot prove every configured alias is known.
+    /// Folders whose saved source list is still being completed.
     pub unknown_assignment_indexes: usize,
     pub snapshot: Sha256Digest,
     pub truncated: bool,

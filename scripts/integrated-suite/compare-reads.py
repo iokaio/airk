@@ -1,23 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Compare retained CLI and I3 bodies and sample the installed MCP transport."""
+"""Compare retained read replies of the command line, the browser and the editor."""
 
 from copy import deepcopy
 import json
-import math
 from pathlib import Path
 import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from combined_evidence import HEADER_REFERENCE, HEADER_SCHEMA, header_templates, member_result  # noqa: E402
-from http_fixture import (  # noqa: E402
-    McpClient,
-    parity_envelope,
-    parity_value,
-    read_endpoint,
-    scope_value,
-    validate_native_identity,
-)
+from http_fixture import parity_value  # noqa: E402
 
 
 def load(path):
@@ -74,13 +66,13 @@ def normalize_cli_member(value, allocation=None):
     read = value.get("read", {})
     if read.get("basis") == "same_path_observation" and read.get("status") == "content":
         owner_digest(read, "validator")
-    if value.get("schema") == "airk.agent.document/1":
+    if value.get("schema") == "airk.agent.document/2":
         continuation = value.get("continuation")
         if continuation is not None:
-            parsed = re.fullmatch(r"airk-doc1:([a-f0-9]{64}):([0-9]+):([0-9]+)", continuation)
+            parsed = re.fullmatch(r"airk-doc2:([a-f0-9]{64}):([0-9]+):([0-9]+)", continuation)
             if not parsed:
                 raise ValueError("Document continuation has an unknown shape.")
-            value["continuation"] = {"kind": "airk-doc1", "row": int(parsed[2]), "offset": int(parsed[3])}
+            value["continuation"] = {"kind": "airk-doc2", "row": int(parsed[2]), "offset": int(parsed[3])}
         owner_digest(value.get("delivery_observation", {}).get("receipt", {}), "scope_identity")
 
 
@@ -143,92 +135,6 @@ def cli_comparison_copy(raw):
     return parity_value(value)
 
 
-SCORING_META = "airk.workbench.search-scoring/1"
-
-
-def normalize_upgrade_scoring(envelope):
-    scoring = (envelope.get("_meta") or {}).get(SCORING_META)
-    if not isinstance(scoring, dict) or scoring.get("state") != "scored":
-        return
-    if not isinstance(scoring.get("profile_sha256"), str):
-        raise ValueError("Scored Search did not advertise a profile digest.")
-    owner_digest(scoring, "profile_sha256")
-    count = scoring["ordinary_count"]
-    ranks = [row["ordinary_rank"] for row in scoring["scored"]]
-    if (type(count) is not int or not all(type(rank) is int and 1 <= rank <= count for rank in ranks)
-            or len(set(ranks)) != len(ranks)):
-        raise ValueError("Search scoring does not refer to distinct retained ordinary ranks.")
-    for row in scoring["scored"]:
-        score = row.get("score")
-        if type(score) not in (int, float) or not math.isfinite(score):
-            raise ValueError("Search scoring omitted a finite score for a retained rank.")
-        row["score"] = "<score-for-profile>"
-
-
-def upgrade_comparison_copy(envelope):
-    """Compare one read before and after an upgrade or service restart.
-
-    The scope fingerprint and the saved-source verification digests hash the
-    in-memory grant, which carries the service instance and grant nonce
-    (`SelectionScopeRef`), so a new service draws new values for an unchanged
-    scope. They keep their digest-shape check and become the same owner
-    placeholder as in text mode. Selection identity, catalog revision,
-    members, publication and results stay exact.
-    """
-    value = parity_envelope(envelope)
-    if isinstance(value, dict):
-        normalize_upgrade_scoring(value)
-    for block in value.get("content", []) if isinstance(value, dict) else []:
-        if isinstance(block, dict) and isinstance(block.get("text"), dict):
-            normalize_cli_member(block["text"])
-    if isinstance(value, dict) and isinstance(value.get("structuredContent"), dict):
-        normalize_cli_member(value["structuredContent"])
-    return value
-
-
-def check_same(paths):
-    before, after = (upgrade_comparison_copy(load(path)) for path in paths)
-    if before != after:
-        differences = ", ".join(difference_paths(before, after))
-        raise ValueError(f"Complete result changed across upgrade at: {differences}")
-    print("Complete results match across upgrade after timing and read-owner normalization.")
-
-
-def expected_policy_contract(version):
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        raise ValueError(f"Invalid AIRK version: {version}")
-    release = tuple(map(int, version.split(".")))
-    # These installed candidates advertised index split through 1.8.220.
-    # Decision 85 removed it and reset the advertised contract in 1.8.221.
-    if release >= (1, 8, 221):
-        return 1
-    if release >= (1, 8, 213):
-        return 4
-    raise ValueError(f"No recorded upgrade policy contract for AIRK {version}.")
-
-
-def check_upgrade_library(before_path, after_path, baseline_version, target_version):
-    """Validate each release's capabilities, then compare the complete catalog."""
-    before, after = (upgrade_comparison_copy(load(path)) for path in (before_path, after_path))
-    for label, version, catalog in (("Baseline", baseline_version, before), ("Target", target_version, after)):
-        expected = expected_policy_contract(version)
-        if not catalog["pages"]:
-            raise ValueError(f"{label} catalog did not retain any pages.")
-        contracts = [page["capabilities"]["policy_contract"] for page in catalog["pages"]]
-        if any(type(contract) is not int or contract != expected for contract in contracts):
-            raise ValueError(
-                f"{label} catalog policy contract expected {expected} for AIRK {version}, got {contracts}."
-            )
-        for page in catalog["pages"]:
-            page["capabilities"]["policy_contract"] = "<validated-policy-contract>"
-    if before != after:
-        differences = ", ".join(difference_paths(before, after))
-        raise ValueError(f"Complete catalog changed across upgrade at: {differences}")
-    print(
-        f"Complete catalogs match after checking the AIRK {baseline_version} and {target_version} policy contracts."
-    )
-
-
 def difference_paths(left, right, path=""):
     if isinstance(left, dict) and isinstance(right, dict):
         for key in sorted(left.keys() | right.keys()):
@@ -253,226 +159,187 @@ def check_text(argv):
     print("Complete native bodies match after read-owner and timing normalization.")
 
 
-def search_citations(envelope):
-    """Return the ordered citation identity visible in a scored CLI or browser read."""
-    payload = body(envelope)
-    if envelope.get("isError") or payload.get("error"):
-        raise ValueError("Search did not complete successfully.")
-    if payload.get("schema") == "airk.combined-read/1":
-        hits = []
-        for ranked in payload["ranking"]:
-            value = payload
-            pointer = ranked["result_pointer"]
-            if not pointer.startswith("/"):
-                raise ValueError("Search rank has an invalid result pointer.")
-            for part in pointer[1:].split("/"):
-                key = part.replace("~1", "/").replace("~0", "~")
-                value = value[int(key)] if isinstance(value, list) else value[key]
-            origin = ranked.get("origin") or {}
-            reference = origin.get("publication_ref", {}).get("member")
-            publication = origin.get("publication") or ranked.get("publication")
-            if reference is not None:
-                publication = payload["publication_vector"]["members"][reference]["publication"]
-            hits.append((value, publication or {}))
-    else:
-        hits = [(row, payload.get("publication") or {}) for row in payload["hits"]]
-    scoring = (envelope.get("_meta") or {}).get(SCORING_META, {})
-    if scoring.get("state") == "scored":
-        positions = [row["ordinary_rank"] - 1 for row in scoring["scored"]]
-        if len(set(positions)) != len(positions) or not all(0 <= pos < len(hits) for pos in positions):
-            raise ValueError("Search scoring does not refer to the retained ordinary ranks.")
-        positions += [pos for pos in range(len(hits)) if pos not in positions]
-        hits = [hits[pos] for pos in positions]
-    return [
-        (citation["path"], citation["start_line"], citation["end_line"],
-         citation.get("content_hash"), citation.get("source_revision") or
-         (publication.get("token") if isinstance(publication, dict) else publication))
-        for hit, publication in hits
-        for citation in [hit["citation"]]
-    ]
+def public_data(document):
+    """The `data` of one successful `airk.cli/1` document."""
+    if document.get("schema") != "airk.cli/1" or document.get("ok") is not True or "error" in document:
+        raise ValueError("The CLI reply is not a successful airk.cli/1 document.")
+    if not isinstance(document.get("data"), dict) or not document["data"]:
+        raise ValueError("The CLI reply has no data.")
+    return document["data"]
 
 
-def check_health(paths):
-    before, after = (parity_envelope(load(path)) for path in paths)
-    uptimes = [reply.pop("uptime_ms") for reply in (before, after)]
-    if not all(type(value) is int and value >= 0 for value in uptimes) or uptimes[0] > uptimes[1]:
-        raise ValueError("Health observations have invalid or decreasing uptime.")
-    if before != after:
-        raise ValueError("Health observations differ after normalizing timing.")
-    print("Complete health observations match after timing normalization.")
+def printed_read(reply):
+    """What the CLI prints for one native read reply: the status, the operation's output and the page token."""
+    printed = {**reply["status"], **reply["result"]["output"]}
+    if len(printed) != len(reply["status"]) + len(reply["result"]["output"]) or "continuation" in printed:
+        raise ValueError("The operation's output repeats a status field.")
+    if reply.get("continuation") is not None:
+        printed["continuation"] = reply["continuation"]
+    return printed
 
 
-def check_citations(paths):
-    left, right = (search_citations(load(path)) for path in paths)
-    if left != right:
-        raise ValueError(f"Ordered citation path, lines, hash or revision differ ({len(left)} CLI, {len(right)} browser).")
-    print(f"Ordered citation path, lines, hash and revision match ({len(left)} citations).")
+FRESHNESS_ORDER = ("unknown", "changes_detected", "refreshing", "current")
+SAMPLED = "<at-read freshness>"
 
 
-def workbench_search_copy(envelope, owner):
-    """Compare the canonical Search page before human presentation ordering."""
-    payload = body(envelope)
-    if envelope.get("isError") or payload.get("schema") != "airk.combined-read/1":
-        raise ValueError("Search did not return a successful combined page.")
-    value = json.loads(json.dumps(envelope))
-    selection = payload["selection"]["selection"]
-    if selection["owner"] != owner:
-        raise ValueError(f"Search did not use its expected {owner} selection.")
-    meta = value.get("_meta", {})
-    if SCORING_META in meta:
-        annotation = meta.pop(SCORING_META)
-        if owner != "admin":
-            raise ValueError("Ordinary agent Search returned human scoring metadata.")
-        if annotation["scope"] != selection:
-            raise ValueError("Browser scoring identifies a different search selection.")
-        if annotation["state"] == "scored":
-            if annotation["ordinary_count"] != len(payload["ranking"]):
-                raise ValueError("Browser scoring counts a different set of ordinary hits.")
-            search_citations(envelope)  # Verify the annotated ranks refer to the canonical page.
-        elif annotation["state"] != "ordinary" or not annotation.get("reason"):
-            raise ValueError("Browser scoring omitted its ordinary retrieval reason.")
-        if not meta:
-            value.pop("_meta")
-    bodies = []
-    for block in value["content"]:
-        if block.get("type") == "text":
-            block["text"] = json.loads(block["text"])
-            bodies.append(block["text"])
-    if "structuredContent" in value:
-        bodies.append(value["structuredContent"])
-    for raw in bodies:
-        materialize_headers(raw)
-        normalize_combined_cursor(raw)
-        combined = raw["selection"]
-        combined["selection"]["owner"] = "<read-owner-plane>"
-        owner_digest(combined["selection"], "scope_identity")
-        owner_digest(combined, "identity")
-        for member in raw["members"]:
-            member_body = member.get("result") or {}
-            scope = member_body.get("structuredContent", member_body).get("scope_observation")
-            if scope:
-                member_selection = scope["selection"]
-                if member_selection != selection:
-                    raise ValueError("A Search member used a different selection.")
-                member_selection["owner"] = "<read-owner-plane>"
-                owner_digest(member_selection, "scope_identity")
-        normalized = cli_comparison_copy(raw)
-        raw.clear()
-        raw.update(normalized)
-    return parity_value(value)
+def freshness_summary(reply):
+    """The word that a reply's folder states add up to, as `IndexFreshness::summary` does."""
+    states = [folder.get("state") for folder in reply.get("folders", [])]
+    if not states or any(state not in FRESHNESS_ORDER for state in states):
+        return None
+    return min(states, key=FRESHNESS_ORDER.index)
 
 
-def check_workbench_search(paths):
+def owner_read_observations(browser, cli):
+    """Both owner replies without what two moments may give differently.
+
+    The browser reads first. Each read dates its own freshness, so
+    checked_unix_ms may always differ. What a reconciliation can change (a
+    folder's state, reason, last reconciliation, change count, job and failure,
+    and the reply's summary of the states) may differ only when the CLI names a
+    reconciliation that finished after the browser's dated read.
+    """
+    first, second = deepcopy(browser), deepcopy(cli)
+    reconciled = False
+    for earlier, later in zip(first.get("folders", []), second.get("folders", [])):
+        names = ["checked_unix_ms"]
+        # An undated read orders nothing, so it opens no allowance.
+        if (earlier.get("index_id") == later.get("index_id")
+                and earlier.get("checked_unix_ms") and later.get("checked_unix_ms")
+                and later.get("last_reconciled_unix_ms", 0) > earlier["checked_unix_ms"]):
+            reconciled = True
+            names.append("state")
+            for folder in (earlier, later):
+                # A reply omits these while it has nothing to name.
+                for name in ("reason", "last_reconciled_unix_ms", "changes", "job", "failure"):
+                    folder.pop(name, None)
+        for folder in (earlier, later):
+            for name in names:
+                if name in folder:
+                    folder[name] = SAMPLED
+    if reconciled and all(reply.get("index_freshness", "") == freshness_summary(reply) for reply in (browser, cli)):
+        first["index_freshness"] = second["index_freshness"] = SAMPLED
+    return first, second
+
+
+def check_evidence(argv):
+    """One read by the CLI and the same request by the signed-in browser.
+
+    Both read as the owner of the service. Only freshness that two moments may give
+    differently is set aside. The CLI
+    leaves the read context out of its document. Its revisions are compared
+    with the browser's context, and a page token holds a digest of the scope
+    and of every publication, so equal tokens prove an equal context.
+    """
     from itertools import islice
 
-    cli, browser = (workbench_search_copy(load(path), owner)
-                    for path, owner in zip(paths, ("agent", "admin"), strict=True))
-    differences = list(islice(difference_paths(cli, browser), 12))
+    name, cli, browser = argv
+    observed = load(browser)["reads"][name]
+    result = observed["reply"]
+    if result.get("status") != "evidence_read" or result["reply"]["result"]["op"] != observed["request"]["operation"]["op"]:
+        raise ValueError("The browser reply is not the requested evidence read.")
+    printed, native = public_data(load(cli)), result["reply"]
+    seen, shown = owner_read_observations(printed_read(native), printed)
+    differences = list(islice(difference_paths(shown, seen), 12))
     if differences:
-        raise ValueError("Complete ordinary Search results differ at: " + ", ".join(differences))
-    print("Complete ordinary Search results match across agent and browser selections.")
+        raise ValueError("The CLI and browser replies differ at: " + ", ".join(differences))
+    members = sorted((member["index_id"], member["revision"]) for member in printed["members"])
+    context = native["context"]
+    if not members or members != [(row["index_id"], row["revision"]) for row in context["publications"]]:
+        raise ValueError("The browser's read context names other publications than the CLI reply.")
+    if not re.fullmatch(r"[a-f0-9]{64}", context["scope"]):
+        raise ValueError("The browser's read context has no scope digest.")
+    if observed.get("paged") is not ("continuation" in printed):
+        raise ValueError("The reply did not have the expected page token.")
+    print(f"Complete {observed['request']['operation']['op']} replies match between the CLI and the browser apart from freshness sampling.")
 
 
-READ_PLANES = {"agent", "admin", "window"}
+def printed_place(location, cells=None):
+    """The text form of one original place, for the locations this suite reads."""
+    kind, value = next(iter(location.items()))
+    if kind == "Lines":
+        start, end = value["start"], value["end"]
+        return f"line {start}" if start == end else f"lines {start} to {end}"
+    if kind == "Block":
+        return f"paragraph {value['number']}"
+    if kind == "Slide":
+        return f"slide {value['number']}"
+    if kind == "TableRow":
+        return f"table {value['table']}, row {value['row']}"
+    if kind == "WorksheetRow":
+        return f"sheet {value['sheet']}, " + (cells or f"row {value['row']}")
+    return None  # An embedded region or notebook cell. Its text is still compared.
 
 
-def plane_neutral_body(body):
-    """Neutralize the read-owner plane identity of one complete read body.
-
-    Each transport admits a read under its own selection owner plane
-    (`SelectionOwnerKind`: W4 window, A2 admin, U105 open agent; see
-    crates/airk-core/src/scope_records.rs and the A2 grant in
-    crates/airk-https/src/admin_plane/CONTRACT.md). The plane, the plane's
-    `scope_identity` and the scope fingerprint over that grant are owner
-    identities, normalized exactly as the reviewed native parity check does
-    (crates/airk-cli/tests/combined_reads/management_evidence.rs
-    `owner_neutral`). The open route's `read_scope` is the scope-resolution
-    observation that route adds (U110, open_reads.rs `with_scope`); per
-    docs/product/interfaces/read-interface-parity.md such interface-added scope observations are
-    retained when present and distinguished from indexed evidence, so it must
-    name exactly the read's members before it is set aside. Members,
-    memberships, revisions, publication and results stay exact.
-    """
-    if not isinstance(body, dict):
-        return
-    scope = body.get("scope_observation")
-    if isinstance(scope, dict) and scope.get("schema") == 1:
-        selection = scope.get("selection") or {}
-        if selection.get("owner") not in READ_PLANES:
-            raise ValueError("Scope observation names an unknown read owner plane.")
-        selection["owner"] = "<read-owner-plane>"
-        owner_digest(selection, "scope_identity")
-        owner_digest(scope, "fingerprint")
-    if "read_scope" in body:
-        read_scope = body.pop("read_scope")
-        members = sorted(member["index_id"] for member in (scope or {}).get("members", []))
-        if not isinstance(read_scope, dict) or sorted(read_scope.get("index_ids") or []) != members:
-            raise ValueError("The open route's read_scope does not name the read's member indexes.")
+REFS_HINT = "Refs  --json and --markdown give each citation a reference for airk read --ref and airk verify."
 
 
-def plane_neutral(envelope):
-    value = parity_envelope(envelope)
-    bodies = [block.get("text") for block in value.get("content", []) if isinstance(block, dict)]
-    bodies.append(value.get("structuredContent"))
-    selections = [dict(body["scope_observation"]["selection"]) for body in bodies
-                  if isinstance(body, dict) and isinstance(body.get("scope_observation"), dict)]
-    # The scoring disclosure repeats the read's selection observation; it must
-    # be that same observation before both are neutralized.
-    scoring = ((value.get("_meta") or {}).get(SCORING_META) or {}).get("scope")
-    if isinstance(scoring, dict):
-        if not selections or any(scoring != selection for selection in selections):
-            raise ValueError("The scoring disclosure names a different selection than the read.")
-        scoring["owner"] = "<read-owner-plane>"
-        owner_digest(scoring, "scope_identity")
-    for body in bodies:
-        plane_neutral_body(body)
-    return value
+def printed_rows(data):
+    """The lines of the text form after its header, in order. A list holds the parts of a line whose rest is not known."""
+    rows = []
+    if "results" in data:
+        names = {member["index_id"]: member["name"] for member in data["members"]}
+        checks = {(file["at"]["index_id"], file["at"]["path"]): file["check"] for file in data["verification"]}
+        for position, row in enumerate(data["results"], 1):
+            path = row["path"] if len(names) == 1 else f"{names[row['at']['index_id']]}:{row['path']}"
+            citation = row.get("citation")
+            place = printed_place(citation["location"], citation.get("cells")) if citation else None
+            parts = [f"{position}  {path}", *([place] if place else []), f"[{row['category']}, {row['hit']}]"]
+            known = (place or not citation) and checks.get(
+                (row["at"]["index_id"], row["at"]["path"]), "matched") == "matched"
+            rows.append("  ".join(parts) if known else parts)
+            rows += [line.strip() for line in (row.get("text") or "").splitlines() if line.strip()]
+            if inside := row.get("definition"):
+                rows.append(f"in {inside['name']}, lines {inside['start_line']} to {inside['end_line']}")
+        if not data["results"]:
+            rows.append("No results.")
+        total = data["total"]
+        rows.append({"exact": f"Total {total.get('count')}", "at_least": f"Total at least {total.get('count')}",
+                     "unknown": "Total unknown"}[total["kind"]])
+    elif data["kind"] == "code":
+        first, last = data["lines"]["start"], data["lines"]["end"]
+        rows.append([data["path"], f"lines {first} to {last} of {data['total_lines']}"])
+        rows += [f"{first + offset}  {line}".strip() for offset, line in enumerate(data["text"].splitlines())]
+    else:
+        rows.append(data["path"])
+        for excerpt in data["locations"]:
+            place = printed_place(excerpt["location"], excerpt.get("cell"))
+            rows.append([place or ""])
+            rows += [line.strip() for line in excerpt["text"].splitlines() if line.strip()]
+    has_reference = (any(row.get("ref") for row in data["results"]) if "results" in data
+                     else data.get("kind") == "code" and data.get("ref"))
+    if has_reference:
+        rows.append(REFS_HINT)
+    if data.get("continuation"):
+        rows.append(["More", data["continuation"]])
+    return rows
 
 
-def check_parity(argv):
-    control, health, cli, admin = argv
-    saved = load(admin)
-    endpoint = read_endpoint(control)
-    validate_native_identity(endpoint, load(health)["observation"])
-    scope = (scope_value(index_set_ids=[saved["project_id"]]) if saved.get("project_id")
-             else scope_value(index_ids=[saved["index_id"]]))
-    client = McpClient(endpoint, control, timeout=25, scope=scope)
-    try:
-        initialize = {
-            "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-11-25", "capabilities": {},
-                "clientInfo": {"name": "airk-installed-suite", "version": "1"},
-            },
-        }
-        client.send(initialize)
-        client.receive(1)
-        client.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        request = {
-            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": {"name": saved.get("mcp_tool", saved["tool"]), "arguments": saved["arguments"]},
-        }
-        client.send(request)
-        received = client.receive(2)
-    finally:
-        client.close()
-    cli_envelope = load(cli)
-    i3_envelope = saved["i3"]["body"]["result"]["result"]
-    mcp_envelope = received["result"]
-    print(json.dumps({
-        "request": client.with_scope(request), "reply": received,
-        "normalizer": "scripts/integrated-suite/compare-reads.py:plane_neutral",
-    }), flush=True)
-    for reply in (cli_envelope, i3_envelope, mcp_envelope):
-        if reply.get("isError") or not reply.get("content"):
-            raise ValueError("At least one of the three routes omitted a successful result.")
-    cli_value = plane_neutral(cli_envelope)
-    differences = [
-        label for label, reply in [("I3", i3_envelope), ("MCP", mcp_envelope)]
-        if plane_neutral(reply) != cli_value
-    ]
-    if differences:
-        raise ValueError("Complete result differs from CLI for " + ", ".join(differences))
+def check_evidence_text(argv):
+    """The text form shows every result, place and passage of the JSON reply once, in the same order, and nothing else."""
+    text = Path(argv[0]).read_text(encoding="utf-8")
+    data = public_data(load(argv[1]))
+    lines = text.splitlines()
+    header = lines[0] if lines else ""
+    if not header.startswith(data["scope"] + "   ") or f"Coverage {data['coverage']}" not in header:
+        raise ValueError("The text form does not start with the reply's scope and coverage.")
+    # Gaps follow the header and notes follow the results. Both explain the reply and are no result.
+    shown = [line.strip() for line in lines[1:] if line.strip()]
+    while shown and shown[0].startswith("Gap   "):
+        shown.pop(0)
+    shown = [line for position, line in enumerate(shown) if not (
+        line.startswith("Note  ") and all(
+            rest == REFS_HINT or rest.startswith(("Note  ", "More  ")) for rest in shown[position:]
+        ))]
+    rows = printed_rows(data)
+    for position, wanted in enumerate(rows):
+        line = shown[position] if position < len(shown) else ""
+        if not (line == wanted if isinstance(wanted, str) else line and all(part in line for part in wanted)):
+            raise ValueError("The text form leaves out, repeats or reorders: "
+                             + (wanted if isinstance(wanted, str) else " ".join(wanted)))
+    if len(shown) != len(rows):
+        raise ValueError("The text form has a line that the JSON reply does not have: " + shown[len(rows)])
+    print("The text form shows every result, place and passage of the JSON reply, and nothing else.")
 
 
 if __name__ == "__main__":
@@ -482,40 +349,15 @@ if __name__ == "__main__":
             check_text(paths)
         except (KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
-    elif mode == "same" and len(paths) == 2:
+    elif mode == "evidence" and len(paths) == 3:
         try:
-            check_same(paths)
+            check_evidence(paths)
         except (KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
-    elif mode == "upgrade-library" and len(paths) == 4:
+    elif mode == "evidence-text" and len(paths) == 2:
         try:
-            check_upgrade_library(*paths)
-        except (KeyError, OSError, TypeError, ValueError) as error:
-            raise SystemExit(str(error)) from None
-    elif mode == "health" and len(paths) == 2:
-        try:
-            check_health(paths)
-        except (KeyError, OSError, TypeError, ValueError) as error:
-            raise SystemExit(str(error)) from None
-    elif mode == "citations" and len(paths) == 2:
-        try:
-            check_citations(paths)
-        except (IndexError, KeyError, OSError, TypeError, ValueError) as error:
-            raise SystemExit(str(error)) from None
-    elif mode == "workbench-search" and len(paths) == 2:
-        try:
-            check_workbench_search(paths)
-        except (KeyError, OSError, TypeError, ValueError) as error:
-            raise SystemExit(str(error)) from None
-    elif mode == "parity" and len(paths) == 4:
-        try:
-            check_parity(paths)
+            check_evidence_text(paths)
         except (KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
     else:
-        raise SystemExit(
-            "Expected text TEXT JSON, same BEFORE AFTER, "
-            "upgrade-library BEFORE AFTER BASELINE_VERSION TARGET_VERSION, "
-            "health CLI BROWSER, citations CLI BROWSER, workbench-search CLI BROWSER "
-            "or parity CONTROL HEALTH CLI ADMIN."
-        )
+        raise SystemExit("Expected text TEXT JSON, evidence NAME CLI BROWSER or evidence-text TEXT JSON.")

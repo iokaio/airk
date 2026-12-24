@@ -49,6 +49,22 @@ post-commit sweep fails. Serializable reports use the stable code
 `current_object_cleanup_failed`. The bound owner-private diagnostic log
 receives the raw cause, including any managed path.
 
+## Plain batch storage admission
+
+Before applying a plain index batch, the writer charges its estimated growth
+to the collection's logical quota grant. The estimate includes compressed
+extractions, prepared file and chunk rows, publication resources, metadata,
+and scan observations. The writer reuses the supplied grant or reserves the
+estimate from the same managed root and collection. It also checks the
+independent volume-space and plain index-size limits. Admission uses estimated
+growth before SQLite writes, with page and WAL sizes measured separately.
+
+An atomic refresh carries the estimated growth that is still absent from the
+WAL inventory into admission for the next batch. The newest grant remains live
+through commit or rollback. A batch that exceeds its grant returns typed quota
+pressure without applying the batch. Progressive scans retain earlier commits
+and a failed explicit refresh retains the previous publication and check.
+
 ## Retired runtime markers
 
 Plain bootstrap publishes atomically. A predecessor bootstrap recipe or SQLite
@@ -57,14 +73,6 @@ and diagnostics classify those entries by presence. They leave the entries
 and any committed plain database intact.
 
 ## Plain-owner administrative observation
-
-Relocation reads the committed plain scope and roots under its existing
-root and writer exclusion. The scope must match the owner header and
-collection directory. Both saved and published roots still block a
-relocation that would place source inside the data roots. A collection
-with only the retired current database returns `IncompatibleIndex`. Mixed
-plain and retired databases also refuse. A plain database without its
-owner header is classified before any predecessor metadata query.
 
 Native integrity admission and recovery recognize a plain selection
 before choosing a database reader. They preserve the existing strict-read
@@ -114,6 +122,56 @@ typed `SourcePolicyReadUnavailable` (`source_policy_unavailable`), as
 reserved primary or alias root is still `ScopeReadRefused`
 (`scoped_read_unavailable`). Before, both were the refusal. Test:
 `read::scope_tests::unfrozen_sources_are_policy_unavailable_and_reserved_roots_refuse`.
+
+## Source examinations
+
+A full scan describes each source root it examined with two resources, written
+in the same transaction as the publication they belong to:
+
+| Key | Body |
+| --- | --- |
+| `repository-boundaries/<source root ID>` | Canonical JSON of `airk_core::repository_boundaries::SourceBoundaries` |
+| `omitted-files/<source root ID>` | Canonical JSON of `airk_core::omitted_files::OmittedFiles` |
+
+- **Missing resource:** the root was never examined. It is not an empty result.
+- **Reached bound:** the value itself says so, with a gap or `unlocalized` for
+  boundaries, and with more files than paths for omitted files.
+- **Body that does not decode, or is not canonical:** an error, never an empty
+  result.
+- **Whole value:** checked before it is stored and again when it is read. One path
+  is a repository or a gap and never both, and all paths together hold at most
+  `MAX_BOUNDARY_PATH_BYTES`. Each sampled path is in its extension's named row if
+  that row exists. The unnamed row holds paths without a usable extension and, when
+  all 64 named rows are occupied, paths whose extensions have no named row. No path
+  occurs in two rows.
+
+`CurrentRead::source_boundaries` and `CurrentRead::omitted_files` read the
+publication that the caller pinned. They return every examined root and apply
+no selection, so a caller checks its own authority before it shows a path.
+`source_examination.rs` owns the keys and the encoding.
+
+- **Writer.** Only a publication that records a complete reconciliation, in
+  the same transaction, writes or deletes a key of either family. The plain
+  writer validates the key and the body and refuses both otherwise. A partial,
+  path-scoped or failed scan therefore leaves the previous resources in place.
+  Each publication is given its own bodies as values (`PlainResource`), so equal
+  bodies of two roots, two folders or two attempts never depend on each other.
+  `source_examination::changes` lists what a complete scan must write or delete
+  so that exactly its examined roots remain, and nothing when they already do.
+- **Readers.** A resource describes the sources of the reconciliation that
+  wrote it. When the publication's roots or source policy differ from those of
+  its stored reconciliation record, or that record cannot be read, every root
+  reads as never examined, so that a path the new rules exclude is never shown.
+  `PlainRead::stored_examinations` returns the raw bodies for the next scan to
+  compare, damaged ones included.
+- **Old journal store.** `resources::prepare` of the journal writer still
+  accepts only the fixed `KEYS`. Nothing outside store tests writes through it.
+
+Tests: `source_examinations_belong_to_the_pinned_publication`,
+`a_roster_holds_its_path_bound_exactly_and_not_one_byte_more`,
+`only_a_complete_check_changes_source_examinations`,
+`a_stored_examination_is_not_read_for_other_sources` and
+`a_complete_scan_writes_only_what_differs_and_deletes_what_is_gone`.
 
 ### Caller-bounded retained original bytes
 

@@ -489,7 +489,6 @@ fn explicit_native_retention_migration_keeps_old_publication_then_reuses_only_eq
         );
     }
     drop(edited_snapshot);
-    assert!(!kernel.status()?.vectors_enabled);
     assert!(
         kernel.configure_retained_migration(&review).is_err(),
         "old publication review must not become fresh retry authority"
@@ -502,5 +501,40 @@ fn explicit_native_retention_migration_keeps_old_publication_then_reuses_only_eq
         &observations,
         "Wall time covers the named existing action, excluding quota observation. Quota is logical used/reserved including retained publication history; not allocated physical bytes, peak RSS, CPU or a pruned-format comparison. Vectors are disabled in this fixture; model cost is observed separately by actual helper.",
     )?;
+    Ok(())
+}
+
+/// Equal bytes and an equal profile reuse stored output only when this
+/// build's extractor produced it. A narrower pass, like an interrupted scan,
+/// reuses nothing and leaves the old producer named.
+#[test]
+fn stored_output_of_another_extractor_is_not_reused() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    fs::write(root.path().join("a.md"), "# Alpha\n\nFirst.\n")?;
+    fs::write(root.path().join("b.md"), "# Beta\n\nSecond.\n")?;
+    let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
+    kernel.index()?;
+    assert_eq!(kernel.index()?.reused, 2, "the same extractor reuses");
+    let database = data.path().join("collections-1.2/default/index.sqlite3");
+    let producer = || -> Result<Vec<u8>> {
+        Ok(rusqlite::Connection::open(&database)?.query_row(
+            "SELECT value FROM meta WHERE key='producer'",
+            [],
+            |row| row.get(0),
+        )?)
+    };
+    assert_eq!(producer()?, airk_core::EXTRACTOR_VERSION.as_bytes());
+    rusqlite::Connection::open(&database)?.execute(
+        "UPDATE meta SET value=?1 WHERE key='producer'",
+        [b"native-facts/0".to_vec()],
+    )?;
+    let narrower = kernel.index_paths(&["a.md".to_owned()])?;
+    assert_eq!((narrower.indexed, narrower.reused), (1, 0));
+    assert_eq!(producer()?, b"native-facts/0");
+    let all = kernel.index()?;
+    assert_eq!((all.indexed, all.reused), (2, 0));
+    assert_eq!(producer()?, airk_core::EXTRACTOR_VERSION.as_bytes());
+    assert_eq!(kernel.index()?.reused, 2);
     Ok(())
 }

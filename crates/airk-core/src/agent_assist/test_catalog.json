@@ -129,6 +129,9 @@
      "tests",
      "test"
     ],
+    "names": [
+     "tests"
+    ],
     "name_suffixes": [
      "_tests",
      "_test"

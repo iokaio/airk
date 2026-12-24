@@ -22,7 +22,7 @@ fn natural_reap_during_preparation_does_not_become_a_catalog_issued_effect() -> 
     // A native authority/reap boundary fixture, not an OS worker or grant-
     // issuance qualification. The Store rejection and absence read are real.
     let authority = SelectionReadAuthority {
-        schema: 1,
+        schema: 2,
         backing: worker.project,
         index_id,
         project_ids: vec![project_id],
@@ -33,14 +33,18 @@ fn natural_reap_during_preparation_does_not_become_a_catalog_issued_effect() -> 
             scope_identity: Sha256Digest::from_bytes([74; 32]),
             catalog_revision: request.expected_catalog_revision,
         },
-        atoms: vec![(
+        arms: vec![(
             project_id,
-            ScopeAtom {
+            airk_core::scoped_reads::ReadArm::below(airk_core::location_selection::Location {
+                index_id,
                 source_root_id: source_id,
-                kind: PathScope::Subtree,
                 path: String::new(),
-            },
+            }),
         )],
+        exclude: Vec::new(),
+        withheld: Vec::new(),
+        availability_revision: None,
+        scope: airk_core::identity::Sha256Digest::from_bytes([13; 32]),
         sources: vec![SourceDescriptor {
             source_root_id: source_id,
             original_root: root.path().to_str().unwrap().into(),
@@ -60,26 +64,18 @@ fn natural_reap_during_preparation_does_not_become_a_catalog_issued_effect() -> 
         std::time::Instant::now() + std::time::Duration::from_secs(60),
     )?;
     gate.acknowledge_install(install, worker, install.scope())?;
-    let sql = Connection::open(root.path().join("service-1.4.sqlite3"))?;
-    for n in 0..1023u64 {
-        sql.execute(
-            "INSERT INTO index_operation_receipts VALUES(?1,'capacity_fixture','saved',1,?2)",
-            params![format!("eeeeeeeeeeeeeeee{n:016x}"), b"fixture".as_slice()],
-        )?;
-    }
+    fill_receipts(&root)?;
     let mut coordinator = CatalogCoordinator::new(gate.clone(), NoTargets { gate: gate.clone() })?;
     let error = coordinator
         .apply_with_hook(&mut registry, &request, preview, || {
             gate.observe_worker_reaped(worker).unwrap();
-            gate.observe_worker_provider_history(worker, vec![])
-                .unwrap();
         })
         .err()
         .context("receipt capacity must refuse before preparing")?;
     assert!(error.is::<CatalogApplyRejectedNoEffects>());
+    assert_eq!(error.downcast_ref(), Some(&FencePrepareRejected::Capacity));
     assert!(registry.catalog_pending_fence()?.is_none());
     assert!(gate.worker_was_reaped(worker)?);
-    assert_eq!(gate.worker_provider_history(worker)?, Some(vec![]));
     assert!(gate.check_issue(old_issue).is_err());
     gate.begin_issue(request.key.namespace, request.expected_catalog_revision)?;
     Ok(())
@@ -283,80 +279,6 @@ fn native_retention_capacity_refuses_before_dispatch_with_proven_saved_absence()
     assert!(
         matches!(CatalogCoordinator::observe_receipt(&registry,Some(&mut coordinator),oldest.caller,&oldest.key)?,airk_core::service::ControlResponse::CatalogReceiptUnprepared {request:original,..} if original==oldest)
     );
-    Ok(())
-}
-
-#[test]
-fn captured_provider_growth_rechecks_shared_retention_budget_without_partial_census() -> Result<()>
-{
-    use airk_core::{
-        catalog_fences::{WorkerDrainObligation, WorkerProviderHistory, WorkerProviderObligation},
-        index_catalog::IndexId,
-        service::ProjectBinding,
-    };
-    let (_root, registry, request, _preview, gate) = fixture()?;
-    let mut coordinator = CatalogCoordinator::new(gate.clone(), NoTargets { gate: gate.clone() })?;
-    for n in 1..=5u8 {
-        let mut prior = request.clone();
-        prior.key.nonce = Incarnation::from_bytes([150 + n; 16]);
-        gate.close_request_admission(&prior)?;
-        coordinator.reconcile_unprepared(&registry, &prior)?;
-    }
-    let backing = ProjectBinding::from_bytes([90; 32]);
-    let index = IndexId::from_identity(Incarnation::from_bytes([91; 16]));
-    let mut retiring = request.clone();
-    retiring.key.nonce = Incarnation::from_bytes([92; 16]);
-    retiring.operation = CatalogOperation::RetireIndex {
-        id: index,
-        expected_definition_revision: CatalogRevision::INITIAL,
-        expected_source_revision: CatalogRevision::INITIAL,
-        reason: airk_core::catalog_source_change::IndexRetirementReason::Explicit,
-    };
-    let workers: Vec<_> = (1..=9u8)
-        .map(|n| WorkerIdentity {
-            service: Incarnation::from_bytes([1; 16]),
-            worker: Incarnation::from_bytes([130 + n; 16]),
-            project: backing,
-            fencing_generation: u64::from(n),
-        })
-        .collect();
-    for worker in &workers {
-        gate.register_worker(*worker)?;
-    }
-    let closed = gate.close_retirement_admission(&retiring, backing)?;
-    let providers: Vec<_> = workers
-        .iter()
-        .map(|worker| WorkerProviderObligation {
-            worker: *worker,
-            history: WorkerProviderHistory::Helpers {
-                generations: (1..=32u8)
-                    .map(|n| Incarnation::from_bytes([n; 16]))
-                    .collect(),
-            },
-        })
-        .collect();
-    // The candidate plan alone fits; retained full originals account for the
-    // additional shared memory pressure. These are native-ledger boundary
-    // fixtures, not a claim of real child/provider completion.
-    let _fits = closed
-        .durable
-        .clone()
-        .with_worker_obligation(WorkerDrainObligation {
-            index_id: index,
-            backing,
-            workers: workers.clone(),
-            providers: providers.clone(),
-        })?;
-    let error = gate
-        .capture_retirement_workers(&closed.ticket, backing, workers, providers)
-        .err()
-        .context("captured history bypassed aggregate memory bound")?;
-    assert!(error.is::<crate::catalog_admission::NativeCatalogRetentionFull>());
-    let unchanged = gate.matching_plan(&retiring)?.unwrap();
-    assert_eq!(unchanged.durable, closed.durable);
-    assert!(gate.require_commit_ready(&closed.ticket).is_err());
-    coordinator.reconcile_unprepared(&registry, &retiring)?;
-    gate.begin_issue(request.key.namespace, request.expected_catalog_revision)?;
     Ok(())
 }
 

@@ -2,9 +2,8 @@
 //! Retiring one registration drains its owner without deleting source or derived state.
 mod common;
 use airk_core::service::{ControlMethod as Method, ControlResponse as Response, JobKind};
-use anyhow::{Context, Result, ensure};
-use common::read_retry::ReadRetry;
-use serde_json::{Value, json};
+use anyhow::{Result, ensure};
+use serde_json::json;
 use std::{
     fs,
     time::{Duration, Instant},
@@ -37,7 +36,6 @@ fn paused_removal_drains_clients_deletes_project_state_preserves_other_projects_
         "two-worker fixture admission unavailable: {}",
         serde_json::to_string(&configured)?
     );
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     service.job(JobKind::Index);
     let other = airk_kernel::service_projects::registration(b.path(), data.path(), "unregister-b")?;
     assert!(matches!(
@@ -64,7 +62,9 @@ fn paused_removal_drains_clients_deletes_project_state_preserves_other_projects_
     let request_b = executor.block_on(airk_cli::service_configuration::prepare(
         &service.control,
         other.binding,
-        airk_cli::service_configuration::Draft::Vectors { enabled: false },
+        airk_cli::service_configuration::Draft::Detail {
+            level: airk_core::extraction::IndexDetail::Balanced,
+        },
     ))?;
     let Response::Job { job } = service.request(Method::ConfigureProject {
         project: other.binding,
@@ -80,35 +80,22 @@ fn paused_removal_drains_clients_deletes_project_state_preserves_other_projects_
         executor.block_on(async {
             let mut connection =
                 airk_cli::project_client::Connection::connect(&service.control, project).await?;
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-            loop {
-                let reply = tokio::time::timeout_at(
-                    deadline.into(),
-                    connection.read_retry(
-                        "airk_diagnostics".into(),
-                        json!({"response_mode":"full"}).as_object().unwrap().clone(),
-                    ),
-                )
-                .await??;
-                ensure!(reply["isError"] != true, "status read rejected");
-                let value: Value = serde_json::from_str(
-                    reply["content"][0]["text"]
+            let value = common::native::body(
+                &connection
+                    .call("airk_status".into(), Default::default())
+                    .await?,
+            )?;
+            ensure!(
+                value["schema"] == "airk.index.status/3"
+                    && value["index_state"] == "available"
+                    && value["collection"] == collection
+                    && value["publication"]["token"]
                         .as_str()
-                        .context("missing status")?,
-                )?;
-                ensure!(
-                    std::time::Instant::now() < deadline,
-                    "status observation deadline exhausted"
-                );
-                if !common::read_retry::publication_pending(
-                    &value,
-                    collection,
-                    &project.to_string(),
-                )? {
-                    return Ok::<Value, anyhow::Error>(value);
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-            }
+                        .is_some_and(|token| token.starts_with("airk-r1:"))
+                    && value["files"] == 1,
+                "wrong private worker status: {value}"
+            );
+            Ok::<_, anyhow::Error>(value)
         })
     };
     read(service.project.binding, &service.project.collection)?;
@@ -195,11 +182,26 @@ fn paused_removal_drains_clients_deletes_project_state_preserves_other_projects_
         unrelated["publication"]
     );
     let deadline = Instant::now() + Duration::from_secs(90);
-    while data.path().join("collections-1.4/unregister-a").exists() {
-        ensure!(
-            Instant::now() < deadline,
-            "full removal did not delete index files"
-        );
+    let collection = data.path().join("collections-1.4/unregister-a");
+    loop {
+        let removed = !collection.exists();
+        #[cfg(target_os = "linux")]
+        let removed = removed && {
+            use airk_store::service::registry::{ServiceRegistry, is_read_contention};
+            // Physical purge precedes the final registry commit that lets the
+            // same binding register again.
+            let completion = ServiceRegistry::open_saved_before(&service.control, Some(deadline))
+                .and_then(|registry| registry.project_was_removed(service.project.binding));
+            match completion {
+                Ok(complete) => complete,
+                Err(error) if is_read_contention(&error) => false,
+                Err(error) => return Err(error),
+            }
+        };
+        if removed {
+            break;
+        }
+        ensure!(Instant::now() < deadline, "full removal did not settle");
         std::thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(
@@ -207,12 +209,14 @@ fn paused_removal_drains_clients_deletes_project_state_preserves_other_projects_
         original_a
     );
     assert_eq!(fs::read_to_string(b.path().join("other.rs"))?, original_b);
-    assert!(matches!(
-        service.request(Method::Register {
-            project: service.project.clone()
-        }),
-        Response::Registered { .. }
-    ));
+    let registered = service.request(Method::Register {
+        project: service.project.clone(),
+    });
+    assert!(
+        matches!(registered, Response::Registered { .. }),
+        "re-registration refused: {}",
+        serde_json::to_string(&registered)?
+    );
     assert!(
         matches!(submit(), response @ Response::Failure { .. } if !common::registry::unknown(&response)),
         "deleted receipts must not replay a removal against a new registration"
@@ -237,7 +241,6 @@ fn deleted_source_is_removed_automatically_with_its_index_without_affecting_othe
     fs::write(source.join("memo.txt"), "original copper evidence")?;
     fs::write(other_source.join("memo.txt"), "untouched sibling evidence")?;
     let service = common::Service::start(&source, &data, "missing-root");
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     service.job(JobKind::Index);
     let other = airk_kernel::service_projects::registration(&other_source, &data, "other-root")?;
     assert!(matches!(

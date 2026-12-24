@@ -13,7 +13,7 @@ type CapturedSettingFile = (&'static str, Option<Vec<u8>>);
 /// turns a saved observation into native capture authority.
 ///
 /// The catalog covers incarnation-local configuration envelopes only. Registry
-/// pause/watch choices, usage policy, source-policy capsules and shared model assets
+/// pause/watch choices, usage policy and source-policy capsules
 /// require their separate native readers. Applied Current configuration is
 /// retained separately from the saved policy files. Policy payloads
 /// remain opaque here; their owning kernel/ingest adapters must interpret them
@@ -25,7 +25,6 @@ pub struct CapturedCollectionSettings {
     incarnation: Incarnation,
     files: Vec<CapturedSettingFile>,
     applied: Option<crate::current::collection::CollectionConfiguration>,
-    saved_search_policy: bool,
     digest: Sha256Digest,
 }
 
@@ -56,9 +55,6 @@ impl CapturedCollectionSettings {
         &self,
     ) -> Option<&crate::current::collection::CollectionConfiguration> {
         self.applied.as_ref()
-    }
-    pub fn has_saved_search_policy(&self) -> bool {
-        self.saved_search_policy
     }
 }
 
@@ -116,7 +112,7 @@ impl Collection {
             files.push((name, bytes));
         }
         let digest = framed_digest(
-            b"airk/clean-break-preferences/1",
+            b"airk/clean-break-preferences/2",
             &[&serde_json::to_vec(&(
                 self.binding,
                 incarnation,
@@ -132,7 +128,6 @@ impl Collection {
             incarnation,
             files,
             applied: None,
-            saved_search_policy: false,
             digest,
         })
     }
@@ -148,7 +143,7 @@ impl Collection {
             .service_incarnation()?
             .context("saved settings require an owned service incarnation")?;
         let files = capture_files(&selected.store, &self.owner.root)?;
-        let (applied, saved_search_policy) = match selected.store.current_owned_scope()? {
+        let applied = match selected.store.current_owned_scope()? {
             Some(scope) => {
                 let read = selected.store.current_read(&scope)?;
                 ensure!(
@@ -156,15 +151,13 @@ impl Collection {
                     "saved settings publication is pending"
                 );
                 let applied = read.collection_state()?.map(|state| state.configuration);
-                let saved_search_policy =
-                    read.resource(&selected.store, "semantic-policy")?.is_some();
                 read.token()?;
-                (applied, saved_search_policy)
+                applied
             }
-            None => (None, false),
+            None => None,
         };
         let digest = framed_digest(
-            b"airk/captured-incarnation-settings/1",
+            b"airk/captured-incarnation-settings/2",
             &[&serde_json::to_vec(&(
                 self.binding,
                 incarnation,
@@ -172,7 +165,6 @@ impl Collection {
                 &self.owner.collection,
                 &files,
                 &applied,
-                saved_search_policy,
             ))?],
         );
         Ok(CapturedCollectionSettings {
@@ -182,7 +174,6 @@ impl Collection {
             incarnation,
             files,
             applied,
-            saved_search_policy,
             digest,
         })
     }

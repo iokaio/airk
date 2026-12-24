@@ -15,8 +15,7 @@ pub(super) fn fixture() -> Result<(tempfile::TempDir, ServiceRegistry, IndexSetu
         Sha256Digest::from_bytes([71; 32]),
         Incarnation::from_bytes([72; 16]),
     )?;
-    genesis.backup()?;
-    let receipt = genesis.migrate()?;
+    let receipt = genesis.initialize()?;
     // This fixture enables only isolated Store metadata tests. It does not
     // qualify or invoke production activation/readiness or native preparation.
     let db = Connection::open(control.join("service-1.4.sqlite3"))?;
@@ -27,6 +26,7 @@ pub(super) fn fixture() -> Result<(tempfile::TempDir, ServiceRegistry, IndexSetu
     owner.complete(&control)?;
     drop(genesis);
     let registry = ServiceRegistry::open(&control, receipt.namespace)?;
+    let revision = registry.catalog_state()?.context("catalog")?.revision;
     let request = IndexSetupRequest {
         caller: Incarnation::from_bytes([73; 16]),
         key: RequestKey {
@@ -34,7 +34,7 @@ pub(super) fn fixture() -> Result<(tempfile::TempDir, ServiceRegistry, IndexSetu
             epoch: 0,
             nonce: Incarnation::from_bytes([74; 16]),
         },
-        expected_catalog_revision: CatalogRevision::INITIAL,
+        expected_catalog_revision: revision,
         name: "Reviewed index".into(),
         registration: ProjectRegistration::new(
             base.join("source").to_str().unwrap().into(),
@@ -54,6 +54,8 @@ pub(super) fn fixture() -> Result<(tempfile::TempDir, ServiceRegistry, IndexSetu
             },
         ],
         setup_watch: true,
+        exclusions: vec![],
+        moves: None,
     };
     Ok((temp, registry, request))
 }
@@ -108,6 +110,7 @@ fn setup_reservation_refuses_stale_and_current_requests_for_a_live_name() -> Res
         &claim.key,
         reserved.request_digest,
         &completion(&prepared, prepared.catalog_revision),
+        None,
     )?;
     contender.expected_catalog_revision = ready.catalog_revision;
     for name in ["Réviewed index", "RÉVIEWED INDEX"] {
@@ -150,8 +153,8 @@ fn native(
     )
 }
 fn no_work(registry: &ServiceRegistry) -> Result<()> {
-    let counts:(i64,i64,i64,i64,i64) = registry.connection.query_row("SELECT (SELECT count(*) FROM service_watch),(SELECT count(*) FROM service_background),(SELECT count(*) FROM service_setup_pending),(SELECT count(*) FROM service_jobs),(SELECT count(*) FROM query_projects)",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)))?;
-    assert_eq!(counts, (0, 0, 0, 0, 0));
+    let counts:(i64,i64,i64,i64) = registry.connection.query_row("SELECT (SELECT count(*) FROM service_watch),(SELECT count(*) FROM service_background),(SELECT count(*) FROM service_jobs),(SELECT count(*) FROM query_projects)",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))?;
+    assert_eq!(counts, (0, 0, 0, 0));
     Ok(())
 }
 fn completion(receipt: &IndexSetupReceipt, revision: CatalogRevision) -> SetupCompletion {
@@ -160,6 +163,7 @@ fn completion(receipt: &IndexSetupReceipt, revision: CatalogRevision) -> SetupCo
         prepared_digest: receipt.preparation.as_ref().unwrap().digest,
         expected_catalog_revision: revision,
         expected_source_revision: receipt.source_revision,
+        exclusions: None,
     }
 }
 
@@ -167,20 +171,6 @@ fn completion(receipt: &IndexSetupReceipt, revision: CatalogRevision) -> SetupCo
 fn clean_break_source_census_keeps_distinct_indexes_shared_roots_and_excludes_retired_backing()
 -> Result<()> {
     let (owner, mut registry, mut request) = fixture()?;
-    assert!(
-        registry
-            .catalog_clean_break_sources(request.expected_catalog_revision)
-            .is_err(),
-        "the shared authority-0 metadata fixture must not satisfy the authority-1 census guard"
-    );
-    // This test substitutes only authority-layout activation metadata, as the
-    // shared fixture substitutes native storage preparation below. Install the
-    // canonical complete authority-1 physical layout; do not relabel authority 0
-    // or claim native readiness qualification from this Store-only fixture.
-    let promotion = registry.connection.unchecked_transaction()?;
-    super::super::apply_authority_v1_layout(&promotion)?;
-    promotion.execute("UPDATE index_catalog_meta SET authority_contract=1,revision=revision+1 WHERE id=1 AND authority_contract=0", [])?;
-    promotion.commit()?;
     request.expected_catalog_revision = registry.catalog_state()?.unwrap().revision;
     fn complete(registry: &mut ServiceRegistry, request: &IndexSetupRequest) -> Result<()> {
         let reserved = registry.reserve_index_setup(request)?;
@@ -195,6 +185,7 @@ fn clean_break_source_census_keeps_distinct_indexes_shared_roots_and_excludes_re
             &request.key,
             reserved.request_digest,
             &completion(&prepared, prepared.catalog_revision),
+            None,
         )?;
         Ok(())
     }
@@ -312,6 +303,7 @@ fn reservation_and_native_preparation_remain_pending_until_exact_once_ready() ->
         &request.key,
         reserved.request_digest,
         &finish,
+        None,
     )?;
     assert_eq!(ready.stage, SetupStage::Ready);
     let checkpoint = crate::service::registry::checkpoint::snapshot(&registry.root)?;
@@ -328,14 +320,15 @@ fn reservation_and_native_preparation_remain_pending_until_exact_once_ready() ->
     );
     assert_eq!(ready.source_revision, CatalogRevision::INITIAL.next()?);
     assert!(!registry.index_setup_pending(request.registration.binding)?);
-    let state:(bool,i64,i64,bool,i64)=registry.connection.query_row("SELECT w.enabled,w.configuration_epoch,w.requested,b.source_pending,(SELECT count(*) FROM service_setup_pending) FROM service_watch w JOIN service_background b ON b.project=w.project",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)))?;
-    assert_eq!(state, (true, 1, 1, true, 1));
+    let state:(bool,i64,i64,bool)=registry.connection.query_row("SELECT w.enabled,w.configuration_epoch,w.requested,b.source_pending FROM service_watch w JOIN service_background b ON b.project=w.project",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))?;
+    assert_eq!(state, (true, 1, 1, true));
     assert_eq!(
         registry.complete_index_setup(
             request.caller,
             &request.key,
             reserved.request_digest,
-            &finish
+            &finish,
+            None
         )?,
         ready
     );
@@ -356,19 +349,10 @@ fn reservation_and_native_preparation_remain_pending_until_exact_once_ready() ->
     )?;
     assert_eq!(after, (1, 1), "replay must not schedule another setup");
     assert_eq!(
-        registry.connection.query_row(
-            "SELECT count(*) FROM project_index_memberships",
-            [],
-            |row| row.get::<_, i64>(0)
-        )?,
-        0
-    );
-    assert_eq!(
-        registry.connection.query_row(
-            "SELECT count(*) FROM sqlite_schema WHERE name='index_access_grants'",
-            [],
-            |row| row.get::<_, i64>(0)
-        )?,
+        registry
+            .connection
+            .query_row("SELECT count(*) FROM group_rules", [], |row| row
+                .get::<_, i64>(0))?,
         0
     );
     Ok(())
@@ -390,6 +374,7 @@ fn checkpoint_setup_terminal_requires_exact_valid_owner_and_preserves_unknown_wo
         &request.key,
         reserved.request_digest,
         &completion(&prepared, prepared.catalog_revision),
+        None,
     )?;
     let id = ready.operation_id.to_string();
     let original = serde_json::to_vec(&ready)?;
@@ -529,6 +514,7 @@ fn accepted_setup_replays_before_epoch_and_revision_but_reused_body_refuses() ->
         &request.key,
         receipt.request_digest,
         &finish,
+        None,
     )?;
     registry.connection.execute(
         "UPDATE index_catalog_meta SET revision=revision+1 WHERE id=1",
@@ -539,7 +525,8 @@ fn accepted_setup_replays_before_epoch_and_revision_but_reused_body_refuses() ->
             request.caller,
             &request.key,
             receipt.request_digest,
-            &finish
+            &finish,
+            None
         )?,
         ready
     );
@@ -551,7 +538,8 @@ fn accepted_setup_replays_before_epoch_and_revision_but_reused_body_refuses() ->
                 request.caller,
                 &request.key,
                 receipt.request_digest,
-                &different
+                &different,
+                None
             )
             .is_err()
     );
@@ -574,6 +562,7 @@ fn live_authority_refuses_legacy_only_registration_and_keeps_ready_reopen() -> R
         &request.key,
         reserved.request_digest,
         &completion(&prepared, prepared.catalog_revision),
+        None,
     )?;
     // Exercise the private registration admission guard without advertising or
     // opening an unsupported production contract in this inactive F source slice.
@@ -724,7 +713,8 @@ fn stale_or_different_native_proof_never_makes_pending_metadata_ready() -> Resul
                 request.caller,
                 &request.key,
                 reserved.request_digest,
-                &finish
+                &finish,
+                None
             )
             .is_err()
     );
@@ -739,7 +729,8 @@ fn stale_or_different_native_proof_never_makes_pending_metadata_ready() -> Resul
                 request.caller,
                 &request.key,
                 reserved.request_digest,
-                &finish
+                &finish,
+                None
             )
             .is_err()
     );
@@ -837,7 +828,8 @@ fn pending_native_fence_blocks_new_setup_stages_but_not_exact_receipt_replay() -
                 request.caller,
                 &request.key,
                 reserved.request_digest,
-                &completion(&prepared, prepared.catalog_revision)
+                &completion(&prepared, prepared.catalog_revision),
+                None
             )
             .is_err()
     );
@@ -906,6 +898,7 @@ fn terminal_receipt_budget_is_reserved_before_setup_acceptance() -> Result<()> {
             prepared_digest,
             expected_catalog_revision: CatalogRevision::INITIAL.next()?,
             expected_source_revision: CatalogRevision::INITIAL,
+            exclusions: None,
         }),
     };
     assert!(serde_json::to_vec(&terminal)?.len() > MAX_RECEIPT_BYTES);
@@ -971,10 +964,10 @@ fn unsupported_native_alias_shapes_refuse_before_any_setup_reservation() -> Resu
     Ok(())
 }
 
-/// U103: setup through `complete_index_setup_with_index_set` leaves the new
-/// index readable through one index set named after it, created exactly once.
+/// A folder is read by itself. A group of the same name beside it would make the
+/// plain name ambiguous right after the folder is added.
 #[test]
-fn setup_with_index_set_creates_one_whole_source_set_exactly_once() -> Result<()> {
+fn setup_leaves_the_folder_and_no_group() -> Result<()> {
     let (_temp, mut registry, request) = fixture()?;
     let reserved = registry.reserve_index_setup(&request)?;
     let prepared = registry.record_index_preparation(
@@ -984,95 +977,189 @@ fn setup_with_index_set_creates_one_whole_source_set_exactly_once() -> Result<()
         &native(&reserved, reserved.catalog_revision)?,
     )?;
     let finish = completion(&prepared, prepared.catalog_revision);
-    let ready = registry.complete_index_setup_with_index_set(
-        request.caller,
-        &request.key,
-        reserved.request_digest,
-        &finish,
-    )?;
-    assert_eq!(ready.stage, SetupStage::Ready);
-    let expected_set = format!("prj_{}", ready.operation_id);
-    type ProjectRow = (String, String, i64, i64, i64);
-    let projects = |registry: &ServiceRegistry| -> Result<Vec<ProjectRow>> {
-        let mut statement = registry.connection.prepare(
-            "SELECT id,name,definition_revision,scope_revision,defaults_revision FROM query_projects ORDER BY id",
+    let state = |registry: &ServiceRegistry| -> Result<(i64, i64, i64, i64, u64)> {
+        let counts = registry.connection.query_row(
+            "SELECT (SELECT count(*) FROM index_definitions WHERE source_import_state='complete'),(SELECT count(*) FROM query_projects),(SELECT count(*) FROM group_rules),(SELECT count(*) FROM service_jobs)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
+        let revision = registry.catalog_state()?.context("catalog")?.revision.get();
+        Ok((counts.0, counts.1, counts.2, counts.3, revision))
     };
-    assert_eq!(
-        projects(&registry)?,
-        vec![(expected_set.clone(), "Reviewed index".to_owned(), 1, 2, 1)]
-    );
-    let membership: (String, String, i64) = registry.connection.query_row(
-        "SELECT project_id,index_id,revision FROM project_index_memberships",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
-    assert_eq!(
-        membership,
-        (expected_set.clone(), ready.index_id.to_string(), 1)
-    );
-    let mut statement = registry.connection.prepare(
-        "SELECT project_id,index_id,source_id,kind,path FROM project_index_scopes ORDER BY source_id",
-    )?;
-    let scopes = statement
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(statement);
-    let mut sources: Vec<String> = ready.source_ids.iter().map(ToString::to_string).collect();
-    sources.sort();
-    assert_eq!(
-        scopes,
-        sources
-            .iter()
-            .map(|source| (
-                expected_set.clone(),
-                ready.index_id.to_string(),
-                source.clone(),
-                "subtree".to_owned(),
-                String::new()
-            ))
-            .collect::<Vec<_>>()
-    );
-    // An exact retry answers the completed receipt and creates nothing more.
-    assert_eq!(
-        registry.complete_index_setup_with_index_set(
+    let complete = |registry: &mut ServiceRegistry| {
+        registry.complete_index_setup(
             request.caller,
             &request.key,
             reserved.request_digest,
             &finish,
+            None,
+        )
+    };
+    let ready = complete(&mut registry)?;
+    assert_eq!(ready.stage, SetupStage::Ready);
+    let after = state(&registry)?;
+    assert_eq!((after.0, after.1, after.2), (1, 0, 0));
+    // An exact retry answers the completed receipt and changes nothing.
+    assert_eq!(complete(&mut registry)?, ready);
+    assert_eq!(state(&registry)?, after);
+    Ok(())
+}
+
+/// The folder becomes ready together with its policy. Until the policy job is
+/// done, no other job of the folder can be claimed, so no excluded file is read.
+#[test]
+fn setup_with_exclusions_admits_its_policy_before_any_index_job() -> Result<()> {
+    use airk_core::{
+        catalog_setup::{SetupExclusion, setup_policy_configuration},
+        catalog_source_change::source_job_id,
+        index_catalog::PathScope,
+        service::{JobKind, JobState},
+    };
+
+    let (_temp, mut registry, mut request) = fixture()?;
+    let source = request.registration.root.clone();
+    request.exclusions = vec![SetupExclusion {
+        source: source.clone(),
+        kind: PathScope::Subtree,
+        path: "private".into(),
+    }];
+    let binding = request.registration.binding;
+    let reserved = registry.reserve_index_setup(&request)?;
+    no_work(&registry)?;
+    let prepared = registry.record_index_preparation(
+        request.caller,
+        &request.key,
+        reserved.request_digest,
+        &native(&reserved, reserved.catalog_revision)?,
+    )?;
+    let configuration = setup_policy_configuration(
+        &request,
+        &reserved.source_ids,
+        Incarnation::from_bytes([80; 16]),
+        Sha256Digest::from_bytes([81; 32]),
+    )?
+    .context("policy configuration")?;
+    let work = ConfigurationWork {
+        engine: Sha256Digest::from_bytes([82; 32]),
+        request: configuration,
+    };
+    let policy = airk_core::catalog_setup::setup_policy(&request, &reserved.source_ids)?
+        .context("policy")?;
+    let job = source_job_id(binding, request.caller, &request.key)?;
+    let mut finish = completion(&prepared, prepared.catalog_revision);
+
+    // Neither half may be missing, and the job is the one of this setup.
+    let refused = |registry: &mut ServiceRegistry, finish: &SetupCompletion, work| {
+        let error = registry
+            .complete_index_setup(
+                request.caller,
+                &request.key,
+                reserved.request_digest,
+                finish,
+                work,
+            )
+            .expect_err("an incomplete exclusion admission is refused");
+        assert!(registry.index_setup_pending(binding).unwrap(), "{error:#}");
+    };
+    refused(&mut registry, &finish, Some(&work));
+    finish.exclusions = Some(SetupPolicyAdmission {
+        job,
+        policy_digest: policy.identity()?,
+    });
+    refused(&mut registry, &finish, None);
+    let mut foreign = work.clone();
+    let airk_core::service_configuration::ProjectConfiguration::ApplySourcePolicy {
+        policy: changed,
+        ..
+    } = &mut foreign.request.configuration
+    else {
+        anyhow::bail!("policy work");
+    };
+    changed.denies[0].path = "public".into();
+    refused(&mut registry, &finish, Some(&foreign));
+    no_work(&registry)?;
+
+    let ready = registry.complete_index_setup(
+        request.caller,
+        &request.key,
+        reserved.request_digest,
+        &finish,
+        Some(&work),
+    )?;
+    assert_eq!(ready.stage, SetupStage::Ready);
+    assert_eq!(
+        serde_json::to_value(&ready)?["completion"]["exclusions"],
+        serde_json::json!({"job": job, "policy_digest": policy.identity()?})
+    );
+    let index = super::super::operations::index_record(&registry.connection, ready.index_id)?;
+    let reference = index.policy.context("the index names its policy")?;
+    assert_eq!(
+        (reference.epoch, reference.digest),
+        (CatalogRevision::INITIAL, policy.identity()?)
+    );
+    let status = registry
+        .catalog_policy_status(ready.index_id)?
+        .context("policy status")?;
+    assert_eq!((status.job, status.application), (job, None));
+    assert_eq!(status.operation_id, ready.operation_id);
+    assert!(super::super::policy::require_claim(
+        &registry.connection,
+        job
+    )?);
+
+    // Indexing is due, and it is not admitted before the policy is applied.
+    assert!(registry.due_background_jobs(None, 8)?.is_empty());
+    let revision: i64 = registry.connection.query_row(
+        "SELECT revision FROM service_background WHERE project=?1",
+        [binding.to_string()],
+        |row| row.get(0),
+    )?;
+    let error = registry
+        .enqueue_background_job(
+            binding,
+            u64::try_from(revision)?,
+            Incarnation::from_bytes([90; 16]),
+            Incarnation::from_bytes([91; 16]),
+        )
+        .expect_err("no index job before the policy is applied");
+    assert!(
+        format!("{error:#}").contains("source policy removal remains pending"),
+        "{error:#}"
+    );
+    assert!(registry.has_background_work()?);
+    let eligible = |registry: &ServiceRegistry| -> Result<Vec<String>> {
+        let mut statement = registry.connection.prepare(&format!(
+            "SELECT j.id FROM service_jobs j WHERE j.state='pending' AND {}",
+            super::super::policy::JOB_ELIGIBILITY
+        ))?;
+        let rows = statement
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    };
+    assert_eq!(eligible(&registry)?, [job.to_string()]);
+    let record = super::super::super::jobs::record(&registry.connection, job)?;
+    assert_eq!(
+        (record.kind, record.state, record.project),
+        (JobKind::Configure, JobState::Pending, binding)
+    );
+
+    // An exact retry answers the completed receipt and queues nothing more.
+    assert_eq!(
+        registry.complete_index_setup(
+            request.caller,
+            &request.key,
+            reserved.request_digest,
+            &finish,
+            Some(&work),
         )?,
         ready
     );
-    assert_eq!(projects(&registry)?.len(), 1);
-    assert_eq!(
-        registry.connection.query_row(
-            "SELECT count(*) FROM sqlite_schema WHERE name='index_access_grants'",
-            [],
-            |row| row.get::<_, i64>(0)
-        )?,
-        0,
-        "the set grants nothing by itself"
-    );
+    let jobs: i64 =
+        registry
+            .connection
+            .query_row("SELECT count(*) FROM service_jobs", [], |row| row.get(0))?;
+    assert_eq!(jobs, 1);
     Ok(())
 }
 
@@ -1097,6 +1184,7 @@ fn clean_break_first_index_waits_for_an_explicit_review_without_enabling_watch()
         &request.key,
         reserved.request_digest,
         &completion(&prepared, prepared.catalog_revision),
+        None,
     )?;
     assert_eq!(ready.stage, SetupStage::Ready);
     let scheduled: (bool, bool, i64) = registry.connection.query_row(
@@ -1107,5 +1195,1307 @@ fn clean_break_first_index_waits_for_an_explicit_review_without_enabling_watch()
     )?;
     assert_eq!(scheduled, (true, false, 0));
     assert_eq!(std::fs::read(source)?, b"unchanged source");
+    Ok(())
+}
+
+fn publication_index(
+    opened: bool,
+) -> Result<(tempfile::TempDir, ServiceRegistry, IndexSetupReceipt)> {
+    use crate::service::{collection::Collection, data_scope};
+
+    let (temp, mut registry, mut request) = fixture()?;
+    // Use the shared activated-catalog fixture with authority 1.
+    let promotion = registry.connection.unchecked_transaction()?;
+    promotion.execute(
+        "UPDATE index_catalog_meta SET authority_contract=1,revision=revision+1 WHERE id=1 AND authority_contract=0",
+        [],
+    )?;
+    promotion.commit()?;
+    request.expected_catalog_revision = registry.catalog_state()?.unwrap().revision;
+
+    let reserved = registry.reserve_index_setup(&request)?;
+    let backing = &reserved.request.registration;
+    data_scope::bind(
+        Path::new(&backing.data_root),
+        &registry.root,
+        request.key.namespace,
+    )?;
+    let incarnation = Incarnation::from_bytes([201; 16]);
+    let collection = Collection::initialize(
+        Path::new(&backing.data_root),
+        &backing.root,
+        &backing.collection,
+        incarnation,
+    )?;
+    let scope = crate::current::CurrentScope {
+        root: backing.root.clone(),
+        collection: backing.collection.clone(),
+        incarnation,
+    };
+    let configuration = crate::current::collection::CollectionConfiguration {
+        retained_profile: None,
+        source_policy_digest: None,
+        roots: Default::default(),
+        extractor_version: "fixture/1".into(),
+        extraction_policy_digest: Sha256Digest::from_bytes([201; 32]),
+        index_detail: airk_core::extraction::IndexDetail::Balanced,
+        vector_selection: Default::default(),
+        model: None,
+    };
+    if opened {
+        collection.with_selected_writer(|store, writer| {
+            store.plain_create(writer, &scope, &configuration)
+        })?;
+    }
+    let prepared = registry.record_index_preparation(
+        request.caller,
+        &request.key,
+        reserved.request_digest,
+        &native(&reserved, reserved.catalog_revision)?,
+    )?;
+    let ready = registry.complete_index_setup(
+        request.caller,
+        &request.key,
+        reserved.request_digest,
+        &completion(&prepared, prepared.catalog_revision),
+        None,
+    )?;
+    Ok((temp, registry, ready))
+}
+
+#[test]
+fn retained_publications_accept_retired_index_with_exclusion_leftovers() -> Result<()> {
+    use crate::service::registry::checkpoint::{self, PublicationState};
+    use airk_core::{
+        catalog_fences::{FencePlan, FencePreparation, WorkerDrainObligation},
+        catalog_management::{CatalogOperation, CatalogRequest},
+        catalog_source_change::IndexRetirementReason,
+        index_catalog::{DenyId, PathScope, ScopeAtom},
+        service_configuration::{ConfigurationRequest, ProjectConfiguration},
+        source_policy::{PolicyChange, SourcePolicy},
+    };
+
+    let (_temp, mut registry, ready) = publication_index(true)?;
+    let index = ready.index_id;
+    let backing = ready.request.registration;
+    let data = Path::new(&backing.data_root);
+    let directory = data.join("collections-1.4").join(&backing.collection);
+    let source = Path::new(&backing.root).join("private.rs");
+    std::fs::write(&source, "pub struct Private;\n")?;
+    let definition = super::super::operations::index_record(&registry.connection, index)?;
+    let roots = super::super::policy::source_roots(&registry.connection, index)?;
+    let selector = ScopeAtom {
+        source_root_id: roots.iter().find(|root| root.owner).unwrap().id,
+        kind: PathScope::Exact,
+        path: "private.rs".into(),
+    };
+    let rule_id = DenyId::from_identity(Incarnation::from_bytes([202; 16]));
+    let policy = SourcePolicy::initial_trim(&definition, roots, rule_id, selector.clone())?;
+    let caller = ready.request.caller;
+    let request = |registry: &mut ServiceRegistry, nonce, operation| -> Result<CatalogRequest> {
+        let (namespace, epoch) = registry.request_epoch()?;
+        Ok(CatalogRequest {
+            caller,
+            key: RequestKey {
+                namespace,
+                epoch,
+                nonce: Incarnation::from_bytes([nonce; 16]),
+            },
+            expected_catalog_revision: registry.catalog_state()?.unwrap().revision,
+            operation,
+        })
+    };
+    let apply = |registry: &mut ServiceRegistry, request: &CatalogRequest| -> Result<()> {
+        let digest = registry.catalog_preview(request)?.identity()?;
+        let plan = FencePlan::new(Incarnation::from_bytes([203; 16]), 1, vec![])?
+            .with_worker_obligation(WorkerDrainObligation {
+                index_id: index,
+                backing: backing.binding,
+                workers: vec![],
+                providers: vec![],
+            })?;
+        let FencePreparation::Prepared(intent) =
+            registry.catalog_prepare_fence(request, digest, &plan)?
+        else {
+            anyhow::bail!("fresh fixture fence required");
+        };
+        registry.catalog_record_fence_confirmations(
+            caller,
+            &request.key,
+            intent.prepared_digest,
+            &[],
+        )?;
+        registry.catalog_apply_fenced(request, digest, intent.prepared_digest)?;
+        Ok(())
+    };
+    let (namespace, epoch) = registry.request_epoch()?;
+    let key = RequestKey {
+        namespace,
+        epoch,
+        nonce: Incarnation::from_bytes([204; 16]),
+    };
+    let trim = request(
+        &mut registry,
+        204,
+        CatalogOperation::ChangeIndexPolicy {
+            id: index,
+            expected_source_revision: definition.source_revision,
+            expected_policy_epoch: 0,
+            expected_policy_digest: None,
+            change: PolicyChange::Trim { rule_id, selector },
+            engine_identity: Sha256Digest::from_bytes([205; 32]),
+            configuration: Box::new(ConfigurationRequest {
+                prepare: false,
+                incarnation: namespace,
+                settings: backing.binding,
+                configuration: ProjectConfiguration::ApplySourcePolicy {
+                    policy: Box::new(policy),
+                    operation_id: catalog_operation_id(caller, &key)?,
+                },
+            }),
+        },
+    )?;
+    apply(&mut registry, &trim)?;
+    let definition = super::super::operations::index_record(&registry.connection, index)?;
+    let retirement = request(
+        &mut registry,
+        206,
+        CatalogOperation::RetireIndex {
+            id: index,
+            expected_definition_revision: definition.definition_revision,
+            expected_source_revision: definition.source_revision,
+            reason: IndexRetirementReason::Explicit,
+        },
+    )?;
+    apply(&mut registry, &retirement)?;
+    assert!(!registry.is_registered(backing.binding)?);
+    assert!(registry.pending_project_removals(None, 1)?.is_empty());
+    super::super::fixture::purge(&mut registry, index)?;
+    assert!(!registry.pending_project_removals(None, 1)?.is_empty());
+    assert!(directory.join("active.json").is_file());
+    let unfinished = checkpoint::snapshot(&registry.root);
+    checkpoint::verify_retained_publication_formats(&registry.root)?;
+
+    for _ in 0..16 {
+        if registry.purge_removed_project_turn(backing.binding)? {
+            break;
+        }
+    }
+    assert!(registry.project_removal_complete(backing.binding)?);
+    assert!(!directory.join("active.json").try_exists()?);
+    assert!(!directory.join("manifest.lock").try_exists()?);
+    let files = ["service-owner.json", "source-policy.json"].map(|name| directory.join(name));
+    let before = files.each_ref().map(std::fs::read);
+    assert!(
+        before
+            .iter()
+            .all(|result| result.as_ref().is_ok_and(|bytes| !bytes.is_empty()))
+    );
+
+    let compatible = checkpoint::verify_retained_publication_formats(&registry.root);
+    let finished = checkpoint::snapshot(&registry.root);
+    assert!(
+        compatible.is_ok() && finished.is_ok(),
+        "admission: {compatible:#?}; checkpoint: {finished:#?}"
+    );
+    for state in [unfinished?, finished?] {
+        assert!(state.project_bindings.contains(&backing.binding));
+        let row = state
+            .publications
+            .iter()
+            .find(|row| row.binding == backing.binding)
+            .unwrap();
+        assert!(!row.registered);
+        assert!(matches!(
+            row.publication,
+            PublicationState::UnavailableStorage
+        ));
+    }
+    for (path, bytes) in files.iter().zip(before) {
+        assert_eq!(std::fs::read(path)?, bytes?);
+    }
+    assert_eq!(std::fs::read_to_string(source)?, "pub struct Private;\n");
+    Ok(())
+}
+
+#[test]
+fn retained_publications_refuse_and_name_an_active_index_with_missing_manifest() -> Result<()> {
+    use crate::service::registry::checkpoint;
+
+    let (_temp, registry, ready) = publication_index(true)?;
+    checkpoint::verify_retained_publication_formats(&registry.root)?;
+    let backing = ready.request.registration;
+    let directory = Path::new(&backing.data_root)
+        .join("collections-1.4")
+        .join(backing.collection);
+    std::fs::remove_file(directory.join("active.json"))?;
+    let error = checkpoint::verify_retained_publication_formats(&registry.root).unwrap_err();
+    assert!(
+        format!("{error:#}").contains(&ready.request.name),
+        "{error:#}"
+    );
+    assert!(!directory.join("active.json").try_exists()?);
+    Ok(())
+}
+
+#[test]
+fn kept_publications_list_an_index_in_an_older_format_and_refuse_damage() -> Result<()> {
+    use crate::{index::IncompatibleIndex, service::registry::checkpoint};
+
+    fn database(folder: &Path) -> Result<Option<std::path::PathBuf>> {
+        for entry in std::fs::read_dir(folder)? {
+            let path = entry?.path();
+            if path.ends_with(crate::index::DATABASE_FILE) {
+                return Ok(Some(path));
+            }
+            if path.is_dir()
+                && let Some(found) = database(&path)?
+            {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
+    }
+    for (change, old) in [
+        ("another schema", true),
+        ("the first publication file", true),
+        ("no database", false),
+    ] {
+        let (_temp, registry, ready) = publication_index(true)?;
+        let backing = ready.request.registration;
+        let directory = Path::new(&backing.data_root)
+            .join("collections-1.4")
+            .join(&backing.collection);
+        let current = checkpoint::inspect_kept_publications(&registry.root)?;
+        assert!(current.old_format.is_empty() && current.unavailable.is_empty());
+
+        let database = database(&directory)?.context("the fixture has no index database")?;
+        match change {
+            "another schema" => {
+                Connection::open(&database)?.pragma_update(None, "user_version", 4)?
+            }
+            "the first publication file" => {
+                std::fs::rename(&database, database.with_file_name("current.sqlite3"))?;
+            }
+            _ => std::fs::write(&database, b"no database at all")?,
+        }
+        // An upgrade still refuses every one of them.
+        let refused = checkpoint::verify_retained_publication_formats(&registry.root).unwrap_err();
+        assert_eq!(
+            refused.is::<IncompatibleIndex>(),
+            old,
+            "{change}: {refused:#}"
+        );
+        let kept = checkpoint::inspect_kept_publications(&registry.root);
+        if old {
+            assert_eq!(
+                kept?.old_format,
+                [checkpoint::OldPublication {
+                    name: ready.request.name,
+                    binding: backing.binding,
+                }],
+                "{change}"
+            );
+        } else {
+            assert!(!kept.unwrap_err().is::<IncompatibleIndex>(), "{change}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn retained_publication_starting_states() -> Result<()> {
+    use crate::service::registry::checkpoint;
+    let mut failures = Vec::new();
+    for (state, previously_opened, expected_message) in [
+        ("storage absent", true, ""),
+        ("index added but never opened", false, ""),
+        ("storage damaged", true, "run airk folder remove idx_"),
+    ] {
+        let (_temp, registry, ready) = publication_index(previously_opened)?;
+        let backing = &ready.request.registration;
+        let directory = Path::new(&backing.data_root)
+            .join("collections-1.4")
+            .join(&backing.collection);
+        match state {
+            "storage absent" => {
+                // An index with completed setup is unavailable if its
+                // storage later disappears. Clear the fixture's pending job.
+                crate::service::registry::background::set(
+                    &registry.connection,
+                    backing.binding,
+                    false,
+                )?;
+                assert!(!registry.project_setup_pending(backing.binding)?);
+                std::fs::rename(&directory, directory.with_extension("offline"))?;
+            }
+            "storage damaged" => std::fs::remove_file(directory.join("active.json"))?,
+            _ => assert!(!directory.join(".current-gates").exists()),
+        }
+        let result = checkpoint::verify_retained_publication_formats(&registry.root);
+        let actual = result.as_ref().err().map(|error| format!("{error:#}"));
+        if (expected_message.is_empty() && actual.is_some())
+            || (!expected_message.is_empty()
+                && actual
+                    .as_ref()
+                    .is_none_or(|error| !error.contains(expected_message)))
+        {
+            failures.push(format!(
+                "{state}: expected {expected_message:?}, got {actual:?}"
+            ));
+        }
+        if let Ok(unavailable) = result {
+            if state == "storage absent" {
+                ensure!(
+                    unavailable.len() == 1
+                        && unavailable[0].name == "Reviewed index"
+                        && unavailable[0].storage == directory,
+                    "the unavailable selection was not reported"
+                );
+            } else {
+                ensure!(
+                    unavailable.is_empty(),
+                    "an unopened index was reported lost"
+                );
+            }
+        }
+        assert!(registry.is_registered(backing.binding)?);
+        if !previously_opened {
+            assert!(!directory.join(".current-gates").exists());
+        }
+    }
+    ensure!(
+        failures.is_empty(),
+        "retained publication states:\n{}",
+        failures.join("\n")
+    );
+    Ok(())
+}
+
+/// The reviewed move of an index, from what the registry says about it now.
+fn move_to(
+    registry: &mut ServiceRegistry,
+    caller: Incarnation,
+    index: IndexId,
+    data_root: &str,
+    nonce: u8,
+) -> Result<IndexSetupRequest> {
+    let current = registry.movable_index(index)?;
+    let (namespace, epoch) = registry.request_epoch()?;
+    Ok(IndexSetupRequest {
+        caller,
+        key: RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([nonce; 16]),
+        },
+        expected_catalog_revision: registry.catalog_state()?.context("catalog")?.revision,
+        name: current.name,
+        moves: Some(SetupMove {
+            index_id: index,
+            from: current.registration.binding,
+            definition_revision: current.definition_revision,
+            source_revision: current.source_revision,
+        }),
+        registration: ProjectRegistration::new(
+            current.registration.root,
+            data_root.into(),
+            current.registration.collection,
+        )?,
+        sources: current.sources,
+        setup_watch: current.watch,
+        exclusions: current.exclusions,
+    })
+}
+
+fn move_refusal(
+    registry: &mut ServiceRegistry,
+    request: &IndexSetupRequest,
+) -> Result<IndexSetupConflict> {
+    let revision = registry.catalog_state()?.context("catalog")?.revision;
+    let error = registry
+        .reserve_index_setup(request)
+        .expect_err("the move is refused");
+    assert_eq!(
+        registry.catalog_state()?.context("catalog")?.revision,
+        revision
+    );
+    error
+        .downcast_ref::<IndexSetupConflict>()
+        .copied()
+        .with_context(|| format!("an untyped refusal: {error:#}"))
+}
+
+fn complete_move(
+    registry: &mut ServiceRegistry,
+    request: &IndexSetupRequest,
+) -> Result<IndexSetupReceipt> {
+    let reserved = registry.reserve_index_setup(request)?;
+    if reserved.stage == SetupStage::Ready {
+        return Ok(reserved);
+    }
+    let prepared = registry.record_index_preparation(
+        request.caller,
+        &request.key,
+        reserved.request_digest,
+        &native(&reserved, reserved.catalog_revision)?,
+    )?;
+    registry.complete_index_setup(
+        request.caller,
+        &request.key,
+        reserved.request_digest,
+        &completion(&prepared, prepared.catalog_revision),
+        None,
+    )
+}
+
+/// Removes a folder as the user does, with its reviewed fence.
+fn retire(
+    registry: &mut ServiceRegistry,
+    caller: Incarnation,
+    index: IndexId,
+    nonce: u8,
+) -> Result<()> {
+    use airk_core::{
+        catalog_fences::{FencePlan, FencePreparation, WorkerDrainObligation},
+        catalog_management::{CatalogOperation, CatalogRequest},
+        catalog_source_change::IndexRetirementReason,
+    };
+
+    let definition = super::super::operations::index_record(&registry.connection, index)?;
+    let (namespace, epoch) = registry.request_epoch()?;
+    let request = CatalogRequest {
+        caller,
+        key: RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([nonce; 16]),
+        },
+        expected_catalog_revision: registry.catalog_state()?.context("catalog")?.revision,
+        operation: CatalogOperation::RetireIndex {
+            id: index,
+            expected_definition_revision: definition.definition_revision,
+            expected_source_revision: definition.source_revision,
+            reason: IndexRetirementReason::Explicit,
+        },
+    };
+    let digest = registry.catalog_preview(&request)?.identity()?;
+    let plan = FencePlan::new(Incarnation::from_bytes([nonce; 16]), 1, vec![])?
+        .with_worker_obligation(WorkerDrainObligation {
+            index_id: index,
+            backing: definition.backing.binding,
+            workers: vec![],
+            providers: vec![],
+        })?;
+    let FencePreparation::Prepared(intent) =
+        registry.catalog_prepare_fence(&request, digest, &plan)?
+    else {
+        anyhow::bail!("a new fence is required");
+    };
+    registry.catalog_record_fence_confirmations(
+        caller,
+        &request.key,
+        intent.prepared_digest,
+        &[],
+    )?;
+    registry.catalog_apply_fenced(&request, digest, intent.prepared_digest)?;
+    Ok(())
+}
+
+/// Gives storage one finished job, with what the settlement of a job decides.
+fn finish_job(
+    registry: &ServiceRegistry,
+    id: &str,
+    storage: &ProjectRegistration,
+    kind: &str,
+    state: &str,
+    outcome: serde_json::Value,
+) -> Result<()> {
+    registry.connection.execute(
+        "INSERT INTO service_jobs(id,project,kind,state,epoch,attempts,outcome) VALUES(?1,?2,?3,?4,0,1,?5)",
+        params![
+            id.repeat(64),
+            storage.binding.to_string(),
+            kind,
+            state,
+            serde_json::to_vec(&outcome)?
+        ],
+    )?;
+    super::super::super::project_removal::settle_build(&registry.connection, id.repeat(64).parse()?)
+}
+/// How the service learns that a complete build has ended.
+#[derive(Debug, Clone, Copy)]
+enum Settled {
+    Worker,
+    /// The worker is gone. The index holds the proof of its complete scan.
+    CommittedScan,
+    /// The worker is gone. The index holds the receipt of its switch.
+    CommittedRebuild,
+}
+/// Builds the index in this storage through the queue, as a worker does.
+fn build(
+    registry: &mut ServiceRegistry,
+    storage: &ProjectRegistration,
+    settled: Settled,
+) -> Result<Sha256Digest> {
+    use crate::service::{ProjectLease, registry::CommittedScan};
+    use airk_core::{
+        identity::RevisionToken,
+        index_freshness::{RECONCILIATION_VERSION, Reconciliation, RefreshAttempt},
+        service::{JobKind, JobOutcome, JobState},
+    };
+    let publication = RevisionToken {
+        incarnation: Incarnation::from_bytes([10; 16]),
+        generation: 2,
+        revision: Sha256Digest::from_bytes([11; 32]),
+    };
+    let (namespace, epoch) = registry.request_epoch()?;
+    let caller = Incarnation::from_bytes([12; 16]);
+    let key = RequestKey {
+        namespace,
+        epoch,
+        nonce: caller,
+    };
+    let kind = match settled {
+        Settled::CommittedRebuild => JobKind::Rebuild,
+        _ => JobKind::Index,
+    };
+    let job = registry.enqueue(storage.binding, caller, &key, kind)?.id;
+    let root = registry.root.clone();
+    let mut lease = ProjectLease::acquire(&root, storage.binding)?;
+    registry.admit_worker(&mut lease)?;
+    let claimed = registry.claim_job_id(&lease, job)?.context("claimed")?;
+    if !matches!(settled, Settled::Worker) {
+        drop(lease);
+        lease = ProjectLease::acquire(&root, storage.binding)?;
+        registry.admit_worker(&mut lease)?;
+    }
+    match settled {
+        Settled::Worker => {
+            let revision = Some(publication);
+            registry.complete_job(&lease, job, JobOutcome::Succeeded { revision })?;
+        }
+        Settled::CommittedScan => {
+            let proof = Reconciliation {
+                version: RECONCILIATION_VERSION,
+                publication,
+                sources: Sha256Digest::from_bytes([13; 32]),
+                roots: None,
+                watch: None,
+                refresh: Some(RefreshAttempt {
+                    job_id: job,
+                    attempt: claimed.attempts,
+                }),
+                started_unix_ms: 100,
+                completed_unix_ms: 200,
+            };
+            registry.recover_committed_jobs(&lease, None, CommittedScan::Read(Some(&proof)))?;
+        }
+        Settled::CommittedRebuild => {
+            let receipt = crate::service::collection::RebuildReceipt {
+                job,
+                token: crate::current::CurrentToken {
+                    incarnation: publication.incarnation,
+                    sequence: publication.generation,
+                    digest: publication.revision,
+                },
+            };
+            registry.recover_committed_jobs(&lease, Some(&receipt), CommittedScan::Read(None))?;
+        }
+    }
+    assert_eq!(registry.job(job)?.state, JobState::Succeeded);
+    Ok(job)
+}
+/// Old receipts go when there are too many of them.
+fn prune(registry: &ServiceRegistry, job: Sha256Digest) -> Result<()> {
+    assert_eq!(
+        registry
+            .connection
+            .execute("DELETE FROM service_jobs WHERE id=?1", [job.to_string()])?,
+        1
+    );
+    Ok(())
+}
+/// The request of another move, made without asking whether the index can move.
+fn onward(
+    registry: &mut ServiceRegistry,
+    last: &IndexSetupRequest,
+    data_root: &str,
+    nonce: u8,
+) -> Result<IndexSetupRequest> {
+    let mut next = last.clone();
+    next.key.nonce = Incarnation::from_bytes([nonce; 16]);
+    next.key.epoch = registry.request_epoch()?.1;
+    next.expected_catalog_revision = registry.catalog_state()?.context("catalog")?.revision;
+    let moves = next.moves.as_mut().context("a move")?;
+    moves.from = last.registration.binding;
+    moves.source_revision = moves.source_revision.next()?;
+    next.registration = ProjectRegistration::new(
+        last.registration.root.clone(),
+        data_root.into(),
+        last.registration.collection.clone(),
+    )?;
+    Ok(next)
+}
+fn built(generation: u64) -> serde_json::Value {
+    serde_json::json!({"state": "succeeded", "revision": {
+        "incarnation": "0a".repeat(16), "generation": generation, "revision": "0b".repeat(32),
+    }})
+}
+fn delete_storage(registry: &mut ServiceRegistry, storage: &ProjectRegistration) -> Result<()> {
+    for _ in 0..64 {
+        if registry.purge_removed_project_turn(storage.binding)? {
+            return Ok(());
+        }
+    }
+    anyhow::bail!("the old storage is not deleted")
+}
+
+/// What the owner decided about a folder and its groups, which no move changes.
+fn decisions(registry: &ServiceRegistry) -> Result<Vec<String>> {
+    let mut rows = Vec::new();
+    for sql in [
+        "SELECT id||name||backing_root||collection||tombstone FROM index_definitions",
+        "SELECT id||index_id||canonical_path||owner||enabled FROM index_sources",
+        "SELECT index_id||source_id||alias FROM index_source_aliases",
+        "SELECT project_id||id||index_id||source_id||mode||path||witness||coalesce(review,'-') FROM group_rules",
+        "SELECT index_id||enabled||revision FROM agent_availability",
+    ] {
+        let mut statement = registry.connection.prepare(sql)?;
+        let mut found = statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        found.sort();
+        assert!(!found.is_empty(), "{sql}");
+        rows.extend(found);
+    }
+    Ok(rows)
+}
+
+#[test]
+fn a_moved_index_keeps_what_the_owner_decided_and_leaves_its_files_until_it_is_built() -> Result<()>
+{
+    let (temp, mut registry, ready) = publication_index(true)?;
+    let caller = ready.request.caller;
+    let index = ready.index_id;
+    let first = ready.request.registration.clone();
+    let group =
+        airk_core::index_catalog::QueryProjectId::from_identity(Incarnation::from_bytes([210; 16]));
+    registry.connection.execute(
+        "INSERT INTO query_projects VALUES(?1,'Payments',1,1,1)",
+        [group.to_string()],
+    )?;
+    for (rule, source) in ready.source_ids.iter().enumerate() {
+        registry.connection.execute(
+            "INSERT INTO group_rules VALUES(?1,?2,?3,?4,'subtree','',?5,NULL)",
+            params![
+                group.to_string(),
+                format!("rule_{:032x}", rule + 1),
+                index.to_string(),
+                source.to_string(),
+                "7".repeat(64)
+            ],
+        )?;
+    }
+    registry.connection.execute(
+        "INSERT INTO agent_availability VALUES(?1,1,3,NULL)",
+        [index.to_string()],
+    )?;
+    registry.pause(first.binding, true)?;
+    let decided = decisions(&registry)?;
+    let files = Path::new(&first.data_root)
+        .join("collections-1.4")
+        .join(&first.collection);
+    let owner = files.join("service-owner.json");
+    assert!(owner.is_file());
+
+    let other = temp.path().canonicalize()?.join("other-storage");
+    let other = other.to_str().context("UTF-8")?;
+    let request = move_to(&mut registry, caller, index, other, 211)?;
+    let mut stale = request.clone();
+    stale.moves.as_mut().unwrap().source_revision = ready.source_revision.next()?;
+    assert_eq!(
+        move_refusal(&mut registry, &stale)?,
+        IndexSetupConflict::StaleRevision
+    );
+    let mut stale = request.clone();
+    stale.setup_watch = !stale.setup_watch;
+    assert_eq!(
+        move_refusal(&mut registry, &stale)?,
+        IndexSetupConflict::StaleRevision
+    );
+
+    // Until the new storage is prepared, the folder uses the old one.
+    let reserved = registry.reserve_index_setup(&request)?;
+    // A move lists the sources by their identity, a new folder in its own order.
+    let mut sources = ready.source_ids.clone();
+    sources.sort();
+    assert_eq!((reserved.index_id, &reserved.source_ids), (index, &sources));
+    let backing = |registry: &ServiceRegistry| -> Result<ProjectRegistration> {
+        Ok(super::super::operations::index_record(&registry.connection, index)?.backing)
+    };
+    assert_eq!(backing(&registry)?, first);
+    assert!(registry.is_registered(first.binding)?);
+    assert!(!registry.bindings()?.contains(&request.registration.binding));
+
+    let moved = complete_move(&mut registry, &request)?;
+    assert_eq!(moved.stage, SetupStage::Ready);
+    assert_eq!(moved.source_revision, ready.source_revision.next()?);
+    assert_eq!(complete_move(&mut registry, &request)?, moved);
+    assert_eq!(backing(&registry)?, request.registration);
+    assert_eq!(decisions(&registry)?, decided);
+    let second = registry.watch(request.registration.binding)?;
+    assert!(second.project.paused);
+    assert_eq!(second.observation.enabled, ready.request.setup_watch);
+    assert!(!registry.is_registered(first.binding)?);
+
+    // The files that it left stay until there is an index in the new storage.
+    assert!(registry.pending_project_removals(None, 32)?.is_empty());
+    assert!(registry.purge_removed_project_turn(first.binding)?);
+    assert!(owner.is_file());
+    // Nor can the index move on: a third place, or back, waits for the build and
+    // for the deletion after it.
+    let third = temp.path().canonicalize()?.join("third-storage");
+    let third = third.to_str().context("UTF-8")?.to_owned();
+    let refused = |registry: &mut ServiceRegistry| -> Result<()> {
+        let error = registry.movable_index(index).err().context("it can move")?;
+        assert_eq!(
+            error.downcast_ref::<IndexSetupConflict>(),
+            Some(&IndexSetupConflict::MoveBusy)
+        );
+        for (target, nonce) in [(&third, 212), (&first.data_root, 214)] {
+            let next = onward(registry, &request, target, nonce)?;
+            assert_eq!(
+                move_refusal(registry, &next)?,
+                IndexSetupConflict::MoveBusy,
+                "{target}"
+            );
+        }
+        Ok(())
+    };
+    refused(&mut registry)?;
+    // A build that stops has published its first batches. The recovery then
+    // returns that publication, and other jobs name one that they only read.
+    let new = &request.registration;
+    let stopped = serde_json::json!({"state": "failed", "code": "interrupted"});
+    finish_job(&registry, "1", new, "index", "failed", stopped)?;
+    finish_job(&registry, "2", new, "recover", "succeeded", built(1))?;
+    finish_job(&registry, "3", new, "repair", "succeeded", built(1))?;
+    finish_job(&registry, "4", new, "verify", "succeeded", built(1))?;
+    let nothing = serde_json::json!({"state": "succeeded", "revision": null});
+    finish_job(&registry, "5", new, "index", "succeeded", nothing)?;
+    registry.connection.execute(
+        "INSERT INTO service_source_outcomes VALUES(?1,99,?2,'succeeded',?3)",
+        params![
+            new.binding.to_string(),
+            "3".repeat(64),
+            serde_json::to_vec(&built(1))?
+        ],
+    )?;
+    assert!(registry.pending_project_removals(None, 32)?.is_empty());
+    assert!(registry.purge_removed_project_turn(first.binding)?);
+    assert!(owner.is_file());
+
+    registry.pause(new.binding, false)?;
+    let job = build(&mut registry, new, Settled::Worker)?;
+    assert_eq!(
+        registry.pending_project_removals(None, 32)?,
+        std::slice::from_ref(&first)
+    );
+    refused(&mut registry)?;
+    // A directory that is away for a moment proves nothing.
+    let away = files.with_extension("away");
+    let target = away.clone();
+    crate::service::collection::REMOVAL_STEPS.set(Some(Box::new(move |step, path| {
+        if step == "collection seen" {
+            std::fs::rename(path, &target)?;
+        }
+        Ok(())
+    })));
+    let turn = registry.purge_removed_project_turn(first.binding);
+    crate::service::collection::REMOVAL_STEPS.set(None);
+    assert!(!turn?);
+    assert_eq!(
+        registry.pending_project_removals(None, 32)?,
+        std::slice::from_ref(&first)
+    );
+    std::fs::rename(&away, &files)?;
+    // The decision outlives the job that proved it.
+    assert!(!registry.purge_removed_project_turn(first.binding)?);
+    assert!(files.is_dir());
+    refused(&mut registry)?;
+    prune(&registry, job)?;
+    delete_storage(&mut registry, &first)?;
+    assert!(!files.try_exists()?);
+    assert!(!registry.bindings()?.contains(&first.binding));
+    assert!(registry.pending_project_removals(None, 32)?.is_empty());
+    // The folder is still in use, so nothing calls it removed.
+    assert!(!registry.source_was_removed(&first.root)?);
+    assert_eq!(decisions(&registry)?, decided);
+
+    // It can move back to the storage that it left.
+    let back = move_to(&mut registry, caller, index, &first.data_root, 213)?;
+    let returned = complete_move(&mut registry, &back)?;
+    assert_eq!(returned.source_revision, moved.source_revision.next()?);
+    assert_eq!(backing(&registry)?, first);
+    assert_eq!(decisions(&registry)?, decided);
+    Ok(())
+}
+
+/// Whoever settles the complete build decides in the same transaction that the old
+/// storage goes. The receipt of the build can be pruned before the first turn.
+#[test]
+fn a_complete_build_decides_about_the_old_storage_before_its_receipt_can_go() -> Result<()> {
+    for settled in [
+        Settled::Worker,
+        Settled::CommittedScan,
+        Settled::CommittedRebuild,
+    ] {
+        let (temp, mut registry, ready) = publication_index(true)?;
+        let first = ready.request.registration.clone();
+        let other = temp.path().canonicalize()?.join("other-storage");
+        let request = move_to(
+            &mut registry,
+            ready.request.caller,
+            ready.index_id,
+            other.to_str().context("UTF-8")?,
+            211,
+        )?;
+        complete_move(&mut registry, &request)?;
+        assert!(registry.pending_project_removals(None, 32)?.is_empty());
+        let job = build(&mut registry, &request.registration, settled)?;
+        prune(&registry, job)?;
+        assert_eq!(
+            registry.pending_project_removals(None, 32)?,
+            std::slice::from_ref(&first),
+            "{settled:?}"
+        );
+        delete_storage(&mut registry, &first)?;
+        let files = Path::new(&first.data_root)
+            .join("collections-1.4")
+            .join(&first.collection);
+        assert!(!files.try_exists()?, "{settled:?}");
+    }
+    Ok(())
+}
+
+/// Removing the folder decides nothing about storage that was not replaced yet:
+/// both places keep their files until the user reviews and purges them.
+#[test]
+fn a_folder_removed_before_its_moved_index_is_built_keeps_both_storages_until_the_purge()
+-> Result<()> {
+    use super::super::{fixture::purge_request, operations::index_record};
+    use airk_core::index_catalog::RemovedIndexData;
+
+    let (temp, mut registry, ready) = publication_index(true)?;
+    let first = ready.request.registration.clone();
+    let other = temp.path().canonicalize()?.join("other-storage");
+    let request = move_to(
+        &mut registry,
+        ready.request.caller,
+        ready.index_id,
+        other.to_str().context("UTF-8")?,
+        214,
+    )?;
+    complete_move(&mut registry, &request)?;
+    let second = request.registration;
+    let second_files = Path::new(&second.data_root)
+        .join("collections-1.4")
+        .join(&second.collection);
+    crate::service::data_scope::bind(
+        Path::new(&second.data_root),
+        &registry.root,
+        registry.incarnation()?,
+    )?;
+    crate::service::collection::Collection::initialize(
+        Path::new(&second.data_root),
+        &second.root,
+        &second.collection,
+        Incarnation::from_bytes([216; 16]),
+    )?;
+    let first_files = Path::new(&first.data_root)
+        .join("collections-1.4")
+        .join(&first.collection);
+    let stopped = serde_json::json!({"state": "failed", "code": "interrupted"});
+    finish_job(&registry, "1", &second, "index", "failed", stopped)?;
+
+    retire(&mut registry, ready.request.caller, ready.index_id, 217)?;
+    let state = |registry: &ServiceRegistry| -> Result<Option<RemovedIndexData>> {
+        Ok(index_record(&registry.connection, ready.index_id)?.index_data)
+    };
+    assert_eq!(state(&registry)?, Some(RemovedIndexData::Retained));
+    // A build that ends after the removal does not decide either.
+    finish_job(&registry, "2", &second, "index", "succeeded", built(1))?;
+    assert_eq!(state(&registry)?, Some(RemovedIndexData::Retained));
+    assert!(registry.pending_project_removals(None, 32)?.is_empty());
+    for binding in [first.binding, second.binding] {
+        assert!(registry.purge_removed_project_turn(binding)?);
+        // The uninstaller names the folder that still has files here.
+        let owner = registry
+            .retained_index_for_binding(binding)?
+            .context("retained")?;
+        assert_eq!(owner.id, ready.index_id);
+    }
+    assert!(first_files.is_dir() && second_files.is_dir());
+
+    // The purge deletes only what its review named, not every registration that
+    // carries the same guard.
+    let unnamed = "f".repeat(64);
+    registry.connection.execute(
+        "INSERT INTO projects SELECT ?1,payload,epoch,paused,registered,cleanup_guard FROM projects WHERE binding=?2",
+        [&unnamed, &first.binding.to_string()],
+    )?;
+    let purge = purge_request(&mut registry, ready.index_id, 218)?;
+    let preview = registry.catalog_preview(&purge)?;
+    let count = |directory: &Path| -> Result<(u64, u64)> {
+        let (mut found, mut pending) = ((0, 0), vec![directory.to_path_buf()]);
+        while let Some(path) = pending.pop() {
+            for entry in std::fs::read_dir(path)? {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    pending.push(entry.path());
+                } else {
+                    found = (found.0 + 1, found.1 + entry.metadata()?.len());
+                }
+            }
+        }
+        Ok(found)
+    };
+    let row = |storage: &ProjectRegistration, directory: &Path| -> Result<serde_json::Value> {
+        let (files, bytes) = count(directory)?;
+        assert!(files > 0 && bytes > 0);
+        Ok(serde_json::json!({
+            "data_root": storage.data_root, "collection": storage.collection,
+            "files": files, "bytes": bytes, "complete": true,
+        }))
+    };
+    assert_eq!(
+        serde_json::to_value(&preview.retained_index)?,
+        serde_json::json!([row(&second, &second_files)?, row(&first, &first_files)?])
+    );
+    // A file more in the storage that the index left is another review.
+    std::fs::write(first_files.join("later"), b"1")?;
+    assert!(registry.catalog_apply(&purge, preview.identity()?).is_err());
+    std::fs::remove_file(first_files.join("later"))?;
+
+    registry.catalog_apply(&purge, preview.identity()?)?;
+    let guard = |binding: &str| -> Result<String> {
+        Ok(registry.connection.query_row(
+            "SELECT cleanup_guard FROM projects WHERE binding=?1",
+            [binding],
+            |row| row.get(0),
+        )?)
+    };
+    assert_ne!(guard(&unnamed)?, guard(&first.binding.to_string())?);
+    registry
+        .connection
+        .execute("DELETE FROM projects WHERE binding=?1", [&unnamed])?;
+    let mut pending: Vec<_> = registry
+        .pending_project_removals(None, 32)?
+        .into_iter()
+        .map(|storage| storage.data_root)
+        .collect();
+    let mut expected = vec![first.data_root.clone(), second.data_root.clone()];
+    pending.sort();
+    expected.sort();
+    assert_eq!(pending, expected);
+    delete_storage(&mut registry, &second)?;
+    assert!(!second_files.try_exists()? && first_files.is_dir());
+    assert_eq!(state(&registry)?, Some(RemovedIndexData::Purging));
+    delete_storage(&mut registry, &first)?;
+    assert!(!first_files.try_exists()?);
+    assert_eq!(state(&registry)?, None);
+    Ok(())
+}
+
+/// The exclusions of the policy travel with the index. While one is still being
+/// applied, the index cannot move.
+#[test]
+fn a_move_takes_the_exclusions_along_and_waits_for_a_change_that_is_not_applied() -> Result<()> {
+    use airk_core::{
+        catalog_policy::SourcePolicyApplyReport, catalog_setup::setup_policy_configuration,
+        catalog_source_change::source_job_id, index_catalog::PathScope,
+    };
+
+    let (temp, mut registry, mut request) = fixture()?;
+    let root = request.registration.root.clone();
+    request.exclusions = vec![SetupExclusion {
+        source: root.clone(),
+        kind: PathScope::Subtree,
+        path: "private".into(),
+    }];
+    let finish = |registry: &mut ServiceRegistry, request: &IndexSetupRequest| {
+        let reserved = registry.reserve_index_setup(request)?;
+        let prepared = registry.record_index_preparation(
+            request.caller,
+            &request.key,
+            reserved.request_digest,
+            &native(&reserved, reserved.catalog_revision)?,
+        )?;
+        let work = ConfigurationWork {
+            engine: Sha256Digest::from_bytes([82; 32]),
+            request: setup_policy_configuration(
+                request,
+                &reserved.source_ids,
+                Incarnation::from_bytes([80; 16]),
+                Sha256Digest::from_bytes([81; 32]),
+            )?
+            .context("policy")?,
+        };
+        let mut completion = completion(&prepared, prepared.catalog_revision);
+        completion.exclusions = Some(SetupPolicyAdmission {
+            job: source_job_id(request.registration.binding, request.caller, &request.key)?,
+            policy_digest: setup_policy(request, &reserved.source_ids)?
+                .context("policy")?
+                .identity()?,
+        });
+        registry.complete_index_setup(
+            request.caller,
+            &request.key,
+            reserved.request_digest,
+            &completion,
+            Some(&work),
+        )
+    };
+    let ready = finish(&mut registry, &request)?;
+    let busy = registry
+        .movable_index(ready.index_id)
+        .err()
+        .context("a pending exclusion refuses the move")?;
+    assert_eq!(
+        busy.downcast_ref::<IndexSetupConflict>(),
+        Some(&IndexSetupConflict::MoveBusy)
+    );
+
+    let mut policy =
+        super::super::policy::snapshot(&registry.connection, ready.index_id)?.context("policy")?;
+    policy.application = Some(SourcePolicyApplyReport {
+        observed_unix_ms: 1,
+        policy_digest: policy.policy.identity()?,
+        operation_id: policy.operation_id,
+        removal_publication: None,
+        no_index: true,
+        removed_artifacts: 0,
+        retired_components: vec![],
+        physical_cleanup_pending: false,
+        reclaimed_files: 0,
+        reclaimed_bytes: None,
+        cleanup_error: None,
+    });
+    policy.application_job = Some(policy.job);
+    super::super::policy::write_snapshot(&registry.connection, &policy)?;
+    // An applied policy keeps a record of itself next to the index and in its owner.
+    let first = request.registration.clone();
+    let data = Path::new(&first.data_root);
+    std::fs::create_dir_all(data)?;
+    crate::service::data_scope::bind(data, &registry.root, registry.incarnation()?)?;
+    let collection = crate::service::collection::Collection::initialize(
+        data,
+        &first.root,
+        &first.collection,
+        Incarnation::from_bytes([83; 16]),
+    )?;
+    let files = data.join("collections-1.4").join(&first.collection);
+    collection.retain_source_policy(&policy.policy)?;
+    crate::current::policy_capsule::PolicyCapsule {
+        schema: 1,
+        policy: policy.policy.clone(),
+        operation_id: policy.operation_id,
+        application: policy.application.clone(),
+        planned_removal: None,
+    }
+    .save(&files)?;
+    drop(collection);
+    let other = temp.path().canonicalize()?.join("other-storage");
+    let moving = move_to(
+        &mut registry,
+        request.caller,
+        ready.index_id,
+        other.to_str().context("UTF-8")?,
+        215,
+    )?;
+    assert_eq!(moving.exclusions, request.exclusions);
+    let mut changed = moving.clone();
+    changed.exclusions.clear();
+    assert_eq!(
+        move_refusal(&mut registry, &changed)?,
+        IndexSetupConflict::StaleRevision
+    );
+    let moved = finish(&mut registry, &moving)?;
+    let after = super::super::policy::snapshot(&registry.connection, ready.index_id)?
+        .context("the moved index keeps its policy")?;
+    assert_eq!(after.policy.owner_binding, moving.registration.binding);
+    assert_eq!(after.operation_id, moved.operation_id);
+    assert!(after.application.is_none());
+    let owner = ready.source_ids[0];
+    assert!(!after.policy.allows_canonical(owner, "private/key.txt"));
+    assert!(after.policy.allows_canonical(owner, "public.txt"));
+
+    // The old storage goes, and with it the record of the exclusions. A file
+    // that AIRK does not know stops the deletion.
+    finish_job(
+        &registry,
+        "9",
+        &moving.registration,
+        "rebuild",
+        "succeeded",
+        built(1),
+    )?;
+    assert_eq!(
+        registry.pending_project_removals(None, 32)?,
+        std::slice::from_ref(&first)
+    );
+    let foreign = files.join("not-ours.txt");
+    std::fs::write(&foreign, b"kept")?;
+    let mut turns = 0;
+    let refused = loop {
+        match registry.purge_removed_project_turn(first.binding) {
+            Ok(done) => assert!(!done, "an unknown file was passed over"),
+            Err(error) => break error,
+        }
+        turns += 1;
+        assert!(turns < 64, "the unknown file is not found");
+    };
+    assert!(format!("{refused:#}").contains("unknown removal entry is preserved"));
+    assert!(foreign.is_file() && files.join("service-owner.json").is_file());
+    std::fs::remove_file(foreign)?;
+    // Everything but the exclusions and the owner record is gone by now. A turn
+    // that stops between these two leaves the exclusions, which the next accepts.
+    let steps = |name: &'static str, change: fn(&Path) -> Result<()>| {
+        crate::service::collection::REMOVAL_STEPS.set(Some(Box::new(move |step, path| {
+            if step == name { change(path) } else { Ok(()) }
+        })));
+    };
+    let turn = |registry: &mut ServiceRegistry| -> Result<bool> {
+        for _ in 0..64 {
+            if registry.purge_removed_project_turn(first.binding)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    // Another directory with the same names takes the place of the collection.
+    const NAMES: [&str; 2] = ["service-owner.json", "source-policy.json"];
+    let replace: fn(&Path) -> Result<()> = |path| {
+        std::fs::rename(path, path.with_extension("away"))?;
+        std::fs::create_dir(path)?;
+        for name in NAMES {
+            std::fs::write(path.join(name), b"not ours")?;
+        }
+        Ok(())
+    };
+    let away = files.with_extension("away");
+    // Another file takes the place of one that the turn has seen.
+    fn swap(path: &Path, name: &str) -> Result<()> {
+        std::fs::rename(path.join(name), path.with_extension("own"))?;
+        std::fs::write(path.join(name), b"not ours")?;
+        Ok(())
+    }
+    let swaps: [fn(&Path) -> Result<()>; 2] =
+        [|path| swap(path, NAMES[0]), |path| swap(path, NAMES[1])];
+    let owned = std::fs::read(files.join(NAMES[0]))?;
+    for (name, change) in NAMES.iter().zip(swaps) {
+        steps("policy admitted", change);
+        assert!(turn(&mut registry).is_err(), "{name}");
+        crate::service::collection::REMOVAL_STEPS.set(None);
+        assert_eq!(std::fs::read(files.join(name))?, b"not ours");
+        std::fs::remove_file(files.join(name))?;
+        std::fs::rename(files.with_extension("own"), files.join(name))?;
+        std::fs::write(files.join(NAMES[0]), &owned)?;
+    }
+    let mut kept = Vec::new();
+    for (step, left) in [("policy inventory", 2), ("policy admitted", 0)] {
+        steps(step, replace);
+        assert!(turn(&mut registry).is_err(), "{step}");
+        crate::service::collection::REMOVAL_STEPS.set(None);
+        for name in NAMES {
+            assert_eq!(std::fs::read(files.join(name))?, b"not ours", "{step}");
+        }
+        assert_eq!(
+            registry.pending_project_removals(None, 32)?,
+            std::slice::from_ref(&first)
+        );
+        // Before the check nothing was deleted. After it only the directory that
+        // was checked lost its files, wherever its path is by then.
+        assert_eq!(std::fs::read_dir(&away)?.count(), left, "{step}");
+        if left == 2 {
+            for name in NAMES {
+                kept.push(std::fs::read(away.join(name))?);
+            }
+        }
+        std::fs::remove_dir_all(&files)?;
+        std::fs::rename(&away, &files)?;
+    }
+    for (name, bytes) in NAMES.iter().zip(&kept) {
+        std::fs::write(files.join(name), bytes)?;
+    }
+    steps("policy owner removed", |_| anyhow::bail!("stopped"));
+    assert!(turn(&mut registry).is_err());
+    crate::service::collection::REMOVAL_STEPS.set(None);
+    assert!(!files.join(NAMES[0]).try_exists()? && files.join(NAMES[1]).is_file());
+    assert!(turn(&mut registry)?);
+    assert!(!files.try_exists()?);
+    assert!(!registry.bindings()?.contains(&first.binding));
+    Ok(())
+}
+
+#[test]
+fn the_storage_of_an_index_changes_only_with_its_registration_and_a_new_source_revision()
+-> Result<()> {
+    let (_temp, registry, ready) = publication_index(false)?;
+    let other = ready.request.registration.data_root.clone() + "-other";
+    let binding = "5".repeat(64);
+    registry.connection.execute(
+        "INSERT INTO projects SELECT ?1,payload,epoch,paused,registered,NULL FROM projects",
+        [&binding],
+    )?;
+    for (change, message) in [
+        ("data_root=?1", "changes only with a move"),
+        (
+            "legacy_binding=?2,active_registration=?2",
+            "changes only with a move",
+        ),
+        (
+            "data_root=?1,legacy_binding=?2,active_registration=?2",
+            "changes only with a move",
+        ),
+        ("collection='other',source_revision=9", "is immutable"),
+        ("backing_root='/other',source_revision=9", "is immutable"),
+    ] {
+        let error = registry
+            .connection
+            .execute(
+                &format!("UPDATE index_definitions SET {change} WHERE ?1<>?2"),
+                [&other, &binding],
+            )
+            .expect_err(change);
+        assert!(
+            format!("{error:#}").contains(message),
+            "{change}: {error:#}"
+        );
+    }
+    // The move itself is the only way, and it needs its prepared receipt.
+    let mut before = ready.clone();
+    before.stage = SetupStage::Prepared;
+    before.completion = None;
+    before.request.registration = ProjectRegistration::new(
+        ready.request.registration.root.clone(),
+        other,
+        ready.request.registration.collection.clone(),
+    )?;
+    before.request.moves = Some(SetupMove {
+        index_id: ready.index_id,
+        from: ready.request.registration.binding,
+        definition_revision: CatalogRevision::INITIAL,
+        source_revision: ready.source_revision,
+    });
+    let mut after = before.clone();
+    after.source_revision = before.source_revision.next()?;
+    let error = switch_storage(&registry.connection, &registry.root, &before, &after)
+        .expect_err("nobody reviewed this move");
+    assert!(
+        format!("{error:#}").contains("lacks its exact native setup reservation"),
+        "{error:#}"
+    );
     Ok(())
 }

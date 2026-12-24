@@ -203,7 +203,12 @@ class ServiceInstallCheckTests(unittest.TestCase):
 
     def test_modern_lifecycle_contract_retains_scope_disconnect_and_exact_stop_fences(self):
         cases = [(fault, False) for fault in (None, "authority", "instance", "stop_pending", "envelope")]
-        cases += [(None, True), ("instance", True)]  # Split pair: airkctl user commands, airk U93 operations.
+        # Split pair: airk user commands, airksvc U93 operations. The agent and the owner read the same file.
+        cases += [(fault, True) for fault in (None, "instance", "envelope", "agent_read_refused", "agent_read_changed",
+                                              "agent_reply_discloses", "cli_read_failed", "cli_read_other_command", "cli_read_empty", "cli_read_changed", "refresh_other_folder",
+                                              "api_extra_field", "api_malformed", "api_no_text", "api_flag_missing",
+                                              "api_flag_changed", "api_structured_changed",
+                                              "sharing_other_folder", "sharing_other_request", "agent_other_scope")]
         for fault, split in cases:
             with self.subTest(fault=fault, split=split), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -222,13 +227,40 @@ class ServiceInstallCheckTests(unittest.TestCase):
                 project = {"binding":"b" * 64,"root":str(source),"data_root":str(root / "data"),"collection":"fixture"}
                 health = {"instance":"c" * 32,"runtime_sha256":"d" * 64}
                 clients, calls, enrollments = [], [], []
-                body = {"schema":"airk.agent.document/1","path":"sentinel.md","locations":[{"text":"Original source proof"}]}
-                envelope = {"content":[{"type":"text","text":json.dumps(body)}],"isError":False}
+                approved_folders = []
+                body = {"schema":"airk.agent.document/2","path":"sentinel.md","locations":[{"text":"Original source proof"}]}
+                document = {"content":[{"type":"text","text":json.dumps(body)}],"isError":False}
+                tool = "read_source" if split else "read_document"
+                envelope = document
+                if split:
+                    text = "Other" if fault == "agent_read_changed" else "Original source proof"
+                    scoped_id = "idx_other" if fault == "agent_other_scope" else "idx_original"
+                    agent = {
+                        "status": {"members": [{"index_id": scoped_id, "revision": "airk-r1:fixture"}]},
+                        "result": {"op": "read", "output": {"kind": "document", "path": "sentinel.md",
+                                                           "locations": [{"text": text}]}},
+                    }
+                    if fault == "agent_read_refused":
+                        agent = {"error":{"code":"scoped_read_unavailable","message":"x","retryable":False}}
+                    envelope = {"content":[{"type":"text","text":json.dumps(agent)}],"structuredContent":agent,"isError":"error" in agent}
+                if fault == "agent_reply_discloses":
+                    envelope["path"] = "sentinel.md"
+                protected = {"schema":"airk.cli/1","ok":True,"command":"read","data":{"kind":"document",**body}}
+                if fault == "cli_read_failed":
+                    protected = {"schema":"airk.cli/1","ok":False,"command":"read","error":{"code":"index_not_ready"}}
+                if fault == "cli_read_other_command":
+                    protected["command"] = "search"
+                if fault == "cli_read_empty":
+                    protected["data"] = {}
+                if fault == "cli_read_changed":
+                    protected["data"]["locations"] = [{"text":"Other"}]
                 class Client:
-                    def __init__(self, endpoint, selected_control, *, scope):
+                    def __init__(self, endpoint, selected_control, **selection):
                         self_outer.assertEqual(selected_control, control)
-                        self_outer.assertEqual(scope, {"index_ids": ["idx_original"]})
+                        self_outer.assertEqual(selection, {"configured": "idx_original"} if split
+                                               else {"scope": {"index_ids": ["idx_original"]}})
                         self_outer.assertNotIn("credential_file", endpoint)
+                        self_outer.assertEqual(approved_folders, ["idx_original"] if split else [])
                         self.responses = {}; self.closed = False; clients.append(self)
                         self.session = "owned-session-" + str(len(clients))
                     def send(self, message):
@@ -238,15 +270,24 @@ class ServiceInstallCheckTests(unittest.TestCase):
                             self_outer.assertTrue(clients[0].closed)
                             result = {}
                         elif method == "tools/call":
-                            self_outer.assertEqual(message["params"]["name"], "read_document")
+                            self_outer.assertEqual(message["params"]["name"], tool)
                             self_outer.assertEqual(message["params"]["arguments"], {"path": "sentinel.md"})
                             result = envelope
                         else: return
                         self.responses[message["id"]] = {"result":result}
                     def receive(self, identifier): return self.responses.pop(identifier)
-                    def api_read(self, tool, arguments, *_):
-                        self_outer.assertEqual((tool, arguments), ("read_document", {"path": "sentinel.md"}))
-                        return {**envelope,"future_provenance":{"unselected":True}} if fault == "envelope" else envelope
+                    def api_read(self, asked, arguments, *_):
+                        self_outer.assertEqual((asked, arguments), (tool, {"path": "sentinel.md"}))
+                        # Only the JSON API reply differs; the MCP reply stays exact.
+                        return {
+                            "envelope": {**envelope,"future_provenance":{"unselected":True}},
+                            "api_extra_field": {**envelope,"note":"fixture"},
+                            "api_malformed": {**envelope,"content":[{"type":"text","text":"not JSON"}]},
+                            "api_no_text": {**envelope,"content":[]},
+                            "api_flag_missing": {key:value for key,value in envelope.items() if key != "isError"},
+                            "api_flag_changed": {**envelope,"isError":True},
+                            "api_structured_changed": {**envelope,"structuredContent":{"error":{"code":"scoped_read_unavailable"}}},
+                        }.get(fault, envelope)
                     def close(self): self.closed = True
                 self_outer = self
                 def invoke(image, *arguments, input=None, rejected=False, timeout=None):
@@ -258,7 +299,8 @@ class ServiceInstallCheckTests(unittest.TestCase):
                     elif split:
                         self.assertEqual(image, cli)
                         self.assertNotEqual(arguments[:2], smoke.INTERIM_SELECTOR)
-                        self.assertTrue(arguments[:2] == ("service", "rpc") or arguments[-1] == "index", arguments)
+                        self.assertTrue(arguments[:2] == ("service", "rpc") or arguments[:2] == ("--service-runtime-dir", control),
+                                        arguments)
                     else:
                         self.assertEqual(image, main)
                         self.assertNotEqual(arguments[:2], smoke.INTERIM_SELECTOR)
@@ -295,6 +337,30 @@ class ServiceInstallCheckTests(unittest.TestCase):
                         credential.write_text("fixture owned reference"); ca.write_text("fixture owned CA reference")
                         return {"schema":1,"connection_id":requested["connection_id"],"selection":{"kind":"scoped","selection":authority},"credential_file":str(credential),"ca_certificate_file":str(ca)}
                     if arguments[-1] == "index": return {"job":{"id":"job-owned"}}
+                    if split and arguments[0] == "--service-runtime-dir":
+                        if arguments[2:4] == ("folder", "edit"):
+                            self.assertEqual(arguments[4:7], ("idx_original", "--mcp", "on"))
+                            self.assertFalse(approved_folders)
+                            self.assertFalse(clients, "The sentinel clients opened before sharing was approved")
+                            if arguments[7:] == ("--preview", "--json"):
+                                index = "idx_other" if fault == "sharing_other_folder" else "idx_original"
+                                data = {"request_id": "owned-sharing-review",
+                                        "preview": {"operation": {"operation": "set_agent_availability",
+                                                                  "id": index, "enabled": True}}}
+                            else:
+                                self.assertEqual(arguments[7:], ("--apply", "owned-sharing-review", "--json"))
+                                self.assertNotEqual(fault, "sharing_other_folder")
+                                request_id = "other-review" if fault == "sharing_other_request" else "owned-sharing-review"
+                                data = {"request_id": request_id, "receipt": {"enabled": True}}
+                                approved_folders.append("idx_original")
+                            return {"schema": "airk.cli/1", "ok": True, "command": "folder edit", "data": data}
+                        if arguments[2] == "read":
+                            self.assertEqual(arguments[2:], ("read", "sentinel.md", "--in", "idx_original", "--json"))
+                            return protected
+                        self.assertEqual(arguments[2:], ("index", "refresh", "--in", "idx_original", "--json"))
+                        folder = "idx_other" if fault == "refresh_other_folder" else "idx_original"
+                        return {"schema":"airk.cli/1","ok":True,"command":"index refresh",
+                                "data":{"folders":[{"index_id":folder,"name":"fixture","job":{"id":"job-owned"}}]}}
                     action = arguments[1]
                     if action == "prepare-client": return {"launcher":None,"executable":str(main),"service_lifecycle_changed":False}
                     if action == "lifecycle":
@@ -320,9 +386,13 @@ class ServiceInstallCheckTests(unittest.TestCase):
                         raise ValueError("endpoint identity changed")
                 transport = SimpleNamespace(McpClient=Client, read_endpoint=lambda _:endpoint,
                     enroll_native=mock.Mock(side_effect=AssertionError("No credential enrollment")),
-                    validate_native_identity=validate_endpoint, parity_value=lambda value:value)
+                    validate_native_identity=validate_endpoint, parity_value=lambda value:value,
+                    agent_reply=native_transport.agent_reply)
                 reads = SimpleNamespace(metadata_rpc=lambda invoke,method:invoke(json.dumps(method),None), read_retry_delay=lambda _:None,
-                                        wait_native_work_settled=REAL_CLIENTS.wait_native_work_settled)
+                                        wait_native_work_settled=REAL_CLIENTS.wait_native_work_settled,
+                                        public_command=REAL_CLIENTS.public_command,
+                                        approve_fixture_agent_access=REAL_CLIENTS.approve_fixture_agent_access,
+                                        assert_agent_evidence=REAL_CLIENTS.assert_agent_evidence)
                 def load(_name,file):
                     return {"check-runtime-upgrade.py":reviewed,"http_fixture.py":transport,"check-service-clients.py":reads}[file]
                 with mock.patch.object(smoke,"load_fixture",side_effect=load):
@@ -341,19 +411,37 @@ class ServiceInstallCheckTests(unittest.TestCase):
                         self.assertEqual(len(clients), 2)
                         self.assertNotEqual(clients[0].session, clients[1].session)
                         self.assertEqual(sum(arguments[:2] == ("runtime","lifecycle") for arguments,_ in calls),1)
+                        self.assertEqual(sum("read" in arguments for arguments,_ in calls), int(split))
                     elif fault == "authority":
                         with self.assertRaisesRegex(ValueError, "endpoint identity"):
                             smoke.modern_client_lifecycle(*args)
+                    elif fault in ("sharing_other_folder", "sharing_other_request", "agent_other_scope"):
+                        expected = {"sharing_other_folder": "idx_other", "sharing_other_request": "other-review",
+                                    "agent_other_scope": "idx_other"}[fault]
+                        with self.assertRaisesRegex(AssertionError, expected):
+                            smoke.modern_client_lifecycle(*args, cli=cli)
+                        if fault != "agent_other_scope":
+                            self.assertEqual(clients, [])
                     else:
-                        with self.assertRaisesRegex(RuntimeError, "authority|replaced|Stop|parity"):
+                        expected = {"agent_read_refused":"sentinel source read failed",
+                                    "agent_read_changed":"agent's sentinel read lost exact original",
+                                    "agent_reply_discloses":"two forms",
+                                    **{name:"did not answer with its data" for name in (
+                                        "cli_read_failed", "cli_read_other_command", "cli_read_empty")},
+                                    "cli_read_changed":"lost exact original",
+                                    "refresh_other_folder":"queued another folder"}
+                        refused = ValueError if fault == "agent_reply_discloses" else RuntimeError
+                        with self.assertRaisesRegex(refused, expected.get(fault, "authority|replaced|Stop|parity")):
                             smoke.modern_client_lifecycle(*args, cli=cli)
                 self.assertTrue(all(client.closed for client in clients))
                 if split:
-                    self.assertIn((cli, ("service", "rpc")), images)
-                    if fault != "instance":
+                    self.assertTrue(all(image != cli or arguments == ("service", "rpc") or arguments[0] == "--service-runtime-dir"
+                                        for image, arguments in images))
+                    self.assertTrue(any(image == cli for image, _ in images))
+                    if fault is None:
                         self.assertIn((main, smoke.INTERIM_SELECTOR), images)
                     else:
-                        self.assertNotIn((main, smoke.INTERIM_SELECTOR), images, "Crossed endpoint refuses before a runtime mutation")
+                        self.assertNotIn((main, smoke.INTERIM_SELECTOR), images, "A failed check refuses before a runtime mutation")
                 self.assertEqual((source / "sentinel.md").read_bytes(),b"Original source proof\n")
 
     def test_complete_envelope_parity_normalizes_only_documented_timing(self):

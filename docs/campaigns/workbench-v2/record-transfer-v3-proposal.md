@@ -1,6 +1,6 @@
 # Decision 82 proposal · multi-index record transfer
 
-The 10 December 2026 decision supersedes the private archive marker in decision 82. The release also retires v1 portable bundles. The [portable transfer contract](../../../crates/airk-core/src/workbench_records/transfer/CONTRACT.md) requires v3 bundles, and the [archive contract](../../../crates/airk-store/src/service/workbench_records/transfer/CONTRACT.md) requires a fresh v4 marker.
+The 10 December 2026 decision supersedes the private archive marker in decision 82. The release also retires v1 portable bundles. The [portable transfer contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/transfer/CONTRACT.md) requires v3 bundles, and the [archive contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-store/src/service/workbench_records/transfer/CONTRACT.md) requires a fresh v4 marker.
 
 **Status** — Approved on 6 December 2026 as the recorded Decision 82
 transfer contract. The coordinator approved the proposal in `04ca3377d`.
@@ -12,7 +12,7 @@ index and admits a fixed field set. A new schema gives that parser an
 explicit version refusal and preserves every existing bundle and digest.
 Decision 82 is recorded in `60e0608c4`. Decisions 57, 58 and 63 explain
 record ownership and per-citation scope. Decision 69 preserves saved evidence
-when a publication changes. [Decisions](decisions.md) · [Core transfer contract](../../../crates/airk-core/src/workbench_records/transfer/CONTRACT.md)
+when a publication changes. [Decisions](decisions.md) · [Core transfer contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/transfer/CONTRACT.md)
 
 ## Portable bytes
 
@@ -110,7 +110,7 @@ objects and runs the legacy validator for those items. The new reader
 continues to accept `/1` files using their original parser, canonical bytes
 and digest domain. The legacy reader refuses an otherwise valid `/3`
 envelope with `unsupported_bundle_version` before applying anything.
-`/2` remains unsupported. [Digest framing](../../../crates/airk-core/src/identity.rs) · [Retained legacy cases](../../../crates/airk-core/tests/fixtures/workbench_records/transfer-cases-v1.json)
+`/2` remains unsupported. [Digest framing](../../../crates/airk-core/src/identity.rs) · [Retained legacy cases](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/tests/fixtures/workbench_records/transfer-cases-v1.json)
 
 ## Export admission
 
@@ -156,7 +156,7 @@ requires an explicit live export scope. An archived citation must match
 an admitted original portable index and root identity to leave that
 scope. Destination mappings enable local resolution only and never
 authorize re-export of a sender's withheld or unadmitted evidence.
-[Browser disclosure and capture](../../../crates/airk-core/src/workbench_records/transfer/CONTRACT.md#selection-and-capture)
+[Browser disclosure and capture](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/transfer/CONTRACT.md#selection-and-capture)
 
 ## Import, resolution and replay
 
@@ -219,7 +219,7 @@ Preserve every previous item byte, digest, expiry and removal marker.
 Insert the labels for all origins and roots used by accepted items.
 Reopen and cleanup account for uses from citations as well as owning
 keys. An older build refuses an archive marked `/3` without conversion
-or clearing. [Archive and replay contract](../../../crates/airk-store/src/service/workbench_records/transfer/CONTRACT.md)
+or clearing. [Archive and replay contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-store/src/service/workbench_records/transfer/CONTRACT.md)
 
 ## Evidence for approval and implementation
 

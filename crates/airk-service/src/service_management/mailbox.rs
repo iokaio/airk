@@ -22,8 +22,11 @@ impl Queued {
         let reply = self.admitted + airk_core::service::REGISTRY_OBSERVATION_REPLY_BUDGET;
         // Leave the actor time to send the result before the waiting caller expires.
         let deliver_by = reply - Duration::from_millis(250);
-        let pure_read = matches!(&self.request, Envelope::Request(method, _, _)
-            if method.is_saved_registry_observation());
+        let pure_read = matches!(
+            &self.request,
+            Envelope::Request(method, _, _) | Envelope::Looked(method, _, _, _)
+                if method.is_saved_registry_observation()
+        );
         let dispatch_budget = if !self.needs_owner && (saved_turn || pure_read) {
             Duration::from_millis(500)
         } else {

@@ -166,11 +166,11 @@ impl Kernel {
                 &pinned,
                 read,
                 options,
-                ("file_info/profile_families/1", true),
+                ("file_info/profile_families/2", true),
                 payload,
             )
         } else {
-            self.current_conditional(&pinned, read, options, "file_info/1", payload)
+            self.current_conditional(&pinned, read, options, "file_info/2", payload)
         }
     }
 

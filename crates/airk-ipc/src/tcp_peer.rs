@@ -50,6 +50,103 @@ fn observe(_: SocketAddr, _: SocketAddr) -> Option<bool> {
     None
 }
 
+/// The outcome of one lookup. Only a same-account observation carries the
+/// native identity needed to recheck that exact observation.
+pub enum Observation<T = SamePeer> {
+    Same(T),
+    Foreign,
+    Unavailable,
+}
+
+#[cfg(windows)]
+type NativePeer = windows::Process;
+#[cfg(target_os = "linux")]
+type NativePeer = LinuxPeer;
+#[cfg(target_os = "macos")]
+type NativePeer = macos::SocketProof;
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+type NativePeer = std::convert::Infallible;
+
+pub struct SamePeer(NativePeer);
+
+impl SamePeer {
+    /// Recheck the same peer evidence without looking for a replacement.
+    pub fn recheck(self) -> bool {
+        #[cfg(any(windows, target_os = "linux"))]
+        return self.0.recheck();
+        #[cfg(target_os = "macos")]
+        return self.0.recheck().unwrap_or(false);
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        match self.0 {}
+    }
+}
+
+/// Observe one IPv4 loopback peer and keep the evidence for its recheck.
+pub fn observe_account(peer: SocketAddr, local: SocketAddr) -> Observation {
+    let (Some(peer), Some(local)) = (v4(peer), v4(local)) else {
+        return Observation::Unavailable;
+    };
+    if !peer.ip().is_loopback()
+        || !local.ip().is_loopback()
+        || peer.port() == 0
+        || local.port() == 0
+    {
+        return Observation::Unavailable;
+    }
+    observed_account(peer, local)
+}
+
+#[cfg(windows)]
+fn observed_account(peer: SocketAddrV4, local: SocketAddrV4) -> Observation {
+    let Some(process) = windows::Process::capture(peer.into(), local.into()) else {
+        return Observation::Unavailable;
+    };
+    match process.same_user() {
+        Some(true) => Observation::Same(SamePeer(process)),
+        Some(false) => Observation::Foreign,
+        None => Observation::Unavailable,
+    }
+}
+
+#[cfg(target_os = "linux")]
+struct LinuxPeer {
+    peer: SocketAddrV4,
+    local: SocketAddrV4,
+    owner: (u32, NonZeroU64),
+}
+
+#[cfg(target_os = "linux")]
+impl LinuxPeer {
+    fn recheck(self) -> bool {
+        linux_observe(self.peer, self.local) == Some(self.owner)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn observed_account(peer: SocketAddrV4, local: SocketAddrV4) -> Observation {
+    let Some(owner) = linux_observe(peer, local) else {
+        return Observation::Unavailable;
+    };
+    // SAFETY: scalar syscall with no pointers.
+    if owner.0 == unsafe { libc::geteuid() } {
+        Observation::Same(SamePeer(LinuxPeer { peer, local, owner }))
+    } else {
+        Observation::Foreign
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn observed_account(peer: SocketAddrV4, local: SocketAddrV4) -> Observation {
+    macos::SocketProof::observe(peer, local).map_or(Observation::Unavailable, |socket| {
+        Observation::Same(SamePeer(socket))
+    })
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn observed_account(_: SocketAddrV4, _: SocketAddrV4) -> Observation {
+    Observation::Unavailable
+}
+
 /// Recheck the concrete socket after taking an initial ownership observation.
 /// Both callers hold their accepted or connected TCP end across this operation.
 pub fn recheck(peer: SocketAddr, local: SocketAddr) -> bool {
@@ -236,4 +333,54 @@ pub fn macos_found_among(
         .into_iter()
         .any(|socket| socket.local == client && socket.remote == server)
         .then_some(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_tcp_peer_addresses_are_unavailable() {
+        let local = "127.0.0.1:12345".parse().unwrap();
+        for address in [
+            "192.0.2.1:12346",
+            "[::1]:12346",
+            "[::ffff:127.0.0.1]:12346",
+            "127.0.0.1:0",
+        ] {
+            let peer = address.parse().unwrap();
+            assert!(matches!(
+                observe_account(peer, local),
+                Observation::Unavailable
+            ));
+            assert!(matches!(
+                observe_account(local, peer),
+                Observation::Unavailable
+            ));
+        }
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn tcp_peer_rechecks_a_live_same_account_observation() {
+        use std::{
+            io::{Read, Write},
+            net::{TcpListener, TcpStream},
+            time::Duration,
+        };
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut server, peer) = listener.accept().unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        client.write_all(b"ready").unwrap();
+        server.read_exact(&mut [0; 5]).unwrap();
+
+        let Observation::Same(held) = observe_account(peer, server.local_addr().unwrap()) else {
+            panic!("a live loopback peer in this process should attest to the same account");
+        };
+        assert!(held.recheck());
+    }
 }

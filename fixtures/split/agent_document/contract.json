@@ -1,5 +1,5 @@
 {
-  "schema": "airk.agent.document/1",
+  "schema": "airk.agent.document/2",
   "cases": [
     {
       "request": {
@@ -91,6 +91,12 @@
     },
     {
       "request": {
+        "path": "policy.pdf"
+      },
+      "code": "unsupported_format"
+    },
+    {
+      "request": {
         "path": "legacy.doc"
       },
       "code": "unsupported_format"
@@ -117,26 +123,11 @@
     "max_bytes": 12288,
     "continuation_required": true
   },
-  "pdf_cases": [
+  "index_skips": [
     {
-      "request": {
-        "path": "policy.pdf",
-        "page": 1
-      },
-      "contains": "Policy text belongs to page one.",
-      "location": {
-        "Page": {
-          "number": 1
-        }
-      }
-    },
-    {
-      "request": {
-        "path": "policy.pdf",
-        "phrase": "APPROVED TEXT"
-      },
-      "locations": [],
-      "outcome": "nothing_found"
+      "path": "policy.pdf",
+      "code": "unsupported_format",
+      "reason": "PDF indexing is unsupported"
     }
   ]
 }

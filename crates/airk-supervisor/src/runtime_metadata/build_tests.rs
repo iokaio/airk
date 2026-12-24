@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fictional complete C7 metadata, never an executable or release approval.
 use super::*;
+use anyhow::Context;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-struct Fixture {
-    root: tempfile::TempDir,
+pub(super) struct Fixture {
+    pub(super) root: tempfile::TempDir,
     runtime: PathBuf,
     inventory_schema: u32,
-    main: PathBuf,
+    pub(super) main: PathBuf,
     cli: PathBuf,
-    executable: String,
-    metadata: Value,
-    receipt: Value,
+    pub(super) executable: String,
+    pub(super) metadata: Value,
+    pub(super) receipt: Value,
 }
 impl Fixture {
-    fn new() -> Result<Self> {
+    pub(super) fn new() -> Result<Self> {
         Self::with_layout(None, 1)
     }
 
@@ -25,7 +26,7 @@ impl Fixture {
             directory.map_or_else(|| root.path().to_path_buf(), |dir| root.path().join(dir));
         let mut receipt: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/split/receipts/build_receipt_3.json"
+            "/../../fixtures/split/receipts/build_receipt_4.json"
         )))?;
         receipt = receipt["base"].take();
         let mut metadata = receipt["runtime"].clone();
@@ -82,7 +83,12 @@ impl Fixture {
     fn save(&self, receipt: &Value, metadata: &Value, omit: Option<&str>) -> Result<()> {
         self.save_bytes(&serde_json::to_vec(receipt)?, metadata, omit)
     }
-    fn save_bytes(&self, receipt: &[u8], metadata: &Value, omit: Option<&str>) -> Result<()> {
+    pub(super) fn save_bytes(
+        &self,
+        receipt: &[u8],
+        metadata: &Value,
+        omit: Option<&str>,
+    ) -> Result<()> {
         let metadata_bytes = serde_json::to_vec(metadata)?;
         fs::write(self.runtime.join("airk-runtime.json"), &metadata_bytes)?;
         fs::write(self.runtime.join("airk-build.json"), receipt)?;

@@ -6,6 +6,14 @@ retain their exact-process/image/lease authority and require a complete empty
 observation before destructive retirement. Unexplained observation failures
 remain a refusal. `Audit` retains its existing serialized fields and shapes.
 
+A stop's approved image roster shares one census. Each image has its own
+candidate matches and match limit. Census completeness applies to the whole
+roster. Before capturing or signalling any candidate, Setup requires a
+complete census with no failure. A refusal reports the unobserved process
+count and any census failure. The stop budget includes the census,
+exact-process capture, signals and exit waits. A later absence check takes a
+fresh census of the roster.
+
 On Linux, `ENOENT` or `ESRCH` from process metadata, the executable link,
 or a follow-up status or stat read indicates an exited process. Hold the proc
 task directory across the executable, status and stat reads so PID reuse

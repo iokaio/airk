@@ -12,6 +12,7 @@ enum Policy {
     #[cfg(windows)]
     PrivatePendingMetadata,
     ProtectedParent,
+    Unshared,
     #[cfg(any(test, feature = "test-support"))]
     FixtureParent,
     #[cfg(any(test, feature = "test-support"))]
@@ -41,6 +42,73 @@ pub fn require_protected_parent_handle(file: &File) -> Result<()> {
     require(file, Policy::ProtectedParent)
 }
 
+/// A directory or a regular file of this account, or of the system, that no
+/// other account may change. Others may read it. On Linux the account's own
+/// private group may write, because common systems allow that by default.
+pub fn require_unshared_handle(file: &File) -> Result<()> {
+    require(file, Policy::Unshared)
+}
+
+/// `private_group` is asked only for a group that may write.
+#[cfg(any(unix, test))]
+fn require_unshared_mode(
+    owner: u32,
+    user: u32,
+    mode: u32,
+    private_group: impl FnOnce() -> Result<bool>,
+) -> Result<()> {
+    ensure!(owner == user || owner == 0, "it belongs to another account");
+    ensure!(mode & 0o002 == 0, "every account can change it");
+    ensure!(
+        mode & 0o020 == 0 || private_group()?,
+        "a group of accounts can change it"
+    );
+    Ok(())
+}
+
+/// With an access ACL the group bits of the mode are only its mask, and the
+/// ACL can name other accounts.
+#[cfg(target_os = "linux")]
+fn has_access_acl(file: &File) -> Result<bool> {
+    use std::os::fd::AsRawFd;
+    // SAFETY: live fd, terminated name, and a size query without a buffer.
+    let size = unsafe {
+        libc::fgetxattr(
+            file.as_raw_fd(),
+            c"system.posix_acl_access".as_ptr(),
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if size >= 0 {
+        return Ok(true);
+    }
+    let error = std::io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::ENODATA | libc::EOPNOTSUPP) => Ok(false),
+        _ => Err(error.into()),
+    }
+}
+
+/// Whether an access list says more than the mode bits, so that a copy of the
+/// bits would lose it.
+#[cfg(unix)]
+pub(crate) fn has_extended_access(file: &File) -> Result<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        has_access_acl(file)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Ok(require_no_extended_acl(file).is_err())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = file;
+        Ok(false)
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn require_fixture_parent(
     directory: &airk_process::directory::OpenedDirectory,
@@ -59,6 +127,7 @@ fn require(file: &File, policy: Policy) -> Result<()> {
             Policy::PrivateMetadata | Policy::SecretFile => metadata.is_file(),
             #[cfg(windows)]
             Policy::PrivatePendingMetadata => metadata.is_file(),
+            Policy::Unshared => metadata.is_dir() || metadata.is_file(),
             _ => metadata.is_dir(),
         },
         "private policy object has wrong type"
@@ -83,6 +152,21 @@ fn require(file: &File, policy: Policy) -> Result<()> {
                     && (mode & 0o022 == 0 || metadata.uid() == 0 && mode & 0o1000 != 0),
                 "parent permits foreign mutation"
             ),
+            Policy::Unshared => {
+                require_unshared_mode(metadata.uid(), user, mode, || {
+                    #[cfg(target_os = "linux")]
+                    {
+                        Ok(!has_access_acl(file)?
+                            && airk_process::user_folders::is_private_group(metadata.gid())?)
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        Ok(false)
+                    }
+                })?;
+                #[cfg(target_os = "macos")]
+                require_no_granting_acl(file)?;
+            }
             #[cfg(any(test, feature = "test-support"))]
             Policy::FixtureParent | Policy::FixtureAncestor => {
                 let ancestor = matches!(policy, Policy::FixtureAncestor);
@@ -260,8 +344,9 @@ mod windows {
         let fixture_parent = false;
         const TRUSTED_INSTALLER: &str =
             "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
-        let parent =
-            matches!(policy, Policy::ProtectedParent) || fixture_ancestor || fixture_parent;
+        let parent = matches!(policy, Policy::ProtectedParent | Policy::Unshared)
+            || fixture_ancestor
+            || fixture_parent;
         let privileged_owner = matches!(owner.as_str(), SYSTEM | ADMINISTRATORS);
         let trusted_ancestor = !fixture_parent && parent && privileged_owner
             || fixture_ancestor && owner == TRUSTED_INSTALLER;
@@ -343,10 +428,26 @@ mod windows {
 /// A Darwin extended ACL can grant access independently of the mode bits.
 #[cfg(target_os = "macos")]
 pub(crate) fn require_no_extended_acl(file: &File) -> Result<()> {
+    require_darwin_acl(file, false)
+}
+
+/// A deny-only ACL, such as the default home-directory delete protection,
+/// does not provide any access beyond the mode bits.
+#[cfg(target_os = "macos")]
+pub fn require_no_granting_acl(file: &File) -> Result<()> {
+    require_darwin_acl(file, true)
+}
+
+#[cfg(target_os = "macos")]
+fn require_darwin_acl(file: &File, allow_denies: bool) -> Result<()> {
     use std::{ffi::c_void, os::fd::AsRawFd};
     unsafe extern "C" {
         fn acl_get_fd(fd: libc::c_int) -> *mut c_void;
         fn acl_free(acl: *mut c_void) -> libc::c_int;
+        fn acl_valid(acl: *mut c_void) -> libc::c_int;
+        fn acl_get_entry(acl: *mut c_void, id: libc::c_int, entry: *mut *mut c_void)
+        -> libc::c_int;
+        fn acl_get_tag_type(entry: *mut c_void, tag: *mut libc::c_int) -> libc::c_int;
     }
     // SAFETY: __error returns the calling thread's errno slot and the file
     // remains open. Clear errno so only this lookup can report ENOENT.
@@ -362,11 +463,39 @@ pub(crate) fn require_no_extended_acl(file: &File) -> Result<()> {
         );
         return Ok(());
     }
-    // SAFETY: libSystem documents 1 as the special ACL removal sentinel.
-    if acl.addr() != 1 {
-        unsafe { acl_free(acl) };
-    }
-    anyhow::bail!("secret path has an extended ACL")
+    ensure!(acl.addr() != 1, "cannot inspect ACL removal sentinel");
+    let checked = (|| -> Result<()> {
+        ensure!(allow_denies, "secret path has an extended ACL");
+        const FIRST_ENTRY: libc::c_int = 0;
+        const NEXT_ENTRY: libc::c_int = -1;
+        const EXTENDED_DENY: libc::c_int = 2;
+        // SAFETY: the ACL was returned by acl_get_fd and is freed below.
+        ensure!(unsafe { acl_valid(acl) } == 0, "malformed extended ACL");
+        let mut selector = FIRST_ENTRY;
+        loop {
+            let mut entry = std::ptr::null_mut();
+            // SAFETY: the ACL and writeable entry slot are live.
+            if unsafe { acl_get_entry(acl, selector, &mut entry) } != 0 {
+                let error = std::io::Error::last_os_error();
+                // On Darwin, EINVAL marks the end of a validated ACL.
+                ensure!(
+                    error.raw_os_error() == Some(libc::EINVAL),
+                    "cannot read extended ACL"
+                );
+                return Ok(());
+            }
+            let mut tag = 0;
+            // SAFETY: a successful entry lookup borrows the live ACL.
+            ensure!(
+                unsafe { acl_get_tag_type(entry, &mut tag) } == 0 && tag == EXTENDED_DENY,
+                "recovery path has a granting ACL"
+            );
+            selector = NEXT_ENTRY;
+        }
+    })();
+    // SAFETY: this allocation came from acl_get_fd, and no borrowed entry survives.
+    unsafe { acl_free(acl) };
+    checked
 }
 
 #[cfg(test)]

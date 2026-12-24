@@ -1,51 +1,43 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Release screenshots
 
-These scripts capture the four fixture images listed below. The [published 1.9 gallery](../../docs/releases/release-1.9.0.md#screenshots) selected five images, including VS Code Management. Use the [release manifest](https://github.com/iokaio/airk/releases/download/v1.9.0/release.json) for the assets distributed with the release.
+AIRK 1.10 uses three dark-theme product screenshots. The same PNGs appear on the downloads page, in GitHub Releases and in the Marketplace README.
 
-| File | Surface | Harness reused |
-| --- | --- | --- |
-| `airk-admin-web.png` | Admin in the browser, fixture project Records | Installed Admin in private Edge, after checking the fixture overview |
-| `airk-workbench-web.png` | Browser Workbench search on the indexed fixture | Private Edge over CDP and the integrated suite's Workbench search helper |
-| `airk-workbench-vscode.png` | Workbench in VS Code with the candidate VSIX in the default AIRK style | Installed VSIX in a private VS Code window driven through the `EditorCase` profile and CDP |
-| `airk-workbench-console.png` | `airk workbench` console search, 120 columns, dark | The ConPTY, pyte and Pillow driver in `scripts/ui-review` |
+| File | Screen |
+| --- | --- |
+| `airk-admin-web.png` | Browser Admin showing three Ready folders, with watching on and the fictional service shared with local MCP clients |
+| `airk-workbench-web.png` | Browser Workbench showing a Find results page and a cited Python passage |
+| `airk-workbench-vscode.png` | The same Workbench in a real private VS Code window, with the installed candidate VSIX |
 
-## Inputs and outputs
+`capture.py` owns the registered Windows run. It requires a fresh disposable installation in the per-user slot. It verifies the seed ID and installed version before adding folders. The candidate VSIX goes in a new private VS Code profile and its digest is checked before installation. Run the capture only during an authorized disposable turn. A personal installation or a portable ZIP does not qualify.
 
-The full capture runs on Windows. Rebuild and check the Admin bundle from the source being promoted before running it. The installed Workbench captures need
+`payout-fixture.json` holds the fictional service, web client and documentation. The capture waits for three current indexes, temporarily shares the service folder, and searches its workspace group. On exit it removes the group, the three folders, the stored indexes and the fixture files. No real agent setup runs. Rendered text is checked on both sides of each capture. The only allowed local paths are the three fictional folder roots. The editor check refuses visible notifications and extension development windows.
 
-- the absolute CLI path and setup receipt installation ID of the registered disposable seed;
-- the matching test-support debug client used as `-SignInAirk` by the browser suite;
-- the candidate VSIX and its SHA-256, and the `Code.exe` to drive;
-- a console Python environment with pywin32, pywinpty, pyte and Pillow;
-- `npm ci --prefix scripts/integrated-suite --ignore-scripts`;
-- a new run folder **outside your user profile**, such as `D:\airk-screenshots\run-1`.
+## Run on Windows
 
-The run folder holds the fixture source, its index data, private receipts, `summary.json` and the staged images. A failed web capture writes `web-failure.txt` and `web-failure.html` there with the page text and DOM. A timed-out capture identifies the step in `web.log`. The run folder and failure evidence stay private. On success the four PNGs are copied to `site/screenshots/`, replacing nothing unless you pass `--replace`. Commit all four PNGs to the exact source tree being promoted. The GitHub release checks them before signing and publishes them under the same names, with digests in `SHA256SUMS`. Pages and the Marketplace publication check fetch the published PNGs.
-
-## Content and privacy
-
-The scripts index only the fictional payout fixture from `scripts/integrated-suite/agent_turn_suite.py` (`FIXTURE`), under a new index named `payout-demo-<random>`. They never read munarium or any other indexed folder. Every installed view is scoped to the fixture project. Each capture rejects visible local paths, including Windows drive paths, network share paths and home directories, before writing its PNG. Browser and editor checks use viewport text, displayed control values and selected option labels. The browser closes the project tree disclosures before capturing Search. The installed views also reject the catalog names and paths that the coordinator reads as forbidden text. The release Admin PNG shows Records from the installed fictional project after its overview confirms project coverage. The fixture index and its index set are retired at the end of every run, including failed runs.
-
-## Capture Admin or compare project pages
-
-Run `node scripts/release-screenshots/capture-project-pages.mjs <existing-output-directory>` to capture each browser project page against fictional data. The script loads the sealed assets from the current checkout. Pass `--assets-dir <sealed-assets>` to compare an earlier bundle against the same fixture. Add `--overview-only` to write `airk-admin-web.png` from the styled project overview. The capture opens an isolated browser profile and requires no native service.
-
-## Run
-
-The private VS Code home starts with valid runtime arguments. The capture opens AIRK through the normal command palette, clears any startup notifications and refuses a window with a visible toast or an Extension Development Host title.
-
-Preview the plan first, then run it as the verified human account:
+Supply the verified human shell, Node, Playwright Chromium in `AIRK_BROWSER`, the installed CLI and its disposable installation ID, the matching test-support CLI for the browser entry, the candidate VSIX and SHA-256, and the path to `Code.exe`. Use two separate new directories outside the user profile. For the approved AIRK 1.10.0 capture, use `D:\airkinstallers\payout-demo` for the fictional fixture and put the run logs in private scratch.
 
 ```powershell
-python -B scripts/release-screenshots/capture.py --what-if --airk $airk --disposable-install-id $fixtureInstallId --sign-in-airk $debugClient `
-  --vsix $vsix --vsix-sha256 $vsixSha256 --editor $code --directory D:\airk-screenshots\run-1
-& $env:AIRK_TEST_UI_PYTHON -B scripts/release-screenshots/capture.py --airk $airk --disposable-install-id $fixtureInstallId --sign-in-airk $debugClient `
-  --vsix $vsix --vsix-sha256 $vsixSha256 --editor $code --directory D:\airk-screenshots\run-1
+$env:AIRK_BROWSER = $chromium
+$fictionalDirectory = 'D:\airkinstallers\payout-demo'
+$capture = @(
+  '--version', '1.10.0', '--airk', $airk, '--disposable-install-id', $fixtureInstallId,
+  '--sign-in-airk', $debugClient, '--vsix', $vsix, '--vsix-sha256', $vsixSha256, '--editor', $code,
+  '--directory', $runDirectory, '--fixture-directory', $fictionalDirectory, '--output', $proposedImages
+)
+python -B scripts/release-screenshots/capture.py @capture --what-if
+python -B scripts/release-screenshots/capture.py @capture
 ```
 
-Run it after the gate passes on the final installed build. It sends no agent turn and makes no paid call. Review the four images before committing them, and record the run in the Workbench ledger.
+The `--vscode-only` option recaptures the VS Code image while retaining the existing browser pictures. Review the proposed images before copying them to `site/screenshots/` and `docs/design/screens/release-1.10/`. The two copies must be byte-identical. The GitHub release includes the three product screenshots in `SHA256SUMS`. Older releases retain their original versioned listings.
 
-With `AIRK_TEST_BROWSER_FIXTURES=1` and a checked private Windows temporary root, run `node --test scripts/release-screenshots/capture-web.test.mjs` to check that the installed browser waits for the exact fixture title in Project coverage before capturing the Workbench PNG, and that a failed capture retains private evidence.
+## Private content trial
 
-A source preview shows placeholders for pending captures. From 1.9.0, the hosted release preflight names every missing or invalid screenshot and assembly verifies the images again. Capturing the PNGs is a release input preparation step with an installed Windows candidate. The hosted release consumes those reviewed files directly from its checkout.
+`capture-private.mjs` is the driver for the ignored `release_screenshots_use_the_private_browser_and_editor` test in `crates/airk-cli/tests/browser_journey.rs`. It uses the private I4 test service and the compiled editor webview in Chromium. Set `AIRK_RELEASE_SCREENSHOT_ROOT` to a private receipt directory, `AIRK_RELEASE_SCREENSHOTS` to an empty child directory and `AIRK_RELEASE_FIXTURE_ROOT` to an empty short fictional directory outside the user profile. Use the matching I4 console and `AIRK_BROWSER` as described in [UI review](../ui-review/README.md). The webview trial helps review content. The final VS Code image is captured by `capture.py` from the actual application.
+
+## Offline checks
+
+```powershell
+node --test scripts/release-screenshots/capture-web.test.mjs scripts/release-screenshots/capture-vscode.test.mjs scripts/release-screenshots/visibleText.test.cjs
+python -B scripts/tests/test_release_screenshots.py
+```

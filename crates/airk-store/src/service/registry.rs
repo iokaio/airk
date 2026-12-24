@@ -75,22 +75,29 @@ pub fn validate_stopped_registry_files(database: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Identifies SQLite lock contention. It does not establish whether an
+/// enclosing operation has already performed any effects.
+pub fn is_sqlite_contention(error: &anyhow::Error) -> bool {
+    matches!(
+        error
+            .downcast_ref::<rusqlite::Error>()
+            .and_then(rusqlite::Error::sqlite_error_code),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
 /// Only callers that have established a read-only operation may retry this failure.
 /// Corruption, I/O, validation and missing records remain ordinary failures.
+///
+/// The rules of a group can need the publication of a folder, so the folder's
+/// own lock counts as well as the registry's.
 pub fn is_read_contention(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<rusqlite::Error>()
-        .and_then(rusqlite::Error::sqlite_error)
-        .is_some_and(|error| {
-            matches!(
-                error.code,
-                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
-            )
-        })
+    error.is::<super::collection::SelectionContention>() || is_sqlite_contention(error)
 }
 
 mod integrity_guard;
 mod jobs;
+pub use jobs::CommittedScan;
 pub(crate) mod owner_session;
 pub use integrity_guard::{AuditDrainProof, AuditEvidence, IntegrityAuditState};
 mod progress;
@@ -103,12 +110,6 @@ mod freshness;
 mod inspection;
 mod maintenance;
 
-mod provider_drains;
-pub use provider_drains::{
-    MAX_PROVIDER_DRAINS, ProviderBoot, ProviderDrain, ProviderOwnership, SharedHelperContainment,
-    SharedHelperDrain, SharedHelperIdentity, SharedHelperPhase, SharedHelperRole,
-    shared_helper_job_name,
-};
 mod background;
 pub use background::audit::AutomaticAuditContext;
 mod recovery;
@@ -117,7 +118,6 @@ pub use recovery::{
 };
 mod cleanup;
 mod configuration;
-pub mod data_relocation;
 mod lifecycle;
 pub use lifecycle::ExistingLifecycleLedger;
 mod project_removal;
@@ -126,8 +126,8 @@ mod unregistration;
 pub struct ServiceRegistry {
     root: PathBuf,
     connection: Connection,
-    registration_state: bool,
-    watch_traversal_state: bool,
+    /// Answers about registered directories, while a call may not ask for them.
+    look: Option<catalog::look::Look>,
 }
 
 #[derive(Clone, Copy)]
@@ -164,8 +164,7 @@ struct Owner {
     ready: bool,
     #[serde(default)]
     digest: Option<Sha256Digest>,
-    /// Admission fence bound to the owned upgrade intent. Old readers reject
-    /// this required field; absence retains the original format-two bytes.
+    /// Admission fence bound to the owned genesis intent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     catalog_upgrade: Option<Incarnation>,
 }
@@ -183,7 +182,6 @@ impl Owner {
     }
 
     fn complete(mut self, root: &Path) -> Result<()> {
-        self.format = 2;
         self.ready = true;
         self.digest = Some(self.checksum());
         let mut temporary = tempfile::NamedTempFile::new_in(root)?;
@@ -198,19 +196,6 @@ fn owner(root: &Path, existed: bool, incarnation: Incarnation) -> Result<Owner> 
     let receipt = owner_record(root, existed, incarnation)?;
     ensure!(receipt.catalog_upgrade.is_none(), catalog::AdmissionPending);
     Ok(receipt)
-}
-
-/// The catalog admission fence of an existing owner receipt, if any. A missing
-/// receipt has no fence; this never creates one.
-pub(in crate::service::registry) fn owner_catalog_fence(
-    root: &Path,
-) -> Result<Option<Incarnation>> {
-    if !root.join("service-1.4.owner.json").try_exists()? {
-        return Ok(None);
-    }
-    // An existing receipt is read as is; the identity argument only names a
-    // receipt that would be created.
-    Ok(owner_record(root, true, Incarnation::from_bytes([0; 16]))?.catalog_upgrade)
 }
 
 fn owner_record(root: &Path, existed: bool, incarnation: Incarnation) -> Result<Owner> {
@@ -246,11 +231,8 @@ fn owner_record(root: &Path, existed: bool, incarnation: Incarnation) -> Result<
             let owner: Owner = serde_json::from_slice(&bytes)?;
             ensure!(
                 owner.root == root_text
-                    && match owner.format {
-                        1 => !owner.ready && owner.digest.is_none(),
-                        2 => owner.digest == Some(owner.checksum()),
-                        _ => false,
-                    },
+                    && owner.format == 2
+                    && owner.digest == Some(owner.checksum()),
                 "foreign service registry owner"
             );
             Ok(owner)
@@ -300,15 +282,18 @@ pub fn retained_namespace(root: &Path) -> Result<Incarnation> {
             "redirected service registry"
         );
     }
+    // Another format is refused from the file header alone, before its owner
+    // receipt is read or SQLite recovers anything.
+    live_wal::mode(&path)?;
     let receipt = owner(&root, true, Incarnation::from_bytes([0; 16]))?;
     ensure!(
-        receipt.ready && receipt.format == 2,
+        receipt.ready,
         "service registry initialization is incomplete"
     );
     Ok(receipt.incarnation)
 }
 
-// Shared registration transaction: legacy entry points and reviewed catalog
+// Shared registration transaction: direct registration and reviewed catalog
 // reservation retain the same collision, removal, isolation and setup rules.
 enum RegistrationAdmission<'a> {
     Legacy,
@@ -435,19 +420,7 @@ fn schedule_project_setup(
 ) -> Result<()> {
     watch::ensure_row(connection, binding)?;
     connection.execute("UPDATE service_watch SET enabled=?1,configuration_epoch=configuration_epoch+1,requested=requested+CASE WHEN ?1 THEN 1 ELSE 0 END,attempts=0,next_ms=0,blocked_revision=NULL,backend=CASE WHEN ?1 THEN 'periodic_fallback' ELSE 'disabled' END,native_roots=0 WHERE project=?2",params![enabled,binding.to_string()])?;
-    background::set(
-        connection,
-        binding,
-        airk_core::service::JobKind::ModelSetup,
-        true,
-    )?;
-    // Source evidence remains scheduled even if model preparation fails.
-    background::set(
-        connection,
-        binding,
-        airk_core::service::JobKind::Index,
-        true,
-    )?;
+    background::set(connection, binding, true)?;
     Ok(())
 }
 
@@ -688,41 +661,28 @@ impl ServiceRegistry {
         }
         connection.execute_batch("PRAGMA cache_size=-8192;")?;
         scope::scope_remaining(deadline)?;
-        let application: i64 =
-            connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
+        catalog::require_schema(&connection)?;
         scope::scope_remaining(deadline)?;
-        let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        ensure!(
-            application == APPLICATION && (2..=13).contains(&version),
-            "unsupported saved service registry format"
-        );
-        ensure!(
-            match writable {
-                None => true,
-                Some(ExistingWrite::Maintenance(_)) => matches!(version, 12 | 13),
-                Some(ExistingWrite::Lifecycle(_)) => matches!(version, 11..=13),
-                Some(ExistingWrite::StoppedRecovery(_)) => true,
-            },
-            "unsupported_existing_registry_write: lifecycle requires schema 11..13; maintenance requires an activated catalog"
-        );
-        if version == 11 && matches!(writable, Some(ExistingWrite::Lifecycle(_))) {
-            catalog::validate_shape(&connection, 11)?;
+        catalog::validate_format(&connection)?;
+        if writable.is_some() {
+            lifecycle::require_policy(&connection)?;
         }
-        if matches!(version, 12 | 13) {
-            catalog::validate_existing(&connection)?;
+        let admitted = catalog::admitted(&connection)?;
+        ensure!(
+            admitted || !matches!(writable, Some(ExistingWrite::Maintenance(_))),
+            "unsupported_existing_registry_write: maintenance requires an activated catalog"
+        );
+        if admitted {
             ensure!(
                 catalog::state(&connection)?.activated,
                 catalog::AdmissionPending
             );
-            connection.execute_batch("PRAGMA foreign_keys=ON;")?;
         }
-        scope::scope_remaining(deadline)?;
-        background::audit::validate_existing(&connection, version >= 11)?;
+        connection.execute_batch("PRAGMA foreign_keys=ON;")?;
         let registry = Self {
             root,
             connection,
-            registration_state: version >= 5,
-            watch_traversal_state: version >= 7,
+            look: None,
         };
         scope::scope_remaining(deadline)?;
         ensure!(
@@ -791,11 +751,8 @@ impl ServiceRegistry {
         };
         live_wal::inspect(&root, mode, true, startup && existed)?;
         let owner = owner(&root, existed, incarnation)?;
-        // A format-one receipt cannot prove that an empty database is a crashed
-        // first initialization. Never reuse its namespace after metadata loss.
-        let must_exist = owner.ready || owner.format == 1;
         ensure!(
-            !must_exist || existed,
+            !owner.ready || existed,
             "initialized service registry is missing"
         );
         let mut flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE;
@@ -808,14 +765,14 @@ impl ServiceRegistry {
             live_wal::configure_writer(&connection, &root)?;
         }
         let mut initialize = !existed;
-        let mut schema_version = 0;
         if existed {
-            let application: i64 =
-                connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
-            let version: i64 =
-                connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            if application == 0 && version == 0 {
-                ensure!(!must_exist, "initialized service registry is empty");
+            let blank = connection
+                .pragma_query_value(None, "application_id", |row| Ok(row.get::<_, i64>(0)? == 0))?
+                && connection.pragma_query_value(None, "user_version", |row| {
+                    Ok(row.get::<_, i64>(0)? == 0)
+                })?;
+            if blank {
+                ensure!(!owner.ready, "initialized service registry is empty");
                 let tables: i64 = connection.query_row(
                     "SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",
                     [],
@@ -824,107 +781,15 @@ impl ServiceRegistry {
                 ensure!(tables == 0, "unsupported uninitialized service registry");
                 initialize = true;
             } else {
-                ensure!(
-                    application == APPLICATION && (1..=13).contains(&version),
-                    "unsupported service registry format"
-                );
-                if matches!(version, 12 | 13) {
-                    // A predecessor layout passes here only to reach the
-                    // upgrade step below (change-log entry 68 part 3).
-                    catalog::validate_existing_or_predecessor(&connection)?;
+                catalog::validate_format(&connection)?;
+                lifecycle::require_policy(&connection)?;
+                if catalog::admitted(&connection)? {
                     ensure!(
                         catalog::state(&connection)?.activated,
                         catalog::AdmissionPending
                     );
                 }
-                schema_version = version;
-                let actual: String = connection.query_row(
-                    "SELECT incarnation FROM service_meta WHERE id=1",
-                    [],
-                    |row| row.get(0),
-                )?;
-                ensure!(
-                    actual.parse::<Incarnation>()? == owner.incarnation,
-                    "service registry ownership mismatch"
-                );
             }
-        }
-        if schema_version > 0 {
-            background::audit::validate_existing(&connection, schema_version >= 11)?;
-        }
-        let schemas = [
-            jobs::SCHEMA,
-            background::SCHEMA,
-            provider_drains::SCHEMA,
-            watch::SCHEMA,
-            events::SCHEMA,
-            inspection::SCHEMA,
-            maintenance::SCHEMA,
-            progress::SCHEMA,
-            source_isolation::SCHEMA,
-        ];
-        if must_exist || schema_version >= 2 {
-            // These names come only from our compiled schema, never from input.
-            for name in ["service_meta", "projects"].into_iter().chain(
-                schemas
-                    .iter()
-                    .flat_map(|schema| schema.split("CREATE TABLE IF NOT EXISTS ").skip(1))
-                    .map(|tail| tail.split('(').next().unwrap().trim()),
-            ) {
-                let exists: bool = connection.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
-                    [name],
-                    |row| row.get(0),
-                )?;
-                ensure!(
-                    exists,
-                    "initialized service registry table is missing: {name}"
-                );
-            }
-            if schema_version >= 2 {
-                for name in ["service_lifecycle", "service_lifecycle_state"] {
-                    let exists: bool = connection.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
-                        [name],
-                        |row| row.get(0),
-                    )?;
-                    ensure!(
-                        exists,
-                        "initialized service registry table is missing: {name}"
-                    );
-                }
-                let _: bool = connection.query_row(
-                    "SELECT stopped FROM service_lifecycle_state WHERE id=1",
-                    [],
-                    |row| row.get(0),
-                )?;
-            }
-            if schema_version >= 3 {
-                let exists: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='service_configuration')", [], |row| row.get(0))?;
-                ensure!(exists, "initialized service configuration table is missing");
-            }
-            if schema_version >= 4 {
-                let invalid: i64 = connection.query_row("SELECT count(*) FROM service_configuration WHERE result IS NULL OR length(result)<>16392", [], |row| row.get(0))?;
-                ensure!(invalid == 0, "invalid configuration result state");
-            }
-            if schema_version >= 5 {
-                let invalid: i64 = connection.query_row(
-                    "SELECT count(*) FROM projects WHERE typeof(registered)<>'integer' OR registered NOT IN(0,1) OR (registered=0 AND paused<>1)",
-                    [], |row| row.get(0))?;
-                ensure!(invalid == 0, "invalid service registration state");
-            }
-            if schema_version >= 6 {
-                let invalid: i64 = connection.query_row("SELECT count(*) FROM projects WHERE cleanup_guard IS NOT NULL AND (typeof(cleanup_guard)<>'text' OR length(cleanup_guard)<>64 OR cleanup_guard GLOB '*[^0-9a-f]*' OR registered<>0)",
-                    [], |row| row.get(0))?;
-                ensure!(invalid == 0, "invalid derived cleanup barrier");
-            }
-        }
-        if schema_version >= 7 {
-            let exists: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='service_watch_traversal')", [], |row| row.get(0))?;
-            ensure!(
-                exists,
-                "initialized service registry table is missing: service_watch_traversal"
-            );
         }
         connection
             .execute_batch(
@@ -937,198 +802,28 @@ impl ServiceRegistry {
         if initialize {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            transaction.execute_batch("CREATE TABLE service_meta(id INTEGER PRIMARY KEY CHECK(id=1), incarnation TEXT NOT NULL,
-                revision INTEGER NOT NULL CHECK(revision>=0), request_epoch INTEGER NOT NULL CHECK(request_epoch>=0));
-                CREATE TABLE projects(binding TEXT PRIMARY KEY, payload BLOB NOT NULL CHECK(length(payload)<=20480),
-                epoch INTEGER NOT NULL CHECK(epoch>=0), paused INTEGER NOT NULL CHECK(paused IN(0,1))) WITHOUT ROWID;")?;
+            catalog::create_schema(&transaction)?;
             transaction.execute(
                 "INSERT INTO service_meta VALUES(1,?1,0,0)",
                 [owner.incarnation.to_string()],
             )?;
             transaction.pragma_update(None, "application_id", APPLICATION)?;
-            transaction.pragma_update(None, "user_version", 1)?;
+            transaction.pragma_update(
+                None,
+                "user_version",
+                airk_core::index_catalog::REGISTRY_SCHEMA,
+            )?;
             transaction.commit()?;
         }
-        let mut registry = Self {
+        let registry = Self {
             root,
             connection,
-            registration_state: false,
-            watch_traversal_state: false,
+            look: None,
         };
         ensure!(
             registry.incarnation()? == owner.incarnation,
             "service registry identity disagrees with owner"
         );
-        if matches!(schema_version, 12 | 13) {
-            // Before any stored record is decoded: remove reviewed grants and
-            // their records (change-log entry 68 part 3), then hold the
-            // terminal layout to the ordinary check.
-            catalog::grant_removal::upgrade(&mut registry.connection)?;
-            catalog::validate_existing(&registry.connection)?;
-        }
-        // No owner fence admitted this open, so a leftover in-place catalog
-        // upgrade journal is dead: delete it (record cleanups, item 5).
-        catalog::genesis::retire_dead_upgrade_journal(&registry.root)?;
-        for schema in schemas {
-            registry.connection.execute_batch(schema)?;
-        }
-        watch::backfill_source_outcomes(&registry.connection)?;
-        if schema_version < 2 {
-            let transaction = registry
-                .connection
-                .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let foreign: bool=transaction.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name IN('service_lifecycle','service_lifecycle_state'))",[],|row|row.get(0))?;
-            ensure!(
-                !foreign,
-                "unexpected lifecycle state in an earlier registry format"
-            );
-            transaction.execute_batch(lifecycle::SCHEMA)?;
-            transaction.pragma_update(None, "user_version", 2)?;
-            transaction.commit()?;
-        }
-        if schema_version < 3 {
-            let transaction = registry
-                .connection
-                .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let foreign: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='service_configuration')",
-                [],
-                |row| row.get(0),
-            )?;
-            ensure!(
-                !foreign,
-                "unexpected configuration state in an earlier registry format"
-            );
-            transaction.execute_batch(configuration::SCHEMA)?;
-            transaction.pragma_update(None, "user_version", 4)?;
-            transaction.commit()?;
-        }
-        if schema_version == 3 {
-            let transaction = registry
-                .connection
-                .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            configuration::migrate_v3(&transaction)?;
-            transaction.pragma_update(None, "user_version", 4)?;
-            transaction.commit()?;
-        }
-        if schema_version < 5 {
-            let transaction = registry
-                .connection
-                .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let foreign: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name='registered')", [], |row| row.get(0))?;
-            ensure!(
-                !foreign,
-                "unexpected registration state in an earlier registry format"
-            );
-            transaction.execute_batch("ALTER TABLE projects ADD COLUMN registered INTEGER NOT NULL DEFAULT 1 CHECK(registered IN(0,1));")?;
-            transaction.pragma_update(None, "user_version", 5)?;
-            transaction.commit()?;
-        }
-        let invalid: i64 = registry.connection.query_row(
-            "SELECT count(*) FROM projects WHERE registered NOT IN(0,1) OR registered IS NULL",
-            [],
-            |row| row.get(0),
-        )?;
-        ensure!(invalid == 0, "invalid service registration state");
-        registry.registration_state = true;
-        if schema_version < 6 {
-            let transaction = registry
-                .connection
-                .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let foreign: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name='cleanup_guard')", [], |row| row.get(0))?;
-            ensure!(
-                !foreign,
-                "unexpected cleanup state in an earlier registry format"
-            );
-            transaction.execute_batch("ALTER TABLE projects ADD COLUMN cleanup_guard TEXT CHECK(cleanup_guard IS NULL OR length(cleanup_guard)=64);")?;
-            transaction.pragma_update(None, "user_version", 6)?;
-            transaction.commit()?;
-        }
-        if schema_version < 7 {
-            let transaction = registry
-                .connection
-                .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let existing: Option<String> = transaction.query_row(
-                "SELECT sql FROM sqlite_schema WHERE name='service_watch_traversal' AND type='table'",
-                [],
-                |row| row.get(0),
-            ).optional()?;
-            if let Some(sql) = existing {
-                // Fresh 1.5.3 installations created this exact additive table
-                // without advancing user_version. Preserve their observations.
-                ensure!(
-                    schema_version == 6
-                        && sql == watch::TRAVERSAL_SCHEMA.trim().trim_end_matches(';'),
-                    "unexpected traversal state in an earlier registry format"
-                );
-            } else {
-                transaction.execute_batch(watch::TRAVERSAL_SCHEMA)?;
-            }
-            transaction.pragma_update(None, "user_version", 7)?;
-            transaction.commit()?;
-        }
-        registry.watch_traversal_state = true;
-        {
-            let behavior = if schema_version < 9 {
-                TransactionBehavior::Immediate
-            } else {
-                TransactionBehavior::Deferred
-            };
-            let tx = registry.connection.transaction_with_behavior(behavior)?;
-            for schema in [background::SETUP_SCHEMA, recovery::SCHEMA] {
-                for definition in schema.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-                    let tail = definition
-                        .strip_prefix("CREATE TABLE IF NOT EXISTS ")
-                        .context("invalid recovery schema")?;
-                    let name = tail
-                        .split('(')
-                        .next()
-                        .context("invalid recovery table")?
-                        .trim();
-                    let existing: Option<String> = tx
-                        .query_row(
-                            "SELECT sql FROM sqlite_schema WHERE name=?1 AND type='table'",
-                            [name],
-                            |r| r.get(0),
-                        )
-                        .optional()?;
-                    if let Some(sql) = existing {
-                        ensure!(
-                            sql == format!("CREATE TABLE {tail}"),
-                            "unexpected recovery metadata schema"
-                        );
-                    } else {
-                        ensure!(schema_version < 8, "initialized recovery table is missing");
-                        tx.execute_batch(definition)?;
-                    }
-                }
-            }
-            if schema_version < 9 {
-                // 1.6 semantic transition is service-wide, independent of watchers
-                // and open editor windows. Flags persist while a project is paused.
-                let projects = {
-                    let mut statement = tx.prepare("SELECT binding FROM projects WHERE registered=1 AND cleanup_guard IS NULL ORDER BY binding")?;
-                    statement
-                        .query_map([], |r| r.get::<_, String>(0))?
-                        .collect::<rusqlite::Result<Vec<_>>>()?
-                };
-                for project in projects {
-                    background::set(
-                        &tx,
-                        project.parse()?,
-                        airk_core::service::JobKind::ModelSetup,
-                        true,
-                    )?;
-                }
-                tx.pragma_update(None, "user_version", 9)?;
-            }
-            tx.commit()?;
-        }
-        project_removal::migrate(&mut registry.connection, schema_version)?;
-        if schema_version < 11 {
-            background::audit::migrate(&mut registry.connection, schema_version)?;
-        }
         if !owner.ready {
             owner.complete(&registry.root)?;
         }
@@ -1203,11 +898,7 @@ impl ServiceRegistry {
         let (bytes, epoch, paused) = self
             .connection
             .query_row(
-                if self.registration_state {
-                    "SELECT substr(payload,1,20481),epoch,paused FROM projects WHERE binding=?1 AND registered=1"
-                } else {
-                    "SELECT substr(payload,1,20481),epoch,paused FROM projects WHERE binding=?1"
-                },
+                "SELECT substr(payload,1,20481),epoch,paused FROM projects WHERE binding=?1 AND registered=1",
                 [binding.to_string()],
                 project_row,
             )
@@ -1220,15 +911,10 @@ impl ServiceRegistry {
         Ok(project)
     }
 
-    /// Saved pre-unregister registries are observed without migrating their schema.
     pub fn is_registered(&self, binding: ProjectBinding) -> Result<bool> {
         self.connection
             .query_row(
-                if self.registration_state {
-                    "SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1 AND registered=1)"
-                } else {
-                    "SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1)"
-                },
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1 AND registered=1)",
                 [binding.to_string()],
                 |row| row.get(0),
             )
@@ -1321,18 +1007,13 @@ impl ServiceRegistry {
             expected_revision.is_none_or(|expected| expected == revision),
             "service registry cursor expired"
         );
-        let mut statement = transaction.prepare(if inactive && self.registration_state {
-            "SELECT substr(payload,1,20481),epoch,paused FROM projects WHERE binding>?1 AND registered=0 ORDER BY binding LIMIT ?2"
-        } else if inactive {
-            "SELECT substr(payload,1,20481),epoch,paused FROM projects WHERE 0 AND binding>?1 ORDER BY binding LIMIT ?2"
-        } else if self.registration_state {
-            "SELECT substr(payload,1,20481),epoch,paused FROM projects WHERE binding>?1 AND registered=1 ORDER BY binding LIMIT ?2"
-        } else {
-            "SELECT substr(payload,1,20481),epoch,paused FROM projects WHERE binding>?1 ORDER BY binding LIMIT ?2"
-        })?;
+        let mut statement = transaction.prepare(
+            "SELECT substr(payload,1,20481),epoch,paused FROM projects WHERE binding>?1 AND registered=?3 ORDER BY binding LIMIT ?2",
+        )?;
         let mut rows = statement.query(params![
             after.map(|id| id.to_string()).unwrap_or_default(),
-            (limit + 1) as i64
+            (limit + 1) as i64,
+            !inactive
         ])?;
         let mut projects = Vec::new();
         let mut bytes = 0usize;
@@ -1452,9 +1133,6 @@ impl ServiceRegistry {
 }
 
 #[cfg(test)]
-mod predecessor_schema8_tests;
-
-#[cfg(test)]
 mod stopped_recovery_tests;
 
 #[cfg(test)]
@@ -1499,16 +1177,6 @@ mod tests {
         );
         witness.execute_batch("ROLLBACK")?;
         assert_eq!(version()?, original);
-        owner
-            .connection
-            .execute("DELETE FROM service_source_outcomes", [])?;
-        let before_repair = version()?;
-        drop(ServiceRegistry::open(directory.path(), namespace)?);
-        assert_ne!(
-            version()?,
-            before_repair,
-            "missing outcome must be repaired"
-        );
         assert_eq!(outcome()?, job.id.to_string());
         Ok(())
     }
@@ -1622,183 +1290,6 @@ mod tests {
     }
 
     #[test]
-    fn int8_upgrade_schedules_closed_and_paused_projects_once() -> Result<()> {
-        use airk_core::service::JobKind;
-        let directory = tempfile::tempdir()?;
-        let namespace = Incarnation::from_bytes([9; 16]);
-        let mut registry = ServiceRegistry::open(directory.path(), namespace)?;
-        let active = project("upgrade-active");
-        let paused = project("upgrade-paused");
-        let removed = project("upgrade-removed");
-        for p in [&active, &paused, &removed] {
-            registry.register(p)?;
-        }
-        registry.pause(paused.binding, true)?;
-        registry.connection.execute(
-            "UPDATE projects SET registered=0,paused=1 WHERE binding=?1",
-            [removed.binding.to_string()],
-        )?;
-        registry.connection.pragma_update(None, "user_version", 8)?;
-        drop(registry);
-        let mut registry = ServiceRegistry::open(directory.path(), namespace)?;
-        assert!(registry.project_setup_pending(active.binding)?);
-        assert!(registry.project_setup_pending(paused.binding)?);
-        assert!(!registry.project_setup_pending(removed.binding)?);
-        let due = registry.due_background_jobs(None, 0, 32)?;
-        assert_eq!(due.len(), 1);
-        assert_eq!((due[0].0, due[0].2), (active.binding, JobKind::ModelSetup));
-        background::set(
-            &registry.connection,
-            active.binding,
-            JobKind::ModelSetup,
-            false,
-        )?;
-        registry.pause(paused.binding, false)?;
-        drop(registry);
-        let registry = ServiceRegistry::open(directory.path(), namespace)?;
-        assert!(!registry.project_setup_pending(active.binding)?);
-        let due = registry.due_background_jobs(None, 0, 32)?;
-        assert_eq!(due.len(), 1);
-        assert_eq!((due[0].0, due[0].2), (paused.binding, JobKind::ModelSetup));
-        Ok(())
-    }
-
-    #[test]
-    fn traversal_migration_preserves_v6_registry_and_saved_reads() -> Result<()> {
-        let directory = tempfile::tempdir()?;
-        let namespace = Incarnation::from_bytes([7; 16]);
-        let registration = project("traversal-upgrade");
-        let mut registry = ServiceRegistry::open(directory.path(), namespace)?;
-        registry.register(&registration)?;
-        registry.pause(registration.binding, true)?;
-        let revision = registry.saved_request_epoch()?;
-        registry
-            .connection
-            .execute_batch("DROP TABLE service_watch_traversal; PRAGMA user_version=6;")?;
-        drop(registry);
-        let path = directory.path().join("service-1.4.sqlite3");
-        let before = fs::read(&path)?;
-        let saved = ServiceRegistry::open_saved(directory.path())?;
-        assert!(
-            saved
-                .watch(registration.binding)?
-                .observation
-                .traversal
-                .is_none()
-        );
-        assert!(saved.get(registration.binding)?.paused);
-        drop(saved);
-        assert_eq!(fs::read(&path)?, before);
-        let registry = ServiceRegistry::open(directory.path(), Incarnation::from_bytes([8; 16]))?;
-        assert_eq!(registry.saved_request_epoch()?, revision);
-        assert_eq!(registry.incarnation()?, namespace);
-        assert!(registry.get(registration.binding)?.paused);
-        assert!(
-            registry
-                .watch(registration.binding)?
-                .observation
-                .traversal
-                .is_none()
-        );
-        let version: i64 = registry
-            .connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))?;
-        assert_eq!(version, 11);
-        registry
-            .connection
-            .execute_batch("DROP TABLE service_watch_traversal")?;
-        drop(registry);
-        let damaged = fs::read(&path)?;
-        let error = ServiceRegistry::open(directory.path(), namespace)
-            .err()
-            .unwrap();
-        assert!(error.to_string().contains("service_watch_traversal"));
-        assert_eq!(fs::read(path)?, damaged);
-        Ok(())
-    }
-
-    #[test]
-    fn fresh_153_additive_table_is_preserved_but_unknown_tables_are_refused() -> Result<()> {
-        let directory = tempfile::tempdir()?;
-        let namespace = Incarnation::from_bytes([7; 16]);
-        let registry = ServiceRegistry::open(directory.path(), namespace)?;
-        registry.connection.pragma_update(None, "user_version", 6)?;
-        let expected: String = registry.connection.query_row(
-            "SELECT sql FROM sqlite_schema WHERE name='service_watch_traversal'",
-            [],
-            |row| row.get(0),
-        )?;
-        drop(registry);
-        let registry = ServiceRegistry::open(directory.path(), namespace)?;
-        let actual: String = registry.connection.query_row(
-            "SELECT sql FROM sqlite_schema WHERE name='service_watch_traversal'",
-            [],
-            |row| row.get(0),
-        )?;
-        assert_eq!(actual, expected);
-        registry.connection.execute_batch("DROP TABLE service_watch_traversal; CREATE TABLE service_watch_traversal(unknown TEXT); PRAGMA user_version=6;")?;
-        drop(registry);
-        let path = directory.path().join("service-1.4.sqlite3");
-        let before = fs::read(&path)?;
-        assert!(ServiceRegistry::open(directory.path(), namespace).is_err());
-        assert_eq!(fs::read(path)?, before);
-        Ok(())
-    }
-
-    #[test]
-    fn registration_state_migration_preserves_saved_v4_observation_and_existing_pause() -> Result<()>
-    {
-        let directory = tempfile::tempdir()?;
-        let namespace = Incarnation::from_bytes([7; 16]);
-        let registration = project("registration-state");
-        let mut registry = ServiceRegistry::open(directory.path(), namespace)?;
-        registry.register(&registration)?;
-        registry.pause(registration.binding, true)?;
-        registry
-            .connection
-            .execute_batch("DROP TABLE service_watch_traversal; ALTER TABLE projects DROP COLUMN cleanup_guard; ALTER TABLE projects DROP COLUMN registered; PRAGMA user_version=4;")?;
-        drop(registry);
-        let path = directory.path().join("service-1.4.sqlite3");
-        let before = fs::read(&path)?;
-        let saved = ServiceRegistry::open_saved(directory.path())?;
-        assert!(saved.get(registration.binding)?.paused);
-        assert_eq!(saved.get(registration.binding)?.registration, registration);
-        drop(saved);
-        assert_eq!(
-            fs::read(&path)?,
-            before,
-            "saved inspection cannot migrate v4"
-        );
-        let registry = ServiceRegistry::open(directory.path(), Incarnation::from_bytes([8; 16]))?;
-        assert_eq!(registry.incarnation()?, namespace);
-        assert!(registry.is_registered(registration.binding)?);
-        assert!(registry.get(registration.binding)?.paused);
-        assert_eq!(
-            registry.get(registration.binding)?.registration,
-            registration
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn invalid_registration_state_is_rejected_before_registry_mutation() -> Result<()> {
-        let directory = tempfile::tempdir()?;
-        let namespace = Incarnation::from_bytes([7; 16]);
-        let registration = project("invalid-registration-state");
-        let mut registry = ServiceRegistry::open(directory.path(), namespace)?;
-        registry.register(&registration)?;
-        registry.connection.execute(
-            "UPDATE projects SET registered=0 WHERE binding=?1",
-            [registration.binding.to_string()],
-        )?;
-        drop(registry);
-        let path = directory.path().join("service-1.4.sqlite3");
-        let before = fs::read(&path)?;
-        assert!(ServiceRegistry::open(directory.path(), namespace).is_err());
-        assert_eq!(fs::read(&path)?, before);
-        Ok(())
-    }
-    #[test]
     fn saved_registry_never_initializes_migrates_or_permits_mutation() -> Result<()> {
         let directory = tempfile::tempdir()?;
         assert!(ServiceRegistry::open_saved(directory.path()).is_err());
@@ -1894,41 +1385,6 @@ mod tests {
                 fs::read(directory.path().join("service-1.4.owner.json"))?,
                 receipt
             );
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn legacy_owner_upgrades_only_with_complete_database_and_preserves_namespace() -> Result<()> {
-        for complete in [true, false] {
-            let directory = tempfile::tempdir()?;
-            let instance = Incarnation::from_bytes([4; 16]);
-            let mut registry = ServiceRegistry::open(directory.path(), instance)?;
-            registry.register(&project("retained"))?;
-            drop(registry);
-            let root = directory.path().canonicalize()?;
-            fs::write(
-                root.join("service-1.4.owner.json"),
-                serde_json::to_vec(&serde_json::json!({
-                    "format":1,"root":root.to_str().unwrap(),"incarnation":instance,
-                }))?,
-            )?;
-            if !complete {
-                fs::remove_file(root.join("service-1.4.sqlite3"))?;
-            }
-            let result = ServiceRegistry::open(&root, Incarnation::from_bytes([5; 16]));
-            if complete {
-                let registry = result?;
-                assert_eq!(registry.incarnation()?, instance);
-                assert_eq!(
-                    registry.get(project("retained").binding)?.registration,
-                    project("retained")
-                );
-                assert!(owner(&root, true, instance)?.ready);
-            } else {
-                assert!(result.is_err());
-                assert!(!root.join("service-1.4.sqlite3").exists());
-            }
         }
         Ok(())
     }

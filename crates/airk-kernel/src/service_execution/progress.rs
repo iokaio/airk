@@ -144,10 +144,6 @@ impl Tracker {
         self.snapshot.prepared_changes = self.snapshot.prepared_changes.saturating_add(changes);
         self.advance(now);
     }
-    pub(super) fn semantic_prepared(&mut self, now: Instant) {
-        // Real candidate work advances the watchdog without claiming publication.
-        self.advance(now);
-    }
     pub(super) fn committed(&mut self, changes: u64, now: Instant) {
         self.snapshot.committed_changes = self.snapshot.committed_changes.saturating_add(changes);
         self.snapshot.publications = self.snapshot.publications.saturating_add(1);
@@ -162,17 +158,12 @@ impl Tracker {
     pub(super) fn indexed(&mut self, event: &IndexProgress, now: Instant) {
         let phase = match event.phase {
             "scan_started" => WorkPhase::Discovering,
-            "enrichment_started" | "enrichment_prepared" => WorkPhase::Embedding,
-            "enrichment_committed" => WorkPhase::Publishing,
             _ => WorkPhase::Preparing,
         };
         self.phase(phase, now);
         if event.phase.starts_with("base_") {
             self.snapshot.indexed_files = Some(event.committed_artifacts);
             self.snapshot.total_files = event.total_artifacts;
-        }
-        if let Some(units) = event.completed_units {
-            self.snapshot.completed_semantic_units = Some(units);
         }
         if let Some(revision) = event
             .revision

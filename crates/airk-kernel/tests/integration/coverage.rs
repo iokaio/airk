@@ -60,78 +60,122 @@ fn eligibility_respects_shared_ignores_limits_documents_and_binary_fallback() ->
         .set_len((airk_ingest::MAX_FILE_BYTES + 1) as u64)?;
     let kernel = Kernel::open(root.path(), Some(state))?;
     kernel.index()?;
-    let report = kernel.coverage(true)?;
-    assert!(report.scan_complete);
-    assert_eq!(report.eligible, 6);
-    assert_eq!(report.current, 2);
-    assert_eq!(report.extraction_failed, 4);
-    assert_eq!(report.unsupported, 1);
-    assert_eq!(report.excluded, 1);
-    assert_eq!(report.percent, Some(33));
-    assert_eq!(
-        kernel.coverage(true)?.percent,
-        Some(33),
-        "cached extraction classifications remain accurate"
-    );
+    // Exercise the fresh inventory, a refresh with reusable classifications,
+    // and the stored report for the same publication.
+    for refresh in [true, true, false] {
+        let report = kernel.coverage(refresh)?;
+        assert!(report.scan_complete);
+        assert_eq!(report.eligible, 5);
+        assert_eq!(report.current, 2);
+        assert_eq!(report.extraction_failed, 3);
+        assert_eq!(report.unsupported, 2);
+        assert_eq!(report.excluded, 1);
+        assert_eq!(report.percent, Some(40));
+    }
     Ok(())
 }
 
 #[test]
-fn over_budget_documents_are_reported_without_blocking_other_sources() -> anyhow::Result<()> {
+fn failed_text_analysis_keeps_lexical_coverage_and_reuses_the_fallback() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
     let attributes = (0..1025)
         .map(|index| format!(" a{index}=\"v\""))
         .collect::<String>();
-    fs::write(
-        root.path().join("wide.svg"),
-        format!("<svg{attributes}><title>wide</title></svg>"),
-    )?;
-    fs::write(root.path().join("broken.xml"), "<root><open></root>")?;
+    let wide = format!("<svg{attributes}><title>zircon drawing</title></svg>\r\n");
+    let broken = "<root><open>zircon XML</root>\r\n";
+    let notebook = "{\"nbformat\":3,\"cells\":[],\"metadata\":{\"title\":\"zircon notebook\"}}\r\n";
+    let sources = [
+        ("wide.svg", wide.as_str()),
+        ("broken.xml", broken),
+        ("old.ipynb", notebook),
+    ];
+    for (name, text) in sources {
+        fs::write(root.path().join(name), text)?;
+    }
     fs::write(
         root.path().join("notes.md"),
         "# Zircon harbor\nZircon harbor notes.\n",
     )?;
-    fs::write(
-        root.path().join("drawing.svg"),
-        "<svg><title>zircon drawing</title></svg>",
-    )?;
     let kernel = Kernel::open(root.path(), Some(state.path().into()))?;
-    for attempt in 0..2 {
+    for (indexed, reused) in [(4, 0), (0, 4)] {
         let started = std::time::Instant::now();
         let report = kernel.index()?;
-        let codes = report
-            .skipped
-            .iter()
-            .map(|file| (file.path.as_str(), file.code.as_deref()))
-            .collect::<Vec<_>>();
-        assert!(
-            codes.contains(&("wide.svg", Some("extraction_budget_exceeded"))),
-            "attempt {attempt}: {codes:?}"
-        );
-        assert!(
-            codes.contains(&("broken.xml", Some("extraction_failed"))),
-            "attempt {attempt}: {codes:?}"
-        );
-        // Rejection is prompt and repeatable; it never relies on the service watchdog.
+        assert_eq!((report.indexed, report.reused), (indexed, reused));
+        assert!(report.skipped.is_empty());
+        for (name, code) in [
+            ("wide.svg", "extraction_budget_exceeded"),
+            ("broken.xml", "extraction_failed"),
+            ("old.ipynb", "extraction_failed"),
+        ] {
+            assert!(
+                report
+                    .selection_diagnostics
+                    .iter()
+                    .any(|entry| { entry.path == name && entry.code.as_deref() == Some(code) }),
+                "{name}: {:?}",
+                report.selection_diagnostics
+            );
+        }
+        // Fallback remains prompt without relying on the service watchdog.
         assert!(started.elapsed() < Duration::from_secs(60));
-        let hits = kernel.search(&airk_core::SearchQuery {
-            text: "zircon".into(),
-            path_prefix: None,
-            limit: 10,
-            max_bytes: 8192,
-        })?;
-        let paths = hits
-            .hits
-            .iter()
-            .map(|hit| hit.citation.path.as_str())
-            .collect::<std::collections::BTreeSet<_>>();
-        assert!(paths.contains("notes.md") && paths.contains("drawing.svg"));
+    }
+    let hits = kernel.search(&airk_core::SearchQuery {
+        text: "zircon".into(),
+        path_prefix: None,
+        limit: 10,
+        max_bytes: 32_768,
+    })?;
+    for (name, text) in sources {
+        assert!(
+            hits.hits.iter().any(|hit| hit.citation.path == name),
+            "{name}"
+        );
+        let info = kernel.file_info(name)?;
+        assert!(
+            info.parse_status.starts_with("partial-text-only:"),
+            "{name}"
+        );
+        assert_eq!(info.facts, 0, "{name}");
+        assert_eq!(kernel.read_file(name, 1, 1, 32_768)?.hits[0].text, text);
     }
     let coverage = kernel.coverage(true)?;
-    assert_eq!(coverage.extraction_failed, 2);
-    assert_eq!(coverage.extraction_budget_exceeded, 1);
-    assert_eq!(coverage.current, 2);
+    assert_eq!((coverage.current, coverage.extraction_failed), (4, 0));
+    assert_eq!(coverage.extraction_budget_exceeded, 0);
+    assert_eq!(coverage.percent, Some(100));
+
+    fs::write(
+        root.path().join("broken.xml"),
+        "<root><open id=\"zircon\"/></root>\r\n",
+    )?;
+    let report = kernel.index()?;
+    assert_eq!((report.indexed, report.reused), (1, 3));
+    assert!(
+        !report
+            .selection_diagnostics
+            .iter()
+            .any(|entry| entry.path == "broken.xml")
+    );
+    let info = kernel.file_info("broken.xml")?;
+    assert_eq!(info.parse_status, "structured-xml");
+    // Agent Lean retains XML keys and drops element facts.
+    assert_eq!(info.facts, 1);
+    let facts = kernel.facts(&airk_core::FactQuery {
+        path_prefix: "broken.xml".into(),
+        name: None,
+        kind: None,
+        language: None,
+        exact_name: false,
+        limit: 10,
+        max_bytes: 4096,
+        path_exact: true,
+        document_only: false,
+    })?;
+    assert_eq!(facts.facts.len(), 1);
+    let fact = &facts.facts[0];
+    assert_eq!(fact.name, "id=zircon");
+    assert_eq!(fact.syntax_kind, "xml-attribute");
+    assert_eq!(fact.citation.start_line, 1);
     Ok(())
 }
 

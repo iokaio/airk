@@ -6,19 +6,148 @@ The native setup role owns I4 operations, ownership, placement admission, recove
 
 All public wrappers accept exact `--silent`. This means no prompts or stdin reads; there is no certificate trust to consent to (local trust plan C: loopback is plain HTTP, and the Windows `/TRUST` switch, the shell wrappers' trust prompt and the operation's `trust` option are gone; setup only retires an HTTPS build's owned CA on upgrade). A required user-consent operation refuses with an actionable nonzero result. Existing platform silent aliases remain accepted. A failed post-placement setup or PATH update returns nonzero, even when the platform installer has placed files successfully. Windows reserves exit 11 for this finalization failure.
 
-Before native execution, wrappers create a fresh private persistent recovery directory outside installer temporary storage. The verified setup image, operation request and native diagnostic paths survive failure. An existing folder is never adopted or recursively deleted. Canonical I4 JSON uses UTF-8 without BOM, compact field order and one trailing LF; ordinary Unicode remains literal. Native Core remains the schema owner.
+Before native execution, wrappers create a fresh private persistent recovery directory outside installer temporary storage. The verified setup image, operation request and native diagnostic paths survive failure. An existing folder is never adopted or recursively deleted. Windows keeps its private recovery directory after success as well as failure. There is no automatic expiry or cleanup. Canonical I4 JSON uses UTF-8 without BOM, compact field order and one trailing LF; ordinary Unicode remains literal. Native Core remains the schema owner.
 
 Windows uses Inno Setup GetCustomSetupExitCode for sticky post-install failure; PrepareToInstall failures retain its native nonzero exit. See the [official event contract](https://jrsoftware.org/ishelp/topic_scriptevents.htm) and [silent flags](https://jrsoftware.org/ishelp/topic_setupcmdline.htm). Wrapper fixtures exercise compiled Inno events with inert payloads and isolated AppIds; they do not qualify native installed journeys.
 
 After native completion and the PATH update, Windows invokes the native `--seal-inno` mode with the retained original operation request. Core's `airk-inno-handoff/1` binds the current I4 identities and both uninstaller EXE and DAT bytes; an EXE signature alone does not bind the compiled Pascal script. A seal failure is a finalization failure with exit 11. Inno 6.7.1 saves and closes its uninstall log before `ssPostInstall`; the compiled inert wrapper test compares both files at that event, `ssDone` and process exit. The native helper owns receipt validation and serialization; Pascal does not mirror its schema.
 
+## Three packages for each target (1.10.0)
+
+Each of the four targets ships a VSIX, a standalone installer and a portable ZIP.
+Each package works offline and needs nothing from the other two. They are built in this order,
+and each step reads the bytes that the step before it verified:
+
+1. One matched, verified `airksvc` and `airk` pair.
+2. The standalone installer that places that pair.
+3. The target VSIX: the tested base extension plus exactly three files under
+   `extension/installer/`. These are the installer from step 2, `setup.json` and
+   `guide.md`. Nothing in the VSIX is executable until the extension copies the
+   installer out.
+4. The portable ZIP: the same pair under `runtime/`, the launcher, the root
+   manual and a copy of the VSIX from step 3.
+
+The names have one owner, `scripts/standalone-installer-contract.py`. A
+release has all twelve packages or none: assembly refuses a set with a missing,
+changed or unverified package. Each package manifest records its size.
+`setup.json` (`airk-extension-setup/1`) names the version, commit, channel,
+platform, installer file with its size, digest and signer, the pair's two
+digests and the headless arguments. The extension must compare the
+installer with it before every start.
+
+`installers/guide/` is the one source of the installation and upgrade text.
+`scripts/install_guide.py` writes it as `guide.md` in the VSIX, `GUIDE.txt` in
+the Linux and macOS installers, the information page in Windows Setup, and
+`README.txt` and `manual.html` in the ZIP. Validators refuse a VSIX or ZIP
+whose text differs from that source.
+
+## Review, approval and result
+
+The extension and `airk service repair` drive the same installers as a person.
+Setup owns the decision; the caller shows it and passes back what the user
+approved. [Actions and result file](../crates/airk-service/src/setup_role/CONTRACT.md#reuse-repair-and-the-installer-result-1100)
+
+| Purpose | Windows, with `--silent` | Linux and macOS |
+| --- | --- | --- |
+| Review and change nothing | `/AIRKREVIEW=1` | `--review` |
+| Approve one reviewed action | `/AIRKAPPROVE=<action>` | `--approve <action>` |
+| Copy the native result to a file | `/AIRKRESULT=<absolute file>` | `--result <absolute file>` |
+
+- Review and approval exclude each other. An approval that no longer matches
+  what setup offers stops with `setup_action_changed` before placement.
+- Without an approval, an unattended run over a healthy copy of the same
+  release changes nothing and exits 0. `repair` can be approved for a healthy
+  copy, and then the files are placed again.
+- Approving an action does not acknowledge a reset. A run that removes an
+  earlier installation still needs its own acknowledgement option.
+- The result goes to a new file. Setup refuses an occupied name, a link and, on
+  Linux and macOS, a folder that belongs to another user or that others can
+  change. It refuses before it starts anything.
+- `complete` appears after the last required platform step, which includes the
+  service start and, on Windows, the sealed uninstaller. If a later step fails,
+  the result is `failed`.
+- Exit 13 means that setup itself finished, but the requested result could not
+  be written. The message says so. Do not run setup again for it.
+- An interrupted setup that is resumed reports the action it continued:
+  `install`, `upgrade` or `repair`.
+- A review writes nothing that stays, except the requested result. It creates no
+  default folder.
+- A run that changed nothing removes its own private copies. A refused or
+  interrupted run keeps them for recovery.
+- In interactive setup, a healthy copy offers **Reuse** (the default) and
+  **Repair**.
+
+Two installers started together use the native setup lock. The wrapper lease and
+the lock share one wait of at most five seconds, on every platform and route. A
+native step that starts after those five seconds takes its lock without waiting.
+If the first has finished by then, the second reuses that healthy installation,
+reports its recorded folders and exits 0. Otherwise it stops with
+`installation_in_progress` and can be started again. An unfinished setup is
+never reported as `reuse`.
+
+`airk service repair` checks the recorded installation without changing it and
+names the installer that repairs it. It places no file itself. With
+`--installer` it starts that installer only after these checks:
+
+| Platform | What identifies the installer |
+| --- | --- |
+| Windows | The pinned publisher, the product name `AIRK Service` and the exact installed version, all from the signed file |
+| macOS | The disk image's Developer ID and notarization, then the same team and the exact version of the signed app in it |
+| Linux | `--sha256` with the digest from `SHA256SUMS` on the release page. The file has no signature. Without the digest the command prints the review and stops with `installer_digest_required` |
+
+`--sha256` is an additional check on Windows and macOS. No check uses the
+network. The command copies the installer once into a new private folder,
+verifies that copy, keeps it unchanged and starts it. On Linux and macOS only this
+user and root may be able to change a name in the path of that folder; a sticky
+folder such as `/tmp` is fine. On Linux the command checks the complete list of
+archive entries before it extracts any of them. Exit 0 counts as success only
+with a fresh result for this version and action. A result of another format,
+version or state is not used at all. On Windows the answer is `started`, because
+the installer replaces the running command. Windows also keeps the file of a
+running program, so that installer cannot remove its own copy (about 500 MB). The
+next `airk service repair` with `--installer` removes such copies when they are
+its own and Windows permits it, which proves that they run no more.
+
 ## Portable packages
 
-Windows and macOS use portable ZIPs. Linux uses a tar.gz. The archive's
+Extract the archive into a private writable folder that grants no access to
+other user accounts. Windows admission refuses alternate streams, including
+a download's `Zone.Identifier`. Unblock the ZIP before extraction. [Use the
+portable ZIP](guide/installation.md#use-the-portable-zip)
+
+Start Trim from that folder
+with `.\rk.cmd open` on Windows or `./rk open` on Unix. The package launcher
+selects its own verified native pair, the archive's private storage and the
+explicit service entry. The archive records no managed registration and the
+launcher makes no permanent PATH, shortcut, login or editor changes. Use the
+same launcher with `doctor` to inspect the selected copy and `service stop`
+to stop it before moving or retiring the folder. `skills list`, `skills show`
+and `skills guide` read the catalog that the program carries. Approve source folders in the
+native review after startup.
+
+Verification uses the existing C7 metadata, outer payload inventory and
+platform signature or integrity check. The package's `.airk-portable/`
+directory holds private indexes, control state, cache and logs apart from
+payload files. The service verifies the package independently of the launcher.
+A verified running managed service produces stop guidance. Package startup
+uses its own data and the I4 managed pointer supplies no portable storage.
+
+On Unix, the sole AIRK runtime location outside the extraction is the existing
+short `ak-<hash>` socket directory in `XDG_RUNTIME_DIR` or `/tmp`. It holds
+the endpoint and its user-and-control-root identity receipt. The package
+launcher retires that directory after `rk service stop` confirms shutdown.
+All other portable runtime state stays under `.airk-portable/`.
+
+### 1.9.x predecessor package contract
+
+The following setup operation describes the predecessor packages. Trim
+retires portable setup, repair and resume through that command. Every target
+now uses a ZIP; the 1.9.x Linux package was a tar.gz.
+
+The archive's
 `runtime/` contains the canonical C7 files, including the service executable
-with both embedded models. The root manual shows
-`airk service setup --portable --program <absolute archive root>`,
-on-demand startup, replacement, removal and optional VS Code extension
+with both embedded models. The 1.9.x manual covered the registration
+transaction, replacement, removal and optional VS Code extension
 installation. The portable manifest binds the archive files, including the
 exact release VSIX. The I4 payload inventory binds that manifest and every
 placed file. The release candidate manifest binds both receipts. The CLI
@@ -31,24 +160,22 @@ On macOS the app signature covers that executable. Windows Authenticode covers
 the service, client, uninstaller and installer.
 The catalogs pin the embedded model inputs by length and SHA-256.
 
-A new portable setup operation accepts `--skip-path-alias-check` to record
-an explicit CLI alias probe opt-out in the native setup receipt. This includes
-upgrading an existing portable installation. Portable setup
-already omits installed alias selection by default. The flag applies only to
-the original operation and cannot be supplied with `--resume`. All existing
-payload, location, upgrade, and recovery checks still apply.
+Trim portable startup has no alias probe, setup request or recovery receipt.
+Run `.\rk.cmd open` on Windows or `./rk open` on Unix from the package root
+and approve each source folder separately. A 1.9.x predecessor recovery can
+use its retained original request only through the predecessor workflow.
+Native NTFS admission refuses extra alternate streams. Wrappers do not
+implicitly strip streams or unblock files.
 
-From 1.9.0, portable recovery is `airk service setup --resume <absolute retained operation-request.json> --portable`. It uses the original request, roots and ownership; users must not edit its JSON, add location overrides, use a PID as authority or replay private native roles. Recovery preserves the original receipt on an unknown outcome. Native NTFS admission refuses extra alternate streams; wrappers do not implicitly strip streams or unblock files.
-
-All wrappers require both empty native location-problem and blocker lists before preparation/placement. Headless macOS explicitly skips login startup; the service starts once, and startup after a later login remains an explicit supported/manual action. Fresh Windows and Linux installs keep their user-level login startup defaults without requesting OS consent. Optional native startup support is not inferred from a placed app bundle.
+All wrappers require both empty native location-problem and blocker lists before preparation/placement. A new installation starts the service once and does not register startup at sign-in. `--login-startup` on Linux, and on macOS with somebody present, registers it; on Windows and macOS `airk service settings --login on` does it later. A repair or an update keeps the choice of the installation it works on, whatever the wrapper asks. If the user had stopped AIRK, a repair or an update leaves it stopped, says so and succeeds. Optional native startup support is not inferred from a placed app bundle.
 
 ## Workbench installation boundary
 
 Windows Setup returns `predecessor_uninstall_required` for a live Inno schema-1 installation in both wizard and silent modes. Uninstall the earlier AIRK through Windows Settings or its original uninstaller, then run Setup again.
 
-After a verified schema-1 uninstall settles, Setup can reset its remaining owned roots. The wizard discloses the version and cleanup scope and waits for the acknowledgement checkbox. Silent setup requires exactly `/ACKNOWLEDGE-RESET=1` and returns `predecessor_acknowledgement_required` without consent. The wrapper passes the disclosed record digest to the native retirement mode before acquiring the placement lease and rechecks the uninstall registration before placement. Unknown or malformed ownership records require the original uninstaller or support.
+After a verified schema-1 uninstall settles, Setup installs with new storage. It deletes none of the old index data, state, cache or logs. The review and the result name the folders that stay, and the user adds the source folders again. Neither the wizard nor silent setup asks for an acknowledgement; Setup accepts `/ACKNOWLEDGE-RESET=1` and it deletes nothing. The wrapper passes the reviewed record digest to `--retire-predecessor`, which archives the old uninstall record, and rechecks the uninstall registration before placement. New storage that would overlap an old folder is refused. Unknown, malformed or unsettled ownership records require the original uninstaller or support.
 
-This reset applies only to schema-1 Inno predecessors. The original request and recovery path remain authoritative until removal settles.
+The original request and recovery path remain authoritative until removal settles.
 
 Both Windows installer modes use the native plan to select upgrade, repair
 or fresh install. A verified current-format Inno installation upgrades in
@@ -63,46 +190,150 @@ replacement notice, verifies the placed pair, and retires matching
 predecessor-only files and any resulting empty directories the new payload
 does not use. It then starts the service again. Run
 `/VERYSILENT` without `/ACKNOWLEDGE-RESET` for a headless upgrade that keeps the
-indexes. The GUI shows the same plan on its review page.
+indexes. The GUI shows the same plan on its review page. Repair places a missing native
+image from the verified payload and can rebuild missing Inno uninstaller
+files under a sealed handoff. Changed images or uninstaller files are refused
+by filename.
 
 Fresh setup can reuse the original program location after a settled
 current-format Inno uninstall. Native setup clears a verified original
 handoff and empty directories identified by the original verified inventory,
 without reset consent. Foreign content or missing custody blocks reuse, and
 both installer modes lead with the location or custody problem.
-Original private setup receipts remain in the state root. The original
-uninstall registration must clear before placement.
+A settled purge removes the verified original data, cache and log folders
+when empty. Linux and macOS also remove verified empty program directories
+that the inventory names, that belong to the user and that forbid group and
+other writes.
+If the directories contain preserved files, the result names those files.
+The result also names the state setup folder that retains the receipts and
+program inventories used to verify the original installation and removal.
+A settled uninstall still allows a new installation after the old folders
+are removed. An existing replacement for an original folder blocks reuse.
+An absent purge receipt can be accepted under the settled private owner when
+the original state folder is absent or contains only the setup records. Before placement, Windows Setup rechecks the native plan under the wrapper
+lease and retires the old Installed apps entry if its program path and both
+uninstall commands point to the uninstaller named by the retained handoff.
+Native setup removes the matching EXE and DAT and reports the cleanup.
+Unrecognized files and registrations still block reuse.
 
-Windows uninstall offers **Keep my indexes and settings (recommended)** and
-**Remove everything**. Silent uninstall keeps local data by default. Pass
+On a first Windows uninstall, the confirmation leads to **Keep my indexes
+and settings (recommended)** and **Remove everything**. If the uninstaller
+finds a verified saved removal, it names that saved choice and asks whether
+to continue. Silent uninstall keeps local data by default. Pass
 both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1` to delete it. Either flag alone
 refuses before native removal or changes to PATH or tracked program files.
 The exact admitted recovery request carries its original deletion scope.
+A CLI handoff completes native admission before it opens the verified EXE
+and DAT for launch. The CLI keeps that pair pinned through process creation,
+then releases the pins before the uninstaller starts executing. Resumes use
+the same launch. A refused CLI admission reports recovery-copy cleanup after
+the native child has exited. Before a fresh removal, setup checks open CLI sessions, the sign-in entry,
+and the program folder for foreign entries. A Windows CLI alias, its usage
+note and their ownership receipts are admitted only when their app paths,
+current installation ID and exact content match. The preflight names the
+unrecognized entries together without following links. After successful setup or
+uninstall, Inno removes the old AIRK Admin Start menu shortcut when its
+target, arguments and description match the original AIRK shortcut for
+that program folder. Windows also checks its user PATH receipt before
+native removal. A late PATH conflict is reported and
+the receipt is preserved while program and Windows registration cleanup
+continue.
 
-Setup publishes a fresh install ID. Setup started after a purge uses an empty
-catalog. After a keep-data uninstall, Windows Setup and portable setup can
-reuse the selected kept data, state, cache and logs roots. Native setup
-validates the removal receipt, existing native formats and root identities
-before using the stored catalog and index publications without reindexing.
-Choose the original data, state, cache and logs locations to reuse them.
-Choose separate locations to start fresh and preserve the old folders.
+Setup publishes a fresh install ID. Remove everything reports any unproved
+index storage left within the old data folder. Setup can use the same verified
+folder with an empty catalog. After a keep-data uninstall, Windows Setup
+uses the kept data, state, cache and logs folders again. This holds for the
+default folders and for the base folders of the removed installation. Native
+setup makes the choice and validates the removal receipt, the formats and the
+folder identities. The wrapper first sends only base folders that the user chose.
+When it reviews the folders of its page, and at confirmation and Prepare, it sends
+all four and names those that nobody chose in `--review-unchosen-bases`. It
+then shows the kept folders on the location page and in the review.
+Choose other base folders to start fresh and preserve the old folders.
+Setup indexes a kept index with an older format again, which replaces the old
+index files. The finish page says so only if AIRK accepted the jobs. Kept data of another
+state contract, registry or catalog version stays in place, and Setup creates
+new storage. The review and `installer-result.json` say which of these
+applies, and silent Setup needs no extra option.
+If both the original data and state folders are gone after a settled Keep
+uninstall, Setup starts with new storage. Only the newest Keep that fits the
+chosen base folders counts. If only one is gone, or if kept data is
+damaged or cannot be verified, Setup changes nothing, names the reason and says
+how to start with other folders.
+[The complete rules](../crates/airk-service/src/setup_role/CONTRACT.md#which-kept-data-windows-setup-uses)
 Native setup archives the settled removal under the install pointer's
-`setup-history` directory, with the original paths. A live installation of
-the other kind must be uninstalled before setup can proceed.
+`setup-history` directory, with the original paths. Setup refuses legacy portable registrations
+and leaves the extracted program folder and saved data in place.
 [Native setup contract](../crates/airk-service/src/setup_role/CONTRACT.md) · [Workbench install inventory](../docs/campaigns/workbench-v2/install-clean-break.md)
 
 ## Original-operation wrapper recovery
 
-Standalone Linux and macOS wrappers accept `--resume <absolute original operation-request.json>` with no location, acknowledgement or setup-option overrides. Inno accepts `/AIRKOPERATION=<absolute original operation-request.json>` for installation or its original uninstaller for removal. The exact original installer payload must match the retained inventory. Core remains the only I4 decoder: the native setup owner authenticates original custody, admitted time, roots, receipt and exact inventory/image, then projects bounded UTF-8 scalar values through `--recovery-field`. Shells consume scalars as quoted data; Inno reads fixed native-written `recovery-<field>.txt` files only after successful helper exit. No wrapper edits or reserializes the request, extends its TTL or grants authority from a PID.
+The current Windows wrapper checks its private active owner when rerun with
+the same package and original folders. The native role reconstructs the
+exact request before the wrapper resumes. A current uninstaller that can
+access its verified service image makes the same check during removal.
+The CLI keeps its verified removal runtime alongside the installation
+authority and reuses the saved deletion choice. Explicit original-request
+recovery remains available.
+
+Standalone Linux and macOS wrappers accept `--resume <absolute saved request path>` with no location, acknowledgement or setup-option overrides. A legacy CLI removal may retain its request as `operation.json`. Unix CLI failure guidance names the saved request and the matching installer. When a newer signed Mac disk image finds an admitted removal from an older Mac installation, it gives a command to resume through that disk image, using the original deletion choice. Inno accepts `/AIRKOPERATION=<absolute original operation-request.json>` for installation or its original uninstaller for removal. Placement and other wrapper recovery require the exact original installer payload. Core remains the only I4 decoder. The native owner authenticates original custody, admitted time, roots, receipt and the exact saved inventory. For a newer Mac removal worker it also verifies the original executable and the newer worker's Developer ID. The native owner projects bounded UTF-8 scalar values through `--recovery-field`. Shells consume scalars as quoted data. Inno reads fixed native-written `recovery-<field>.txt` files after successful helper exit. No wrapper edits or reserializes the request, extends its TTL or grants authority from a PID.
+
+If a newer Mac worker cannot continue an older removal because launchd reports
+a legacy Service Management Submitted job, the wrapper prints the native refusal,
+the steps to turn off the matching AIRK login item and the exact saved-request
+command. The retry checks the same saved installation and the current job. The
+current setup worker records a proven absent job for an installation that opted
+out of login startup. A compatible placed bundle can perform its own
+Service Management unregister under the verified removal after Prepared.
 
 Native `placement-required` and `completion-required` are independent: unfinished placement resumes prepare/placement/completion; a durably placed and reverified candidate with unfinished native work skips replacement and resumes only completion; a successful native operation skips native replay and finishes only the owned PATH link or Windows PATH and EXE/DAT seal. An unfinished original trust request requiring consent refuses unattended recovery and directs the user to interactive recovery. Unix wrappers also resume original `airk` removal requests through `completion-required` and the same native removal owner; there is no separate OS tracked-file cleanup there.
 
-Windows removal resumes the exact original uninstaller and matching DAT with `/AIRKOPERATION=... /AIRKRECOVERYIMAGE=...`. The retained image must match the wrapper's pinned executable digest; native admission independently verifies original custody. A native-reconciled closed successful removal skips native replay but still performs owned PATH and Inno tracked-file/registry cleanup. Before Inno starts its tracked cleanup, it calls the retained native runtime
+Windows Setup and the uninstaller leave the recovery backup name available
+while requesting same-package discovery. Native setup writes the exact admitted
+request there when it finds a match. When there is no match, a fresh uninstaller
+retains its own request before acquiring the wrapper lease and beginning removal.
+
+Windows removal resumes the exact original uninstaller and matching DAT with
+`/AIRKOPERATION=... /AIRKRECOVERYIMAGE=...`. With just `/AIRKOPERATION`, it uses
+the verified installed service image. When launched without recovery
+parameters and the installed service image is absent, the current uninstaller
+scans direct recovery folders for its pinned image and inventory digests. It
+rehashes the staged copy before executing native setup. Native recovery
+verifies the original request, its private folders and inventory and the
+installed image binding. It resumes the saved deletion choice. When Windows
+Setup verifies the original uninstaller, request, retained image and
+inventory, it offers the full PowerShell command for a prior wrapper whether
+the installed image is present or absent. After pasting the command, wait for
+the silent uninstaller to finish before running Setup again. A native-reconciled closed successful removal skips native replay but still performs owned PATH and Inno tracked-file/registry cleanup. Before Inno starts its tracked cleanup, it calls the retained native runtime
 to remove the exact original payload, empty payload directories and handoff.
-Any native cleanup failure aborts the outer uninstall before Inno can signal
-success. The original uninstaller EXE and DAT and any verified same-base `.msg`
-remain under Inno's custody until it removes its tracked files and registration.
-Partial failure retains the original request, full native recovery runtime, uninstaller files and wrapper diagnostic. Fresh removal uses the existing native admission path; neither recovery projection nor a file name alone authorizes removal.
+Inno 6.7.1 holds the DAT exclusively during this callback. Native cleanup
+authenticates the launching uninstaller and verifies the full sealed DAT digest
+through the matching open file in that process. Native cleanup also checks
+delete access for the EXE and any messages file. Any native cleanup failure
+aborts the outer uninstall before Inno can signal success. The original EXE
+and DAT and any verified same-base `.msg` stay with Inno until its ordinary
+tracked file and registration cleanup. A later setup can clear verified
+settled EXE, DAT and same-base Inno messages residue. Setup verifies native
+settlement again under the wrapper lease before removing the matching
+Windows entry. For a registry-only remnant it requires the exact program
+folder, stock uninstall commands, a missing uninstaller and no subkeys.
+
+Partial failure retains the original request, full native recovery runtime,
+uninstaller files and wrapper diagnostic. Once native removal may have started,
+the error says it stopped partway. Starting the uninstaller again continues the
+saved request. The error also prints the PowerShell command with its original
+inputs. After successful native removal and program cleanup, the visible
+leftovers notice uses the uninstall progress window. Silent removal writes the
+summary to the uninstall log. Declining the
+saved choice or cancelling a new choice discards the wrapper's new private
+copy and leaves the original request intact. A native
+`removal_not_started` refusal displays its guidance without offering a resume.
+The CLI admission path reports that refusal without claiming an unknown result.
+The shell and disk image wrappers show the native removal diagnostic on
+failure. Inno removes agent hooks only after native removal succeeds. Recovery
+projection and file names alone grant no removal authority. If the first
+recovery projection for a fresh uninstall refuses, the wrapper shows the
+native reason without offering to resume the fresh request.
 
 
 A native-owned producer lease spans preparation, file placement, native completion and outer wrapper cleanup. Unix wrappers use `--wrapper-lease-script <absolute current script>` to re-execute the verified wrapper with the exact original request, forwarding `--wrapper-silent` when needed. An inherited descriptor is accepted only through native exact-file/actual-lock proof (`wrapper-lease-held`), never an environment boolean; copying descendants retain it until their actual exit. Windows receives a native duplicated mutex handle for the protected current-user Global kernel object, not a caller PID or handwritten ACL. Inno acquires it with WaitForSingleObject(0), retains it through PATH/seal or tracked uninstaller cleanup and releases/closes it on deinitialization. Native validates the actual launching process ancestry/birth before transfer. Concurrent producers refuse rather than copying over each other; process death does not manufacture successful setup.
@@ -181,7 +412,7 @@ packaging requires their exact bytes under `notices/research/` and
 legal text. Historical version fixtures retain their original legal roster.
 
 Windows staging copies that verified notice tree into
-`notices/dependencies/`, includes every file in the existing payload inventory,
+`notices/`, includes every file in the existing payload inventory,
 and the Inno recursive notice rule places the same bytes. No raw datasets,
 training examples or private fixtures enter the notice bundle. Research credits
 are not public-model/training admission, endorsement or model qualification.

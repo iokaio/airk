@@ -425,3 +425,165 @@ fn pending_file_disposition_unwind_restores_original_object() -> io::Result<()> 
     assert_eq!(std::fs::read(&extra)?, b"still writable after cancellation");
     Ok(())
 }
+
+#[test]
+fn entries_are_named_and_told_apart_without_following_a_link() -> io::Result<()> {
+    let owner = tempfile::tempdir()?;
+    let path = owner.path().canonicalize()?;
+    std::fs::create_dir(path.join("folder"))?;
+    std::fs::write(path.join("file"), b"")?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("folder", path.join("link"))?;
+    #[cfg(windows)]
+    {
+        // `mklink` takes no verbatim path.
+        let plain = |name: &str| owner.path().join(name);
+        let status = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"])
+            .args([plain("link"), plain("folder")])
+            .stdout(std::process::Stdio::null())
+            .status()?;
+        assert!(status.success());
+    }
+    let directory = OpenedDirectory::open(&path)?;
+    let mut names = directory.entry_names(3)?;
+    names.sort();
+    assert_eq!(names, ["file", "folder", "link"]);
+    // The same handle can list again, and a full directory refuses.
+    assert_eq!(directory.entry_names(3)?.len(), 3);
+    assert!(directory.entry_names(2).is_err());
+    for (name, kind) in [
+        ("folder", EntryKind::Directory),
+        ("file", EntryKind::File),
+        ("link", EntryKind::Redirected),
+    ] {
+        assert_eq!(directory.entry_kind(OsStr::new(name))?, kind, "{name}");
+    }
+    let absent = directory.entry_kind(OsStr::new("absent")).unwrap_err();
+    assert_eq!(absent.kind(), io::ErrorKind::NotFound);
+    assert!(directory.entry_kind(OsStr::new("..")).is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_removes_only_an_empty_directory_of_the_held_parent() -> io::Result<()> {
+    let owner = tempfile::tempdir()?;
+    let path = owner.path().canonicalize()?;
+    std::fs::create_dir_all(path.join("parent/full/child"))?;
+    std::fs::write(path.join("parent/file"), b"")?;
+    let parent = OpenedDirectory::open(&path.join("parent"))?;
+    // The path now leads to another directory with the same names.
+    std::fs::rename(path.join("parent"), path.join("moved"))?;
+    std::fs::create_dir_all(path.join("parent/empty"))?;
+    std::fs::create_dir(path.join("moved/empty"))?;
+    assert!(parent.unlink_empty_directory(OsStr::new("full")).is_err());
+    assert!(parent.unlink_empty_directory(OsStr::new("file")).is_err());
+    parent.unlink_empty_directory(OsStr::new("empty"))?;
+    assert!(!path.join("moved/empty").exists());
+    assert!(path.join("parent/empty").exists());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn a_verified_removal_is_not_pending_while_the_caller_checks() -> io::Result<()> {
+    let owner = tempfile::tempdir()?;
+    let path = owner.path().canonicalize()?;
+    let file = path.join("file");
+    std::fs::write(&file, b"kept")?;
+    let directory = OpenedDirectory::open(&path)?;
+    let name = OsStr::new("file");
+    // A pending deletion would refuse this second reader, and a program that
+    // ended here would lose the file.
+    assert!(!directory.remove_verified_file(name, |_| {
+        assert_eq!(std::fs::read(&file)?, b"kept");
+        assert!(std::fs::OpenOptions::new().write(true).open(&file).is_err());
+        Ok(false)
+    })?);
+    let failed = directory.remove_verified_file(name, |_| Err(io::Error::other("no")));
+    assert!(failed.is_err());
+    assert_eq!(std::fs::read(&file)?, b"kept");
+    // Another data stream is content that the caller did not see.
+    let mut stream = file.clone().into_os_string();
+    stream.push(":note");
+    std::fs::write(&stream, b"mine")?;
+    assert!(directory.remove_verified_file(name, |_| Ok(true)).is_err());
+    assert_eq!(std::fs::read(&stream)?, b"mine");
+    std::fs::remove_file(&stream)?;
+    assert!(directory.remove_verified_file(name, |_| Ok(true))?);
+    assert!(!file.exists());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn a_data_stream_on_a_directory_is_seen() -> io::Result<()> {
+    let owner = tempfile::tempdir()?;
+    let path = owner.path().canonicalize()?;
+    let directory = OpenedDirectory::open(&path)?;
+    assert!(!directory_has_streams(directory.as_file())?);
+    let mut stream = path.into_os_string();
+    stream.push(":note");
+    std::fs::write(stream, b"")?;
+    assert!(directory_has_streams(directory.as_file())?);
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn a_directory_is_removed_only_when_the_caller_accepts_its_handle() -> io::Result<()> {
+    let owner = tempfile::tempdir()?;
+    let path = owner.path().canonicalize()?;
+    let directory = OpenedDirectory::open(&path)?;
+    let folder = path.join("folder");
+    std::fs::create_dir(&folder)?;
+    let name = OsStr::new("folder");
+    let mut stream = folder.clone().into_os_string();
+    stream.push(":note");
+    // The stream comes after every earlier look at the directory.
+    let removed = directory.remove_verified_directory(name, |handle| {
+        std::fs::write(&stream, b"mine")?;
+        Ok(!directory_has_streams(handle)?)
+    })?;
+    assert!(!removed);
+    assert_eq!(std::fs::read(&stream)?, b"mine");
+    std::fs::remove_file(&stream)?;
+    std::fs::write(folder.join("file"), b"")?;
+    assert!(
+        directory
+            .remove_verified_directory(name, |_| Ok(true))
+            .is_err()
+    );
+    assert!(folder.join("file").exists());
+    std::fs::remove_file(folder.join("file"))?;
+    assert!(directory.remove_verified_directory(name, |_| Ok(true))?);
+    assert!(!folder.exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn shared_walks_keep_custody_but_reopen_replaced_names() -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join("first"))?;
+    std::fs::create_dir(home.join("second"))?;
+    let mut handles = DirectoryHandles::default();
+    let first = handles.open(&home.join("first"))?;
+    let second = handles.open(&home.join("second"))?;
+    let parent_fd =
+        |directory: &OpenedDirectory| directory.ancestor_files().next().unwrap().as_raw_fd();
+    assert_eq!(parent_fd(&first), parent_fd(&second));
+
+    std::fs::rename(&home, root.join("old-home"))?;
+    std::fs::create_dir_all(home.join("first"))?;
+    let replacement = handles.open(&home.join("first"))?;
+    assert_ne!(replacement.identity()?, first.identity()?);
+    assert_ne!(parent_fd(&first), parent_fd(&replacement));
+    assert_eq!(parent_fd(&first), parent_fd(&second));
+    Ok(())
+}

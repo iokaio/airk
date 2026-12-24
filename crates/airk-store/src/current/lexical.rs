@@ -16,9 +16,11 @@ pub(super) mod cache;
 mod ranked;
 mod reference;
 mod seal;
+mod selected;
 pub use ranked::{MAX_RANKED_GROUPS, RankedLexicalCandidates, TermGroup, valid_alternative};
 pub use reference::LexicalReferencePosition;
 pub(crate) use seal::Snapshot;
+pub use selected::{FileEligibility, MatchBounds, SelectedCorpus, SelectedMatch, SelectedMatches};
 
 pub const ENGINE: &str = "sqlite-fts5/current-lexical-1";
 pub const MAX_PATH_DOCUMENTS: usize = 8192;

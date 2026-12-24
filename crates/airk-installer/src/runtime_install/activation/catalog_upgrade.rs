@@ -336,8 +336,7 @@ mod copied_genesis_recovery_tests {
                 }
                 if prefix == 3 {
                     let mut owner = CatalogGenesis::begin(service, installer, operation)?;
-                    owner.backup()?;
-                    owner.migrate()?;
+                    owner.initialize()?;
                     drop(owner);
                 } else {
                     drop(service);

@@ -6,9 +6,7 @@
       "manifest": "crates/airk-catalog-control/Cargo.toml",
       "direct_airk_dependencies": [
         "airk-core",
-        "airk-endpoint",
         "airk-host",
-        "airk-inference",
         "airk-ipc",
         "airk-kernel",
         "airk-mcp",
@@ -27,7 +25,6 @@
         "airk-frontend",
         "airk-host",
         "airk-https",
-        "airk-inference",
         "airk-installer",
         "airk-ipc",
         "airk-kernel",
@@ -66,7 +63,6 @@
         "airk-core",
         "airk-endpoint",
         "airk-host",
-        "airk-inference",
         "airk-installer",
         "airk-ipc",
         "airk-kernel",
@@ -99,7 +95,6 @@
         "airk-endpoint",
         "airk-frontend",
         "airk-host",
-        "airk-inference",
         "airk-installer",
         "airk-ipc",
         "airk-kernel",
@@ -108,21 +103,6 @@
         "airk-retrieval",
         "airk-store",
         "airk-supervisor"
-      ]
-    },
-    {
-      "crate": "airk-inference",
-      "manifest": "crates/airk-inference/Cargo.toml",
-      "direct_airk_dependencies": [
-        "airk-core",
-        "airk-endpoint",
-        "airk-host",
-        "airk-ipc",
-        "airk-kernel",
-        "airk-mcp",
-        "airk-process",
-        "airk-retrieval",
-        "airk-store"
       ]
     },
     {
@@ -141,7 +121,6 @@
         "airk-core",
         "airk-endpoint",
         "airk-host",
-        "airk-inference",
         "airk-ipc",
         "airk-kernel",
         "airk-mcp",
@@ -199,7 +178,6 @@
         "airk-frontend",
         "airk-host",
         "airk-https",
-        "airk-inference",
         "airk-installer",
         "airk-ipc",
         "airk-kernel",
@@ -226,7 +204,6 @@
         "airk-core",
         "airk-endpoint",
         "airk-host",
-        "airk-inference",
         "airk-installer",
         "airk-ipc",
         "airk-kernel",

@@ -30,34 +30,6 @@
       "route": "review"
     },
     {
-      "body": {
-        "catalog_source_change_resolve": {
-          "begin_operation": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
-        }
-      },
-      "expect": {
-        "class": "unavailable",
-        "code": "source_change_resolution_outcome_unknown",
-        "http": 503,
-        "native": {
-          "begin_operation": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
-          "code": "source_change_resolution_outcome_unknown",
-          "status": "source_change_resolution_outcome_unknown"
-        },
-        "ok": false,
-        "request_state": null,
-        "retryable": false
-      },
-      "name": "source_resolution_unknown",
-      "operation": "catalog.source_resolve",
-      "response": {
-        "begin_operation": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
-        "code": "source_change_resolution_outcome_unknown",
-        "status": "source_change_resolution_outcome_unknown"
-      },
-      "route": "direct"
-    },
-    {
       "expect": {
         "class": "refused",
         "code": "source_change_jobs_pending",
@@ -168,156 +140,6 @@
     }
   ],
   "recovery_receipt_fixture_scope": "Complete native schema and independently expected Admin redaction/resolution controls; not qualification of persisted recovery lineage or installed workflows. Resolved acceptance does not claim a pending policy job completed.",
-  "recovery_receipts": [
-    {
-      "expect": {
-        "native": {
-          "expired": false,
-          "index_id": "idx_01010101010101010101010101010101",
-          "operation_id": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
-          "receipt": {
-            "configuration": {
-              "engine": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
-              "request": {
-                "configuration": {
-                  "operation": "apply_source_policy",
-                  "operation_id": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
-                  "policy": {
-                    "collection": "docs",
-                    "denies": [],
-                    "epoch": 1,
-                    "index_id": "idx_01010101010101010101010101010101",
-                    "namespace": "collections-1.4",
-                    "owner_binding": "abababababababababababababababababababababababababababababababab",
-                    "positive_includes": null,
-                    "roots": [
-                      {
-                        "aliases": [],
-                        "canonical_path": "/fiction/docs",
-                        "id": "src_01010101010101010101010101010101",
-                        "owner": true
-                      }
-                    ],
-                    "schema": "airk.source-policy/1"
-                  }
-                },
-                "incarnation": "1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c",
-                "settings": "3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e"
-              }
-            },
-            "job": {
-              "attempts": 0,
-              "fencing_generation": 0,
-              "id": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b",
-              "kind": "configure",
-              "outcome": null,
-              "project": "abababababababababababababababababababababababababababababababab",
-              "state": "pending"
-            },
-            "result": null,
-            "source_job": "3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a"
-          },
-          "status": "catalog_policy_resume_receipt"
-        },
-        "resolved": true
-      },
-      "name": "policy_known_accepted",
-      "operation": "catalog.policy_resume_receipt",
-      "request": {
-        "catalog_policy_resume": {
-          "index_id": "idx_01010101010101010101010101010101",
-          "operation_id": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
-        }
-      },
-      "response": {
-        "caller": "04040404040404040404040404040404",
-        "expired": false,
-        "index_id": "idx_01010101010101010101010101010101",
-        "key": {
-          "epoch": 7,
-          "namespace": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
-          "nonce": "05050505050505050505050505050505"
-        },
-        "operation_id": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
-        "receipt": {
-          "configuration": {
-            "engine": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
-            "request": {
-              "configuration": {
-                "operation": "apply_source_policy",
-                "operation_id": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
-                "policy": {
-                  "collection": "docs",
-                  "denies": [],
-                  "epoch": 1,
-                  "index_id": "idx_01010101010101010101010101010101",
-                  "namespace": "collections-1.4",
-                  "owner_binding": "abababababababababababababababababababababababababababababababab",
-                  "positive_includes": null,
-                  "roots": [
-                    {
-                      "aliases": [],
-                      "canonical_path": "/fiction/docs",
-                      "id": "src_01010101010101010101010101010101",
-                      "owner": true
-                    }
-                  ],
-                  "schema": "airk.source-policy/1"
-                }
-              },
-              "incarnation": "1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c",
-              "settings": "3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e"
-            }
-          },
-          "job": {
-            "attempts": 0,
-            "fencing_generation": 0,
-            "id": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b",
-            "kind": "configure",
-            "outcome": null,
-            "project": "abababababababababababababababababababababababababababababababab",
-            "state": "pending"
-          },
-          "result": null,
-          "source_job": "3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a"
-        },
-        "status": "catalog_policy_resume_receipt"
-      }
-    },
-    {
-      "expect": {
-        "native": {
-          "expired": false,
-          "index_id": "idx_01010101010101010101010101010101",
-          "operation_id": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
-          "receipt": null,
-          "status": "catalog_policy_resume_receipt"
-        },
-        "resolved": false
-      },
-      "name": "policy_receipt_missing",
-      "operation": "catalog.policy_resume_receipt",
-      "request": {
-        "catalog_policy_resume": {
-          "index_id": "idx_01010101010101010101010101010101",
-          "operation_id": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
-        }
-      },
-      "response": {
-        "caller": "04040404040404040404040404040404",
-        "expired": false,
-        "index_id": "idx_01010101010101010101010101010101",
-        "key": {
-          "epoch": 7,
-          "namespace": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
-          "nonce": "05050505050505050505050505050505"
-        },
-        "operation_id": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
-        "receipt": null,
-        "status": "catalog_policy_resume_receipt"
-      }
-    }
-  ],
   "review": {
     "apply": {
       "method": {
@@ -326,9 +148,10 @@
           "request": {
             "expected_catalog_revision": 3,
             "operation": {
+              "expected_definition_revision": 1,
               "id": "prj_02020202020202020202020202020202",
               "name": "Docs",
-              "operation": "create_project"
+              "operation": "rename_project"
             }
           }
         }
@@ -340,9 +163,10 @@
         "request": {
           "expected_catalog_revision": 3,
           "operation": {
+            "expected_definition_revision": 1,
             "id": "prj_02020202020202020202020202020202",
             "name": "Docs",
-            "operation": "create_project"
+            "operation": "rename_project"
           }
         }
       }
@@ -357,9 +181,10 @@
         "file_data_changes": false,
         "next_revision": 4,
         "operation": {
+          "expected_definition_revision": 1,
           "id": "prj_02020202020202020202020202020202",
           "name": "Docs",
-          "operation": "create_project"
+          "operation": "rename_project"
         },
         "request_digest": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
       },

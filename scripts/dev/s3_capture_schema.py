@@ -2,8 +2,9 @@
 """Step S3: capture the retained `airk-state/1` SQLite schema fixtures
 (docs/history/campaigns/simplify/simplify-plan.md section 5.2, S3; compatibility inventory Appendix D).
 
-The fixtures record what the *baseline's own* code writes to every persisted
-SQLite database of an `airk-state/1` installation. The script never builds or
+The fixtures record what the *baseline's own* code writes to the collection,
+scheduler and usage databases of an `airk-state/1` installation. The service
+registry has no retained layout: only its present schema is accepted. The script never builds or
 reads the main checkout's sources or target directory:
 
 1. `git worktree add --detach` the requested revision (default 43d7005, the
@@ -17,8 +18,8 @@ reads the main checkout's sources or target directory:
 4. render each raw `sqlite_master` dump as `<db>.objects.json` (type, name,
    tbl_name, sql; sorted by type, name, tbl_name) and `<db>.meta.json`
    (PRAGMA user_version and application_id), plus manifest.json. The only
-   normalization is CRLF -> LF inside `sql`, the same normalization the
-   registry reader applies (`schema_objects`);
+   normalization is CRLF -> LF inside `sql`, so that a checkout's
+   line endings do not matter;
 5. remove the worktree.
 
     python scripts/dev/s3_capture_schema.py                     # write fixtures
@@ -48,24 +49,8 @@ ENVIRONMENT = "AIRK_S3_CAPTURE_DIR"
 TEST_PREFIX = "s3_capture_"
 COLLECTION_TEST_TARGET = "s3_capture_schema"
 
-ARMED = "; then runtime_contract::arm_in_transaction (registry user_version 13)"
 # Reviewed label catalog: group -> [(label, how the baseline created it)].
 GROUPS = {
-    "registry": [
-        ("service-1.4.schema11", "Fresh ServiceRegistry::open (registry steps 1-11) at CatalogGenesis::begin admission"),
-        ("catalog-schema11-backup", "CatalogGenesis::backup qualified backup catalog-schema11-<operation>-<slot>.sqlite3"),
-        ("service-1.4.authority0", "CatalogGenesis::migrate (user_version 12, authority 0, inactive)"),
-        ("service-1.4.authority1", "promote_authority_v1, record_authority_v1_readiness, settle_authority_v1; reopened by ServiceRegistry::open"),
-        ("service-1.4.policy1", "settled registry, then apply_policy_v1_layout"),
-        ("service-1.4.authority1-armed", "settled registry" + ARMED),
-        ("service-1.4.policy1-armed", "settled registry" + ARMED + ", then apply_policy_v1_layout"),
-    ],
-    "adopted": [
-        ("service-1.4.adopted-policy%d" % policy,
-         "completed_authority_fixture%s, then apply_adopted_authority_layout (user_version 13)"
-         % ("" if policy == 0 else ", policy layer %d" % policy))
-        for policy in range(2)
-    ],
     "current": [
         ("current.service", "collections-1.4 CurrentWriter::initialize (service WAL, user_version 140)"),
         ("current.standalone", "collections-1.2 CurrentWriter::initialize (rollback journal, user_version 126)"),
@@ -76,21 +61,15 @@ GROUPS = {
         ("usage.supplemental", "UsageStore::record then record_supplement (lazy supplemental tables)"),
     ],
 }
-GROUP_ORDER = ("registry", "adopted", "current", "collection")
+GROUP_ORDER = ("current", "collection")
 
 # Driver placement per source layout. The first existing candidate is used.
 TARGETS = {
-    "registry": ("crates/airk-store/src/service_catalog_genesis_tests.rs",
-                 "crates/airk-store/src/service/registry/catalog/genesis/tests.rs"),
-    "adopted": ("crates/airk-store/src/service_catalog_adopted_authority_tests.rs",
-                "crates/airk-store/src/service/registry/catalog/adopted_authority/tests.rs"),
     "current": ("crates/airk-store/src/current/service_publication_tests.rs",
                 "crates/airk-store/src/current/tests/service_publication_tests.rs"),
     "collection": ("crates/airk-store/tests/%s.rs" % COLLECTION_TEST_TARGET,),
 }
 TEST_NAMES = {
-    "registry": "s3_capture_registry_layers",
-    "adopted": "s3_capture_adopted_layouts",
     "current": "s3_capture_current_layouts",
     "collection": "s3_capture_collection_databases",
 }
@@ -126,127 +105,7 @@ fn s3_dump(connection: &rusqlite::Connection, label: &str) -> anyhow::Result<()>
 }
 '''
 
-# Decision 85 (6 December 2026) removed index split: the baseline's policy-2
-# and policy-3 split layers are no longer retained captures.
-LAYERS = r'''[("policy1", super::super::apply_policy_v1_layout)]'''
-
 DRIVERS = {
-    # Appended to genesis::tests: begin(), registry() and backup are in scope.
-    "registry": r'''
-struct S3Producer {
-    root: std::path::PathBuf,
-    operation: Incarnation,
-}
-
-impl activation::AuthorityV1ReadinessProducer for S3Producer {
-    fn required_predecessor_identities(&self) -> anyhow::Result<Vec<Sha256Digest>> {
-        Ok(Vec::new())
-    }
-    fn qualify(
-        &self,
-        expected: &activation::AuthorityV1CandidateObservation,
-    ) -> anyhow::Result<activation::AuthorityV1NativeQualification> {
-        Ok(activation::AuthorityV1NativeQualification {
-            candidate: observe_authority_v1(&self.root, self.operation, expected.nonce)?,
-            predecessor_refusals: Vec::new(),
-        })
-    }
-}
-
-fn s3_settled(
-    root: &std::path::Path,
-    record: bool,
-) -> anyhow::Result<super::super::super::ServiceRegistry> {
-    use anyhow::Context as _;
-    let mut genesis = begin(root)?;
-    let receipt = genesis.receipt()?;
-    if record {
-        s3_dump(&registry(&receipt.root, false)?, "service-1.4.schema11")?;
-    }
-    let backed = genesis.backup()?;
-    if record {
-        let attempt = backed
-            .backups
-            .iter()
-            .find(|attempt| attempt.complete)
-            .context("qualified genesis backup missing")?;
-        let path = backup::validate(&backed.root, backed.operation, attempt)?;
-        let saved =
-            rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        s3_dump(&saved, "catalog-schema11-backup")?;
-    }
-    genesis.migrate()?;
-    if record {
-        s3_dump(&registry(&receipt.root, false)?, "service-1.4.authority0")?;
-    }
-    genesis.promote_authority_v1()?;
-    genesis.record_authority_v1_readiness(
-        Incarnation::from_bytes([119; 16]),
-        &S3Producer {
-            root: receipt.root.clone(),
-            operation: receipt.operation,
-        },
-    )?;
-    anyhow::ensure!(
-        genesis.settle_authority_v1()?.stage == GenesisStage::Settled,
-        "genesis did not settle"
-    );
-    drop(genesis);
-    super::super::super::ServiceRegistry::open(root, receipt.namespace)
-}
-
-#[test]
-fn s3_capture_registry_layers() -> anyhow::Result<()> {
-    if std::env::var_os("AIRK_S3_CAPTURE_DIR").is_none() {
-        return Ok(());
-    }
-    let layers: [(&str, fn(&rusqlite::Connection) -> anyhow::Result<()>); 1] = LAYERS;
-    for armed in [false, true] {
-        let temp = tempfile::tempdir()?;
-        let mut saved = s3_settled(temp.path(), !armed)?;
-        let suffix = if armed { "-armed" } else { "" };
-        if armed {
-            let tx = saved.connection.transaction()?;
-            crate::service::registry::runtime_contract::arm_in_transaction(&tx)?;
-            tx.commit()?;
-        }
-        s3_dump(&saved.connection, &format!("service-1.4.authority1{suffix}"))?;
-        for (name, apply) in layers {
-            let tx = saved.connection.transaction()?;
-            apply(&tx)?;
-            tx.commit()?;
-            s3_dump(&saved.connection, &format!("service-1.4.{name}{suffix}"))?;
-        }
-    }
-    Ok(())
-}
-'''.replace("LAYERS", LAYERS),
-    # Appended to adopted_authority::tests: fixture() is in scope.
-    "adopted": r'''
-#[test]
-fn s3_capture_adopted_layouts() -> anyhow::Result<()> {
-    if std::env::var_os("AIRK_S3_CAPTURE_DIR").is_none() {
-        return Ok(());
-    }
-    let layers: [fn(&rusqlite::Connection) -> anyhow::Result<()>; 1] =
-        [super::super::apply_policy_v1_layout];
-    for policy in 0..=1usize {
-        let (_temp, mut registry, _native) = fixture()?;
-        let tx = registry.connection.transaction()?;
-        if policy > 0 {
-            layers[policy - 1](&tx)?;
-        }
-        super::super::apply_adopted_authority_layout(&tx)?;
-        tx.commit()?;
-        super::super::validate_existing(&registry.connection)?;
-        s3_dump(
-            &registry.connection,
-            &format!("service-1.4.adopted-policy{policy}"),
-        )?;
-    }
-    Ok(())
-}
-''',
     # Appended to current::tests::service_publication_tests.
     "current": r'''
 #[test]

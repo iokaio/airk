@@ -43,8 +43,7 @@ const PRUNABLE_KINDS: &[&str] = &[
 ];
 
 fn catalog_present(db: &Connection) -> Result<bool> {
-    let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if !matches!(version, 12 | 13) || !table(db, "index_catalog_meta")? {
+    if !super::admitted(db)? {
         return Ok(false);
     }
     // Pruning is housekeeping: a catalog its owners would refuse is theirs
@@ -52,18 +51,7 @@ fn catalog_present(db: &Connection) -> Result<bool> {
     Ok(super::state(db).is_ok_and(|state| state.activated))
 }
 
-fn table(db: &Connection, name: &str) -> Result<bool> {
-    Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
-        [name],
-        |row| row.get(0),
-    )?)
-}
-
 fn count(db: &Connection, name: &str) -> Result<i64> {
-    if !table(db, name)? {
-        return Ok(0);
-    }
     Ok(
         db.query_row(&format!("SELECT count(*) FROM {name}"), [], |row| {
             row.get(0)
@@ -79,20 +67,11 @@ pub(in crate::service::registry) fn pressure(db: &Connection) -> Result<bool> {
     // A retired definition whose cleanup identity is recorded and that no
     // source policy keeps; the pass checks the rest. Tombstones that must stay
     // do not hold the writer lock on every observation.
-    let policies = table(db, "index_source_policies")?;
-    let retired: bool = table(db, "service_removed_projects")?
-        && db.query_row(
-            &format!(
-                "SELECT EXISTS(SELECT 1 FROM index_definitions i JOIN service_removed_projects r ON r.binding=i.legacy_binding WHERE i.tombstone=1{})",
-                if policies {
-                    " AND NOT EXISTS(SELECT 1 FROM index_source_policies p WHERE p.index_id=i.id)"
-                } else {
-                    ""
-                }
-            ),
-            [],
-            |row| row.get(0),
-        )?;
+    let retired: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM index_definitions i JOIN service_removed_projects r ON r.binding=i.legacy_binding WHERE i.tombstone=1 AND NOT EXISTS(SELECT 1 FROM index_source_policies p WHERE p.index_id=i.id))",
+        [],
+        |row| row.get(0),
+    )?;
     Ok(retired || count(db, "index_operation_receipts")? >= RECEIPT_HIGH_WATER)
 }
 
@@ -180,11 +159,9 @@ fn protected_by_readers(db: &Connection) -> Result<BTreeSet<String>> {
     )?;
     // A source-change begin stays until its completion is applied (checked
     // below), and the current policy keeps its fence.
-    if table(db, "index_source_policies")? {
-        add(
-            "SELECT json_extract(payload,'$.operation_id') FROM index_source_policies WHERE json_extract(payload,'$.operation_id') IS NOT NULL",
-        )?;
-    }
+    add(
+        "SELECT json_extract(payload,'$.operation_id') FROM index_source_policies WHERE json_extract(payload,'$.operation_id') IS NOT NULL",
+    )?;
     let mut statement = db.prepare(
         "SELECT id,substr(payload,1,16385) FROM index_operation_receipts WHERE kind='catalog_management_fenced' AND stage='metadata_applied' \
          AND json_extract(payload,'$.request.operation.operation')='begin_index_source_change'",

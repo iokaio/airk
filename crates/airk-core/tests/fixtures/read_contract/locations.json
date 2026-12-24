@@ -1,0 +1,30 @@
+{
+  "accept": [
+    {"type":"location","case":"a source root","value":{"index_id":"idx_11111111111111111111111111111111","source_root_id":"src_33333333333333333333333333333333","path":""}},
+    {"type":"location","case":"a directory with spaces and Unicode","value":{"index_id":"idx_11111111111111111111111111111111","source_root_id":"src_33333333333333333333333333333333","path":"specs/Zahlungen für Mai"}},
+    {"type":"location_request","case":"no narrowing","value":{}},
+    {"type":"location_request","case":"a repository, a subtree and an exclusion","value":{"include":[{"mode":"repository","at":{"path":"apps/payments-api"}},{"mode":"subtree","at":{"folder":"Work","path":"specs/Payments"}}],"exclude":[{"path":"specs/Payments/Drafts"}]}},
+    {"type":"location_request","case":"the root itself as a repository","value":{"include":[{"mode":"repository","at":{"folder":"Exporter","path":"."}}]}},
+    {"type":"location_request","case":"an additional root and a bracketed directory","value":{"include":[{"mode":"subtree","at":{"path":"@shared/app/[id]"}}]}},
+    {"type":"location_request","case":"an exclusion alone starts from the base","value":{"exclude":[{"path":"archive"}]}},
+    {"type":"location_set","case":"a subtree that overlaps a repository keeps both arms","value":{"include":[{"mode":"repository","at":{"index_id":"idx_11111111111111111111111111111111","source_root_id":"src_33333333333333333333333333333333","path":"apps/payments-api"}},{"mode":"subtree","at":{"index_id":"idx_11111111111111111111111111111111","source_root_id":"src_33333333333333333333333333333333","path":"apps"}}],"exclude":[{"index_id":"idx_11111111111111111111111111111111","source_root_id":"src_33333333333333333333333333333333","path":"apps/payments-api/generated"}]}},
+    {"type":"location_set","case":"an empty set selects nothing","value":{"include":[]}}
+  ],
+  "refuse": [
+    {"type":"location","case":"an absolute path","value":{"index_id":"idx_11111111111111111111111111111111","source_root_id":"src_33333333333333333333333333333333","path":"/etc"}},
+    {"type":"location","case":"a drive path","value":{"index_id":"idx_11111111111111111111111111111111","source_root_id":"src_33333333333333333333333333333333","path":"D:/work"}},
+    {"type":"location","case":"traversal","value":{"index_id":"idx_11111111111111111111111111111111","source_root_id":"src_33333333333333333333333333333333","path":"apps/../archive"}},
+    {"type":"location","case":"an empty component","value":{"index_id":"idx_11111111111111111111111111111111","source_root_id":"src_33333333333333333333333333333333","path":"apps//api"}},
+    {"type":"location","case":"an unknown field","value":{"index_id":"idx_11111111111111111111111111111111","source_root_id":"src_33333333333333333333333333333333","path":"","absolute":"x"}},
+    {"type":"location_request","case":"a supplied but empty inclusion list","value":{"include":[]}},
+    {"type":"location_request","case":"a null inclusion list","value":{"include":null}},
+    {"type":"location_request","case":"an empty path in place of a dot","value":{"include":[{"mode":"subtree","at":{"path":""}}]}},
+    {"type":"location_request","case":"a wildcard","value":{"include":[{"mode":"subtree","at":{"path":"apps/*"}}]}},
+    {"type":"location_request","case":"a backslash","value":{"include":[{"mode":"subtree","at":{"path":"apps\\api"}}]}},
+    {"type":"location_request","case":"a repeated inclusion","value":{"include":[{"mode":"subtree","at":{"path":"apps"}},{"mode":"subtree","at":{"path":"apps"}}]}},
+    {"type":"location_request","case":"an exact-file mode","value":{"include":[{"mode":"exact","at":{"path":"notes.md"}}]}},
+    {"type":"location_request","case":"a blank folder","value":{"exclude":[{"folder":" ","path":"apps"}]}},
+    {"type":"location_set","case":"a missing inclusion list","value":{"exclude":[]}},
+    {"type":"location_set","case":"a repeated exclusion","value":{"include":[],"exclude":[{"index_id":"idx_11111111111111111111111111111111","source_root_id":"src_33333333333333333333333333333333","path":"a"},{"index_id":"idx_11111111111111111111111111111111","source_root_id":"src_33333333333333333333333333333333","path":"a"}]}}
+  ]
+}

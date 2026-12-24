@@ -172,6 +172,11 @@ impl SetupDirectory {
         Ok(file)
     }
     pub(crate) fn unlink_file_if_identity(&self, name: &OsStr, owned: &File) -> Result<()> {
+        self.remove_file_if_identity(name, owned)?;
+        self.sync()
+    }
+    /// The same deletion for a batch: the caller calls [`Self::sync`] after it.
+    pub(crate) fn remove_file_if_identity(&self, name: &OsStr, owned: &File) -> Result<()> {
         let current = self.open_file(name, SetupFileMode::Read)?;
         ensure!(
             file_identity(&current)? == file_identity(owned)?,
@@ -180,15 +185,15 @@ impl SetupDirectory {
         // Unix unlink is a name operation under the same native ledger lock;
         // retain the existing cooperating-owner guarantee without claiming an
         // atomic unlink-by-inode primitive on this platform.
-        self.unlink_file(name)
+        self.remove_file(name)
     }
-    pub(crate) fn unlink_file(&self, name: &OsStr) -> Result<()> {
+    fn remove_file(&self, name: &OsStr) -> Result<()> {
         let name = component(name)?;
         // SAFETY: caller owns the native entry and supplies one retained parent.
         if unsafe { libc::unlinkat(self.as_raw_fd(), name.as_ptr(), 0) } != 0 {
             return Err(std::io::Error::last_os_error().into());
         }
-        self.sync()
+        Ok(())
     }
     /// Remove only the exact empty child under the caller's native exclusion.
     /// Unix checks then unlinks a name; it has no atomic unlink-by-inode API.

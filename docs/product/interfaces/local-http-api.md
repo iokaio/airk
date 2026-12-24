@@ -1,61 +1,16 @@
 # Local HTTP API
 
-Local programs can use AIRK without implementing MCP or embedding Workbench.
-The API invokes the same scoped read handlers and returns their complete
-results. It does not expose service shutdown, installation, indexing mutations
-or private management commands.
-
-Since local trust plan C (23 November 2026) the service serves loopback over
-**plain HTTP** on `127.0.0.1` only. There is no installation CA, leaf
-certificate, issuer rotation or OS trust step. Earlier builds served
-`https://127.0.0.1:<port>`; see [Upgrading from an HTTPS build](#upgrading-from-an-https-build).
-
-> **No token (U110, 15 November 2026).** `/mcp` and the `/api/v1` tool routes
-> take no credential: the gateway strips and ignores any `Authorization`
-> header and serves every request as the built-in local agent session. Any
-> local process of any OS user that can reach 127.0.0.1 can read every index.
-> A read names its scope per call (`index_ids`, `index_set_ids` or
-> `workspace`; see [MCP tools](mcp.md)). Local trust plan B removed enrollment,
-> credentials, connection IDs, revocation and agent choice.
+AIRK serves scoped evidence over plain HTTP on IPv4 loopback. MCP and the raw JSON tool routes expose the same [six agent tools](mcp.md). Discover the current endpoint with `airk mcp status`. If the preferred port was taken, use the allocated one shown by the command. The literal address is `127.0.0.1`.
 
 ## Obtain the endpoint
 
-`airk agents endpoint --output json` prints the endpoint record, and the
-service publishes the same record in its owner-private control directory as
-`http-1/endpoint.json`. Its `url` is `http://127.0.0.1:<port>/mcp`.
-`airk agents connect` writes that URL (and the `X-AIRK-Response-Mode`
-header) into an agent's configuration; nothing else is needed.
-
-The preferred URL is `http://127.0.0.1:57421/mcp`. If that port is occupied,
-AIRK keeps a newly allocated loopback socket and publishes its actual port.
-Read the endpoint record instead of hard-coding the preferred port. After a
-restart or upgrade, read it again: the service instance, endpoint generation
-and port can change, and a session ID from the previous service does not
-authorize a new session.
-
-The endpoint uses the literal IPv4 loopback address. `localhost`, a LAN
-address, another hostname or a redirect is not an interchangeable endpoint.
+Run `airk mcp status --json` for a machine-readable response. Use `airk mcp connect <client> --in <folder-or-group>` to review writing the URL and the starting scope to a client entry. See [Agent setup](../setup/agent-integration.md).
 
 ## What still guards the API
 
-Plain HTTP does not widen who can read: the listener binds `127.0.0.1` only,
-and the threats it guards against are web pages driving the API through a
-browser.
+MCP and the JSON tool routes require the listener's exact Host, a same-account loopback peer and a request without a browser Origin. AIRK ignores the Authorization header on these routes. Agent reads are limited by folder sharing and path exceptions.
 
-- **Host.** The exact `Host` header `127.0.0.1:<port>` is required (DNS
-  rebinding).
-- **Origin.** A browser `Origin` other than the Admin page's own
-  `http://127.0.0.1:<port>` is refused on every route; the bearer plane refuses
-  browser origins outright (cross-site requests).
-- **Admin.** The Admin pages keep their whole browser guard: the one-time
-  launch code issued over the owner pipe (`airk open`), the session
-  cookie `airk_admin` (`HttpOnly; SameSite=Strict; Path=/`), the anti-forgery
-  token, the same-user peer check and the `Origin` check. The cookie has no
-  `__Host-` prefix and no `Secure` attribute, because Safari keeps no `Secure`
-  cookie on `http://127.0.0.1`. Cookies are not port-scoped, so another local
-  HTTP service on 127.0.0.1 could read or overwrite it; `HttpOnly` and the
-  server-side session binding limit that. A request presenting the Admin
-  cookie on the bearer plane is refused (`cookie_on_bearer_plane`).
+Admin uses separate browser admission. `airk open admin` opens the browser through AIRK's sign-in flow. Keep the Admin credential out of tool requests. For exact checks and browser credential handling, see the [Admin plane contract](../../../crates/airk-https/src/admin_plane/CONTRACT.md#local-access).
 
 ## Upgrading from an HTTPS build
 
@@ -65,8 +20,7 @@ retires the predecessor's proven AIRK CA and TLS files in the user's session
 under their original ownership receipt. It reports interrupted or unproved
 trust material for cleanup. The successor publishes its current HTTP endpoint.
 
-For agent entries still pointing to the old endpoint, review the reported
-ownership in **Management → Agents**. Remove the proved AIRK entry and connect
+For agent entries still pointing to the old endpoint, open **Agent setup**. Remove the proved AIRK entry and connect
 the agent after indexing in the successor.
 
 ## Routes
@@ -75,7 +29,7 @@ All routes use the same origin as the endpoint URL.
 
 | Method and path | Input | Response |
 | --- | --- | --- |
-| `GET /api/v1/tools` | None | `airk.local-api/1` catalog with complete input schemas, canonical names and supported aliases |
+| `GET /api/v1/tools` | None | `airk.local-api/1` catalog with the six tool names and complete input schemas |
 | `POST /api/v1/tools/{name}` | `Content-Type: application/json`; body is the tool's argument object | Complete MCP tool-result JSON, including `content`, `structuredContent` and `isError` when present |
 | `POST /mcp` | Standard Streamable HTTP MCP initialization/messages | MCP JSON or SSE according to the protocol |
 | `GET /mcp` | Standard MCP session headers | Session SSE stream |
@@ -86,54 +40,16 @@ Discover tool names from the catalog; unknown tools and mutation tools are
 refused. Query parameters are unsupported. The request body is the argument
 object itself, not a JSON-RPC envelope or an extra `arguments` wrapper.
 
-The executable developer examples use standard runtimes without third-party
-HTTP clients. Each reads the owner-private `http-1/endpoint.json` that the
-service publishes in its control directory, refuses redirected, linked,
-changed or non-private files, and connects over plain HTTP. Pass the absolute
-service control directory. List the supported tools before selecting a read:
-
-| Runtime | Catalog command | Read with a scope |
-| --- | --- | --- |
-| Python 3.11+ | `python examples/local_http_client.py --control-dir <absolute-control-dir>` | `... --tool search --arguments '<JSON-object>' --index <index-id-or-name>` |
-| Node.js 24+ | `node examples/local_http_client.cjs --control-dir <absolute-control-dir>` | `... --tool search --arguments '<JSON-object>' --index <index-id-or-name>` |
-| PowerShell 7.4+ on Windows | `pwsh -NoProfile -File examples/local_http_client.ps1 -ControlDir <absolute-control-dir>` | `... -Tool search -Arguments '<JSON-object>' -Index <index-id-or-name>` |
-
-Read tools need a scope on every call: `--index`/`-Index` (sent as
-`index_ids`) and `--set`/`-Set` (sent as `index_set_ids`) take ids or names and
-repeat; `--workspace`/`-Workspace <absolute-folder>` reads the default scope
-applied for that folder in AIRK Management. A read with none is a
-`scope_required` tool error. The catalog call takes no scope. `airk tools
-call <tool> --index <id>` (or `--set`, `--workspace`) takes the same open read
-path, so its result equals the example's.
-
-The [Python](../../../examples/local_http_client.py) and
-[Node](../../../examples/local_http_client.cjs) examples support Unix owner/mode and
-file-identity checks. The [PowerShell example](../../../examples/local_http_client.ps1)
-supports Windows protected-file reading. Unix PowerShell ownership is not
-implemented; use Node/Python there.
-
-Node and PowerShell also accept `--arguments-file <absolute-private-file>` and
-`-ArgumentsFile <absolute-private-file>`, avoiding OS command-line length
-limits; that JSON object is bounded to 64 KiB. The examples follow no
-redirects, use no proxy and print complete JSON, including non-200 refusals and
-tool errors. Node/PowerShell enforce an absolute 125-second request deadline;
-Python's socket timeout is 125 seconds per blocking operation. The request and
-response budgets are 64 KiB and 1 MiB.
-
-For example, after reading the catalog and finding `search`:
+Pass the folder or group in the `X-AIRK-Scope` header. Send the tool's own argument object as the body, using the input schema from the catalog. This example searches the shared Payments group:
 
 ```http
 POST /api/v1/tools/search HTTP/1.1
 Host: 127.0.0.1:<published-port>
 Content-Type: application/json
+X-AIRK-Scope: group:Payments
 
-{"query":"service ownership","index_set_ids":["<set-name>"],"limit":5,"response_mode":"full"}
+{"query":"service ownership","limit":5}
 ```
-
-The JSON API retains Full results. `X-AIRK-Response-Mode: terse` is rejected on
-these routes. MCP defaults to Terse; MCP clients may request `full` or `terse`
-through that header. A supported explicit tool argument takes precedence over
-the header. Preferences are request-local.
 
 An HTTP 200 tool result can contain `isError: true`; inspect the complete result.
 Preserve source locations, revision/publication identity, verification,

@@ -8,7 +8,7 @@ This is a proposal for after the 1.9 release. Nothing here is done for 1.9. The 
 | --- | --- | --- |
 | Windows | Signed installer or portable zip, plus the VS Code extension | None for this proposal |
 | macOS | Signed and notarized installer or portable archive, for Apple silicon and Intel | Portable setup needs `/private/...` paths instead of `/tmp`, `/var` and `/etc`. The package instructions say so. |
-| Linux | A Linux installer and a portable archive. The installer registers a systemd user unit for login startup. `airk service setup --portable` registers the extracted archive per user. | No `.deb`, `.rpm` or other distribution package, and no repository to update from |
+| Linux | A Linux installer and a portable archive. The installer registers a systemd user unit for login startup. In Trim, run `./rk open` from the extracted archive. Portable startup leaves login registration alone. | No `.deb`, `.rpm` or other distribution package, and no repository to update from |
 | WSL | Nothing is documented. In practice, the user installs the Linux portable archive inside the distribution. | See below |
 | Container | No published image. `docs/operations.md`, "One-container deployment", builds one from a checkout with `docker compose up -d --build`. | See below |
 

@@ -1,12 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Versioned Python publication contracts; no network, files, signing or execution.
 
-C7 /1 remains owned by split_receipts unchanged. /2 adds portable publications
-and their same-run inputs. GitHub /2 additionally describes the official
-headless installer selection; digests remain in the complete assets map.
-Live producer/run and platform signature qualification remain consumer duties.
+split_receipts owns the package roster and the shared catalog checks. This module owns the
+published release record, its catalog identity and the listing media. Live producer/run and
+platform signature qualification remain consumer duties.
 """
-from copy import deepcopy
 import importlib.util
 import json
 from pathlib import Path
@@ -27,7 +25,19 @@ POSITIVE=re.compile(r'[1-9][0-9]*')
 # Product screenshots published beside release.json from 1.9.0. They are listing
 # media for the downloads page and the Marketplace README, not packages, so
 # release.json's asset inventory and digests stay unchanged; SHA256SUMS covers them.
-SCREENSHOTS=('airk-admin-web.png','airk-workbench-web.png','airk-workbench-vscode.png','airk-workbench-console.png')
+SCREENSHOTS={
+    'airk-workbench-vscode.png': (
+        'Workbench in VS Code', 'Search and read cited evidence beside your code.',
+        'AIRK Workbench in VS Code showing cited search results and a Python passage'),
+    'airk-workbench-web.png': (
+        'Workbench in the browser', 'Find passages in your folders and read them in place.',
+        'AIRK Workbench in the browser showing ranked results and a cited Python passage'),
+    'airk-admin-web.png': (
+        'Admin in the browser', 'Manage the folders you approved and see whether their indexes are ready.',
+        'AIRK Admin in the browser showing three indexed folders of a fictional payout project'),
+}
+LEGACY_ADMIN_SCREEN='airk-admin-vscode.png'
+CURRENT_SCREENSHOT_VERSION=(1,10,0)
 SCREENSHOT_VERSION=(1,9,0)
 RECORD_FILES=('release.json','release-notes.md','SHA256SUMS')
 # From 1.9.0 the Marketplace README and the GitHub release notes show the
@@ -35,7 +45,7 @@ RECORD_FILES=('release.json','release-notes.md','SHA256SUMS')
 # (owner decision, 12 December 2026). Workbench in VS Code, Workbench in the
 # browser, the Workbench console, Management in VS Code and Admin.
 LISTING_BASE='https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/'
-LISTING_SCREENS=(
+LEGACY_LISTING_SCREENS=(
     'host/w08-outgoing-evidence-human-readable-covering-tests-and-exact-attachment-disclosure/dark-wide.png',
     'workbench/005-search-scored-matches-and-inspected-passage/dark-wide.png',
     'host/c07-search-indexed-passages-and-pagination/dark-120-columns.png',
@@ -44,18 +54,38 @@ LISTING_SCREENS=(
 )
 
 
-def listing_screen_urls(version):
+LISTING_SCREENS=tuple('release-1.10/'+name for name in SCREENSHOTS)
+
+
+def screenshot_rows(version):
+    """Product and description used on a source preview or for the requested release."""
+    if version is None or tuple(map(int,version.split('.')))>=CURRENT_SCREENSHOT_VERSION:
+        return SCREENSHOTS
+    return {**SCREENSHOTS, LEGACY_ADMIN_SCREEN: (
+        'Admin in VS Code', 'The same Admin in an editor tab.',
+        'AIRK Admin in VS Code with one fictional indexed folder')}
+
+
+def listing_screens(version):
     standalone.required(version,'stable')  # Validate the version grammar.
-    return [LISTING_BASE+path for path in LISTING_SCREENS] if tuple(map(int,version.split('.')))>=SCREENSHOT_VERSION else []
+    parts=tuple(map(int,version.split('.')))
+    if parts>=CURRENT_SCREENSHOT_VERSION:
+        return LISTING_SCREENS
+    return LEGACY_LISTING_SCREENS if parts>=SCREENSHOT_VERSION else ()
+
+
+def listing_screen_urls(version):
+    return [LISTING_BASE+path for path in listing_screens(version)]
 
 
 def current(version,channel):
-    return standalone.portable_required(version,channel)
+    """Whether this release uses the twelve-package set; no other set is published."""
+    return standalone.required(version,channel)
 
 
 def screenshot_assets(version):
     standalone.required(version,'stable')  # Validate the version grammar.
-    return set(SCREENSHOTS) if tuple(map(int,version.split('.')))>=SCREENSHOT_VERSION else set()
+    return set(screenshot_rows(version)) if tuple(map(int,version.split('.')))>=SCREENSHOT_VERSION else set()
 
 
 def record_files(version):
@@ -63,51 +93,20 @@ def record_files(version):
     return set(RECORD_FILES)|screenshot_assets(version)
 
 
-def portable_assets(version):
-    return {name for target in standalone.TARGETS for name in
-            (standalone.portable_artifact(version,target),standalone.portable_manifest(version,target))}
-
-
-def portable_inputs(commit,run_id):
-    return {f'airk-portable-{target}-{commit}-{run_id}' for target in standalone.TARGETS}
-
-
-def release_assets(version,channel):
-    return legacy.release_assets(version,channel) | (portable_assets(version) if current(version,channel) else set())
-
-
-def catalog_names(version,channel,commit,producer,release):
-    artifacts,inputs,assets=legacy.catalog_names(version,channel,commit,producer,release)
-    if current(version,channel):
-        inputs |= portable_inputs(commit,release['run_id']);assets |= portable_assets(version)
-    return artifacts,inputs,assets
+release_assets=legacy.release_assets
+catalog_names=legacy.catalog_names
+release_inputs=legacy.release_inputs
 
 
 def installer_rows(version,channel):
     return {target:{'artifact':standalone.artifact(version,target),'manifest':standalone.manifest(version,target),
-                    'headless':standalone.headless()} for target in standalone.TARGETS} if standalone.required(version,channel) else {}
+                    'headless':standalone.headless()} for target in standalone.TARGETS}
 
 
 def validate_catalog(document):
     if not isinstance(document,dict) or document.get('schema')!=CATALOG:
         raise ValueError('Publication catalog schema differs')
-    version,channel=document.get('package_version'),document.get('channel')
-    if not isinstance(version,str) or not current(version,channel):
-        raise ValueError('Portable catalog requires current publication version')
-    projected=deepcopy(document);projected['schema']=legacy.RELEASE_CATALOG
-    extra=portable_assets(version)
-    if not isinstance(projected.get('assets'),dict) or not extra<=projected['assets'].keys():
-        raise ValueError('Portable published asset set differs')
-    for name in extra:
-        value=projected['assets'].pop(name)
-        if not isinstance(value,str) or not SHA.fullmatch(value):
-            raise ValueError('Portable published digest differs')
-    inputs=portable_inputs(document.get('commit'),document.get('release',{}).get('run_id'))
-    values=projected.get('release_inputs')
-    if not isinstance(values,list) or not inputs<=set(values) or len(values)!=len(set(values)):
-        raise ValueError('Portable same-run inputs differ')
-    projected['release_inputs']=[name for name in values if name not in inputs]
-    legacy.validate_release_catalog(projected)
+    legacy.validate_release_catalog({**document,'schema':legacy.RELEASE_CATALOG})
     return CATALOG
 
 
@@ -117,7 +116,7 @@ def validate_release(document):
         raise ValueError('Publication release schema or fields differ')
     version,channel=document['package_version'],document['channel']
     if not isinstance(version,str) or not current(version,channel):
-        raise ValueError('Current publication requires portable contract')
+        raise ValueError('Release version predates the current package set')
     if not re.fullmatch(r'v'+re.escape(version)+(r'(?:-build\.[1-9][0-9]*)?' if channel=='preview' else ''),str(document['tag'])):
         raise ValueError('Publication release tag differs')
     for key in ('commit','tree'):

@@ -49,7 +49,8 @@ export interface VerifyHost {
 
 export type Verification =
     | { readonly state: 'not_found'; readonly predecessor: boolean; readonly pointer: string }
-    | { readonly state: 'unverified'; readonly code: string; readonly detail: string; readonly pointer: string }
+    /** `version`: what the install pointer names, when only this account can change it and only the files behind it are damaged. */
+    | { readonly state: 'unverified'; readonly code: string; readonly detail: string; readonly pointer: string; readonly version?: string }
     | {
         readonly state: 'verified'; readonly pointer: InstallPointer; readonly record: InstallRecord;
         readonly airkctl: string; readonly sha256: string;
@@ -58,6 +59,8 @@ export type Verification =
         readonly identity: string;
     };
 
+/** A missing or changed file of the installed pair. The pointer still says which version it is. */
+const DAMAGE: ReadonlySet<string> = new Set(['installation_incomplete', 'installation_digest_mismatch', 'install_record_digest_mismatch', 'install_file_malformed', 'install_file_unknown_schema']);
 const SYSTEM = 'S-1-5-18', ADMINISTRATORS = 'S-1-5-32-544';
 class Unverified extends Error { constructor(readonly code: string, readonly detail = code) { super(detail); } }
 
@@ -158,6 +161,15 @@ export class AirkctlVerifier {
         if (this.host.platform !== 'win32' && pointer.program.includes('\\') || this.host.platform === 'win32' && pointer.program.startsWith('/')) {
             throw new Unverified('install_location_relative', 'the program folder is not a path on this platform');
         }
+        try { return await this.verifyPair(pointer, pointerFile, pointerFacts); }
+        catch (error) {
+            const damage = error instanceof Unverified ? { code: error.code, detail: error.detail } : error instanceof InstallRefusal ? { code: error.code, detail: error.message } : null;
+            if (!damage || !DAMAGE.has(damage.code) || !await this.pointerPrivate(pointerFile)) { throw error; }
+            return { state: 'unverified', ...damage, pointer: pointerFile, version: pointer.version };
+        }
+    }
+    private async verifyPair(pointer: InstallPointer, pointerFile: string, pointerFacts: FileFacts): Promise<Verification> {
+        const api = this.host.platform === 'win32' ? path.win32 : path.posix;
         const recordFile = api.join(pointer.program, RECORD_FILE);
         const recordFacts = await this.regular(recordFile, MAX_RECORD_BYTES);
         await this.folder(pointer.program);
@@ -173,6 +185,16 @@ export class AirkctlVerifier {
         const result = { state: 'verified' as const, pointer, record, airkctl, sha256, signature, identity: key };
         this.cache = { key, result };
         return result;
+    }
+
+    /** On Unix the pointer was checked as it was read. Windows keeps the owner and the access list elsewhere. */
+    private async pointerPrivate(pointerFile: string): Promise<boolean> {
+        if (this.host.platform !== 'win32') { return true; }
+        const owned = [pointerFile, path.win32.dirname(pointerFile)], observation = await this.host.windows?.(owned, pointerFile).catch(() => undefined);
+        return observation !== undefined && owned.every(file => {
+            const acl = observation.acl.find(entry => samePath(entry.path, file, 'win32'));
+            return acl !== undefined && windowsOwnerPrivate(acl, observation) === undefined;
+        });
     }
 
     private async signature(record: InstallRecord, airkctl: string, owned: string[]): Promise<'signed' | 'unsigned_development' | 'digest_only'> {

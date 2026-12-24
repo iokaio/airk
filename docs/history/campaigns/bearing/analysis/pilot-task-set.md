@@ -85,7 +85,7 @@ Each row is one run of the hidden check on a prepared state. "Public" is the res
 
 All 64 runs matched the expectation. Where the public result is "pass" on the start state, the task is a feature, or the defect is one the public suite cannot see; the task text then describes the symptom without a failing test.
 
-The proofs are reproducible with the [prover](../../../../../scripts/bearing-study/README.md#prove-pilot-tasks), which records outcomes, exit codes and hashes and no task content.
+The proofs are reproducible with the prover (`git show b35943aed:scripts/bearing-study/bearing_pilot_prove.py`), which records outcomes, exit codes and hashes and no task content.
 
 ## Departures from the merged cases
 

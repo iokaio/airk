@@ -6,6 +6,9 @@ The folder includes their imports and dependencies of the [Bearing study tools](
 
 The study working set reads the two frozen source snapshots from `sources/` under the campaign directory. Set `AIRK_STUDY_SOURCES` when those snapshots are stored elsewhere.
 
-The legacy actor and replay commands target retired native surfaces and are kept as a study record.
-The complete historical evaluation workflow is available with
+The other scripts read recorded sessions, tasks and snapshots. None starts AIRK, an agent or a model.
+
+AIRK 1.10 removed the scripts that ran and graded new agent sessions. They
+started an AIRK test image that no longer exists and called retired commands.
+Read them, and the complete evaluation workflow, with
 `git show 609d3ae1e:scripts/arbiter-answer-eval/README.md`.

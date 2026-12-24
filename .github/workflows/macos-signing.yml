@@ -39,13 +39,6 @@ jobs:
           node-version: '24.15.0'
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund --prefix packages/vscode
-      - name: Prepare pinned bundled model build inputs
-        shell: bash
-        run: |
-          python -m pip install --only-binary=:all: numpy==2.3.2
-          python -I -B scripts/model-build-inputs.py fetch --destination target/model-sources
-          python -I -B scripts/provision-local-model.py --source-directory target/model-sources --destination target/local-vector-model
-          python -c "import os, pathlib; print('AIRK_BUNDLED_MODEL_DIR=' + str(pathlib.Path('target/local-vector-model').resolve()), file=open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8'))"
       # Build order (split §10.5.3): the admin bundle is checked before native compilation.
       - name: Check the locked admin bundle before the native build
         run: python scripts/build-admin-assets.py --output artifacts/admin/admin-assets.json
@@ -65,7 +58,7 @@ jobs:
         uses: ./.github/actions/macos-ticket-network
       # Split versions (§9.4): sign-native.py signs airk and airk as nested code with hardened
       # runtime (signing_names), then seals and notarizes AIRK.app; the post-sign probe runs the
-      # signed model smoke and the nested airk --version.
+      # signed runtime self-test and the nested airk --version.
       - name: Sign and notarize using an isolated temporary keychain
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}

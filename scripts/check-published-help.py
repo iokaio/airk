@@ -43,9 +43,8 @@ def verify(release_dir,fetch=None,base='https://airk.ioka.io'):
     record=json.loads((release_dir/'release.json').read_text(encoding='utf-8'))
     site.publication.validate_release(record)
     version,channel=record['package_version'],record['channel']
-    name=f'airk-{version}.vsix';archive=release_dir/name
+    name=site.standalone.vsix_artifact(version,site.HELP_TARGET);archive=release_dir/name
     encoded=site.help_from_vsix(archive,{'size':archive.stat().st_size,'digest':'sha256:'+record['assets'][name]},version)
-    if encoded is None:raise ValueError('Published product does not contain shared Help')
     fetch=fetch or fetcher(base)
     observations=[]
     def checked(path,expected,mime):

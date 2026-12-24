@@ -35,7 +35,7 @@ The isolated Windows debug I4 fixture owned the service, client and three synthe
 
 ### Workbench web correction
 
-Decision 56 gives the current ready preview an expandable attachment with its exact UTF-8 text, byte count, budget and SHA-256. The browser checks the receipt against the supplied bytes before enabling Send. A blocked preview clears the attachment. An empty ready preview says that no attachment will be sent. Decision 21 continues to govern saved records. [Browser composer][ac] · [Generated ready, empty and blocked cases](../../../fixtures/split/i3/browser_preview_cases.json)
+Decision 56 gives the current ready preview an expandable attachment with its exact UTF-8 text, byte count, budget and SHA-256. The browser checks the receipt against the supplied bytes before enabling Send. A blocked preview clears the attachment. An empty ready preview says that no attachment will be sent. Decision 21 continues to govern saved records. [Browser composer][ac] · Generated ready, empty and blocked cases
 
 ### Workbench console correction
 
@@ -110,15 +110,15 @@ Git history records source-open authority in `60469f136`, catalog management in 
 | [Frame](design/mockups/build.py) · Children admission initially off and limited to four — Decision 26 disables browser children. Decision 16 sets the default for admitted clients. | [not applicable (project work belongs in Workbench)][ar] | [intentionally changed by decision 26][ac] | [missing][vp] | [implemented][cl] |
 | [Frame](design/mockups/build.py) · Inspect a child’s state, answer or stop it — The console exposes /subagents, /permission and /stop. | [not applicable (project work belongs in Workbench)][ar] | [intentionally changed by decision 26][ac] | [missing][vs] | [implemented][cl] |
 | [Frame](design/mockups/build.py) · Track witness source separately from agent statement — A trail read exposes witness data. The mock places the corresponding claim and assertion together. | [not applicable (project work belongs in Workbench)][ar] | [partial][ai] | [partial][vi] | [partial][cl] |
-| [Frame](design/mockups/build.py) · Help guides before project setup — The editor has Management Help, but the v2 panel’s own Help action opens Explorer. Service Help is accessible from the project header. The CLI also has top-level Help before a project is chosen. | [implemented][help] | [implemented][app] | [partial][vh] | [implemented][cl] |
+| [Frame](design/mockups/build.py) · Help guides before project setup — The editor has Management Help, but the v2 panel’s own Help action opens Explorer. Service Help is accessible from the project header. The CLI also has top-level Help before a project is chosen. | implemented | [implemented][app] | [partial][vh] | [implemented][cl] |
 | [Frame](design/mockups/build.py) · Read-only Help chat, no child admission — The browser uses the Help chat activity, the editor has a checkbox and the console has /help-chat. Adapter qualification is outside this source mark. | [not applicable (project work belongs in Workbench)][ar] | [implemented][ac] | [implemented][vp] | [implemented][cl] |
 | [Frame](design/mockups/build.py) · Draft and review public feedback — Service Help asks for a project. A project page and the IDE panel expose the form, and /feedback opens it in the console. | [partial][admin] | [implemented][f] | [implemented][vrec] | [implemented][cl] |
 | [Frame](design/mockups/build.py) · Index Library / source roots / extraction details — Web Workbench opens Index Library. The editor Management page exposes catalog operations; the interactive console delegates detailed management to one-shots. | [implemented][cat] | [implemented][app] | [partial][mc] | [partial][cl] |
 | [Frame](design/mockups/build.py) · Jobs / requests / retry recovery — Service Admin and editor Management provide the active job and request views. | [implemented][activity] | [partial][app] | [implemented][vr] | [partial][cl] |
-| [Frame](design/mockups/build.py) · Open service logs — The project browser can open logs. The terminal has service log one-shots. | [implemented][pages] | [implemented][app] | [implemented][vr] | [partial][cl] |
+| [Frame](design/mockups/build.py) · Open service logs — The project browser can open logs. The terminal has service log one-shots. | implemented | [implemented][app] | [implemented][vr] | [partial][cl] |
 | [Frame](design/mockups/build.py) · Usage reports and export — The full Usage page is in Admin. The other entry points expose native reads or route to their owners. | [implemented][au] | [partial][app] | [partial][mg] | [partial][cl] |
-| [Frame](design/mockups/build.py) · Agent policy settings and connection repair — The browser is read-only for policy changes. Owner-channel actions remain in the editor and CLI. | [partial][set] | [partial][app] | [implemented][mg] | [partial][cl] |
-| [Frame](design/mockups/build.py) · Optional local scoring off, explicit download consent — Decisions 48, 49, 51 and 52 specify the 0.6B optional model, exact bytes, status wording and browser owner relay. | [partial][set] | [intentionally changed by decision 48, 49, 51 and 52][aw] | [implemented][mg] | [implemented][cl] |
+| [Frame](design/mockups/build.py) · Agent policy settings and connection repair — The browser is read-only for policy changes. Owner-channel actions remain in the editor and CLI. | partial | [partial][app] | [implemented][mg] | [partial][cl] |
+| [Frame](design/mockups/build.py) · Optional local scoring off, explicit download consent — Decisions 48, 49, 51 and 52 specify the 0.6B optional model, exact bytes, status wording and browser owner relay. | partial | [intentionally changed by decision 48, 49, 51 and 52][aw] | [implemented][mg] | [implemented][cl] |
 | [Frame](design/mockups/build.py) · Compare ordinary and reranked result order — The graphical result lists can switch order. The terminal keeps native output. | [not applicable (project work belongs in Workbench)][ar] | [implemented][aw] | [implemented][vs] | [partial][cs] |
 | [Frame](design/mockups/build.py) · Title-only browser record listing and explicit expand — Decision 21 requires a separate click to release one record’s detail in the browser. | [not applicable (project work belongs in Workbench)][ar] | [intentionally changed by decision 21][rec] | [implemented][mg] | [partial][cl] |
 | [Frame](design/mockups/build.py) · Status bar bound to the replacement — The VS Code status item still names airk.explorer.open. | [not applicable (VS Code contribution)][ar] | [not applicable (VS Code contribution)][ar] | [missing][status] | [not applicable (VS Code contribution)][term] |
@@ -142,10 +142,10 @@ Git history records source-open authority in `60469f136`, catalog management in 
 | [Local instruction picker with release skills](design/images/14-brief-composer-quiet.png) — Web and console offer release instructions. The editor accepts a name and text and lacks the release picker. | [not applicable (project work belongs in Workbench)][ar] | [implemented][ac] | [partial][vs] | [implemented][dr] |
 | [Confirm outgoing digest after Send on a retained conversation](design-recommendations-v2.md) — Reopening the matching receipt depends on record policy. Full provider execution was outside the review fixture. | [not applicable (project work belongs in Workbench)][ar] | [partial][rec] | [partial][vrec] | [partial][cl] |
 | [OAuth, API billing or unknown for the selected client](design-recommendations-v2.md) — The client roster and the reviewed binding expose route details at different points. Full live sign-in and billing were outside these captures. | [not applicable (project work belongs in Workbench)][ar] | [partial][ac] | [partial][vs] | [partial][cl] |
-| [Open local Help without a selected project](design/images/45-workbench-help-quiet.png) — Admin has service-scoped Help. Browser Workbench can reach it from the service entry. Editor Management Help is a registered native command. CLI one-shots do not require entering the interactive console. | [implemented][help] | [implemented][app] | [implemented][vh] | [implemented][cli] |
-| [Project feedback from service Help](design/images/45-workbench-help-quiet.png) — Service Help routes to a project chooser. The editor command opens the Workbench feedback form. | [partial][help] | [implemented][f] | [partial][vrec] | [implemented][cl] |
-| [Agent settings as a read-only service browser page](design/images/49-manage-agents-quiet.png) — Admin displays policy. Changes require the policy owner, and the project route links to Manage. | [implemented][set] | [partial][app] | [partial][mg] | [implemented][cli] |
-| [Storage and recovery destinations](design/images/50-manage-service-quiet.png) — The browser has both destinations. Check the operation and privilege before moving a recovery action. | [implemented][pages] | [implemented][app] | [partial][vr] | [partial][cli] |
+| [Open local Help without a selected project](design/images/45-workbench-help-quiet.png) — Admin has service-scoped Help. Browser Workbench can reach it from the service entry. Editor Management Help is a registered native command. CLI one-shots do not require entering the interactive console. | implemented | [implemented][app] | [implemented][vh] | [implemented][cli] |
+| [Project feedback from service Help](design/images/45-workbench-help-quiet.png) — Service Help routes to a project chooser. The editor command opens the Workbench feedback form. | partial | [implemented][f] | [partial][vrec] | [implemented][cl] |
+| [Agent settings as a read-only service browser page](design/images/49-manage-agents-quiet.png) — Admin displays policy. Changes require the policy owner, and the project route links to Manage. | implemented | [partial][app] | [partial][mg] | [implemented][cli] |
+| [Storage and recovery destinations](design/images/50-manage-service-quiet.png) — The browser has both destinations. Check the operation and privilege before moving a recovery action. | implemented | [implemented][app] | [partial][vr] | [partial][cli] |
 | [Review record disclosure on an Admin bookmark](design/images/53-transfer-records-quiet.png) — The decision 67 Admin chooser lists projects. A project link opens the existing decision 21 records screen. | [implemented][service-pages] | [partial][rec] | [partial][mg] | [partial][cl] |
 | [Review local scoring settings from service management](design/images/52-reranking-quiet.png) — The decision 67 service bookmark shows native scoring status and links to the chosen project's decision 51 opt-in. | [implemented][service-pages] | [partial][aw] | [implemented][mg] | [partial][cl] |
 | [Service credentials expired, service stopped or restarted](design/images/54-vscode-harness-quiet.png) — Admin has a gate for each state. Editor and terminal have host-specific recovery and error views. | [implemented][admin] | [implemented][app] | [partial][status] | [partial][proj] |
@@ -318,11 +318,11 @@ Git history records source-open authority in `60469f136`, catalog management in 
 | [44 · Second opinion / input preview · quiet](design/images/44-independent-reader-quiet.png) — The packet can be curated. No independent-reader comparison with blinded verdict, explicit inputs and reply. | [not applicable (project work belongs in Workbench)][ar] | [partial][ac] | [partial][vs] | [partial][dr] |
 | [44 · proposed options](design/images/44-independent-reader-options.png) — The mock offers “Check the reviewer packet” and “Prepare a comparison”. The editor can prepare a prompt and the console can stage a draft. | [not applicable (project work belongs in Workbench)][ar] | [missing][ac] | [partial][vp] | [partial][dr] |
 | [44 · Preview reviewer inputs](design/images/44-independent-reader-quiet.png) | [not applicable (project work belongs in Workbench)][ar] | [partial][ac] | [partial][vs] | [partial][dr] |
-| [45 · Help guides · quiet](design/images/45-workbench-help-quiet.png) — Published guides have searchable native Help. Help chat is assessed separately. | [implemented][help] | [implemented][help] | [implemented][vh] | [implemented][cl] |
+| [45 · Help guides · quiet](design/images/45-workbench-help-quiet.png) — Published guides have searchable native Help. Help chat is assessed separately. | implemented | implemented | [implemented][vh] | [implemented][cl] |
 | [45 · proposed options](design/images/45-workbench-help-options.png) — The mock offers “Keep the decision, drop the brainstorm” and “See exactly what will travel”. The editor can prepare a prompt and the console can stage a draft. | [not applicable (project work belongs in Workbench)][ar] | [missing][ac] | [partial][vp] | [partial][dr] |
 | [45 · direct conversation](design/images/45-workbench-help-direct.png) — An explicit turn is available. Check its original task card, local evidence and continuation against this state. | [not applicable (project work belongs in Workbench)][ar] | [partial][ac] | [implemented][vs] | [partial][cl] |
-| [45 · Open agent picker](design/images/45-workbench-help-quiet.png) | [not applicable (project composer owns client selection)][help] | [implemented][help] | [implemented][vh] | [implemented][cl] |
-| [45 · Open guide](design/images/45-workbench-help-quiet.png) | [implemented][help] | [implemented][help] | [partial][vh] | [implemented][cl] |
+| [45 · Open agent picker](design/images/45-workbench-help-quiet.png) | not applicable (project composer owns client selection) | implemented | [implemented][vh] | [implemented][cl] |
+| [45 · Open guide](design/images/45-workbench-help-quiet.png) | implemented | implemented | [partial][vh] | [implemented][cl] |
 | [46 · Run A · turn 4 · quiet](design/images/46-check-report-quiet.png) — Trail and change-review reads can be inspected. No side-by-side report-to-witness verdict or review cursor. | [not applicable (project work belongs in Workbench)][ar] | [partial][ai] | [partial][vi] | [partial][cl] |
 | [46 · proposed options](design/images/46-check-report-options.png) — The mock offers “Explain the failing test” and “Check the unopened callers”. The editor can prepare a prompt and the console can stage a draft. | [not applicable (project work belongs in Workbench)][ar] | [missing][ac] | [partial][vp] | [partial][dr] |
 | [46 · Ask the agent about the failing test](design/images/46-check-report-quiet.png) | [not applicable (project work belongs in Workbench)][ar] | [partial][ai] | [partial][vi] | [partial][cl] |
@@ -342,11 +342,11 @@ Git history records source-open authority in `60469f136`, catalog management in 
 | [49 · Connect an agent](design/images/49-manage-agents-quiet.png) | [partial][ag] | [partial][ag] | [partial][mg] | [partial][cl] |
 | [49 · Repair entries](design/images/49-manage-agents-quiet.png) | [partial][ag] | [partial][ag] | [partial][mg] | [partial][cl] |
 | [49 · Show the steps](design/images/49-manage-agents-quiet.png) | [partial][ag] | [partial][ag] | [partial][mg] | [partial][cl] |
-| [50 · Local service · quiet](design/images/50-manage-service-quiet.png) — Service health and storage have native management entries. Lifecycle recovery belongs to the service owner. | [partial][pages] | [partial][pages] | [partial][vr] | [partial][cl] |
+| [50 · Local service · quiet](design/images/50-manage-service-quiet.png) — Service health and storage have native management entries. Lifecycle recovery belongs to the service owner. | partial | partial | [partial][vr] | [partial][cl] |
 | [50 · proposed options](design/images/50-manage-service-options.png) — The mock offers “Explain storage use” and “Check this installation”. The editor can prepare a prompt and the console can stage a draft. | [not applicable (project work belongs in Workbench)][ar] | [missing][ac] | [partial][vp] | [partial][dr] |
-| [50 · Open storage](design/images/50-manage-service-quiet.png) | [partial][pages] | [partial][pages] | [partial][vr] | [partial][cl] |
-| [50 · Restart service](design/images/50-manage-service-quiet.png) | [partial][pages] | [partial][pages] | [partial][vr] | [partial][cl] |
-| [50 · Open service log](design/images/50-manage-service-quiet.png) | [partial][pages] | [implemented][pages] | [implemented][vr] | [partial][cl] |
+| [50 · Open storage](design/images/50-manage-service-quiet.png) | partial | partial | [partial][vr] | [partial][cl] |
+| [50 · Restart service](design/images/50-manage-service-quiet.png) | partial | partial | [partial][vr] | [partial][cl] |
+| [50 · Open service log](design/images/50-manage-service-quiet.png) | partial | implemented | [implemented][vr] | [partial][cl] |
 
 ## Gallery 51–58
 
@@ -357,11 +357,11 @@ Git history records source-open authority in `60469f136`, catalog management in 
 | [51 · Open service log](design/images/51-manage-jobs-quiet.png) | [implemented][activity] | [implemented][activity] | [implemented][vr] | [partial][cl] |
 | [51 · Open usage](design/images/51-manage-jobs-quiet.png) | [implemented][activity] | [partial][activity] | [partial][vr] | [partial][cl] |
 | [51 · Open job](design/images/51-manage-jobs-quiet.png) | [implemented][activity] | [partial][activity] | [partial][vr] | [partial][cl] |
-| [52 · Local model · quiet](design/images/52-reranking-quiet.png) — Decisions 48, 49, 51 and 52 replace 4B, install wording and download assumptions with optional 0.6B reranking, explicit consent and a profile-specific size. | [partial][set] | [intentionally changed by decision 48, 49, 51 and 52][aw] | [intentionally changed by decision 48, 49, 51 and 52][mg] | [intentionally changed by decision 48, 49, 51 and 52][cl] |
+| [52 · Local model · quiet](design/images/52-reranking-quiet.png) — Decisions 48, 49, 51 and 52 replace 4B, install wording and download assumptions with optional 0.6B reranking, explicit consent and a profile-specific size. | partial | [intentionally changed by decision 48, 49, 51 and 52][aw] | [intentionally changed by decision 48, 49, 51 and 52][mg] | [intentionally changed by decision 48, 49, 51 and 52][cl] |
 | [52 · proposed options](design/images/52-reranking-options.png) — The mock offers “Should I turn this on?” and “Check my hardware”. The editor can prepare a prompt and the console can stage a draft. | [not applicable (project work belongs in Workbench)][ar] | [missing][ac] | [partial][vp] | [partial][dr] |
-| [52 · Install the reranking model](design/images/52-reranking-quiet.png) | [partial][set] | [intentionally changed by decision 48, 49, 51 and 52][aw] | [intentionally changed by decision 48 and 49][mg] | [intentionally changed by decision 48, 49, 51 and 52][cl] |
-| [52 · Compare orderings](design/images/52-reranking-quiet.png) | [partial][set] | [implemented][aw] | [implemented][mg] | [partial][cl] |
-| [52 · Open the comparison](design/images/52-reranking-quiet.png) | [partial][set] | [implemented][aw] | [implemented][mg] | [partial][cl] |
+| [52 · Install the reranking model](design/images/52-reranking-quiet.png) | partial | [intentionally changed by decision 48, 49, 51 and 52][aw] | [intentionally changed by decision 48 and 49][mg] | [intentionally changed by decision 48, 49, 51 and 52][cl] |
+| [52 · Compare orderings](design/images/52-reranking-quiet.png) | partial | [implemented][aw] | [implemented][mg] | [partial][cl] |
+| [52 · Open the comparison](design/images/52-reranking-quiet.png) | partial | [implemented][aw] | [implemented][mg] | [partial][cl] |
 | [53 · Export bundle · quiet](design/images/53-transfer-records-quiet.png) — The browser gives owner-channel instructions. The editor and console support native record transfer through explicit requests. | [partial][admin] | [partial][tr] | [implemented][vrec] | [implemented][cl] |
 | [53 · proposed options](design/images/53-transfer-records-options.png) — The mock offers “Check what will not resolve” and “Trim the bundle”. The editor can prepare a prompt and the console can stage a draft. | [not applicable (project work belongs in Workbench)][ar] | [missing][ac] | [partial][vp] | [partial][dr] |
 | [53 · Export bundle](design/images/53-transfer-records-quiet.png) | [partial][admin] | [partial][tr] | [implemented][vrec] | [implemented][cl] |
@@ -463,55 +463,52 @@ Git history records source-open authority in `60469f136`, catalog management in 
 | [07-command-palette · Short hints for preview, Send, Stop, Exit and paging](design/cli-images/terminal/07-command-palette.png) — Function keys are labeled in the footer. | [not applicable (terminal presentation)][ar] | [not applicable (terminal presentation)][app] | [not applicable (terminal presentation)][vp] | [implemented][term] |
 
 [admin]: ../../../packages/admin/src/app.tsx
-[app]: ../../../packages/admin/src/BrowserProjectPage.tsx
+[app]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/BrowserProjectPage.tsx
 [service-pages]: ../../../packages/admin/src/app.tsx
-[ar]: ../../../packages/admin/src/browserRoutes.ts
-[aw]: ../../../packages/admin/src/WorkbenchSearchScreen.tsx
-[ae]: ../../../packages/admin/src/WorkbenchEvidenceScreen.tsx
-[ai]: ../../../packages/admin/src/impact/BrowserImpact.tsx
-[ac]: ../../../packages/admin/src/BrowserComposer.tsx
-[ax]: ../../../packages/admin/src/ComposerContext.tsx
-[rec]: ../../../packages/admin/src/ProjectRecords.tsx
-[tr]: ../../../packages/admin/src/WorkbenchRecordTransfer.tsx
-[wr]: ../../../packages/admin/src/WorkbenchRecipes.tsx
-[wi]: ../../../packages/ui/src/workbench/instructions.ts
-[ag]: ../../../packages/admin/src/agents.tsx
-[cat]: ../../../packages/admin/src/indexLibrary.tsx
-[pages]: ../../../packages/admin/src/pages.tsx
-[activity]: ../../../packages/admin/src/activity.tsx
-[au]: ../../../packages/admin/src/usage.tsx
-[set]: ../../../packages/admin/src/settings.tsx
-[help]: ../../../packages/admin/src/browserServiceHelp.tsx
-[f]: ../../../packages/admin/src/BrowserFeedback.tsx
-[trail]: ../../../packages/admin/src/ProjectRunActivity.tsx
-[rguide]: ../../../packages/ui/src/workbench/search.ts
-[vs]: ../../../packages/vscode/src/workbench/webview.ts
-[vp]: ../../../packages/vscode/src/workbench/panel.ts
+[ar]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/browserRoutes.ts
+[aw]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchSearchScreen.tsx
+[ae]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchEvidenceScreen.tsx
+[ai]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/impact/BrowserImpact.tsx
+[ac]: https://github.com/iokaio/airk/blob/a0944e8dc3aaf59d7a97da45ce7a86ac5356daa6/packages/admin/src/BrowserComposer.tsx
+[ax]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/ComposerContext.tsx
+[rec]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/ProjectRecords.tsx
+[tr]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchRecordTransfer.tsx
+[wr]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchRecipes.tsx
+[wi]: https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/workbench/instructions.ts
+[ag]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/agents.tsx
+[cat]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/indexLibrary.tsx
+[activity]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/activity.tsx
+[au]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/usage.tsx
+[f]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/BrowserFeedback.tsx
+[trail]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/ProjectRunActivity.tsx
+[rguide]: https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/workbench/search.ts
+[vs]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/workbench/webview.ts
+[vp]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/workbench/panel.ts
 [ev]: editor-retirement-report.md "Retired Evidence webview (packages/vscode/src/workbench/evidenceWebview.ts, removed in 1.9)"
-[vrec]: ../../../packages/vscode/src/workbench/index.ts
-[mg]: ../../../packages/vscode/src/management/webview.ts
-[mi]: ../../../packages/vscode/src/management/index.ts
-[mc]: ../../../packages/vscode/src/management/catalog.ts
-[vi]: ../../../packages/vscode/src/management/impact/impact.ts
-[vh]: ../../../packages/vscode/src/management/helpPanel.ts
+[vrec]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/workbench/index.ts
+[mg]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/management/webview.ts
+[mi]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/management/index.ts
+[mc]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/management/catalog.ts
+[vi]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/management/impact/impact.ts
+[vh]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/management/helpPanel.ts
 [ex]: ../../../packages/vscode/package.json
 [status]: ../../../packages/vscode/src/serviceExtension.ts
-[cl]: ../../../crates/airkctl/src/cli/workbench/chat/live.rs
-[dr]: ../../../crates/airkctl/src/cli/workbench/chat/draft.rs
-[term]: ../../../crates/airkctl/src/cli/workbench/chat/live/terminal.rs
-[cs]: ../../../crates/airkctl/src/cli/workbench/chat/live/search.rs
-[proj]: ../../../crates/airkctl/src/cli/workbench/chat/live/project.rs
+[cl]: https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs
+[dr]: https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/draft.rs
+[term]: https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/terminal.rs
+[cs]: https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/search.rs
+[proj]: https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/project.rs
 [dm]: decisions.md
 [cli]: ../../../crates/airkctl/src/cli.rs
 [alt]: design/alt-airk.md
-[opts]: ../../../packages/ui/src/workbench/composeDraft.ts
-[gp]: ../../../packages/admin/src/AgentTrailSessions.tsx
-[vr]: ../../../packages/vscode/src/management/serviceWebview.ts
-[ch]: ../../../crates/airkctl/src/workbench/host/children.rs
+[opts]: https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/workbench/composeDraft.ts
+[gp]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/AgentTrailSessions.tsx
+[vr]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/management/serviceWebview.ts
+[ch]: https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/workbench/host/children.rs
 
 ## Accepted images2 visual baseline
 
-The 14 accepted boards govern the look of the browser and editor Workbench. At the signed base `3105a2bf1`, neither surface has their application shell. Edge loaded both project routes from the disposable I4 service. All three responses matched the package manifest, including the HTML entry (613 bytes), CSS (18,018 bytes, 222 rules) and JavaScript (1,732,222 bytes). At a 1,520 px viewport the project header measured 37 px high. Search and composer each occupied one 1,088 px grid column. The live composer and search result confirm hydration. The editor v2 panel has its own single-column HTML generator. [Project route][app] · [Editor renderer][vs] · [Edge capture evidence](../../../scripts/ui-review/web-diagnosis.mjs)
+The 14 accepted boards govern the look of the browser and editor Workbench. At the signed base `3105a2bf1`, neither surface has their application shell. Edge loaded both project routes from the disposable I4 service. All three responses matched the package manifest, including the HTML entry (613 bytes), CSS (18,018 bytes, 222 rules) and JavaScript (1,732,222 bytes). At a 1,520 px viewport the project header measured 37 px high. Search and composer each occupied one 1,088 px grid column. The live composer and search result confirm hydration. The editor v2 panel has its own single-column HTML generator. [Project route][app] · [Editor renderer][vs] · Edge capture evidence
 
 ### Explorer capabilities at the integration base
 
@@ -542,7 +539,7 @@ Coordinates use the accepted image's 1,680 × 1,030 canvas. Each table inventori
 
 | Mock reference | Admin | Workbench web | Workbench VS Code | Workbench console |
 | --- | --- | --- | --- | --- |
-| [05 · Find the posting date](design/images2/05-developer-find-posting-date.png), native passage title and range | Not applicable. The Admin pages manage indexes. [Routes](../../../packages/admin/src/browserRoutes.ts) | Partial. In the source fixture the passage search for “settlement date” returns the explanatory comment in `csv.rs` at lines 1–39. Code search finds `write_payout_row` at lines 81–97. The browser shows the returned span. [Search projection](../../../packages/ui/src/workbench/search.ts) | Partial. The same native passage ranking applies to an equivalent indexed query. [Editor reads](../../../packages/vscode/src/workbench/evidenceReads.ts) | Partial. The console retains the native passage range from the same lookup. [Console chat](../../../crates/airkctl/src/cli/workbench/chat/live.rs) |
+| [05 · Find the posting date](design/images2/05-developer-find-posting-date.png), native passage title and range | Not applicable. The Admin pages manage indexes. [Routes](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/browserRoutes.ts) | Partial. In the source fixture the passage search for “settlement date” returns the explanatory comment in `csv.rs` at lines 1–39. Code search finds `write_payout_row` at lines 81–97. The browser shows the returned span. [Search projection](https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/workbench/search.ts) | Partial. The same native passage ranking applies to an equivalent indexed query. [Editor reads](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/workbench/evidenceReads.ts) | Partial. The console retains the native passage range from the same lookup. [Console chat](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs) |
 
 The retrieval owner can evaluate whether the governing symbol should rank for this query. The source fixture and query are sufficient to reproduce the gap. No additional match offsets were available in the native passage response.
 
@@ -555,10 +552,10 @@ The retrieval owner can evaluate whether the governing symbol should rank for th
 | 13 · Redline guide | [Not applicable][author-admin], project Workbench flow | [Implemented][author-cards]. The redline selects Conflicts and shows the actual guide passage, its proposed replacement and the scoped turn activity. | [Implemented][author-editor]. Writer search opens the redline with its guide passage, proposed wording and witnessed reply. | [Not applicable][author-cli], graphical redline layout. |
 | 14 · Accept wording | [Not applicable][author-admin], project Workbench flow | [Implemented][author-web]. Change reports opens the governing citation. A complete draft shows its approval state and the reviewer’s open follow-up. Saving retains the sentence, note and citations. | [Implemented][author-editor]. The reviewer accepts the wording and reopens its citations and revision notes. | [Implemented][author-cli]. The scoped record operation saves the same editorial disposition. |
 
-[author-admin]: ../../../packages/admin/src/browserRoutes.ts
-[author-cards]: ../../../packages/ui/src/workbench/editorialReview.ts
-[author-web]: ../../../packages/admin/src/EditorialReview.tsx
-[author-editor]: ../../../packages/vscode/src/workbench/README.md
+[author-admin]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/browserRoutes.ts
+[author-cards]: https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/workbench/editorialReview.ts
+[author-web]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/EditorialReview.tsx
+[author-editor]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/workbench/README.md
 [author-cli]: cli-map.md
 
 The [paired captures](design/ui-review/parity/README.md) show the live project, selected client, source and review material. The editor pairs use the same project and recorded activity.
@@ -568,7 +565,7 @@ The [paired captures](design/ui-review/parity/README.md) show the live project, 
 
 | Mock | Admin | Workbench web | Workbench VS Code | Workbench console |
 | --- | --- | --- | --- | --- |
-| 04 · Search while one index has no publication | [Implemented](../../../packages/admin/src/CatalogProjectSettings.tsx). The existing index settings support Resume indexing and Queue reindex. | [Implemented](../../../packages/admin/src/WorkbenchSearchScreen.tsx). A header query shows the searched members, returned citations, partial coverage, truncation and indexing entry. Returning from setup preserves the query. | [Partial][author-editor]. The editor selection and its comparison pair have separate qualification. | [Not applicable][author-cli]. The console has no graphical header or paired source card. |
+| 04 · Search while one index has no publication | [Implemented](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/CatalogProjectSettings.tsx). The existing index settings support Resume indexing and Queue reindex. | [Implemented](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchSearchScreen.tsx). A header query shows the searched members, returned citations, partial coverage, truncation and indexing entry. Returning from setup preserves the query. | [Partial][author-editor]. The editor selection and its comparison pair have separate qualification. | [Not applicable][author-cli]. The console has no graphical header or paired source card. |
 
 The web fixture submits the header query before Payments spec has a publication, requests indexing for that existing member and repeats the query after publication. The native passage read reports an unavailable member as a failed read. The page preserves that reason and the truncated-result notice. [Board 04 comparison](design/ui-review/parity/04-developer-search-selection-web.png)
 
@@ -580,19 +577,19 @@ The web fixture submits the header query before Payments spec has a publication,
 | 08 · Reopen earlier QA worksheet | [Not applicable][author-admin], project review flow. | [Implemented][run-view]. The worksheet checks two literals against retained passages of the same indexed DOCX publication and opens those passages for inspection. | [Implemented][author-editor]. The earlier worksheet opens both retained passages from the indexed DOCX. | [Not applicable][author-cli], graphical worksheet. |
 | 10 · Hold QA sign-off | [Not applicable][author-admin], project review flow. | [Implemented][run-web]. The reviewer compares the client statement and indexed activity and saves the hold with its open follow-up and citations. | [Implemented][author-editor]. The reviewer saves the hold and reopens the cited note through Local records. | [Implemented][author-cli]. The native disposition saves and reopens the hold. |
 
-[run-web]: ../../../packages/admin/src/RunEvidenceReview.tsx
-[run-view]: ../../../packages/ui/src/workbench/runReview.ts
+[run-web]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/RunEvidenceReview.tsx
+[run-view]: https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/workbench/runReview.ts
 
 The [paired captures](design/ui-review/parity/README.md) show the running Workbench. The [recording follow-up](known-issues.md) covers native qualification of Python unittest and successful pytest counts.
 
 ### Witnessed case acceptance in the browser and editor
 
-In board 11, the reviewer opens one run, supplies the independently reviewed build and fixture hashes, selects the indexed fixture and names both output checks. The browser shows the native refusal for a different build or missing run. A qualified case saves through the decision 59 project operation. The saved Decision reopens with its recorded author and availability. Reading its note and linked receipt takes separate actions under decision 21. Decision 60 supplies the declared revision, checked output and assertion outcomes. [Browser review](../../../packages/admin/src/CaseReview.tsx) · [Web comparison](design/ui-review/parity/11-qa-reopen-receipt-web.png) · [VS Code comparison](design/ui-review/parity/11-qa-reopen-receipt-vscode.png)
+In board 11, the reviewer opens one run, supplies the independently reviewed build and fixture hashes, selects the indexed fixture and names both output checks. The browser shows the native refusal for a different build or missing run. A qualified case saves through the decision 59 project operation. The saved Decision reopens with its recorded author and availability. Reading its note and linked receipt takes separate actions under decision 21. Decision 60 supplies the declared revision, checked output and assertion outcomes. [Browser review](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/CaseReview.tsx) · [Web comparison](design/ui-review/parity/11-qa-reopen-receipt-web.png) · [VS Code comparison](design/ui-review/parity/11-qa-reopen-receipt-vscode.png)
 
 
 ### Workbench web · project tree
 
-The active-project rail uses the same project tree as Workbench VS Code. Expand an index and its source root to see indexed files. Index and root actions open index management or jobs. Search within a file keeps its index, root, exact path and publication. Opening a file verifies its native origin. Add to context reads and labels the first indexed line. The tree shows native watch status under decision 66, plus missing sources, partial listings and continuations. Refresh project reloads the catalog and clears the watch notice even when the catalog revision is unchanged. Each listed file must match its index publication before it appears in the tree. [Shared tree](../../../packages/ui/src/workbench/projectTree.ts) · [Browser adapter](../../../packages/admin/src/browserProjectTree.ts)
+The active-project rail uses the same project tree as Workbench VS Code. Expand an index and its source root to see indexed files. Index and root actions open index management or jobs. Search within a file keeps its index, root, exact path and publication. Opening a file verifies its native origin. Add to context reads and labels the first indexed line. The tree shows native watch status under decision 66, plus missing sources, partial listings and continuations. Refresh project reloads the catalog and clears the watch notice even when the catalog revision is unchanged. Each listed file must match its index publication before it appears in the tree. [Shared tree](https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/workbench/projectTree.ts) · [Browser adapter](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/browserProjectTree.ts)
 
 ## Console terminal mock comparison at 04b27dd41
 
@@ -600,36 +597,36 @@ The 120- and 80-column I4 captures both show a paged text stream. Search can ope
 
 | Terminal mock | Workbench console at 120 and 80 columns |
 | --- | --- |
-| 01 · Start | Project, client and scope share one text stream. Coverage has no region of its own. The picker requires a number and F2. [Project picker](../../../crates/airkctl/src/cli/workbench/chat/live/project.rs) · [Scope introduction](../../../crates/airkctl/src/cli/workbench/chat/live.rs) |
-| 02 · Search, including 80-column Search | Both widths wrap the ranking and complete native response into one pane. Neither shows a focused passage, its excerpt, or a coverage summary beside or above the list. [Ranked passage projection](../../../crates/airkctl/src/cli/workbench/chat/live/search.rs) · [Frame](../../../crates/airkctl/src/cli/workbench/chat/live/terminal.rs) |
-| 03 · Outgoing preview, dark and light | The ready review prints the native attachment and omission details sequentially. Neither width groups the destination and prompt, attachment and context budget into panels. [Preview renderer](../../../crates/airkctl/src/cli/workbench/chat/live.rs) |
-| 04 · Permission | The live owner renders pending IDs and offered choices. Neither width pairs them with the transcript. Decision 53 acknowledgement is a separate action under the existing permission owner. [Event renderer](../../../crates/airkctl/src/cli/workbench/chat/live.rs) · [Permission controls](../../../crates/airkctl/src/cli/workbench/chat/live/permissions.rs) |
-| 05 · Sub-agents | The child list is serialized. There is no arrow-selected row with its own detail panel. Decision 26 keeps children off on browser turns. [Child projection](../../../crates/airkctl/src/cli/workbench/chat/live.rs) |
-| 06 · Records and trail | Record detail and scoped trail use separate commands. Neither width juxtaposes an explicitly opened record and its witnesses. The disposition operation accepts native JSON, including a natively qualified case under decision 59. [Record and trail commands](../../../crates/airkctl/src/cli/workbench/chat/live.rs) |
-| 07 · Command palette | F1 prints help. Typing edits the composer, and neither terminal backend recognizes selection arrows. The existing command path requires F2, with separate confirmation for Send. [Windows input](../../../crates/airkctl/src/cli/workbench/chat/live/terminal/windows.rs) · [POSIX input](../../../crates/airkctl/src/cli/workbench/chat/live/terminal/keys.rs) |
+| 01 · Start | Project, client and scope share one text stream. Coverage has no region of its own. The picker requires a number and F2. [Project picker](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/project.rs) · [Scope introduction](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs) |
+| 02 · Search, including 80-column Search | Both widths wrap the ranking and complete native response into one pane. Neither shows a focused passage, its excerpt, or a coverage summary beside or above the list. [Ranked passage projection](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/search.rs) · [Frame](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/terminal.rs) |
+| 03 · Outgoing preview, dark and light | The ready review prints the native attachment and omission details sequentially. Neither width groups the destination and prompt, attachment and context budget into panels. [Preview renderer](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs) |
+| 04 · Permission | The live owner renders pending IDs and offered choices. Neither width pairs them with the transcript. Decision 53 acknowledgement is a separate action under the existing permission owner. [Event renderer](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs) · [Permission controls](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/permissions.rs) |
+| 05 · Sub-agents | The child list is serialized. There is no arrow-selected row with its own detail panel. Decision 26 keeps children off on browser turns. [Child projection](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs) |
+| 06 · Records and trail | Record detail and scoped trail use separate commands. Neither width juxtaposes an explicitly opened record and its witnesses. The disposition operation accepts native JSON, including a natively qualified case under decision 59. [Record and trail commands](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs) |
+| 07 · Command palette | F1 prints help. Typing edits the composer, and neither terminal backend recognizes selection arrows. The existing command path requires F2, with separate confirmation for Send. [Windows input](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/terminal/windows.rs) · [POSIX input](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/terminal/keys.rs) |
 
-The existing capture driver covers picker, scope, commands, search and excerpt at both widths. Role boards 01–14 need separate live console observations and rendered images. [Capture driver](../../../scripts/ui-review/console.py)
+The existing capture driver covers picker, scope, commands, search and excerpt at both widths. Role boards 01–14 need separate live console observations and rendered images. Capture driver
 
 
 ### Console follow-up on the reviewed terminal engine
 
 | Terminal mock or role board | Workbench console |
 | --- | --- |
-| 01–03 · project, Search and outgoing preview | Both widths show native root and client display names. An intended write folder carries “This client can write elsewhere.” A read-only turn instead reports its effective write access. [Preview and disclosures](../../../crates/airkctl/src/cli/workbench/chat/live/views.rs) |
-| Role 04 · partial coverage and index setup | The missing Payments spec row opens ordinary index management. The disposable run verifies an index job submitted by the CLI, a new Workbench window and all three publications on return to the retained query. [Handoff](../../../crates/airkctl/src/cli/workbench/chat/live/index_setup.rs) · [Paired captures](design/ui-review/parity/README.md#console-search-and-outgoing-packet) |
+| 01–03 · project, Search and outgoing preview | Both widths show native root and client display names. An intended write folder carries “This client can write elsewhere.” A read-only turn instead reports its effective write access. [Preview and disclosures](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/views.rs) |
+| Role 04 · partial coverage and index setup | The missing Payments spec row opens ordinary index management. The disposable run verifies an index job submitted by the CLI, a new Workbench window and all three publications on return to the retained query. [Handoff](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/index_setup.rs) · [Paired captures](design/ui-review/parity/README.md#console-search-and-outgoing-packet) |
 
-Board 11 uses the console QA case view for the witnessed output and the decisions 59–60 qualification. The independently entered build and fixture SHA-256 values, selected source publication and two sentinel expectations go to the canonical project disposition owner. A mismatched input leaves acceptance unavailable. The saved note and linked receipt reopen separately. [Console case review](../../../crates/airkctl/src/cli/workbench/chat/live/cases.rs) · [Board 11](design/ui-review/parity/README.md#console-qa-case-decision)
+Board 11 uses the console QA case view for the witnessed output and the decisions 59–60 qualification. The independently entered build and fixture SHA-256 values, selected source publication and two sentinel expectations go to the canonical project disposition owner. A mismatched input leaves acceptance unavailable. The saved note and linked receipt reopen separately. [Console case review](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/cases.rs) · [Board 11](design/ui-review/parity/README.md#console-qa-case-decision)
 
 
 ### Console role and terminal coverage after the 3 December baseline
 
 | Role boards | Workbench console at 120 and 80 columns |
 | --- | --- |
-| 01–03 · Architect | Select conflict evidence, compare remedies and record an attributed recommendation for owner approval. The comparison distinguishes the indexed contract, writer and earlier QA outcome. [Decision view](../../../crates/airkctl/src/cli/workbench/chat/live/decisions.rs) |
-| 04–07 · Developer | Reopen index management for a missing member, return to the retained query, inspect the indexed workbook and preview the exact packet. The patch review cites the workbook, candidate and six-test log and leaves importer compatibility open. [Search and coverage](../../../crates/airkctl/src/cli/workbench/chat/live/search.rs) · [Role journeys](../../../scripts/ui-review/console_turns.py) |
-| 08–11 · QA | Inspect two passages from the same earlier output, choose retest evidence, compare the report with recorded activity and save a hold. The qualified case offers a separate acceptance action and a separately readable note and native receipt. [Worksheet and hold](../../../crates/airkctl/src/cli/workbench/chat/live/decisions.rs) · [Case witness](../../../crates/airkctl/src/cli/workbench/chat/live/cases.rs) |
-| 12–14 · Writer | Open the governing source, narrow the guide wording to the reviewed format and record the attributed wording decision with its citations. [Recorded decisions](../../../crates/airkctl/src/cli/workbench/chat/live/decisions.rs) |
+| 01–03 · Architect | Select conflict evidence, compare remedies and record an attributed recommendation for owner approval. The comparison distinguishes the indexed contract, writer and earlier QA outcome. [Decision view](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/decisions.rs) |
+| 04–07 · Developer | Reopen index management for a missing member, return to the retained query, inspect the indexed workbook and preview the exact packet. The patch review cites the workbook, candidate and six-test log and leaves importer compatibility open. [Search and coverage](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/search.rs) · Role journeys |
+| 08–11 · QA | Inspect two passages from the same earlier output, choose retest evidence, compare the report with recorded activity and save a hold. The qualified case offers a separate acceptance action and a separately readable note and native receipt. [Worksheet and hold](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/decisions.rs) · [Case witness](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/cases.rs) |
+| 12–14 · Writer | Open the governing source, narrow the guide wording to the reviewed format and record the attributed wording decision with its citations. [Recorded decisions](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/decisions.rs) |
 
-Terminal frames 01–07 cover Start, Search, outgoing preview, a pending permission, sub-agents, the current click’s recording and the filtered command palette. The 120-column terminal pairs related regions. The 80-column terminal stacks them. Both reserve space for scope, coverage, truncation, permission, write boundaries, recording, omissions and confirmations when those disclosures apply. F3 opens the underlying result. Help, feedback and local scoring are reachable from the keyboard. A download requires a separate confirmation. [Console owner](../../../crates/airkctl/src/cli/workbench/chat/live.rs) · [Paired captures](design/ui-review/parity/README.md#console-role-decisions-and-recorded-activity)
+Terminal frames 01–07 cover Start, Search, outgoing preview, a pending permission, sub-agents, the current click’s recording and the filtered command palette. The 120-column terminal pairs related regions. The 80-column terminal stacks them. Both reserve space for scope, coverage, truncation, permission, write boundaries, recording, omissions and confirmations when those disclosures apply. F3 opens the underlying result. Help, feedback and local scoring are reachable from the keyboard. A download requires a separate confirmation. [Console owner](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs) · [Paired captures](design/ui-review/parity/README.md#console-role-decisions-and-recorded-activity)
 
-Under decision 26, a browser turn disables sub-agents. The console can display children of an admitted parent. Its two terminal 05 observations show the fixture’s actual empty roster with admission off. The dark and light outgoing-preview mocks depict the same operation. The color capture uses the accepted slate theme, and plain text remains available through no-color and non-TTY output. [Terminal design](design/alt-airk.md) · [Console views](../../../crates/airkctl/src/cli/workbench/chat/live/views.rs)
+Under decision 26, a browser turn disables sub-agents. The console can display children of an admitted parent. Its two terminal 05 observations show the fixture’s actual empty roster with admission off. The dark and light outgoing-preview mocks depict the same operation. The color capture uses the accepted slate theme, and plain text remains available through no-color and non-TTY output. [Terminal design](design/alt-airk.md) · [Console views](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/views.rs)

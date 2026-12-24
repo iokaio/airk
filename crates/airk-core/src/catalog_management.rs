@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Inert, bounded administrative catalog contracts. Preferences confer no authority.
 use crate::{
+    agent_availability::{AgentAvailability, AvailabilityImpact, validate_exclusions},
+    group_rules::{GroupMember, GroupRuleDraft, validate_drafts},
     identity::{Incarnation, Sha256Digest, framed_digest},
     index_catalog::*,
+    location_selection::Location,
     service_records::RequestKey,
 };
 use anyhow::{Result, ensure};
@@ -10,6 +13,8 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_PAGE_BYTES: usize = 48 * 1024;
 pub const MAX_RECEIPT_BYTES: usize = 16 * 1024;
+/// A preview carries the operation and both sides of one complete rule set.
+pub const MAX_PREVIEW_BYTES: usize = 160 * 1024;
 
 /// The catalog no longer matches the revision the caller reviewed.
 #[derive(Debug)]
@@ -40,26 +45,8 @@ pub fn catalog_operation_id(caller: Incarnation, key: &RequestKey) -> Result<Inc
     digest[..32].parse()
 }
 
-impl Membership {
-    /// Pure containment only. Callers must independently fence revisions and
-    /// current source/policy readiness before this can support authority.
-    pub fn scope_is_subset_of(&self, allowed: &Membership) -> bool {
-        self.project_id == allowed.project_id
-            && self.index_id == allowed.index_id
-            && self.validate().is_ok()
-            && allowed.validate().is_ok()
-            && self.scope.iter().all(|requested| {
-                allowed.scope.iter().any(|atom| {
-                    atom == requested
-                        || atom.kind == PathScope::Subtree
-                            && atom.matches_canonical(requested.source_root_id, &requested.path)
-                })
-            })
-    }
-}
-
 #[cfg(test)]
-mod containment_tests {
+mod confirmation_tests {
     use super::*;
 
     /// U98 targets, written by hand from the contract (contracts §4.3b).
@@ -77,25 +64,55 @@ mod containment_tests {
             delete.confirmation_target(),
             Some(ConfirmationTarget::ProjectName(set))
         );
-        let remove = CatalogOperation::RemoveMembership {
-            project_id: set,
-            index_id: index,
+        let rules = CatalogOperation::SetGroupRules {
+            id: set,
             expected_scope_revision: revision,
-            expected_membership_revision: revision,
+            rules: vec![],
         };
-        assert_eq!(
-            remove.confirmation_target(),
-            Some(ConfirmationTarget::ProjectName(set))
-        );
+        assert_eq!(rules.confirmation_target(), None);
+        let available = CatalogOperation::SetAgentAvailability {
+            id: index,
+            expected_revision: None,
+            enabled: true,
+            exclusions: vec![],
+        };
+        assert_eq!(available.confirmation_target(), None);
         let rename = CatalogOperation::RenameIndex {
             id: index,
             expected_definition_revision: revision,
             name: "Docs".into(),
         };
         assert_eq!(rename.confirmation_target(), None);
-        let create = CatalogOperation::CreateProject {
+        let purge: CatalogOperation = serde_json::from_value(serde_json::json!({
+            "operation": "purge_index", "id": index.to_string(),
+            "expected_definition_revision": 4}))
+        .unwrap();
+        assert_eq!(
+            purge.confirmation_target(),
+            Some(ConfirmationTarget::IndexName(index))
+        );
+        assert!(purge.changes_derived_files());
+        assert!(!purge.requires_authority_fence() && !purge.requires_worker_drain());
+        // A removal that the user asked for deletes nothing any more.
+        for (reason, deletes) in [
+            (serde_json::json!({"reason": "explicit"}), false),
+            (
+                serde_json::json!({"reason": "confirmed_missing_source",
+                    "registration_epoch": 1, "configuration_epoch": 1}),
+                true,
+            ),
+        ] {
+            let retire: CatalogOperation = serde_json::from_value(serde_json::json!({
+                "operation": "retire_index", "id": index.to_string(),
+                "expected_definition_revision": 1, "expected_source_revision": 1,
+                "reason": reason}))
+            .unwrap();
+            assert_eq!(retire.changes_derived_files(), deletes);
+        }
+        let create = CatalogOperation::CreateGroup {
             id: set,
             name: "Docs".into(),
+            rules: vec![],
         };
         assert_eq!(create.confirmation_target(), None);
         assert_eq!(
@@ -103,45 +120,32 @@ mod containment_tests {
             "3b3b3b3b3b3b"
         );
     }
-    #[test]
-    fn frozen_membership_containment_preserves_source_and_path_boundaries() {
-        let id = Incarnation::from_bytes([1; 16]);
-        let mut allowed = Membership {
-            project_id: QueryProjectId::from_identity(id),
-            index_id: IndexId::from_identity(id),
-            revision: CatalogRevision::INITIAL,
-            scope: vec![ScopeAtom {
-                source_root_id: SourceRootId::from_identity(id),
-                kind: PathScope::Subtree,
-                path: "src".into(),
-            }],
-        };
-        let mut narrowed = allowed.clone();
-        narrowed.scope[0].kind = PathScope::Exact;
-        narrowed.scope[0].path = "src/file".into();
-        assert!(narrowed.scope_is_subset_of(&allowed));
-        narrowed.scope[0].path = "src-other/file".into();
-        assert!(!narrowed.scope_is_subset_of(&allowed));
-        narrowed.scope[0].path = "src/file".into();
-        narrowed.scope[0].source_root_id =
-            SourceRootId::from_identity(Incarnation::from_bytes([2; 16]));
-        assert!(!narrowed.scope_is_subset_of(&allowed));
-        narrowed = allowed.clone();
-        allowed.scope[0].kind = PathScope::Exact;
-        assert!(!narrowed.scope_is_subset_of(&allowed));
-        narrowed.scope[0].kind = PathScope::Exact;
-        assert!(narrowed.scope_is_subset_of(&allowed));
-        narrowed.project_id = QueryProjectId::from_identity(Incarnation::from_bytes([2; 16]));
-        assert!(!narrowed.scope_is_subset_of(&allowed));
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CatalogOperation {
-    CreateProject {
+    /// Save a new group with its complete rule set.
+    CreateGroup {
         id: QueryProjectId,
         name: String,
+        rules: Vec<GroupRuleDraft>,
+    },
+    /// Replace the complete rule set of a group. Every rule must pass its
+    /// checks now, so this is also how the owner settles a rule in review.
+    SetGroupRules {
+        id: QueryProjectId,
+        expected_scope_revision: CatalogRevision,
+        rules: Vec<GroupRuleDraft>,
+    },
+    /// Replace the complete record of what agents may read in one folder.
+    SetAgentAvailability {
+        id: IndexId,
+        /// Required; `null` states that the folder has no record.
+        #[serde(deserialize_with = "Option::deserialize")]
+        expected_revision: Option<CatalogRevision>,
+        enabled: bool,
+        exclusions: Vec<Location>,
     },
     RenameProject {
         id: QueryProjectId,
@@ -185,16 +189,11 @@ pub enum CatalogOperation {
         expected_source_revision: CatalogRevision,
         reason: crate::catalog_source_change::IndexRetirementReason,
     },
-    SetMembership {
-        membership: Membership,
-        expected_scope_revision: CatalogRevision,
-        expected_membership_revision: Option<CatalogRevision>,
-    },
-    RemoveMembership {
-        project_id: QueryProjectId,
-        index_id: IndexId,
-        expected_scope_revision: CatalogRevision,
-        expected_membership_revision: CatalogRevision,
+    /// Delete the index files that a removed folder left behind. Source files
+    /// are never touched.
+    PurgeIndex {
+        id: IndexId,
+        expected_definition_revision: CatalogRevision,
     },
     SetProjectDefaults {
         project_id: QueryProjectId,
@@ -228,6 +227,20 @@ pub enum CatalogOperation {
     },
 }
 impl CatalogOperation {
+    /// Whether this operation schedules changes to derived index files.
+    pub fn changes_derived_files(&self) -> bool {
+        use crate::catalog_source_change::IndexRetirementReason;
+        matches!(
+            self,
+            // Removing a folder keeps its index until the user purges it.
+            Self::RetireIndex {
+                reason: IndexRetirementReason::ConfirmedMissingSource { .. },
+                ..
+            } | Self::PurgeIndex { .. }
+                | Self::ChangeIndexPolicy { .. }
+        )
+    }
+
     pub fn requires_worker_drain(&self) -> bool {
         matches!(
             self,
@@ -238,12 +251,27 @@ impl CatalogOperation {
         matches!(
             self,
             Self::DeleteProject { .. }
-                | Self::SetMembership { .. }
-                | Self::RemoveMembership { .. }
+                | Self::SetGroupRules { .. }
+                | Self::SetAgentAvailability { .. }
                 | Self::BeginIndexSourceChange { .. }
                 | Self::RetireIndex { .. }
                 | Self::ChangeIndexPolicy { .. }
         )
+    }
+
+    /// The folder that this operation makes readable for agents, with the places
+    /// that stay excluded. Only this depends on the registered directories: a
+    /// change that withholds a folder is reviewed and applied without them.
+    pub fn enables_agents(&self) -> Option<(IndexId, &[Location])> {
+        match self {
+            Self::SetAgentAvailability {
+                id,
+                enabled: true,
+                exclusions,
+                ..
+            } => Some((*id, exclusions)),
+            _ => None,
+        }
     }
 
     /// U98: what a typed confirmation of this operation must equal, or `None`
@@ -253,18 +281,17 @@ impl CatalogOperation {
     pub fn confirmation_target(&self) -> Option<ConfirmationTarget> {
         match self {
             Self::DeleteProject { id, .. } => Some(ConfirmationTarget::ProjectName(*id)),
-            Self::RemoveMembership { project_id, .. } => {
-                Some(ConfirmationTarget::ProjectName(*project_id))
-            }
             Self::RetireIndex { id, .. }
+            | Self::PurgeIndex { id, .. }
             | Self::ChangeIndexPolicy { id, .. }
             | Self::BeginIndexSourceChange { id, .. } => Some(ConfirmationTarget::IndexName(*id)),
             Self::DeleteContext { id, .. } => Some(ConfirmationTarget::Id(id.to_string())),
-            Self::CreateProject { .. }
+            Self::CreateGroup { .. }
+            | Self::SetGroupRules { .. }
+            | Self::SetAgentAvailability { .. }
             | Self::RenameProject { .. }
             | Self::RenameIndex { .. }
             | Self::CompleteIndexSourceChange { .. }
-            | Self::SetMembership { .. }
             | Self::SetProjectDefaults { .. }
             | Self::SetContext { .. }
             | Self::SetIndexDescription { .. }
@@ -332,8 +359,15 @@ impl CatalogRequest {
                 );
                 policy.validate()?;
             }
-            CatalogOperation::CreateProject { name, .. }
-            | CatalogOperation::RenameProject { name, .. }
+            CatalogOperation::CreateGroup { name, rules, .. } => {
+                label(name)?;
+                validate_drafts(rules)?;
+            }
+            CatalogOperation::SetGroupRules { rules, .. } => validate_drafts(rules)?,
+            CatalogOperation::SetAgentAvailability { id, exclusions, .. } => {
+                validate_exclusions(*id, exclusions)?
+            }
+            CatalogOperation::RenameProject { name, .. }
             | CatalogOperation::RenameIndex { name, .. } => label(name)?,
             CatalogOperation::SetIndexDescription {
                 description: text, ..
@@ -341,21 +375,6 @@ impl CatalogRequest {
             | CatalogOperation::SetProjectDescription {
                 description: text, ..
             } => description(text.as_deref())?,
-            CatalogOperation::SetMembership {
-                membership,
-                expected_membership_revision,
-                ..
-            } => {
-                membership.validate()?;
-                ensure!(
-                    membership.revision
-                        == expected_membership_revision
-                            .map(|r| r.next())
-                            .transpose()?
-                            .unwrap_or(CatalogRevision::INITIAL),
-                    "invalid next membership revision"
-                );
-            }
             CatalogOperation::SetProjectDefaults { index_ids, .. } => {
                 unique_bounded(index_ids, MAX_SELECTION)?
             }
@@ -428,10 +447,29 @@ pub struct CatalogPreview {
     pub file_data_changes: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_policy_impact: Option<crate::catalog_policy::PolicyImpact>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability_impact: Option<AvailabilityImpact>,
+    /// What a purge deletes, one entry for each storage folder. A folder that
+    /// was removed before its moved index was complete still has the index it
+    /// left as well. Left out for every other operation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retained_index: Vec<RetainedIndex>,
+}
+
+/// One stored index of a removed folder, as it was when it was counted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetainedIndex {
+    pub data_root: String,
+    pub collection: String,
+    pub files: u64,
+    pub bytes: u64,
+    /// `false` when counting stopped early, so both numbers are lower bounds.
+    pub complete: bool,
 }
 impl CatalogPreview {
     pub fn identity(&self) -> Result<Sha256Digest> {
-        encoded_size(self, MAX_PAGE_BYTES)?;
+        encoded_size(self, MAX_PREVIEW_BYTES)?;
         Ok(framed_digest(
             b"airk/catalog-preview/1",
             &[&serde_json::to_vec(self)?],
@@ -457,6 +495,7 @@ pub enum CatalogKind {
     Memberships,
     Contexts,
     Sources,
+    Availability,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -501,6 +540,9 @@ pub enum CatalogEntity {
     Source {
         id: SourceRootId,
     },
+    Availability {
+        index_id: IndexId,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -519,9 +561,10 @@ pub struct CatalogDetail {
 pub enum CatalogItem {
     Project(QueryProject),
     Index(IndexDefinition),
-    Membership(Membership),
+    Membership(GroupMember),
     Context(ContextChoices),
     Source(CatalogSource),
+    Availability(AgentAvailability),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -561,7 +604,7 @@ impl CatalogPageRequest {
                 CatalogKind::Projects => {
                     c.after.parse::<QueryProjectId>()?;
                 }
-                CatalogKind::Indexes => {
+                CatalogKind::Indexes | CatalogKind::Availability => {
                     c.after.parse::<IndexId>()?;
                 }
                 CatalogKind::Contexts => {

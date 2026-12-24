@@ -21,14 +21,15 @@ import re
 from pathlib import Path
 with zipfile.ZipFile(sys.argv[1]) as archive:
     names=[name for name in archive.namelist() if re.fullmatch(r"extension/out/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.(?:js|css)", name)]
-    if not all("extension/out/"+name in names for name in ("serviceExtension.js", "workbench/webview.js", "workbenchHelpWebview.js", "management/panel.js")):
-        sys.exit("VSIX is missing required host, Workbench or Help code.")
+    for name in ("serviceExtension.js", "adminCalls.js", "airkctl/index.js", "views/assets.js"):
+        if "extension/out/"+name not in names:
+            sys.exit("VSIX is missing required extension code: "+name)
     for name in names:
         file=Path(sys.argv[2])/name[len("extension/"):]
         if not file.is_file() or hashlib.sha256(archive.read(name)).digest()!=hashlib.sha256(file.read_bytes()).digest():
             sys.exit("The installed code at "+str(file)+" does not match the VSIX; close all VS Code windows and retry.")
     print("Verified: "+sys.argv[2]+" matches the VSIX.")
     if "extension/airk-update.json" in archive.namelist():
-        print("An active AIRK update loader refreshes AIRK automatically. If this window is still running AIRK 1.8.11 or older, use \"Restart Extensions\" in the VS Code Extensions pane once to activate the new loader.")
+        print("An active AIRK update loader refreshes AIRK automatically. A window that still runs AIRK 1.9 or earlier cannot take over the new files. Reload it once (Developer: Reload Window).")
     else:
         print("Reload each open VS Code window to run the new code.")' "$vsix" "$extensions/$id_version"

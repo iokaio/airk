@@ -12,8 +12,7 @@ import tempfile
 import unittest
 
 from scripts.tests.fixture_environment import private_census_base
-from unittest.mock import Mock
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 
 def load(name):
@@ -23,10 +22,42 @@ def load(name):
     return module
 
 
-storage, usage = load('check-storage-lifecycle'), load('check-usage-inputs')
+storage = load('check-storage-lifecycle')
 
 
 class NativeScriptAuthorityTests(unittest.TestCase):
+    def test_storage_source_change_waits_for_follow_up_under_the_same_review(self):
+        fixture = SimpleNamespace(named_index_scope=True)
+        removal = {"operation": "remove_root", "alias": "requirements"}
+        review = Mock()
+        review.registration = {"binding": "project"}
+        completion = {"job": {"id": "remove"}}
+        review.source_change.return_value = completion
+
+        def event(kind, state, job):
+            return {"project": "project", "job_kind": kind, "kind": state, "job": job}
+
+        def page(events, tail):
+            return {"status": "events", "page": {"events": events, "retained_prefix_lost": False,
+                                                "next": None, "tail": tail}}
+
+        review.rpc.side_effect = [
+            page([event("verify", "job_succeeded", "earlier"),
+                  event("configure", "job_succeeded", "remove")], "after-remove"),
+            page([event("index", "job_running", "refresh")], "during-index"),
+            page([event("index", "job_succeeded", "refresh"),
+                  event("verify", "job_pending", "audit")], "during-verify"),
+            page([event("verify", "job_succeeded", "audit")], "after-verify"),
+        ]
+        with patch.object(storage.reviewed_source, "SourceReview", return_value=review) as create:
+            self.assertIs(storage.change_source(fixture, "storage-fixture", removal), completion)
+        create.assert_called_once_with(fixture, "storage-fixture")
+        reads = [call.rpc({"events": {"project": "project", "cursor": cursor, "limit": 32}})
+                 for cursor in (None, "after-remove", "during-index", "during-verify")]
+        self.assertEqual(review.method_calls, [call.source_change(removal),
+                                              reads[0], call.pause(), reads[1], call.pause(),
+                                              reads[2], call.pause(), reads[3], call.idle()])
+
     def test_removal_requires_physical_exit_and_committed_retained_cleanup(self):
         with tempfile.TemporaryDirectory() as temporary:
             owner = Path(temporary).resolve()
@@ -58,62 +89,78 @@ class NativeScriptAuthorityTests(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, 'Unexpected inactive'):
                     storage.removal_complete(fixture, 'original', collection, unexpected, worker)
 
-    def test_usage_fixture_honors_private_base_and_retains_uncertain_stop_evidence(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            base = Path(temporary).resolve(); original = base/'preserve'; original.write_bytes(b'original')
-            with private_census_base(base), \
-                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                with usage.retained_usage_fixture() as completed:
-                    self.assertEqual(Path(completed).parent,base)
-                self.assertFalse(Path(completed).exists())
-                with self.assertRaisesRegex(RuntimeError,'uncertain Stop') as failure:
-                    with usage.retained_usage_fixture() as retained:
-                        Path(retained,'native-stop-evidence.json').write_text('{"outcome":"unknown"}')
-                        raise RuntimeError('uncertain Stop')
-            self.assertTrue(Path(retained,'native-stop-evidence.json').is_file())
-            self.assertTrue(any(retained in note for note in failure.exception.__notes__))
-            self.assertEqual(original.read_bytes(),b'original')
+    def test_source_job_progress_binds_the_owner_and_exact_job(self):
+        fixture = storage.clients.Fixture.__new__(storage.clients.Fixture)
+        fixture.projects = {"registered": {"binding": "owned"}}
+        work = {"job": "accepted", "extracted_files": 1, "committed_changes": 2}
+        observation = {"job": {"id": "accepted"}, "progress": work}
+        fixture.rpc = Mock(return_value={"status": "progress", "project": "owned", "observation": observation})
+        self.assertEqual(fixture.source_job_progress("registered", {"id": "accepted"}), work)
+        fixture.rpc.assert_called_once_with({"progress": {"project": "owned"}})
+        self.assertIsNone(fixture.source_job_progress("registered", {"id": "earlier"}))
+        fixture.rpc.return_value["project"] = "foreign"
+        with self.assertRaises(AssertionError):
+            fixture.source_job_progress("registered", {"id": "accepted"})
 
-    def test_usage_accounting_and_mutations_use_exact_owner_without_changing_evidence_grant(self):
-        registration = {'binding': 'exact-binding', 'root': 'original-source', 'data_root': 'exact-data', 'collection': 'fixture'}
-        fixture = usage.clients.Fixture.__new__(usage.clients.Fixture)
-        fixture.control, fixture.projects = Path('owned-control'), {'p': registration}
-        fixture.arguments = Mock(return_value=['--catalog-session', 'exact-read-grant'])
-        expected = ['--service-runtime-dir', 'owned-control', '--service-project', 'exact-binding', '--root', 'original-source',
-                    '--data-dir', 'exact-data', '--collection', 'fixture']
-        for command in [('usage', 'report'), ('usage', 'report', '--price-scenario', 'prices.json'), ('usage', 'policy'),
-                        ('index',), ('usage', 'import', 'measurement.json'), ('usage', 'calibrate', '--record'),
-                        ('usage', 'configure', '--mode', 'disabled'), ('usage', 'clear')]:
-            self.assertEqual(usage.usage_arguments(fixture, 'p', command), expected)
-        fixture.arguments.assert_not_called()
-        self.assertEqual(storage.owner_arguments(fixture, 'p'), expected)
-        with self.assertRaisesRegex(AssertionError, 'Unsupported'):
-            usage.usage_arguments(fixture, 'p', ('runtime', 'uninstall'))
-        self.assertEqual(registration['binding'], 'exact-binding')
+    def test_project_settings_collect_the_same_snapshot_before_unwrapping(self):
+        fixture = storage.clients.Fixture.__new__(storage.clients.Fixture)
+        fixture.compatibility = {"topology": "split_pair"}
+        fixture.projects = {"registered": {"binding": "owned"}}
+        frames = [
+            {"status": "native_read", "result": {
+                "digest": "snapshot", "total_items": 3, "cursor": "next-record",
+                "items": [
+                    {"path": [{"key": "project"}], "value": "owned"},
+                    {"path": [{"key": "value"}, {"key": "configured_detail"}], "value": "agent_lean"},
+                ],
+            }},
+            {"status": "native_read", "result": {
+                "digest": "snapshot", "total_items": 3, "cursor": None,
+                "items": [{"path": [{"key": "value"}, {"key": "rules"}, {"index": 0}], "value": {"name": "fixture"}}],
+            }},
+        ]
+        fixture.owner_control = Mock(side_effect=frames)
+        self.assertEqual(fixture.project_setting("registered", "extraction_policy"),
+                         {"configured_detail": "agent_lean", "rules": [{"name": "fixture"}]})
+        self.assertEqual(fixture.owner_control.call_args_list[1].args[0]["native_read"]["request"]
+                         ["settings"]["cursor"], "next-record")
+        frames[1]["result"]["digest"] = "changed"
+        fixture.owner_control.side_effect = frames
+        with self.assertRaises(AssertionError):
+            fixture.project_setting("registered", "extraction_policy")
 
     def test_project_settings_use_current_owner_or_retained_legacy_scope(self):
         fixture = storage.clients.Fixture.__new__(storage.clients.Fixture)
         fixture.management_arguments = Mock(return_value=["exact-owner"])
         fixture.arguments = Mock(return_value=["--catalog-session", "original-grant"])
         fixture.run = Mock(return_value=SimpleNamespace(stdout='{"native":true}'))
+        fixture.projects = {"registered": {"binding": "exact-binding"}}
+        fixture.owner_control = Mock(return_value={"status": "native_read", "result": {
+            "cursor": None, "digest": "fixture-snapshot", "total_items": 1,
+            "items": [{"path": [], "value": {"project": "exact-binding", "value": {"native": True}}}]}})
         for topology in ("split_pair", "single_image"):
             fixture.compatibility = {"topology": topology}
-            for view in ("quota_policy", "quota_status", "extraction_policy", "vector_selection",
-                         "vector_status", "roots", "scan_limits"):
+            for view in ("quota_policy", "quota_status", "extraction_policy", "roots", "scan_limits"):
                 with self.subTest(topology=topology, view=view):
-                    self.assertEqual(fixture.project_setting("registered", view), {"native": True})
+                    result = fixture.project_setting("registered", view)
                     if topology == "split_pair":
-                        expected = ("exact-owner", "settings", "project", view)
-                    elif view in ("quota_policy", "quota_status"):
+                        self.assertEqual(result, {"native": True})
+                        fixture.owner_control.assert_called_with({"native_read": {
+                            "project": "exact-binding", "request": {"settings": {"view": view, "cursor": None, "max_bytes": 20 << 10}}}})
+                        fixture.run.assert_not_called()
+                        continue
+                    self.assertEqual(result, {"native": True})
+                    if view in ("quota_policy", "quota_status"):
                         expected = ("exact-owner", "settings", view)
                     else:
                         expected = ("--catalog-session", "original-grant", "settings", view)
                     self.assertEqual(fixture.run.call_args.args, expected)
-        self.assertEqual(fixture.arguments.call_count, 5)
-        self.assertEqual(fixture.management_arguments.call_count, 9)
-        with self.assertRaisesRegex(AssertionError, "Unsupported"):
-            fixture.project_setting("registered", "unknown_future_view")
-        self.assertEqual(fixture.run.call_count, 14)
+        self.assertEqual(fixture.arguments.call_count, 3)
+        self.assertEqual(fixture.management_arguments.call_count, 2)
+        for view in ("vector_selection", "vector_status", "unknown_future_view"):
+            with self.subTest(view=view), self.assertRaisesRegex(AssertionError, "Unsupported"):
+                fixture.project_setting("registered", view)
+        self.assertEqual(fixture.run.call_count, 5)
 
     def test_replacement_requires_new_owned_storage_and_native_index_grant(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -146,46 +193,22 @@ class NativeScriptAuthorityTests(unittest.TestCase):
                     storage.replacement_registration(fixture, 'p', owner, candidate)
             fixture.register.assert_not_called(); self.assertEqual(marker.read_bytes(), b'unknown')
 
-    def test_removed_grant_requires_exact_permanent_unsubmitted_scope_refusal(self):
-        selected = {'expected_catalog_revision': 4, 'grant_id': 'original-grant', 'index_id': 'original-index'}
-        body = {'error': {'code': 'scoped_connection_unavailable', 'query_submitted': False, 'retryable': False},
-                'requested_scope': {'confirmed': False, 'selection': {**selected, 'expected_catalog_revision': 5}}}
-        def response(value):
-            return SimpleNamespace(returncode=1, stdout=json.dumps({'isError': True,
-                'content': [{'type': 'text', 'text': json.dumps(value)}], 'structuredContent': value}))
-        storage.assert_removed_selection(response(body), selected)
-        for mutate in [lambda v: v['error'].update(retryable=True), lambda v: v['error'].update(query_submitted=True),
-                       lambda v: v['requested_scope']['selection'].update(grant_id='foreign'),
-                       lambda v: v['requested_scope']['selection'].update(expected_catalog_revision=3)]:
-            changed = copy.deepcopy(body); mutate(changed)
-            with self.assertRaises(AssertionError):
-                storage.assert_removed_selection(response(changed), selected)
-
-    def test_retired_named_index_requires_tombstone_and_native_unknown_scope(self):
+    def test_a_removed_folder_needs_its_tombstone_and_a_public_unknown_scope(self):
         index = "idx_" + "1" * 32
         retirement = {"index_id": index, "evidence": {"index": {"tombstone": True}}}
-        error = {"code": "scope_name_unknown", "retryable": False,
-                 "native": {"status": "failure", "code": "scope_name_unknown"}}
-        result = SimpleNamespace(returncode=1, stdout="", stderr=json.dumps(error))
-        storage.assert_removed_named_index(result, index, retirement)
-        for code in ("registry_busy", "invalid_input", "tool_failed"):
-            with self.subTest(code=code), self.assertRaises(AssertionError):
-                storage.assert_removed_named_index(
-                    SimpleNamespace(returncode=1, stdout="", stderr=json.dumps({**error, "code": code})),
-                    index, retirement)
+        def reply(code="scope_name_unknown", retryable=False, command="search", exit=1, **extra):
+            return SimpleNamespace(returncode=exit, stderr="", stdout=json.dumps({
+                "schema": "airk.cli/1", "ok": False, "command": command,
+                "error": {"code": code, "retryable": retryable, "message": "Unknown."}, **extra}))
+        storage.assert_removed_index(reply(), index, retirement)
+        for changed in (reply("registry_busy"), reply("invalid_input"), reply(retryable=True), reply(data={"results": []}),
+                        reply(command="read"), reply(exit=2)):
+            with self.subTest(document=changed.stdout), self.assertRaises(AssertionError):
+                storage.assert_removed_index(changed, index, retirement)
         with self.assertRaises(AssertionError):
-            storage.assert_removed_named_index(result, "idx_" + "2" * 32, retirement)
-
-    def test_actual_cli_tombstone_preflight_refusal_requires_exact_native_retirement(self):
-        selected = {'namespace':'native-namespace','index_id':'original-index'}
-        retirement = {'status':'catalog_index_retirement_evidence','index_id':'original-index',
-                      'evidence':{'index':{'tombstone':True},'catalog_clock':{'namespace':'native-namespace'}}}
-        response = SimpleNamespace(returncode=1,stdout='',stderr='Error: selected catalog index metadata is not ready\n')
-        storage.assert_removed_selection(response,selected,retirement)
-        with self.assertRaises(AssertionError): storage.assert_removed_selection(response,selected)
-        for error in ['Error: broker_busy','Error: service_unavailable','Error: selected catalog index is unknown']:
-            with self.assertRaises(AssertionError):
-                storage.assert_removed_selection(SimpleNamespace(returncode=1,stdout='',stderr=error),selected,retirement)
+            storage.assert_removed_index(reply(), "idx_" + "2" * 32, retirement)
+        with self.assertRaises(AssertionError):
+            storage.assert_removed_index(reply(), index, {**retirement, "evidence": {"index": {"tombstone": False}}})
 
 
 if __name__ == '__main__':

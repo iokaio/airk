@@ -80,3 +80,9 @@ pub struct ProgressObservation {
     pub observed_unix_ms: u64,
     pub job: JobRecord,
 }
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub enum ProgressSchema {
+    #[serde(rename = "airk.service.progress/2")]
+    V2,
+}

@@ -4,16 +4,18 @@ use crate::remote::RemoteFuture;
 use rmcp::model::{CallToolResult, Tool};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
+type ObservedSelections = Arc<Mutex<Vec<crate::read_attempt::AgentSelection>>>;
 type ObservedCalls = Arc<Mutex<Vec<(String, serde_json::Map<String, Value>)>>>;
 
 struct Echo {
     calls: ObservedCalls,
     closed: Arc<AtomicUsize>,
     clients: Arc<Mutex<Vec<airk_core::usage::ClientFamily>>>,
+    selections: ObservedSelections,
 }
 impl RemoteTools for Echo {
     fn catalog(&self) -> Vec<Tool> {
-        ["find_code","index_status","draft_plan","erase_everything"].into_iter().map(|name|serde_json::from_value(json!({"name":name,"description":"Original HTTP fixture","inputSchema":{"type":"object","properties":{"revision":{"type":"string"}},"additionalProperties":true},"outputSchema":{"type":"object","additionalProperties":true},"annotations":{"readOnlyHint":true}})).unwrap()).collect()
+        ["search","read_source"].into_iter().map(|name|serde_json::from_value(json!({"name":name,"description":"Original HTTP fixture","inputSchema":{"type":"object","properties":{"revision":{"type":"string"}},"additionalProperties":true},"outputSchema":{"type":"object","additionalProperties":true},"annotations":{"readOnlyHint":true}})).unwrap()).collect()
     }
     fn client(&self, client: airk_core::usage::ClientFamily) {
         self.clients.lock().unwrap().push(client);
@@ -24,11 +26,28 @@ impl RemoteTools for Echo {
     fn local_help(&self) -> bool {
         false
     }
-    /// Like the local agent session, a read takes the connection's scope.
-    fn fills_workspace(&self, tool: &str) -> bool {
-        tool == "find_code"
+    fn uses_response_mode(&self, _: &str) -> bool {
+        false
     }
     fn call(&self, name: String, args: serde_json::Map<String, Value>) -> RemoteFuture<'_> {
+        self.call_with_read_context(
+            name,
+            args,
+            4,
+            crate::read_attempt::ReadAttemptContext::for_tool("search", Default::default()),
+        )
+    }
+    fn call_with_read_context(
+        &self,
+        name: String,
+        args: serde_json::Map<String, Value>,
+        _: usize,
+        context: crate::read_attempt::ReadAttemptContext,
+    ) -> RemoteFuture<'_> {
+        self.selections
+            .lock()
+            .unwrap()
+            .push(context.agent_selection().clone());
         Box::pin(async move {
             self.calls
                 .lock()
@@ -49,6 +68,7 @@ struct Fixture {
     calls: ObservedCalls,
     closed: Arc<AtomicUsize>,
     clients: Arc<Mutex<Vec<airk_core::usage::ClientFamily>>>,
+    selections: ObservedSelections,
 }
 fn fixture(factory: ReadSessionFactory, budget: HttpSessionBudget) -> anyhow::Result<Fixture> {
     let calls = Arc::new(Mutex::new(vec![]));
@@ -57,11 +77,14 @@ fn fixture(factory: ReadSessionFactory, budget: HttpSessionBudget) -> anyhow::Re
     let closures = closed.clone();
     let clients = Arc::new(Mutex::new(vec![]));
     let attribution = clients.clone();
+    let selections = ObservedSelections::default();
+    let selected = selections.clone();
     let backend: AuthenticatedBackendFactory = Arc::new(move || {
         Ok(Arc::new(Echo {
             calls: observed.clone(),
             closed: closures.clone(),
             clients: attribution.clone(),
+            selections: selected.clone(),
         }))
     });
     let service = HttpReadService::new(
@@ -81,6 +104,7 @@ fn fixture(factory: ReadSessionFactory, budget: HttpSessionBudget) -> anyhow::Re
         calls,
         closed,
         clients,
+        selections,
     })
 }
 fn request(method: Method, path: &str, body: Value) -> Request<Full<Bytes>> {
@@ -122,27 +146,24 @@ async fn json_api_retains_canonical_catalog_arguments_results_and_refuses_annota
             .await,
     )
     .await?;
-    assert_eq!(catalog["contract_version"], 1);
+    assert_eq!(catalog["contract_version"], 2);
+    assert!(catalog.get("aliases").is_none(), "a tool has one name");
     let tools = catalog["tools"].as_array().unwrap();
     assert_eq!(
         tools
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["find_code", "index_status"]
+        ["search", "read_source"]
     );
     assert_eq!(
         tools[0]["outputSchema"],
         json!({"type":"object","additionalProperties":true})
     );
-    let args = json!({"revision":"exact:original","cursor":"cursor:original","response_mode":"full","max_bytes":8192});
+    let args = json!({"revision":"exact:original","cursor":"cursor:original","max_bytes":8192});
     let response = f
         .service
-        .handle(request(
-            Method::POST,
-            "/api/v1/tools/find_code",
-            args.clone(),
-        ))
+        .handle(request(Method::POST, "/api/v1/tools/search", args.clone()))
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     let actual = value(response).await?;
@@ -151,8 +172,9 @@ async fn json_api_retains_canonical_catalog_arguments_results_and_refuses_annota
             calls: Arc::new(Mutex::new(vec![])),
             closed: Arc::new(AtomicUsize::new(0)),
             clients: Arc::new(Mutex::new(vec![])),
+            selections: ObservedSelections::default(),
         },
-        "find_code".into(),
+        "search".into(),
         args.as_object().unwrap().clone(),
     )
     .await?;
@@ -161,31 +183,28 @@ async fn json_api_retains_canonical_catalog_arguments_results_and_refuses_annota
         actual["structuredContent"]["coverage"]["future_native_field"],
         json!([1, 2, 3])
     );
-    for name in ["draft_plan", "erase_everything", "shutdown", "../search"] {
-        assert_eq!(
-            f.service
-                .handle(request(
-                    Method::POST,
-                    &format!("/api/v1/tools/{name}"),
-                    json!({})
-                ))
-                .await
-                .status(),
-            StatusCode::NOT_FOUND
-        );
+    // The status names a tool that is not in the catalog. The backend words
+    // the refusal, so this fixture's body is its echo. No setting of the native
+    // tool with the same name answers for it.
+    for name in ["find_code", "related_code", "airk_search", "shutdown"] {
+        let refused = f
+            .service
+            .handle(request(
+                Method::POST,
+                &format!("/api/v1/tools/{name}"),
+                json!({}),
+            ))
+            .await;
+        assert_eq!(refused.status(), StatusCode::NOT_FOUND, "{name}");
+        assert_eq!(value(refused).await?["structuredContent"]["tool"], name);
     }
-    assert_eq!(f.calls.lock().unwrap().len(), 1);
-    let alias = value(
-        f.service
-            .handle(request(Method::POST, "/api/v1/tools/airk_find_code", args))
-            .await,
-    )
-    .await?;
+    assert_eq!(f.calls.lock().unwrap().len(), 5);
+    let nested = request(Method::POST, "/api/v1/tools/../search", json!({}));
     assert_eq!(
-        alias, expected,
-        "published native alias dispatches the advertised canonical read handler"
+        f.service.handle(nested).await.status(),
+        StatusCode::NOT_FOUND
     );
-    assert_eq!(f.calls.lock().unwrap().len(), 2);
+    assert_eq!(f.calls.lock().unwrap().len(), 5, "a path is no tool name");
     f.service.close().await;
     Ok(())
 }
@@ -196,25 +215,21 @@ async fn json_api_framing_host_origin_limits_and_methods_refuse_before_canonical
     let f = fixture(ReadSessionFactory::default(), HttpSessionBudget::new(128)?)?;
     for (request, status) in [
         (
-            request(Method::POST, "/api/v1/tools/find_code", json!([])),
+            request(Method::POST, "/api/v1/tools/search", json!([])),
             StatusCode::BAD_REQUEST,
         ),
         (
-            request(Method::GET, "/api/v1/tools/find_code", json!({})),
+            request(Method::GET, "/api/v1/tools/search", json!({})),
             StatusCode::METHOD_NOT_ALLOWED,
         ),
         (
-            request(
-                Method::POST,
-                "/api/v1/tools/find_code?root=/other",
-                json!({}),
-            ),
+            request(Method::POST, "/api/v1/tools/search?root=/other", json!({})),
             StatusCode::BAD_REQUEST,
         ),
         (
             request(
                 Method::POST,
-                "/api/v1/tools/find_code",
+                "/api/v1/tools/search",
                 json!({"query":"x".repeat(65536)}),
             ),
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -222,7 +237,7 @@ async fn json_api_framing_host_origin_limits_and_methods_refuse_before_canonical
     ] {
         assert_eq!(f.service.handle(request).await.status(), status);
     }
-    let mut hostile = request(Method::POST, "/api/v1/tools/find_code", json!({}));
+    let mut hostile = request(Method::POST, "/api/v1/tools/search", json!({}));
     hostile
         .headers_mut()
         .insert("origin", "https://hostile.example".parse()?);
@@ -230,7 +245,7 @@ async fn json_api_framing_host_origin_limits_and_methods_refuse_before_canonical
         f.service.handle(hostile).await.status(),
         StatusCode::FORBIDDEN
     );
-    let mut crossed = request(Method::POST, "/api/v1/tools/find_code", json!({}));
+    let mut crossed = request(Method::POST, "/api/v1/tools/search", json!({}));
     crossed
         .headers_mut()
         .insert("host", "localhost:57421".parse()?);
@@ -322,13 +337,13 @@ async fn standard_streamable_http_negotiates_lists_calls_and_keeps_credentials_s
     let listed = value(a.service.handle(listed).await).await?;
     assert_eq!(
         listed["result"]["tools"].as_array().unwrap().len(),
-        1,
-        "MCP lists only its core retrieval tools (27 November 2026)"
+        2,
+        "MCP lists the backend's catalog"
     );
     let mut call = request(
         Method::POST,
         "/mcp",
-        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"find_code","arguments":{"revision":"fixed","response_mode":"full"}}}),
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"revision":"fixed"}}}),
     );
     call.headers_mut().insert("mcp-session-id", session.clone());
     let result = value(a.service.handle(call).await).await?;
@@ -354,7 +369,7 @@ async fn standard_streamable_http_negotiates_lists_calls_and_keeps_credentials_s
     a.service.close().await;
     assert_eq!(
         b.service
-            .handle(request(Method::POST, "/api/v1/tools/find_code", json!({})))
+            .handle(request(Method::POST, "/api/v1/tools/search", json!({})))
             .await
             .status(),
         StatusCode::OK,
@@ -404,7 +419,7 @@ async fn complete_native_refusals_remain_http_200_and_the_transport_never_adds_a
         .service
         .handle(request(
             Method::POST,
-            "/api/v1/tools/find_code",
+            "/api/v1/tools/search",
             json!({"fixture_error":true}),
         ))
         .await;
@@ -538,7 +553,7 @@ async fn global_capacity_and_reserved_status_survive_abandoned_http_callers() ->
 }
 
 #[tokio::test]
-async fn concurrent_http_headers_are_request_local_canonical_arguments_win_and_completed_read_does_not_cancel_output()
+async fn the_response_mode_header_changes_nothing_and_a_completed_read_does_not_cancel_output()
 -> anyhow::Result<()> {
     let f = fixture(ReadSessionFactory::default(), HttpSessionBudget::new(128)?)?;
     let response=f.service.handle(request(Method::POST,"/mcp",json!({"jsonrpc":"2.0","id":10,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"codex","version":"1"}}}))).await;
@@ -557,7 +572,7 @@ async fn concurrent_http_headers_are_request_local_canonical_arguments_win_and_c
         let mut call = request(
             Method::POST,
             "/mcp",
-            json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"find_code","arguments":args}}),
+            json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"search","arguments":args}}),
         );
         call.headers_mut().insert("mcp-session-id", session.clone());
         call.headers_mut()
@@ -581,26 +596,16 @@ async fn concurrent_http_headers_are_request_local_canonical_arguments_win_and_c
     let first = value(first).await?;
     let second = value(second).await?;
     assert_eq!(
-        first["result"]["structuredContent"]["arguments"]["response_mode"],
-        "terse"
+        first["result"]["structuredContent"]["arguments"],
+        json!({"revision":"terse-request"})
     );
     assert_eq!(
-        second["result"]["structuredContent"]["arguments"]["response_mode"],
-        "full"
+        second["result"]["structuredContent"]["arguments"],
+        json!({"revision":"full-request"})
     );
     assert!(
         !a.cancellation().is_cancelled() && !b.cancellation().is_cancelled(),
         "successful MCP handler leaves the original output lifetime live"
-    );
-    let explicit = value(
-        f.service
-            .handle(make(13, "terse", json!({"response_mode":"full"})))
-            .await,
-    )
-    .await?;
-    assert_eq!(
-        explicit["result"]["structuredContent"]["arguments"]["response_mode"],
-        "full"
     );
     assert!(
         f.clients
@@ -609,20 +614,20 @@ async fn concurrent_http_headers_are_request_local_canonical_arguments_win_and_c
             .iter()
             .all(|family| *family == airk_core::usage::ClientFamily::from_label("codex"))
     );
-    assert_eq!(f.clients.lock().unwrap().len(), 3);
+    assert_eq!(f.clients.lock().unwrap().len(), 2);
+    let unknown = value(f.service.handle(make(14, "invalid", json!({}))).await).await?;
     assert_eq!(
-        f.service
-            .handle(make(14, "invalid", json!({})))
-            .await
-            .status(),
-        StatusCode::BAD_REQUEST
+        unknown["result"]["structuredContent"]["arguments"],
+        json!({})
     );
-    let mut raw = request(Method::POST, "/api/v1/tools/find_code", json!({}));
+    let mut raw = request(Method::POST, "/api/v1/tools/search", json!({}));
     raw.headers_mut()
         .insert("x-airk-response-mode", "terse".parse()?);
+    let raw = f.service.handle(raw).await;
+    assert_eq!(raw.status(), StatusCode::OK);
     assert_eq!(
-        f.service.handle(raw).await.status(),
-        StatusCode::BAD_REQUEST
+        value(raw).await?["structuredContent"]["arguments"],
+        json!({})
     );
     f.service.close().await;
     Ok(())
@@ -662,7 +667,7 @@ async fn modern_http_schema_validation_rechecks_unknown_and_changed_tools() -> a
             if !self.annotated.load(Ordering::SeqCst) {
                 return vec![];
             }
-            vec![serde_json::from_value(json!({"name":"find_code","inputSchema":{"type":"object","properties":{"revision":{"type":"string","x-mcp-header":"Revision"}}}})).unwrap()]
+            vec![serde_json::from_value(json!({"name":"search","inputSchema":{"type":"object","properties":{"revision":{"type":"string","x-mcp-header":"Revision"}}}})).unwrap()]
         }
         fn call(&self, _: String, _: serde_json::Map<String, Value>) -> RemoteFuture<'_> {
             Box::pin(async { panic!("invalid headers/metadata must refuse before execution") })
@@ -698,12 +703,12 @@ async fn modern_http_schema_validation_rechecks_unknown_and_changed_tools() -> a
         let mut call = request(
             Method::POST,
             "/mcp",
-            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"find_code","arguments":{"revision":"body"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}),
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{"revision":"body"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}),
         );
         for (header, content) in [
             ("mcp-protocol-version", "2026-07-28"),
             ("mcp-method", "tools/call"),
-            ("mcp-name", "find_code"),
+            ("mcp-name", "search"),
             ("mcp-param-revision", "contradiction"),
         ] {
             call.headers_mut().insert(header, content.parse()?);
@@ -720,123 +725,8 @@ async fn modern_http_schema_validation_rechecks_unknown_and_changed_tools() -> a
     Ok(())
 }
 
-/// An unadvertised native tool is refused before dispatch. An offered read accepts a progress token.
 #[tokio::test]
-async fn http_refuses_unadvertised_native_tool_and_completes_offered_read() -> anyhow::Result<()> {
-    struct Counted(Arc<AtomicUsize>);
-    impl RemoteTools for Counted {
-        fn catalog(&self) -> Vec<Tool> {
-            ["airk_symbols", "find_code"].into_iter().map(|name| serde_json::from_value(json!({"name":name,"description":"Agent surface HTTP fixture","inputSchema":{"type":"object","additionalProperties":true},"annotations":{"readOnlyHint":true}})).unwrap()).collect()
-        }
-        fn client(&self, _: airk_core::usage::ClientFamily) {}
-        fn close(&self) {}
-        fn local_help(&self) -> bool {
-            false
-        }
-        fn call(&self, name: String, _: serde_json::Map<String, Value>) -> RemoteFuture<'_> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Box::pin(async move {
-                Ok(serde_json::to_value(CallToolResult::structured(
-                    json!({"tool":name}),
-                ))?)
-            })
-        }
-    }
-    let calls = Arc::new(AtomicUsize::new(0));
-    let counted = calls.clone();
-    let backend: AuthenticatedBackendFactory =
-        Arc::new(move || Ok(Arc::new(Counted(counted.clone())) as Arc<dyn RemoteTools>));
-    let service = HttpReadService::new(
-        ReadSessionFactory::default(),
-        HttpSessionBudget::new(8)?,
-        backend,
-        ReadSessionPreferences {
-            response_mode: crate::response::ResponseMode::Terse,
-            client: airk_core::usage::ClientFamily::Unknown,
-        },
-        "127.0.0.1:57421".into(),
-        vec![],
-        HttpReadLimits::default(),
-    )?;
-    let response = service
-        .handle(request(
-            Method::POST,
-            "/mcp",
-            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"claude-code","version":"2.1.330"}}}),
-        ))
-        .await;
-    let session = response.headers().get("mcp-session-id").unwrap().clone();
-    value(response).await?;
-    let with_session = |mut request: Request<Full<Bytes>>| {
-        request
-            .headers_mut()
-            .insert("mcp-session-id", session.clone());
-        request
-    };
-    let ready = with_session(request(
-        Method::POST,
-        "/mcp",
-        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-    ));
-    assert!(service.handle(ready).await.status().is_success());
-    let listed = service
-        .handle(with_session(request(
-            Method::POST,
-            "/mcp",
-            json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
-        )))
-        .await;
-    let listed = value(listed).await?;
-    let names: Vec<_> = listed["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|tool| tool["name"].as_str().unwrap().to_owned())
-        .collect();
-    assert_eq!(names, ["find_code"], "{listed}");
-    let call = |id: u64, name: &str, meta: Value| {
-        with_session(request(
-            Method::POST,
-            "/mcp",
-            json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":{},"_meta":meta}}),
-        ))
-    };
-    let refused = value(
-        service
-            .handle(call(
-                3,
-                "airk_symbols",
-                json!({"progressToken":"refused-3"}),
-            ))
-            .await,
-    )
-    .await?;
-    assert_eq!(
-        refused["result"]["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
-        "{refused}"
-    );
-    assert_eq!(
-        calls.load(Ordering::SeqCst),
-        0,
-        "a refused tool never reaches the backend"
-    );
-    let response = service
-        .handle(call(4, "find_code", json!({"progressToken":"find-4"})))
-        .await;
-    let reply = value(response).await?;
-    assert_eq!(reply["id"], 4, "{reply}");
-    assert_eq!(
-        reply["result"]["structuredContent"]["tool"], "find_code",
-        "{reply}"
-    );
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    service.close().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn configured_scope_header_reaches_the_backend_and_overrides_any_sent_value()
--> anyhow::Result<()> {
+async fn only_the_scope_header_selects_and_no_argument_does() -> anyhow::Result<()> {
     // User decision, 27 November 2026: an agent's scope is the X-AIRK-Scope
     // header its configuration carries, never an argument it sends.
     let f = fixture(ReadSessionFactory::default(), HttpSessionBudget::new(8)?)?;
@@ -871,7 +761,7 @@ async fn configured_scope_header_reaches_the_backend_and_overrides_any_sent_valu
     let mut call = request(
         Method::POST,
         "/mcp",
-        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"find_code","arguments":{"query":"q","configured_scope":"spoofed"}}}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"q","configured_scope":"spoofed"}}}),
     );
     call.headers_mut().insert("mcp-session-id", session.clone());
     call.headers_mut()
@@ -880,13 +770,35 @@ async fn configured_scope_header_reaches_the_backend_and_overrides_any_sent_valu
     assert_ne!(reply["result"]["isError"], true, "{reply}");
     let calls = f.calls.lock().unwrap().clone();
     let (_, arguments) = calls.last().expect("backend call");
-    assert_eq!(arguments["configured_scope"], "Team Set");
+    // The service refuses the argument. The transport neither reads nor drops it.
+    assert_eq!(
+        Value::Object(arguments.clone()),
+        json!({"query":"q","configured_scope":"spoofed"})
+    );
+    let mut api = request(Method::POST, "/api/v1/tools/search", json!({"query":"q"}));
+    api.headers_mut()
+        .insert("x-airk-scope", "Team Set".parse()?);
+    assert_eq!(f.service.handle(api).await.status(), StatusCode::OK);
+    let bare = request(Method::POST, "/api/v1/tools/search", json!({"query":"q"}));
+    assert_eq!(f.service.handle(bare).await.status(), StatusCode::OK);
+    let selected = |scope: Option<&str>| crate::read_attempt::AgentSelection {
+        scope: scope.map(str::to_owned),
+        workspaces: Vec::new(),
+    };
+    assert_eq!(
+        *f.selections.lock().unwrap(),
+        [
+            selected(Some("Team Set")),
+            selected(Some("Team Set")),
+            selected(None)
+        ]
+    );
     // A malformed header is refused before any read.
     for bad in [" padded", ""] {
         let mut call = request(
             Method::POST,
             "/mcp",
-            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"find_code","arguments":{"query":"q"}}}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"q"}}}),
         );
         call.headers_mut().insert("mcp-session-id", session.clone());
         call.headers_mut().insert("x-airk-scope", bad.parse()?);

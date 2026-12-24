@@ -1,6 +1,6 @@
 # Code facts, relationships and SQLite
 
-AIRK uses bundled embedded SQLite for collection revisions, exact facts and relationships. Runtime installation still requires only the native helper. SQLite also owns FTS5 lexical retrieval and the storage used by DiskANN vector retrieval through AIRK's portable disk provider. Vector/hybrid search additionally requires deliberately provisioned local model assets; see [local models](local-models.md).
+AIRK stores indexed facts, relationships and source locations in derived index state. Trim ranks code and document evidence locally with deterministic search.
 
 The 1.4.0 development path also matches terminal written method names in native call discovery, preserves complete targets and labels calls as candidates. See [posting compatibility and temporary read retries](../../architecture/service/service-retrieval.md), and [MCP response modes and minimal navigation](../interfaces/mcp-response-modes.md).
 
@@ -16,19 +16,18 @@ Bundled `airk-framework-cues/1` rules recognize selected app/router route calls,
 
 ## Queries
 
-Agents use `find_code` to find indexed symbols and `related_code` to follow related evidence. For exact fact and relationship filters, use the native CLI commands below. [Agent tool contract](../../../crates/airk-core/src/agent_assist/CONTRACT.md)
+Use `search` to find indexed symbols, `related_code` to follow one relationship, and `map_change` to bring together evidence relevant to a planned edit. Relationship candidates describe what indexed syntax or a rule supports. Missing edges do not prove absence of impact.
 
 ~~~console
-airk code-facts --name "Auth::authenticate" --kind definition
-airk code-facts --kind route_registration --path-prefix src/
-airk relationships db.query --kind call --direction incoming
+airk search "Auth::authenticate" --match exact --kind definition --detail
+airk map "Auth::authenticate" --focus callers
 ~~~
 
-Use actual `code.symbol_id` values returned by facts for identity lookup. Syntax call queries use exact written targets. Imported SCIP IDs have producer prefixes, and local identities include document paths. External targets remain identifiers and never authorize source reads outside the collection.
+[Agent tools](../interfaces/mcp.md) · [CLI reference](../../cli-reference.md)
 
-The change-history tool `airk_changes` was retired on 29 November 2026 ([changes](../interfaces/changes.md)). Exact facts accept names, qualified names or IDs plus kind/language/path filters. Incoming call edges find syntax caller candidates; incoming implements edges find optional producer assertions; outgoing edges inspect dependencies/containment. Exploration allows 1–3 hops, 100 visited symbols, 100 results and 65536 payload bytes. Traversal/SQLite instructions have a 250 ms deadline; instruction interruption returns an error, while traversal/result/byte bounds set truncation. Missing edges do not prove absence of impact. `airk_references` remains explicitly textual.
+## Earlier code evidence adapters
 
-Fact budgets count names, paths and document/code details; citation/envelope framing is additional. Relationship budgets count each serialized edge including its citation. Authenticated path postings select exact facts and incoming/outgoing edges without loading the complete corpus. Lexical search uses the head-bound SQLite FTS5 seal; exact reads verify individual retained source objects.
+The remaining sections describe earlier SCIP and live-tool paths and their historical qualification.
 
 ## Optional SCIP import
 
@@ -80,7 +79,7 @@ Limits are explicit: 1–64 selected paths, at most 10,000 indexed files/64 MiB 
 
 Protocol references: [LSP 3.17 specification](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/) and [Universal Ctags JSON output](https://docs.ctags.io/en/stable/man/ctags-json-output.5.html). External tools retain their own licenses and are not bundled in AIRK releases.
 
-Windows qualification exercised Rust Analyzer `0.3.3081-standalone` (official 2026-10-12 release, executable SHA-256 `e6d6975ba5d95754546b2785bcb3ac620483695f7c338592ca3034f6de413efd`) on an original two-function Rust project, including references and call hierarchy. Universal Ctags 6.1.0 (executable SHA-256 `26e45e93eced1d75635ed9a94e95fc7074b1d3717572d854c5b95067e1b861d8`) returned its declarations without resolved edges. These small fixtures establish the exercised adapters, not broad producer/language accuracy. [The public CLI smoke](../../../scripts/check-local-providers.py) accepts explicit local provider paths and additionally checks publication, stale-source rejection, invalidation and source preservation.
+Windows qualification exercised Rust Analyzer `0.3.3081-standalone` (official 2026-10-12 release, executable SHA-256 `e6d6975ba5d95754546b2785bcb3ac620483695f7c338592ca3034f6de413efd`) on an original two-function Rust project, including references and call hierarchy. Universal Ctags 6.1.0 (executable SHA-256 `26e45e93eced1d75635ed9a94e95fc7074b1d3717572d854c5b95067e1b861d8`) returned its declarations without resolved edges. These small fixtures establish the exercised adapters, not broad producer/language accuracy. The smoke script that also checked publication, stale-source rejection, invalidation and source preservation used provider commands that AIRK 1.10 removed, and was deleted with them.
 
 ## Storage and migration
 

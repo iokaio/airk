@@ -43,16 +43,16 @@ try {
     & python (Join-Path $PSScriptRoot 'check-self-spawn.py')
     if ($LASTEXITCODE -ne 0) { throw 'Production Rust starts its own executable outside the reviewed roster' }
     & python (Join-Path $PSScriptRoot 'dev/check-native-peer-custody.py')
-    if ($LASTEXITCODE -ne 0) { throw 'Linux Workbench peer custody uses numeric identity evidence' }
+    if ($LASTEXITCODE -ne 0) { throw 'Linux peer custody uses numeric identity evidence' }
     # Generated contract types (split plan U47) must match their checked-in schema.
     & python (Join-Path $PSScriptRoot 'dev/contract_types.py') i2 --check
     if ($LASTEXITCODE -ne 0) { throw 'Generated I2 TypeScript differs from its schema' }
     & python (Join-Path $PSScriptRoot 'dev/contract_types.py') i3 --check
     if ($LASTEXITCODE -ne 0) { throw 'Generated I3 TypeScript differs from its schema' }
-    & python (Join-Path $PSScriptRoot 'dev/contract_types.py') workbench_packet --check
-    if ($LASTEXITCODE -ne 0) { throw 'Generated Workbench packet TypeScript differs from its schema' }
-    & python (Join-Path $PSScriptRoot 'dev/contract_types.py') workbench_reads --check
-    if ($LASTEXITCODE -ne 0) { throw 'Generated Workbench reads TypeScript differs from its schema' }
+    & python (Join-Path $PSScriptRoot 'dev/contract_types.py') evidence --check
+    if ($LASTEXITCODE -ne 0) { throw 'Generated evidence read TypeScript differs from its schema' }
+    & python (Join-Path $PSScriptRoot 'dev/contract_types.py') search_expression --check
+    if ($LASTEXITCODE -ne 0) { throw 'Generated search expression TypeScript differs from its schema' }
     & python (Join-Path $PSScriptRoot 'dev/check-workbench-help.py') --check
     if ($LASTEXITCODE -ne 0) { throw 'Workbench Help does not cover the committed surface' }
     git check-ignore temp/README.md | Out-Null

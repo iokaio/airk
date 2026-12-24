@@ -15,14 +15,18 @@ use airk_core::{
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
+    cell::Cell,
     collections::{BTreeSet, VecDeque},
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
 
 const FILES_PER_TURN: usize = 2;
-const MAX_RECENT_PATHS: usize = 32;
-const TURN_WINDOW: Duration = Duration::from_millis(250);
+/// How many recently published paths wait for a check. Later ones are dropped.
+pub const MAX_RECENT_PATHS: usize = 32;
+/// How long one turn may look for a missing row. A row that was found is
+/// repaired whatever the time is.
+const SEARCH_WINDOW: Duration = Duration::from_millis(250);
 
 /// Coalesced wake result for the existing automatic Verify cohort.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,6 +150,16 @@ struct QueuedSearchNomination {
     enqueued: Instant,
 }
 
+/// Whether the search of a turn is over after this time.
+#[derive(Clone)]
+struct SearchWindow(Arc<dyn Fn(Duration) -> bool + Send + Sync>);
+
+impl Default for SearchWindow {
+    fn default() -> Self {
+        Self(Arc::new(|elapsed| elapsed >= SEARCH_WINDOW))
+    }
+}
+
 /// Cursor stays with this live worker. A replacement starts its own sweep.
 #[derive(Default)]
 pub struct LexicalAuditCursor {
@@ -158,9 +172,16 @@ pub struct LexicalAuditCursor {
     search_arm_pending: bool,
     search_waiters: Vec<RegisteredSearchWaiter>,
     search_completion: Option<LexicalAuditDelivery>,
+    window: SearchWindow,
 }
 
 impl LexicalAuditCursor {
+    /// Replace the clock of the search with the test's own answer.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn end_search_when(&mut self, over: impl Fn() -> bool + Send + Sync + 'static) {
+        self.window = SearchWindow(Arc::new(move |_| over()));
+    }
+
     /// Called by canonical Search only after it has a complete lexical miss
     /// with default filters. This does not store or inspect query text.
     pub fn prove_exact_search_miss(
@@ -392,6 +413,10 @@ impl std::error::Error for LexicalAuditYield {}
 impl IntegrityOwner<'_> {
     /// Check a short authorized page before ordinary physical Verify. Only its
     /// existing nonmanual, live cohort may publish a verified lexical recovery.
+    ///
+    /// The search window ends the look for a missing row, never the repair of a
+    /// row that was found: from there only `checkpoint` can stop the turn. Its
+    /// error leaves with the same drain proof as from the physical check.
     pub fn check_automatic_lexical_turn(
         &self,
         cohort: &AutomaticAuditContext,
@@ -402,15 +427,18 @@ impl IntegrityOwner<'_> {
         if cohort.manual() || self.bound.native_integrity_revoked() {
             return Ok(());
         }
-        let deadline = Instant::now() + TURN_WINDOW;
+        let started = Instant::now();
+        let window = cursor.window.clone();
+        let stopped = Cell::new(false);
+        let checkpoint = || checkpoint().inspect_err(|_| stopped.set(true));
         let check = || {
             checkpoint()?;
-            if Instant::now() >= deadline {
+            if (window.0)(started.elapsed()) {
                 return Err(LexicalAuditYield.into());
             }
             Ok(())
         };
-        let result = (|| {
+        let result = (|| -> Result<()> {
             check()?;
             self.check_lexical_cohort(cohort)?;
             let selection = self.collection.select()?;
@@ -474,62 +502,66 @@ impl IntegrityOwner<'_> {
                 {
                     continue;
                 }
-                check()?;
-                // Exclude replacement only at the actual publication boundary.
-                let locked = self.collection.select_existing_locked()?;
-                ensure!(
-                    selection.store.directory() == locked.store.directory(),
-                    "lexical audit selection changed"
-                );
-                let writer = locked.store.lock()?;
-                ensure!(
-                    super::super::settings_digest_with_writer(&locked.store, &scope.root, &writer)?
-                        == settings,
-                    "automatic lexical audit saved settings changed"
-                );
-                let permit = locked.store.capture_current_fts_permit(&writer)?;
-                self.check_lexical_cohort(cohort)?;
-                read.require_token(candidate.expected())?;
-                let committed = candidate.with_restore(|proposal| {
-                    read.require_path(proposal.missing.path)?;
-                    read.require_path(proposal.positive.path)?;
-                    locked
-                        .store
-                        .restore_current_fts(&writer, &permit, proposal, deadline, || {
-                            check().is_err()
-                        })
-                })?;
-                drop(writer);
-                drop(locked);
-                // Reopen a single fresh snapshot and verify using ordinary
-                // lexical retrieval before treating the candidate as repaired.
-                let repaired = selection.store.current_read(&scope)?;
-                authorize(&repaired)?;
-                repaired.require_token(&committed)?;
-                let (target, literal, ordinal, stable_id) = candidate.target();
-                let query = SearchQuery {
-                    text: literal.to_owned(),
-                    path_prefix: None,
-                    limit: 1,
-                    max_bytes: crate::index::FTS_RESTORE_MAX_BYTES,
-                };
-                let paths = BTreeSet::from([target.to_owned()]);
-                let replay = repaired.lexical_search_paths(&query, Some(&paths))?;
-                let citation_sha256 = candidate.with_restore(|proposal| {
-                    let (_, _, expected) = proposal
-                        .missing
-                        .expected
-                        .context("repair witness missing")?;
-                    ensure!(
-                        !replay.incomplete
-                            && matches!(replay.values.as_slice(), [hit]
-                                if hit.local == u64::from(ordinal)
-                                    && hit.stable_id == stable_id
-                                    && serde_json::to_vec(&hit.citation)? == expected),
-                        "published lexical repair did not recover its cited witness"
-                    );
-                    Ok(Sha256Digest::from_bytes(Sha256::digest(expected).into()))
-                })?;
+                checkpoint()?;
+                // Exclude replacement and other writers until the repair is
+                // checked, so that the look below finds this publication.
+                // Readers still select while the guards are held.
+                let (committed, citation_sha256) =
+                    self.collection.with_selected_writer(|store, writer| {
+                        ensure!(
+                            selection.store.directory() == store.directory(),
+                            "lexical audit selection changed"
+                        );
+                        ensure!(
+                            super::super::settings_digest_with_writer(store, &scope.root, writer)?
+                                == settings,
+                            "automatic lexical audit saved settings changed"
+                        );
+                        let permit = store.capture_current_fts_permit(writer)?;
+                        self.check_lexical_cohort(cohort)?;
+                        read.require_token(candidate.expected())?;
+                        let committed = candidate.with_restore(|proposal| {
+                            read.require_path(proposal.missing.path)?;
+                            read.require_path(proposal.positive.path)?;
+                            store.restore_current_fts(writer, &permit, proposal, checkpoint)
+                        })?;
+                        // The committed publication belongs to this cohort,
+                        // whatever stops or fails from here on.
+                        self.registry
+                            .retain_lexical_repair_head(self.lease, cohort, head, committed)?;
+                        checkpoint()?;
+                        // Reopen a single fresh snapshot and verify using
+                        // ordinary lexical retrieval before treating the
+                        // candidate as repaired.
+                        let repaired = store.current_read(&scope)?;
+                        authorize(&repaired)?;
+                        repaired.require_token(&committed)?;
+                        let (target, literal, ordinal, stable_id) = candidate.target();
+                        let query = SearchQuery {
+                            text: literal.to_owned(),
+                            path_prefix: None,
+                            limit: 1,
+                            max_bytes: crate::index::FTS_RESTORE_MAX_BYTES,
+                        };
+                        let paths = BTreeSet::from([target.to_owned()]);
+                        let replay = repaired.lexical_search_paths(&query, Some(&paths))?;
+                        let citation = candidate.with_restore(|proposal| {
+                            let (_, _, expected) = proposal
+                                .missing
+                                .expected
+                                .context("repair witness missing")?;
+                            ensure!(
+                                !replay.incomplete
+                                    && matches!(replay.values.as_slice(), [hit]
+                                        if hit.local == u64::from(ordinal)
+                                            && hit.stable_id == stable_id
+                                            && serde_json::to_vec(&hit.citation)? == expected),
+                                "published lexical repair did not recover its cited witness"
+                            );
+                            Ok(Sha256Digest::from_bytes(Sha256::digest(expected).into()))
+                        })?;
+                        Ok((committed, citation))
+                    })?;
                 let mut completion = if nominated {
                     nomination.as_ref().map(|queued| {
                         cursor.verified_search_completion(
@@ -546,8 +578,6 @@ impl IntegrityOwner<'_> {
                     cursor.advance(path, recent);
                 }
                 cursor.rebind(committed);
-                self.registry
-                    .retain_lexical_repair_head(self.lease, cohort, head, committed)?;
                 if let Some(delivery) = &mut completion
                     && let Some(queued) = &nomination
                 {
@@ -563,10 +593,12 @@ impl IntegrityOwner<'_> {
         })();
         match result {
             Err(err) if err.is::<LexicalAuditYield>() => Ok(()),
+            Err(err) if stopped.get() => Err(self.with_drain_proof(cohort.job(), err)),
             other => other,
         }
     }
 
+    /// Identity and campaign only. A cancellation is the checkpoint's to report.
     fn check_lexical_cohort(&self, expected: &AutomaticAuditContext) -> Result<()> {
         self.check()?;
         let live = self
@@ -576,9 +608,8 @@ impl IntegrityOwner<'_> {
         ensure!(
             !live.manual()
                 && live.campaign() == expected.campaign()
-                && live.epoch() == expected.epoch()
-                && !self.registry.cancellation_requested(live.job())?,
-            "lexical audit cohort changed or was cancelled"
+                && live.epoch() == expected.epoch(),
+            "lexical audit cohort changed"
         );
         Ok(())
     }

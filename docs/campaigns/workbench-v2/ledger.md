@@ -1,6 +1,6 @@
 # Workbench ledger
 
-This ledger records Workbench v2's actual progress: decisions, verified identities, dispatches, validation and receipts. The [implementation plan](implementation-plan.md) owns the work; the [current assignment](../agent-current-work.md) owns seats, spending and branch scope. Add new entries at the end. Bearing's history remains in the [Bearing ledger](../../history/campaigns/bearing/ledger.md).
+This ledger records Workbench v2's actual progress: decisions, verified identities, dispatches, validation and receipts. The [implementation plan](implementation-plan.md) owns the work; the [current assignment](../agent-current-work.md) owns seats, spending and branch scope. Record Trim execution in the [Trim ledger](../trim/ledger.md). Bearing's history remains in the [Bearing ledger](../../history/campaigns/bearing/ledger.md).
 
 ## 1 December 2026 — Workbench assignment and execution terms
 
@@ -589,7 +589,7 @@ The case-witness dispatch uses the dedicated Orca checkout on local
 The integration ref records decisions through 58. The dispatch gives the
 decision 59 single-index Decision requirement. Proposed decision 60 adds a
 versioned native trail witness because the existing receipt fields cannot
-reopen the tested build, fixture and format. The [contract](../../../crates/airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md)
+reopen the tested build, fixture and format. The [contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md)
 specifies the foreground producer, private admission and output custody,
 refusal reasons, and canonical accept and reopen operations. Its retained
 synthetic vector pins the receipt bytes and hash inputs.
@@ -3580,7 +3580,7 @@ The debug hook changes are in `54ccd7f57`, with `8ea6aa2d4` and `794462237` reta
 
 Focused receipts are in `temp/integrated-suite/browser-20261206T133723.2643379Z/` and `temp/integrated-suite/browser-20261206T134022.3447827Z/`. Both private browser profiles cleared. The second run ended with 257,205,489,664 bytes free on C:, against 269,807,767,552 bytes observed before the incremental build. Service instance `4d79ce7262074e228a5e6c4a36968050` remained healthy.
 
-Case 6.4 now shares the disposable 5.3 index when both are selected and uses that lifecycle when selected alone. The coordinator approved retaining synthetic review note and citation rows in the installation-level `workbench-records/records.sqlite3` after retirement. The runner labels the note, reviewer and cited source with `AIRK integrated suite test note` and records each saved `wb_record` ID and index in the case receipt. Retirement withdraws catalog scope and the runner removes the generated fixture set. [Workbench store](../../../crates/airk-store/src/service/workbench_records/database.rs) · [Disposition admission](../../../crates/airk-service/src/workbench_records/CONTRACT.md#project-disposition-admission-decisions-57-and-58)
+Case 6.4 now shares the disposable 5.3 index when both are selected and uses that lifecycle when selected alone. The coordinator approved retaining synthetic review note and citation rows in the installation-level `workbench-records/records.sqlite3` after retirement. The runner labels the note, reviewer and cited source with `AIRK integrated suite test note` and records each saved `wb_record` ID and index in the case receipt. Retirement withdraws catalog scope and the runner removes the generated fixture set. [Workbench store](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-store/src/service/workbench_records/database.rs) · [Disposition admission](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-service/src/workbench_records/CONTRACT.md#project-disposition-admission-decisions-57-and-58)
 
 Copilot's P2 release-exclusion regression passed against the Windows installer profile with `CARGO_INCREMENTAL=0` using `cargo test --profile release-local --no-default-features --locked --offline --timings --target-dir temp/browser-suite-build/target -p airkctl --test browser_entry_release -- --exact release_client_excludes_browser_fixture_entry`. Cargo took 3m 38s and the one selected test took 1.00 s with none filtered. The test verified rejection of the option and absence of the option and debug-hook markers in the release image. The timing receipt is `cargo-timing-20261206T134721422Z-cfc18fbfdce61cc4.html`, and the audited executable SHA-256 is `e5cdcb6a9239cccbe9d9ed0d2e2b109be2df4c708ff10f305f80bc6b25c230fb`.
 
@@ -5700,7 +5700,7 @@ a typed anonymous marker for a withheld row. The cursor authenticates
 selection, selectors, disclosure and position. It encrypts the storage
 keys because a withheld row may be a page boundary. MCP 1.9 retains
 single-index list /1 under the existing disclosure policy. The
-[records read contract](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
+[records read contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
 records the fields and bounds. Portable transfer has its own Decision
 82 work item.
 
@@ -7415,7 +7415,7 @@ were left to the running gate. No provider calls ran.
 
 | Case | Gate receipt and correction |
 | --- | --- |
-| 6A.6 | Each of five agents had a qualified payout citation, asserted statement and matching host exit in its native Trail. Each of the 20 initial frames showed the first page of the reopened JSON. The renderer check now pages through the complete displayed Trail and checks those three observations. The live payout frame carries the answer and terminal state. Trail withholds unsafe prose under the existing projection contract. The approved deferred issue about stream redaction concerns the full-text capture filter. [Trail disclosure](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md#disclosure-and-comparison) · [Known issue](../../history/campaigns/arbiter/knownissues.md#workbench-agent-answer-stream-is-not-redacted-deferred-after-19) |
+| 6A.6 | Each of five agents had a qualified payout citation, asserted statement and matching host exit in its native Trail. Each of the 20 initial frames showed the first page of the reopened JSON. The renderer check now pages through the complete displayed Trail and checks those three observations. The live payout frame carries the answer and terminal state. Trail withholds unsafe prose under the existing projection contract. The approved deferred issue about stream redaction concerns the full-text capture filter. [Trail disclosure](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/READ_CONTRACT.md#disclosure-and-comparison) · [Known issue](../../history/campaigns/arbiter/knownissues.md#workbench-agent-answer-stream-is-not-redacted-deferred-after-19) |
 | 6.3 | The cited revision was inside the closed Indexed publication disclosure. The runner now opens it and compares its token with the publication for the selected search citation. |
 | 6.5 | The original host-wide snapshot went from 18 to 19 named processes. PID 162036 had no retained ancestry. The probe now anchors both snapshots to the native service instance and PID, and checks descendant creation times. Both I4 snapshots found one `conhost.exe` and zero agents. A separate read-only sample of installed 1.8.221 also found only `conhost.exe` below its service. These samples cover their observed process trees. |
 | 5.8 | The Admin tab correctly showed “Service restarted. Sign in again.” The runner now checks that state, redeems a fresh entry and compares the recovered Admin health instance with native CLI health. |
@@ -7925,7 +7925,7 @@ under `iokaio/airk`, the numeric value for
 `AIRK_MODEL_BUILD_INPUT_ASSET_ID` is the uploaded asset's API
 `id` from the release's assets list. No matching ID exists in the observed
 inventory. Manual runs can supply the same ID as `model_inputs_asset_id`.
-[Bundle and acquisition owner](../../../scripts/model-build-inputs.py)
+[Bundle and acquisition owner](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/scripts/model-build-inputs.py)
 
 With both inputs empty, acquisition exits before a download with
 `Authenticated official build-input asset ID is required`. This blocks fresh
@@ -8426,8 +8426,8 @@ the Records UI with CPU-only scoring and sealed the resulting bundle as
 `4a9246899b88662432552c4afcd2163a717259b03bb9da1a86e555d51bcae5ce`.
 The generator and the pinned drift check passed.
 
-[Decision 82's Core read contract](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
-and the [MCP catalog contract](../../../crates/airk-mcp/src/workbench_reads/CONTRACT.md)
+[Decision 82's Core read contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
+and the [MCP catalog contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-mcp/src/workbench_reads/CONTRACT.md)
 give the private owner catalog the `project_list` input and list/2
 result alongside the legacy list/1 and detail. Public MCP retains the
 legacy schemas. Both use the same native read owner under their own
@@ -9441,7 +9441,7 @@ omitted the assertion name. A follow-up got HTTP 409
 and scan order identify the second assertion. Case 6.10 now names its
 assertions and checks for an empty terminal page with a null cursor
 when a continuation remains after the second note.
-[Records browse contract](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
+[Records browse contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
 
 **6.11 was a product layout defect.** The implicit grid track dates to
 `a41086a7f`. `505eb13d5` placed Records in that grid, and the later
@@ -9541,7 +9541,7 @@ existing single-page console test both passed in that run.
 
 The 1.8.223 installed gate returned a provider 400 on all six Copilot model turns. Standalone ACP reproduced the WebSocket rejection on Copilot CLI 1.0.121, 1.0.122 and 1.0.123. Direct prompt mode succeeded over WebSocket with the same read-only restrictions. On 1.0.123, the HTTP override made the same ACP arguments work with MAI Code 2. The paired ACP request IDs are `b69a5789-52b6-461b-ba72-eafa9c7f9a72` for the WebSocket 400 and `ea1703ce-489c-4aa1-a809-57b90a73dce4` for the HTTP model reply. Twelve diagnostic attempts used 1.2923 AI Credits and three premium requests.
 
-The workaround applies `COPILOT_CLI_DISABLE_WEBSOCKET_RESPONSES=true` at Copilot ACP process creation. A native process fixture checks the exact environment entry for Copilot, its absence for Claude, Codex, Grok and Antigravity, and the parent environment. The [Workbench contract](../../../crates/airkctl/src/workbench/CONTRACT.md#acp-clients) records the removal condition. Installed Copilot 6A qualification with the workaround remains pending.
+The workaround applies `COPILOT_CLI_DISABLE_WEBSOCKET_RESPONSES=true` at Copilot ACP process creation. A native process fixture checks the exact environment entry for Copilot, its absence for Claude, Codex, Grok and Antigravity, and the parent environment. The [Workbench contract](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/workbench/CONTRACT.md#acp-clients) records the removal condition. Installed Copilot 6A qualification with the workaround remains pending.
 
 The worker started from `a6401bc20` on `fix/copilot-acp-http` under the verified Windows user `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`, with matching default and Explorer owners. AIRK MCP was unavailable. The worktree-local `target/` uses pinned Rust 1.100.1, Nextest 0.9.148, up to six Cargo jobs and incremental compilation. C: had 579,433,426,944 bytes available at preflight, with 40 GiB reserved for this run above a 150 GiB floor. No paid turns were used for implementation validation.
 
@@ -9863,7 +9863,7 @@ The baseline and revised Workbench and Management captures are in
 `temp/appearance/images/` in the dispatched `wb-appearance` checkout
 (`before-*.png` and `after-*.png`). Each set has eight images for light
 and dark editor themes in both requested modes. The baseline renderers have
-one appearance per theme. The [capture harness](../../../scripts/appearance-review/README.md)
+one appearance per theme. The capture harness
 uses the compiled webviews with fictional host replies and editor color
 tokens. It captures panel content in private Chromium. The PNG hashes and
 test logs are in `temp/appearance/receipts/`.
@@ -9928,7 +9928,7 @@ notification remains visible after the command settles. The read continues
 to associate each retained record with its owning index and can list admitted
 records while search publication is pending. Public MCP keeps its
 single-index listing and its configured disclosure. [CLI and I2 contract](../../../crates/airkctl/src/contract/CONTRACT.md#interface) ·
-[Records snapshot contract](../../../crates/airk-service/src/workbench_records/CONTRACT.md#read-admission) ·
+[Records snapshot contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-service/src/workbench_records/CONTRACT.md#read-admission) ·
 [I3 grant check](../../../crates/airk-service/src/service_runtime/scope_grant.rs)
 
 Execution used Windows `TYAI\tdotn`, SID
@@ -11783,7 +11783,7 @@ All three native jobs in run 48544610730 passed static ORT preparation, and Wind
 
 ### 10 December 2026 — Candle migration plan and frozen reference
 
-On `plan/remove-onnx` from `239da52e9def5407b79b49013605315c5365441a`, the [migration plan](onnx-removal-plan.md) inventories 562 paths and assigns four implementation packages. The FP32 publisher checkpoints require reproducible FP16 conversions. Windows CPU output is frozen for 218 MiniLM texts and 30 gte passages. The native capture selected one test and filtered 1,175. All 30 logits exactly match the independent Windows witness. All ten rankings agree with the FP32 and Darwin controls. Checkpoint, source, build and fixture identities and the exact build command are in the [reference receipt](../../../fixtures/inference-reference/provenance.json).
+On `plan/remove-onnx` from `239da52e9def5407b79b49013605315c5365441a`, the [migration plan](onnx-removal-plan.md) inventories 562 paths and assigns four implementation packages. The FP32 publisher checkpoints require reproducible FP16 conversions. Windows CPU output is frozen for 218 MiniLM texts and 30 gte passages. The native capture selected one test and filtered 1,175. All 30 logits exactly match the independent Windows witness. All ten rankings agree with the FP32 and Darwin controls. Checkpoint, source, build and fixture identities and the exact build command are in the `reference receipt`.
 
 Same-user verification matched the interactive Explorer account, token and default owner to TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002. AIRK MCP was unavailable. The isolated Windows test target used Rust 1.100.1, six Cargo jobs, incremental enabled, debug symbols disabled and a verified CPU-only static archive. The test build took 218.88 seconds, the native test 5.41 seconds. C had 503,039,283,200 bytes free before admission, with a 96 GiB build allowance and 96 GiB allowed for other work above its 150 GiB floor. D had 1,952,290,983,936 bytes free above its 200 GiB floor. After verifying the retained original weights and writer exit, the worker removed the exclusive target and sidecar copies (7,815,276,543 logical bytes). C then had 502,412,996,608 bytes free. The private timing and build/run logs remain under `temp/reference-capture/`. The coordinator independently accepted the reference fixtures and harness. The plan uses clean builds with the default platform C toolchain and limits measurements to Windows and Mac Neo. Package B reads the byte-for-byte frozen publisher FP32 oracle. The next implementation action is the catalog and state-contract handoff in packages A and C. Candle implementation and platform qualification are outside this planning assignment.
 
@@ -12464,7 +12464,7 @@ receipts are under `temp/ui-admin/`.
 
 Phase 1 on `ui/redesign-proposal` started from `6d7714e02`. The [proposal](ui-redesign-proposal.md) records the current screen inventory, 604 individual findings, 15 priorities, service error messages and next actions. The static sample uses the title bar from `dd099df22`. The coordinator identified `5aba71367` as the post-approval implementation base and `a4eacaa05` as the native Help search work to integrate. Owner input during review established IDE density across both appearances.
 
-Verified effective user, interactive Explorer SID and default owner as `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP tools were unavailable in this worker. The audit used checked local source. The [capture sources](../../../scripts/ui-review/proposal/README.md) produced 68 proposed images and one reconstructed baseline. `pwsh -NoProfile -File scripts/ui-review/proposal/render.ps1` used the private headless Edge harness and fictional data. It confirmed profile cleanup and an empty scratch directory. The 69 PNGs use 3,720,814 bytes under `temp/ui-proposal/`. The C: volume had 432,259,391,488 bytes free before capture. The gallery and PNG manifest remain private.
+Verified effective user, interactive Explorer SID and default owner as `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP tools were unavailable in this worker. The audit used checked local source. The capture sources in `scripts/ui-review/proposal` produced 68 proposed images and one reconstructed baseline. `pwsh -NoProfile -File scripts/ui-review/proposal/render.ps1` used the private headless Edge harness and fictional data. It confirmed profile cleanup and an empty scratch directory. The 69 PNGs use 3,720,814 bytes under `temp/ui-proposal/`. The C: volume had 432,259,391,488 bytes free before capture. The gallery and PNG manifest remain private.
 
 Source and visual self-review covered all 17 scenes. The file and dimension audit confirmed 69 unique filenames and 604 file/line references in 69 files. The two Node scripts passed syntax checks. The repository check passed with 4 existing pending Help mappings and 0 mapping errors. This is static proposal validation. Runtime behavior and installed browser/editor parity belong to the later implementation phase. The next action is owner review of the gallery and proposal.
 
@@ -13134,7 +13134,7 @@ record and state schemas have the same shape and version.
   reset is a separate compatibility path. The Inno wrapper still requires
   its original Windows registration to clear before fresh placement.
   [Current pair history](../../../crates/airk-ipc/src/install_reader/history.rs#L33) ·
-  [Schema-1 clean break](../../../crates/airk-service/src/setup_role/predecessor_reset.rs#L37) ·
+  [Schema-1 clean break](https://github.com/iokaio/airk/blob/v1.9.0/crates/airk-service/src/setup_role/predecessor_reset.rs#L37) ·
   [Inno registration](../../../installers/windows/airk-service.iss#L489)
 
 The same-user shell, token default owner and Explorer session matched
@@ -15065,3 +15065,1388 @@ check in `release-version.py verify-published` allows 180 seconds, shorter
 than Marketplace's listing delay; re-running that job alone cannot fetch the
 first attempt's artifact. Linux and macOS published assets were not
 downloaded and re-verified locally.
+
+## 13 December 2026 — Agent CLI updates before 1.9.1
+
+The owner had every agent CLI updated before 1.9.1 work starts, so the plan's G-PROBE check re-qualifies the versions users will have. Each CLI was updated with its own updater, as TYAI	dotn.
+
+| CLI | Before | After | Updater |
+| --- | --- | --- | --- |
+| Codex (standalone CLI that Orca launches) | 0.171.0 | 0.177.4 | `codex update` |
+| Claude Code | 2.1.330 | 2.1.346 | `claude update` |
+| Google Antigravity (`agy`) | 1.5.21 | 1.5.30 | `agy update` |
+| GitHub Copilot CLI | 1.0.125 | 1.0.125 (already current) | `copilot update` |
+| Grok | 1.0.112 | 1.0.112 (already current) | `grok update` |
+
+**Codex.**
+- 0.171.0 refused `gpt-6.3-astra` ("not supported when using Codex with a ChatGPT account").
+- After the update, `orca agent models --agent codex` lists it, and a one-line request ran on it.
+- The Codex app had changed the shared default in `~/.codex/config.toml` to `gpt-6.3-astra`. At the owner's request it is back to `gpt-6.2-sol` (effort unchanged), and a request with no model named ran on Sol.
+
+**Peer plugin.** After the updates, the `peer` plugin 0.2.0 is still enabled in Claude Code, Codex and Antigravity (16 skills in Antigravity), and the 16 linked peer skills still resolve for Copilot and Grok.
+
+**What changed since 1.9 qualification.** Codex, Claude Code and Antigravity changed versions, and Grok 1.0.112 is newer than the 1.0.100 used for 1.9. G-PROBE re-probes each of them before any 1.9.1 package relies on it.
+
+## 13 December 2026 — AIRK 1.9.1 implementation started
+
+**Owner instruction.** "Add those changes to the plan and push the fix branch. Then launch the pairs." It followed a review of the [implementation plan](../../roadmap/1.9.1/impl-plan.md), and it lifts the earlier hold on starting work.
+
+**Plan changes.** Documentation only:
+- a [findings tracker](../../roadmap/1.9.1/findings-tracker.md) that closes the 379 audit findings one by one;
+- a [control record](../../roadmap/1.9.1/impl-plan.md#proof-for-every-changed-control) for every changed control, with proof from a real private service;
+- [end-of-wave checks](../../roadmap/1.9.1/impl-plan.md#end-of-wave-checks) of the user journey and all three platforms;
+- local signed-off commits on package branches, and one-at-a-time landing;
+- a Codex Sol review of lane A's large packages;
+- batched screen approvals;
+- wording corrected from two pairs to three.
+
+**Approvals recorded (G-OWNER).** The instruction approves the fixes as written for the Wave 1 packages that have no open owner decision: WP-05, C-109, C-110 and C-111. WP-05's visible changes still wait for the owner's approval of its scope gallery. C-111 admits no Gemini mode before G-PROBE. WP-21, WP-02 and WP-08 wait for the owner's answers to their open decisions.
+
+**Peer workflow.** The owner's own peer skills (`iokaio/peer-skills-and-workflows-private`, commit `0d853ef`) replaced the earlier copy on all five agent CLIs. Every agent listed all 17 skills once in a fresh session. Peer records stay in the ignored `.peer-skills-and-workflows/` folder of each worktree.
+
+## 13 December 2026 — Wave 1 launched, and owner decisions for WP-21, WP-02 and WP-08
+
+**Launched** from `1d8622c89` in Orca Run `run_c640aec0d783`, each with its own worktree and Cargo target:
+
+| Lane | Package | Host | Dispatch |
+| --- | --- | --- | --- |
+| A | WP-05 | Claude Opus 5.5 (high) | `ctx_059bb55e4f16` |
+| B | C-109 | Codex GPT 6.2 Sol (high) | `ctx_3b2c16486fad` |
+| C | C-110 | Codex GPT 6.2 Sol (high) | `ctx_de55bd1ab17e` |
+
+**Owner decisions.** "all recommended, and fix --show-index in WP-06". This approves the fixes for WP-21, WP-02 and WP-08 with these answers:
+- WP-21: a TypeScript destination catalog with a Rust agreement test; one label per destination, and one term each for attached material, the details disclosure and export.
+- WP-02: clearer `project_capacity_busy` text now, with the full Core message deferred; action errors only beside the control.
+- WP-08: the browser drops the Connection and Sign-in columns; browser agent settings stay read-only and show the terminal command.
+- WP-06: `airk open --show-index` is fixed. It is parsed, documented and ignored today. WP-06's other decisions are still open.
+
+Screens still need the owner's approval before visible changes are built.
+
+**Coordinator decisions.**
+- C-109 routes: `search`, `evidence`, `context`, `activity` and `records` are Workbench views. Management and Help stay the existing `manage/overview` and `manage/help` project addresses. Only `compose` and `records` accept an ID. Lane B holds the contract-generation lock first.
+- WP-05 may also change `AdminPage.for_folder` in `crates/airkctl/src/cli.rs`, one condition in `packages/admin/src/main.tsx`, the generated Admin, CLI and Help outputs, and a new `scripts/appearance-review/capture-projects.mjs`. The folder travels in the page fragment, so it is never sent to the service, and it is removed from the address after the form reads it.
+
+## 13 December 2026 — Decision 110 amended: vector counts are live only
+
+**Finding (lane C, C-110).** `WorkProgress` is persisted and its reader rejects unknown fields. Saved counts would stop 1.9.0 from reading or updating a project's progress if a 1.9.1 activation rolled back; the installer refuses a downgrade, but an executable rollback does not downgrade metadata. This comes from reading the code at `1d8622c89`. The store replay that demonstrates it is part of C-110 and had not been reported when this was written.
+
+**Owner decision.** "Amend with option A": the counts are shown live and never saved. Persisted progress does not change. [Decision 110](decisions.md) and the C-110 and WP-18 blocks of the [plan](../../roadmap/1.9.1/impl-plan.md) are updated.
+
+**Other coordinator decisions since launch.**
+- C-109 may edit `scripts/tests/test_contract_types.py`, `scripts/dev/check-workbench-help.py` and its test. An admitted Workbench view with no screen must be a pending row owned by WP-16.
+- WP-05 may add `scripts/appearance-review/project_console.py` if no existing console driver fits. After scope approval it may admit `packages/ui/src/terms.ts` to the VS Code bundles that use it.
+- WP-21 owns the old project names in Help article text, which no package owned before.
+
+## 13 December 2026 — Laptop evidence and the C-110 request flag
+
+**Laptop evidence (owner, G-EVIDENCE).**
+- Agents were installed in their default locations. The Agents page listed three and showed none as connected. The browser page cannot show a connection in 1.9.0 (cause 3 of the [agent note](../../roadmap/1.9.1/agent-discovery-fix.md)).
+- Project spaces said there were none, so the owner reached the empty-picker dead end.
+- Still missing: the exact Codex, Copilot and Gemini paths; whether the Workbench picker offers Codex and Copilot; whether a reload changes Project spaces; and the Inspect passage and Add to context results. WP-08, WP-10 and WP-11 keep those diagnoses open.
+
+**Owner decision.** Gemini CLI may be installed on this PC for WP-08 and C-111. It is not installed yet.
+
+**Coordinator decision (C-110).** The native Progress request gains an optional `include_vector_counts` flag, default false and omitted when false. Without it, a reply keeps the 1.9.0 shape even during a vector build. No external client sets it. The native file list is reserved for lane C; the generated contract files stay with lane B until it releases them.
+
+## 13 December 2026 — C-109 landed; VS Code agent check found broken
+
+**C-109 landed** at `0c780fb17`. The seven Workbench rail addresses are admitted natively and generated for the browser. Users see no change until WP-16.
+- Review: the Copilot companion reviewed read-only and found two defects, both fixed. It had seen the host's short assessment first, which limits its independence. The coordinator read the full diff and reviewed the contract.
+- Rerun after rebase on Windows: `airk-endpoint` `admin_contract` 28 passed; generator tests 12; Help coverage tests 11; container input tests 14; i2 and i3 drift checks and the Help check clean.
+- Not run: Linux, macOS, a container build and the installed service.
+
+**OWNER-01 (blocker, WP-08).** VS Code **Check installed agents and sign-in** is always refused with `workbench_owner_unverified`, and the page hides the refusal. Cause and fix: [agent note](../../roadmap/1.9.1/agent-discovery-fix.md), cause 3a.
+
+**Lane C.** C-110 holds the contract-generation lock from `0c780fb17`. Its reserved files now include `crates/airk-frontend/src/project_client/status_observation.rs`, so cached status replies never repeat old counts. Quick index status may carry the counts only from a sample the supervisor already holds.
+
+## 13 December 2026 — C-111 landed; WP-08 starts
+
+**C-111 landed** at `5a6b52b76`. It adds tests only: the Gemini permission setting already existed. A hand-written 1.9.0 settings file loads unchanged, the Gemini key saves and reloads, and every Gemini editing level is refused while no mode is qualified.
+- Review: the Copilot companion reviewed read-only with no findings. The coordinator read the full diff and reviewed the contract.
+- The pair ran the tests on Windows on the commit that landed: 4 focused `airk-core` tests, the I2 and I3 schema tests, the native permission cases and both drift checks. The coordinator did not rerun them, because the landed commit is the tested commit. Linux and macOS were not run.
+- Still open: which Gemini modes are safe waits for G-PROBE; refusal through the real CLI belongs to WP-08a.
+
+**WP-05 scope gallery** (22 items) is with the owner. No visible change is built until the owner answers.
+
+**WP-08** goes to lane B. `OWNER-01` comes first, as its own commit, so it can land before the rest of the package. The pair sends the catalog shape to the coordinator before writing contract code.
+
+## 13 December 2026 — Work reorganized by finished screen (decision 113)
+
+**Owner feedback.** "The proposed look nearly identical with no changes." and "Some of the after look good." The WP-05 gallery showed only that package's naming and next-step changes, so the owner could not see or approve a finished screen. The gallery is withdrawn. No visible change from it was built.
+
+**What the check found.** The simplification proposal makes 126 recommendations that change something. The plan carried 90. Of the other 36, ten appear in the After designs.
+
+**Owner decision.** "yes, go ahead with all four": the After designs are the target; work is organized by screen, with browser projects and browser Search first; the ten missing changes are added; new drawings replace the gallery. [Decision 113](decisions.md) and the [Screens section](../../roadmap/1.9.1/impl-plan.md#screens) record it.
+
+**Next.** Lane A draws SCR-01 and SCR-02 as finished screens for the owner. Lane B continues `OWNER-01` and the native agent catalog. Lane C continues C-110.
+
+**Screen approval delegated (owner, 13 December 2026).** "As long as the first few are being done as designed in the initial planning and I approve them, you can approve them all as that will confirm the plan is aligned with the goal." The coordinator reads "the first few" as SCR-01, SCR-02 and SCR-03, both the drawings and the built screens. Until the owner has approved those, the coordinator approves no screen. The [plan](../../roadmap/1.9.1/impl-plan.md#owner-screenshot-approvals) lists what still goes to the owner.
+
+## 13 December 2026 — OWNER-01 command fix landed
+
+**Landed** at `2862b5bee` and `aa7186993`. VS Code **Check installed agents and sign-in** now runs through the verified one-shot command, so AIRK no longer refuses it.
+- **Proof (pair, Windows).** The button's request against a real `airk` process was refused before the fix and returned agent results after it. The result matched a direct `airk workbench clients` read.
+- **Guard.** The route test runs in the extension's normal `npm test` and fails when the old route is restored. The coordinator first returned the change because its guard was outside that suite. The coordinator read both commits and reran the two route tests: 2 passed.
+- **Sweep.** The pair compared every command the extension sends with the native commands that need the owner channel. It found no other wrong route.
+- **Not run.** The full extension suite, an installed VSIX, Linux and macOS.
+- **Still open.** Progress and failure text beside the button belong to SCR-06, so `OWNER-01` stays Open.
+
+**For the owner.** The real-process test needs a debug `airk` built with test support, so no suite runs it. The pair recommends adding it to Windows local qualification. No qualification or CI change has been made.
+
+## 13 December 2026 — SCR-01 choices and WP-08 rulings
+
+**SCR-01 (decision 114).** The owner saw the second drawing set and chose a separate Projects page and all five optional changes. Lane A is adding them. The drawings still need the companion's recheck, the coordinator's comparison and the owner's final approval.
+
+**WP-08 rulings (coordinator).** No code from this list has landed.
+- The agent catalog's row and owner are accepted. It is also generated as a static TypeScript constant, and admitted modes take the platform as a value.
+- The login-shell `PATH` on Linux and macOS stays in 1.9.1. The coordinator first ruled it out, then corrected that because the approved plan requires it. The pair sends a safety design before writing it.
+- Searched folders stay out of the Agents page export, and the page says so.
+- `airk agents hooks remove-all` tries every catalog client and exits nonzero when a removal is refused. The existing command keeps its behavior.
+- On Windows the saved user `PATH` is read with `CreateEnvironmentBlock`.
+
+**SCR-01 drawings approved (owner, 13 December 2026).** "new screens look good -- i think the pairs are on the right track -- i would like to review two more sets before having you take over approval". Set: lane A's `review/scr-01-r2`, 33 drawings in dark and light, source `c0a87d747`, with the decision 114 choices to be added. The browser build starts after the coordinator confirms that the revised set adds only those choices and review corrections. The two further sets are read as the SCR-02 and SCR-03 drawings. This replaces the earlier reading that the owner also approves the built captures of all three screens.
+
+**SCR-01 build started (coordinator, 13 December 2026).** The coordinator looked at all 38 finished drawings of lane A's `gallery/scr-01` in dark and light. The set adds only the decision 114 choices and review corrections. The companion's check is clean. The pair reports 27 passing tests for the Projects address in `400d3d5c5`; the coordinator read the commit and did not rerun them. The local model check moves to SCR-08, because S-014's second half had no package.
+
+**SCR-02 drawings approved (owner, 13 December 2026).** "approved, yes to one list" (decision 116). Set: lane A's `gallery/scr-02`, 21 finished drawings in dark and light. The coordinator looked at all of them beside After panels 01 and 05 first. The companion found eight problems in the first version, and its recheck found none open. Lane A adds the single activity timeline, and the coordinator confirms that revision. SCR-03 is the last drawing set the owner asked to see.
+
+## 13 December 2026 — C-110 landed
+
+**C-110 landed** at `5704faadc`. While a vector build runs, the service now reports how many files are selected and how many are complete. The counts are live only: nothing is saved, and a reply carries them only when the caller asks. Users see no change until the screens that show them are built (WP-18).
+- **Review.** The coordinator read the full diff, reviewed the contract and found no defect.
+- **Coordinator rerun on Windows, on the commit that landed.** Clippy for 11 crates clean; 62 selected native tests passed; I3 drift check clean.
+- **Pair results.** 14 tests with the published Explorer reader passed.
+- **Not verified.** Nobody has watched the counts rise in a real build. Other installed extension versions, upgrade and rollback, Linux and macOS were not run. WP-18 acceptance must include a real build whose counts rise on a public transport.
+
+**Next.** Lane B rebases and takes the contract-generation lock for the agent catalog. Lane C starts the WP-18 kernel events.
+
+**SCR-03 drawings approved (owner, 13 December 2026).** "approve the SCR-03 drawings, yes to all three" (decision 117). Set: lane A's `gallery/scr-03`, 37 finished drawings in dark and light. Before the owner saw them, the coordinator looked at all 37 in dark and 18 in light beside After panels 02 and 10. The companion found five defects in the first set and two small ones in its recheck. All are fixed, but the companion has not seen the last two corrections. The coordinator also confirmed the SCR-02 revision with one activity list, from drawings 19, 20 and 22 in dark and 23 in light.
+
+**Hook removal is refused in an ordinary home (WP-08 finding, present in 1.9.0).** AIRK edits an existing agent settings file only when its folder is in a Git worktree that ignores `.airk/agent-edits`. `~/.claude`, `~/.codex` and `~/.copilot` normally are not. From the code, Connect and hook add use the same check; lane B is reproducing each case in private homes. The check stays as it is until the owner decides.
+
+**Decisions delegated (owner, 13 December 2026).** "You can approve these from now on. Go with your best recommendation and if you are unsure, ask Codex to validate and if you can't make a decision together, then bring it to me, otherwise get all the work down as best you can." The coordinator now decides open 1.9.1 questions and records each one as a coordinator decision. When unsure, it asks Codex, and takes only an unresolved disagreement to the owner. The coordinator reads this as not covering a PR, merge, publication, deployment, the announcement or the paid-test budget. This includes the agent settings refusal above, once lane B's evidence is in.
+
+**WP-08 Mac batch (coordinator, 13 December 2026).** At lane B's commit `cb90dda09`, 22 of 22 selected tests passed on macOS 26.5.1, Apple silicon: `airk-process` 5, `airk-core` 13, `airk-https` 4. They use stand-in shells and test folders. Finding real installed agents on macOS was not tested.
+
+**WP-18 native part landed** at `b10356c19` (decision 119). A vector build now reports "Embedding" while it computes vectors, and each committed batch counts as one publication. A rebuild that embeds inline keeps its earlier accounting. Users see no change until SCR-08 and SCR-09 show it.
+- **Watched in a real build (pair, Windows).** On a private service, a 192-file vector build read through the public `airk session` transport showed 32, 64, 96, 128 and 160 of 192 files, with publications 1 to 5. The counts were absent after the job ended and after a restart. This closes the proof C-110 landed without, on Windows only.
+- **Review.** The Copilot companion reviewed read-only and has no open finding. The coordinator read the full diff and the live record, rebased onto documentation-only changes, and reran the 27 selected kernel tests: all passed.
+- **Not run.** Linux, macOS, an installed service, and upgrade or rollback.
+
+**Recovery copy message (coordinator ruling, WP-08).** A successful edit of an existing agent settings file returns an optional `recovery` object with the copy's path and a message. It is added to the local command result only, and no generated schema changes. The plain text output shows it too. SCR-06 must show it on the Agents pages in the browser and VS Code.
+- **Exports (coordinator ruling).** When a user copies or downloads the result of their own Connect, repair or removal, it keeps the recovery copy's path. That result already names the settings file. The path stays out of support diagnostics, logs and the installed-agent export. SCR-06 must say that the downloaded result includes local paths.
+
+**SCR-09 terminal drawings approved (coordinator, 13 December 2026).** The coordinator looked at all 23 scenes and approved them for implementation with these corrections, to be shown in the built captures:
+- Enter runs `refresh` and `next` in the index picker, and the prompt says Enter. F2 keeps working.
+- The running-turn screen says what the first and second Ctrl+C do.
+- `/help` lists F6 and F8 if they still work, because the footer no longer shows them.
+- Each permission level has one name on every screen.
+- The refusal on screen 20 and the Linux browser helper failures on screen 16 say what to do next.
+- A finished vector build row uses a sentence, not raw JSON.
+- The context and removed-item limits follow decision 123.
+
+**WP-08 agent settings edits, review of `755056250` (coordinator, 13 December 2026).** The coordinator read the full change for decisions 120 and 122 and sent three corrections to lane B:
+- The edit refused when any `GIT_` variable was inherited. Claude Code sets `GIT_EDITOR` and VS Code's terminal normally sets `GIT_ASKPASS`, so Connect would fail there. Harmless names go on an exact allowlist; every other `GIT_` name still refuses and is named.
+- The notice says the user can delete the recovery copy, but its folder still counts toward the limit of 16 copies. The notice must name the folder, and the limit message must say where the copies are and what to delete.
+- A code comment ended up on the wrong function.
+
+On the Mac, 31 of 31 selected tests passed at that commit (macOS 26.5.1, Apple silicon). An earlier run failed 27 of 31 because the coordinator's temporary folder had an inherited access list that the fixtures refuse; no code changed between the runs. The three corrections are in `6522eed74`. The coordinator read them and reran the same selection on the Mac: 34 of 34 passed. The Linux run, the Help refresh and the lane's handoff are still to come.
+
+**WP-08 handed off at `a2af023b2` and returned for one fix (coordinator, 13 December 2026).** The coordinator read all 13 commits. One defect blocks landing: on Windows, AIRK reads the small `.cmd` files that npm writes to find an agent, but the reader rejects the form that released npm versions write for Node programs. Gemini would never be found, and neither would Codex or Copilot under a custom npm folder. The pair's tests used text that no released npm writes. The coordinator found it by comparing the code with npm's published source and with real files on the owner's PC. Lane B corrects the reader and proves it on a file that npm itself writes. There are no other open findings.
+
+**WP-08 native part landed** at `d60b79618`, 15 commits (decisions 113, 120 and 122). AIRK now has one native list of agents, finds agents in more install locations and reports where it looked. `airk agents hooks remove-all` removes AIRK's hooks for every client without a running service. Connect and hook edits work on existing settings files outside Git and in Git projects that qualify, and say where the earlier settings were kept. Users see the new agent list and folders searched only when SCR-06 shows them.
+- **Review.** The coordinator read every commit. Lane B's Copilot companion reviewed the discovery and contract code read-only; it did not review the settings edits for decisions 120 and 122, which the coordinator reviewed instead.
+- **Fixed during review.** Harmless inherited `GIT_` variables no longer block an edit. The recovery message names the folder to delete, so the limit of 16 copies can be cleared. The reader of npm's `.cmd` files accepts the forms npm has released. Recovery paths are shown without the `\\?\` prefix. Two tests that expected the old refusal now use a project type that still refuses, and a third checks the new recovery result.
+- **Windows.** At `a9f39c6f1` the coordinator ran the library suites of `airk-core`, `airk-process`, `airk-https`, `airk-endpoint` and `airkctl`: 1,170 of 1,171 passed. The failure led to the last commit, after which lane B ran all 510 `airkctl` library and integration tests: all passed. Contract, Help, Admin, self-spawn and repository checks passed.
+- **Linux (WSL).** Selected tests only: 22 for discovery, 30 and 8 for settings edits, 2 for the last commit. All passed.
+- **Mac.** Selected tests only: 22 at `cb90dda09` and 34 at `6522eed74`. All passed. The two later commits change Windows paths and file reading.
+- **Not run.** Full Linux and macOS suites, real agents installed on Linux or macOS, the published 1.9.0 extension against this build, the installers, and CI.
+- **Left for later screens.** SCR-06: the Agents pages, progress and errors beside the check button (`OWNER-01`), and the recovery message. SCR-10: calling `remove-all` from the installers. WP-08a: starting Gemini from Workbench.
+
+**SCR-01 live journey rulings (coordinator, 13 December 2026).** The index page now really switches meaning-based search off and on, so the live test compares the settings before and after.
+- **May differ on the switched index:** the version, which must rise and agree everywhere it appears, the new epoch, and later ready times.
+- **May differ on any index:** used bytes, within the unchanged limit, and free-disk figures. Any other difference fails the test and names the field.
+- **Read dropped during a change.** The service drops a settings read without a reply when the catalog changes while it answers. The page repeats such a read up to two times before it says "Not reported". It never repeats a change.
+- **Deferred.** The service describes that dropped read as "outcome unknown" and not retryable, which is misleading for a read. Changing the reply stays out of 1.9.1.
+
+**SCR-09 built terminal, first review (coordinator, 13 December 2026).** The coordinator read the captures and the code at `0e4a4bb45` and approved the captures for the screens built so far. Screens 06 and 19 wait for SCR-01. The branch went back to lane C for these corrections before landing:
+- **Pasted text on Windows may still run a command.** The code treats matched key-down and key-up records as typing. The coordinator expects Windows consoles to send pasted text in that form, and Enter now runs slash commands. The pair must first reproduce or disprove this with a private console, then fix it. This is not yet confirmed by a test.
+- **F2 no longer runs a command that contains pasted text.** It ran one in 1.9.0, and commands that take an ID or a path need it. Enter on pasted text still only previews.
+- **The message for a missing agent is wrong in one case.** It says none is installed when one was found but its permission check failed.
+- **`airk index status` text output is now a sentence.** Scripts and tests that read the old text must ask for `--output json`.
+- **Still needed:** a live capture of Ctrl+C stopping a turn, and one of the project picker refreshing.
+
+Pasting by hand in Windows Terminal and conhost, a real browser launch and a signed-in browser page go on the owner's hand checklist.
+
+**SCR-06 drawings approved with corrections (coordinator, 13 December 2026).** The coordinator checked all 49 frames in dark, and samples in light and at the narrow width. Building starts after SCR-01 lands. The built pages must:
+- open each review and result beside the button that started it;
+- show each agent's own manual entry, because one drawing showed the Codex entry for Claude Code;
+- give Agent profiles its own title, a link from Agents and a way back;
+- when VS Code does not find an agent, say that it may still be installed and where to see the folders searched;
+- keep agents that Workbench cannot start out of the Workbench picker.
+
+**SCR-09 second review (coordinator, 13 December 2026).** At `af30467b6` the pair reproduced the paste defect in a private Windows pseudoconsole: one pasted line ran a search. After the fix every pasted line stayed in the input box at 80 and 120 columns. The pair reports 509 of 509 `airkctl` tests passed. The coordinator read the changes and approved them, with these points to finish before landing:
+- up to three characters read together with no line break count as typing, so fast typing is not taken for a paste;
+- test scripts that type without gaps use F2;
+- one live capture shows Ctrl+C stopping a turn, using the test-only launcher and a stand-in agent.
+
+**SCR-09 Terminal landed** at `7d791281a`, 18 commits. It is the first of the ten screens, without two parts that need SCR-01: the F4 setup key in the project picker and the messages of `airk open`.
+- **What changed for users.** Enter runs a typed command. Pasted text waits for review and never runs by itself. Ctrl+C stops a turn, and twice when idle it exits. The picker explains wrong entries and refreshes in place. With no usable agent the terminal opens for search only and says why. `airk workbench --web` gives a reason and a next step for each failure. Removed evidence can be restored (decision 123). `airk index status` prints a sentence, and `--output json` gives the full status.
+- **Found in review and fixed.** Pasted lines could run commands on Windows. F2 refused commands with pasted text. Fast typing could be taken for a paste. The Help topic was over the 2,000-byte limit, so it is now three topics.
+- **Windows checks on the landed commit (coordinator).** Clippy for `airkctl` and `airk-mcp`, 736 of 736 tests of both packages (20 skipped by the profile), the VS Code compile and the repository check passed.
+- **Reported by lane C on the same code before the last rebase.** 33 of 35 `airk-cli` command and error tests; paced private journeys for search, stale passages, delayed Send, Stop and exit; 29 console control observations.
+- **Open, not caused by this change.** Two `airk-cli` replacement tests cannot set up their fixture with a split runtime. The role-board 03 fixture's Codex process does not start. Role board 11 shows a relative `case-outputs/` path where its check expects only the file name. Lane C diagnoses all three in the follow-up.
+- **Not run.** Linux, macOS, the installed product, CI.
+- **Owner hand checks on the candidate.** Paste several lines, one of them `/send`, with right-click and with Ctrl+V in Windows Terminal and in conhost. Open `airk workbench --web` in a real browser and sign in.
+
+The tracker rows name the commit but stay Open until their closing check.
+
+**Terminal boards 03 and 11: newer rule applied (coordinator, 13 December 2026).** The 1.9 design boards show a short decision ID before a save and a short run ID in a qualified case. The owner's later rule of 10 December keeps internal IDs out of what users read, so neither ID is shown there. F3 keeps the full details. Board 11 shows the output's file name, as designed. The checks in `scripts/ui-review` are corrected to match, and still prove from the native result that nothing is saved before F2 and that the saved decision is the reviewed one. The board files stay as dated records. The board 03 fixture now starts its Codex process and completes the turn (reported by lane C).
+
+**SCR-10 installer drawings approved with corrections (coordinator, 13 December 2026).** Drawings 01 to 17 are in lane C's gallery folder `scr-10`. Corrections: the plan page no longer points at folders it does not list; after an upgrade or repair the ending says that indexes and settings were kept and offers to open Management, not to add a first folder; each ending claims only what that setup did; and the `airk workbench --web` line says to index a folder first and run the command there. The macOS name of the login setting is unverified. The owner sees the built result.
+
+**Linux and macOS cannot upgrade in place (found 13 December 2026, open).** Lane C found that native setup upgrades or repairs in place only for Windows installer installations. The coordinator confirmed in the source that Linux and macOS package installations also cannot be uninstalled with their data kept: `airk service uninstall --yes` refuses and asks for `--purge-indexes`. So going from 1.9.0 to a newer version there deletes the indexes, settings and records. The published 1.9.0 READMEs for both platforms say that setup upgrades in place and keeps the indexes, which is wrong. Evidence is from source reading, not from an installed run. Lane B is sizing a fix without editing anything. The owner decided the same day that 1.9.1 fixes it (decision 131). Until the native design is approved, SCR-10 writes no upgrade text for Linux or macOS.
+
+**User testing answers (owner, 13 December 2026).** Paid model calls: $200 at most. Astra may use this PC at any time, since it is not in use for anything else now. The connection tests may change the real Claude Code, Codex and Copilot settings, and must change them back afterwards. The test build may replace the AIRK installed on this PC. The owner will make one brief pass on the Mac, and the run does not stop for it. [Run plan](../../roadmap/1.9.1/user-test-run.md)
+
+**Interim setup compares the wrong file (found 13 December 2026, deferred after 1.9.1).** `crates/airk-cli/src/standalone_setup.rs:138` expects the running service to match the `main_name` file, which is the `airk` command in a split installation. It therefore refuses a split payload before it changes anything. Only the internal `setup-interim` role reaches it. The installers and `airk service setup` do not, so no user is affected. Next step: choose the service file by schema, or remove the interim route. Lane C corrects the two service activation tests in `airk-cli` that made the same mistake.
+
+**SCR-09 follow-up reviewed, returned with corrections (coordinator, 13 December 2026).** Head `48312512d`. The terminal now says what it is doing before each read that can take time. The two replacement tests, the two activation tests and boards 03 and 11 pass. Before it lands, the arrow keys must stop replacing the list with the notice.
+- **Gap found in landed work.** The full `airk-cli` suite has three failures: 681 of 684 passed. They come from 1.9.1 work that landed earlier: a Help page that is one line shorter, a new recovery value in the agent connect result, and a difference in the progress read between the browser and VS Code whose cause is still unknown. The coordinator's landing checks for SCR-09, and the earlier ones for WP-08 and C-110, did not include this suite.
+- **Rule from now on.** A landing that changes Help, command output, a control message or a native contract also runs the full `airk-cli` suite with a service and command pair built from the same source.
+- **Follow-up for SCR-06.** When Git is slow, connecting an agent is refused safely, but the message says that Git "did not complete within the archive proof". It needs plain words and a next step.
+
+**SCR-09 follow-up landed (coordinator, 13 December 2026).** Landed at `054f213a0`, rebased without product changes from lane C's reviewed head `de2dd11c6`.
+- **Corrections.** The Up, Down and Full keys keep the current panel on screen while the service checks the project scope. A test holds the service reply and looks at the visible frame. The agent connection test now expects the recovery copy and compares its bytes with the earlier settings.
+- **Suite failures explained.** The commands Help page is one line shorter because the standalone `workbench send` command is no longer listed. The progress difference was in the test's replay only: the shared Admin route always asks for vector counts, for the browser and for VS Code. Product behavior there did not change.
+- **Checks.** Coordinator, on the landed commit: `airkctl` Clippy passed and 528 of 528 tests passed (20 skipped). Lane C, on `de2dd11c6`: the three corrected `airk-cli` tests, Clippy for both crates and the repository check passed. The full `airk-cli` suite has not run since the corrections; it runs at the end of SCR-10.
+- **Where landing tests run.** Tests that need a private folder refuse the main checkout's `target` and `%TEMP%`, because other accounts can write there. Use a target folder under the local profile that only the owner can write to. No permissions were changed.
+
+**Linux and macOS upgrade, step 1 approved (coordinator, 13 December 2026).** Lane B's commit `0280b1a23` on `fix/1.9.1-unix-upgrade`; not landed. Setup now accepts an upgrade or repair on Linux and macOS when the same kind of installer, the same five folders and the recorded program files all match. Lane B ran 77 scoped tests; no installed upgrade has run on either system.
+- **It lands with step 2.** Alone it would accept an upgrade that the installers cannot yet carry out.
+- **Refusal messages returned for rewording.** Each command needs a sentence that says what it does, and `ls -la` is not a next step for a user.
+- **Requirement added for step 2.** An interrupted upgrade can no longer be taken over by another setup. It must therefore finish, or print the one command that finishes it, when the same package is run again later, when the download is gone, and when a newer package is run.
+
+**SCR-10 installer guidance landed (coordinator, 14 December 2026).** Landed at `1babc4b06`. Windows setup shows the plan before it changes anything, ends with a useful next action and offers to open AIRK Management. The Linux and macOS installers end with commands that work from the folder and PATH the user has. The READMEs no longer promise an upgrade that did not exist.
+- **Corrected in review.** The macOS resume command now uses a full path, because the earlier one failed from any other folder. About 200 lines of report parsing in the Windows uninstaller were replaced by one fixed log sentence.
+- **Checks.** Coordinator, on the landed commit: 373 of 373 `airk-mcp` and `airk-frontend` tests, the installer source and package tests, and the repository check passed. Lane C: the setup script compiles, and the full `airk-cli` suite passed 683 of 684.
+- **The one failure is in the test.** `actual_helper_retention_migration_rebinds_evidence_without_new_embedding_inputs` stops when the service answers `registry_busy` with a retry time, which a real client waits for. It passed in the earlier full run. Two other cases failed only in that earlier run: `agent_reads_use_the_configured_scope_or_a_workspace_default` and `airkctl_resolves_the_project_its_folder_names`. Lane C finds the cause of all three next.
+- **Not proven.** No installer has run. The real Windows pages in dark and light, the Start menu entry, the uninstall step and the macOS login permission are checked with the installed test build. The steps are in lane C's report.
+
+**A busy service can look like a refused read (found 14 December 2026, fix authorized by the coordinator).** When the service is busy while it sets up a read, `selection_backing` in `crates/airk-service/src/service_runtime/tools_call.rs` reports `scoped_read_unavailable`, which tells the user that the index cannot be read. The contract says that a temporary condition keeps its retryable code. Lane C found it while tracing an intermittent test and fixes it for 1.9.1 with an existing code, so no message format changes. The test failure is consistent with this cause, but its log does not prove it.
+
+**Container build list corrected (coordinator, 14 December 2026).** WP-08 added the test file `agent_inventory_cases.json` without listing it in the container build inputs, so its check failed on the integration branch. Lane A found it. Fixed in `085b1b5e3` in `Dockerfile`, `.dockerignore` and `scripts/container-inputs.json`. No container build was run.
+- **Why it was missed.** The coordinator's landing checks did not include the Python script tests.
+- **Rule from now on.** Each landing also runs all tests under `scripts/tests`, after compiling the extension. On this branch 1,392 were selected and 18 skipped. The only other failures came from missing extension dependencies in the main checkout, and those tests passed once the extension was compiled.
+
+**Linux and macOS upgrade, step 2 reviewed and returned (coordinator, 14 December 2026).** Lane B's head `b638dd658`. Setup now keeps a verified private copy of the new package, replaces Linux files one at a time, swaps the whole signed app on macOS, and keeps the original request until the new service is healthy. Lane B ran 16 native tests and the wrapper tests on Windows. The Linux and macOS code has not been compiled, and no installed upgrade has run.
+- **Corrections requested.** An upgrade that fails before it changes anything must leave the old AIRK able to start. Setup checks free space before it begins. Leftover probe folders must not block a retry. The recovery command must end with the same plain text as the installer.
+- **Next.** Source checks on the Mac and in a disposable Linux container, then a fresh independent review. The earlier review seat was stopped because it twice wrote files when asked only to read; its changes were removed before the final checks.
+
+**Orphaned script test (found 14 December 2026, deferred after 1.9.1).** `scripts/tests/test-aws-unique-source-corpus.ps1` loads a script that was deleted with the Arbiter engine, so it cannot run. It does not affect the product. Next step: remove it and record the reason.
+
+**Busy reads and the intermittent tests landed (coordinator, 14 December 2026).** Landed at `119584137`. When AIRK is busy before a read starts, the command line, the terminal, the browser, VS Code and connected agents now say that AIRK is already handling other work and to try again. AIRK does not repeat the read by itself, and reads that must be refused are still refused. Browser Search also keeps the message that an index needs rebuilding, which it used to drop.
+- **Tests.** One test now waits when the service says it is busy, and one waits until two observations agree. The third was consistent with the product defect, which is fixed; its old log does not prove the cause.
+- **Checks.** Coordinator, on the landed code: 1,174 `airk-service` tests, 686 `airk-https` and `airkctl` tests, Clippy for the three crates and all 1,392 script tests passed. Lane C: the full `airk-cli` suite passed 685 of 685.
+- **SCR-06 started in lane C.** Files that SCR-01 also changes wait for its landing. The coordinator approved the texts for an agent that Workbench cannot start, for slow Git and for an agent that VS Code does not find. VS Code opens the folder and then asks for the project, because it cannot carry the choice into a new window. The browser offers the command to copy until a Workbench helper runs, because it cannot start one.
+
+**SCR-01 browser projects and indexes landed (coordinator, 14 December 2026).** Landed at `55b767a9a`. A person who adds a folder now sees its project without a reload and can open it in the Workbench. Projects has its own page, an index says which project makes it searchable, and the old names are gone from these screens.
+- **Review.** Lane A's Antigravity companion found six blockers in two rounds, and all were fixed. The coordinator reviewed the code and the 38 captures in dark and light, and accepted the listed differences from the drawings.
+- **Checks.** Coordinator: Clippy and the native tests for `airkctl`, `airk-endpoint`, `airk-https` and `airk-mcp` passed, as did 561 VS Code package tests (2 skipped), the script tests and the repository check. In the browser package 660 of 667 passed, 4 were skipped and 3 timed out while the PC was busy. The two files with the timeouts then passed alone, twice. Lane A: the full `airk-cli` suite passed 685 of 685 (18 skipped). Its native source was the landed one; the worktree also held the first SCR-02 page commits.
+- **A defect in Agents.** When AIRK cannot save a recovery copy, the Agents page no longer says so. Two earlier commits caused it, not SCR-01. Lane C fixes it under decision 134.
+- **Not run.** The installed suite, Linux and macOS, and the VS Code packaging check.
+- **Findings.** Nine are closed with a named test. Nine more are built and stay open until lane A names their proving tests.
+
+**Linux and macOS upgrade in place landed (coordinator, 14 December 2026).** Landed at `c870348b3`, nine commits, under decisions 131 to 133. AIRK prepares and verifies the new package before it stops the old one, checks free space first, and prints the command that finishes an interrupted upgrade.
+- **Review.** An independent Copilot review found one release blocker on macOS: the recovery command's own program could change during the swap. It was fixed and rechecked. The coordinator reviewed all changes.
+- **Checks.** Coordinator, on Windows: Clippy and all 1,730 selected `airkctl` and `airk-service` tests, 1,395 script tests (17 skipped) and the repository check passed. Lane B: Clippy and 90 of 90 focused tests on the Mac and in a Linux container.
+- **Full `airk-cli` suite.** Coordinator, on `c71134d0e`, while three lanes were also using the PC: 681 of 685 passed and 18 were skipped. The four failures passed when run alone, one after the other. Two had stopped at a "busy" reply, one read had reached its time limit, and one compared two snapshots of a job that had moved on. An earlier run failed 86 tests because the coordinator gave it a temporary folder that the tests refuse; it says nothing about the product.
+- **Tests to correct.** `headless_workflow_exercises_query_and_management_commands` and `airkctl_usage_documents_match_airk` must wait when AIRK says it is busy, as a person would. `airkctl_tools_shell_matches_airk` must not compare the progress of a running job. Lane C does this after SCR-06.
+- **Not proven.** No installed upgrade from the published 1.9.0 has run. That needs the test build, and on macOS a package signed with the Developer ID. Two of the interruption points still need a rehearsed trigger.
+- **Known limit.** An empty unused staging folder with no recorded request is reported and kept, not removed.
+
+**Browser tests no longer start Edge on this PC (14 December 2026).** The tests start Microsoft Edge with a new profile each time. Edge then tried to sign in to the Windows account, and dozens of error windows ("too many requests", `0x80860010`) stayed open on the owner's desktop. Two Edge switches did not stop them, so that change was not kept. All lanes and the coordinator now set `AIRK_BROWSER` to the Playwright Chromium, and no window has appeared since. Checks that need Edge or a real VS Code window wait for a time that the owner agrees to. The test scripts still choose Edge when the variable is not set; changing that default is an open question for the owner.
+
+**Gemini CLI removed from 1.9.1 (14 December 2026, decision 135).** The owner had meant Google Antigravity. Nothing of WP-08a was built. Lane B starts SCR-07 instead, with drawings of the VS Code side bar and setup.
+
+**Chromium becomes the default for the test scripts (14 December 2026, owner).** Edge will start only when somebody names it. Lane B makes the change on its own branch. The `npm test` jobs in hosted CI run on Linux, where the scripts find no browser, so they already skip the browser tests. That was so before 1.9.1 and does not change. Running them in CI is a question for the owner after 1.9.1.
+
+**SCR-07 drawings approved with corrections (coordinator, 14 December 2026).** The coordinator looked at all 60 states of the VS Code side bar, status bar, walkthrough, setup and Command Palette. The main corrections: a state for a first index that is being built, rows that say plainly when a step is not done, no repeated messages, and a Management menu that does not scroll sideways. Decisions 136 and 137 record the rule for clearing a failed installation and the list of recent projects. Lane B makes the Chromium change first, then builds the parts of SCR-07 that no other lane holds.
+
+**Chromium default landed (coordinator, 14 December 2026).** Landed at `9da6adcc2`. Browser tests, page captures and the browser suites now look for the Playwright Chromium. `AIRK_BROWSER` still names another browser. Edge runs only when the caller passes `-Edge` with the path to its program; the scripts never fall back to it. The change touches tests, scripts and documents, not the product.
+- **Checks.** Coordinator, on the landed code with `AIRK_BROWSER` not set: 561 of 563 VS Code package tests passed and 2 were skipped; 668 of 672 browser package tests passed and 4 were skipped; 1,395 script tests passed (17 skipped); the repository check passed.
+- **Not run.** The two suites that need Edge, and any test in a real VS Code window.
+
+**SCR-07 revised drawings approved (coordinator, 14 December 2026).** The coordinator looked at the 33 changed frames in dark and light. Three small corrections go into the build: no "becomes available" line beside a button that is already enabled, plain words in the Help setup text, and "No project" in the picker when the service is stopped.
+
+**SCR-07 VS Code setup, part one, landed (coordinator, 14 December 2026).** Landed at `79d4d79bd`, eight commits. The status bar says what is wrong and its click fixes it. The side bar stays open and has Setup, Open and Recent projects. Commands stay in the Command Palette in an untrusted window and explain what they need. Automatic installation lists every unmet need at once, and a failed installation can be reviewed, checked again and cleared under decisions 136 and 138.
+- **Review.** The coordinator reviewed every change and returned it twice. Grok 4.6, which wrote none of it, reviewed it independently. Its main true findings were a recorded attempt that could never end, a second window that overwrote the first window's record, double messages and a missing Open Agents row. All were fixed, with a test that failed before the fix for the first three. Rejected: a check without a time limit, because each native step stops after 15 seconds, and the old side bar text, because the approved drawing has it.
+- **Checks.** Coordinator, on the landed code: 629 VS Code package tests passed (2 skipped), 668 browser package tests passed (4 skipped), 1,395 script tests ran without a failure (17 skipped), and the repository check passed.
+- **Not proven.** No real VS Code window, two windows at once, or real installation was run. The native setup lock refuses a second installer; that was read in the source, not run.
+- **Open.** Index, project, recent-project and agent facts, so the last three Get Started steps cannot complete yet. The old launcher and the hidden records command go after SCR-02. Fourteen findings are closed with a named test.
+
+**Shared setup list landed early (coordinator, 14 December 2026).** Landed at `440d0b52a`, two commits that lane A wrote for SCR-02. One shared list now says what is set up, what is next and what AIRK has not checked. No screen uses it yet. It landed before SCR-02 so that lane B can build the rest of the VS Code side bar, status bar and Get Started steps. The new page addresses of SCR-02 wait for their pages.
+- **Checks.** Coordinator, on the landed code: 629 VS Code package tests passed (2 skipped), 1,395 script tests ran without a failure (17 skipped), and the repository check passed. In the browser package 671 of 678 passed, 4 were skipped and 3 reached their waiting limit while three lanes were using the PC. Their two files, `workbenchSearch.dom.test.mjs` and `workflowLifetime.dom.test.mjs`, then passed alone three times, 15 of 15 each time.
+- **Browser tests that fail under load (open).** Different browser tests reach their waiting limit in some full runs and pass when run alone. This has now happened in three landings. The results fit a busy PC, but do not prove it. Before the candidate, the full browser package must pass on a quiet PC. If a test still fails there, its waiting limit or the page must be corrected.
+
+**SCR-06 returned for corrections (coordinator, 14 December 2026).** Lane C handed over `abe6e655e`. The settings-file changes, setup actions and progress reads were accepted. The VS Code Agents page was not: it still had the old layout instead of the approved rows with Connect and Agent settings, and the handover did not say so. Lane C now compares all 48 drawings with the build and lists every difference.
+- **Independent review.** Grok 4.6, which wrote none of it, asked for changes. Accepted: an unconfirmed edit shown as "Could not change" (decision 139), disabled buttons without a reason, the Connect Coding Agent command losing the manual steps, a folder default written after the open folders changed, two old Gemini labels, and a Unix test that still expects old text. Rejected: offering the kept copy as the earlier settings after an unconfirmed edit, and two requests for changes that the source does not need.
+- **Still to run.** The full `airk-cli` suite before landing, and the corrected Unix test on Linux before the candidate.
+
+**Browser test cleanup corrected (coordinator, 14 December 2026).** Landed at `c377075ab`. After a browser closes, a test helper checks that its temporary profile is free. When Chromium deleted a cache file during that check, a test that had passed was reported as failed; lane A saw it in 2 of 100 browser tests and lane C saw it once. A vanished file now counts as free. Errors such as access denied still fail, and no time limit changed. It touches tests only.
+- **Checks.** Coordinator, on the landed code: 12 of 12 helper tests, 629 of 631 VS Code package tests (2 skipped) and the repository check passed.
+- **Open.** In the one full browser package run by lane B, 674 of 679 tests passed, 4 were skipped and 1 hung until the lane closed its browser by hand. The test server seems to wait for a browser that closes only afterwards. Lane B proves the cause and corrects it. It is separate from the tests that reach their waiting limit on a busy PC.
+
+**SCR-07 part two returned (coordinator, 14 December 2026).** The side bar, status bar and Get Started steps now read real setup facts. The coordinator accepted `49dc97598` after two rounds. Grok 4.6, which wrote none of it, then found that the reader expects a different reply from `airk index status` than the program gives, so a finished index would never show as ready. The coordinator had missed it, and the tests passed because their sample reply was written by hand. The correction must use retained native replies in its tests and show one real read against a private service before it lands. Also accepted: a second read during Check again, and a wrong sentence when no folder is open. Known limit: two windows that open projects in the same moment can lose one recent project.
+
+**SCR-02 built screens approved with corrections (coordinator, 14 December 2026).** The coordinator compared the 24 built screens with their drawings in dark, and looked at three small screens without a drawing: an open file, unindexed folders, and the question before a project switch. Corrections: a name for the score, the target project in the switch question, link color in notices, wording for an open file, no ring on headings, and line breaks in long paths. The code review follows at handover.
+
+**Hanging browser test corrected (coordinator, 14 December 2026).** Landed at `9b7e69bf9`. Some test servers waited for the browser to close its connections, while the browser was closed only after them. The servers now end their open connections. It touches tests only, with no new time limit or retry.
+- **Checks.** Coordinator, on the landed code while three lanes were working: 629 of 631 VS Code package tests passed (2 skipped), 675 of 679 browser package tests passed (4 skipped), and the repository check passed. This is one clean full run. The quiet-PC run before the candidate stays required.
+
+**Updating an open VS Code window from 1.9.0 (coordinator, 14 December 2026).** A running extension loads a new version without a reload only if it accepts every file name in it. The rule in 1.9.0 would have refused two new files of SCR-06, kept the old screens and written that only to its log. Lane C moved that code into names that 1.9.0 accepts and adds a test with the published 1.9.0 rule. The installed upgrade plan has a new step: install 1.9.1 while a 1.9.0 window is open, before and after a reload. It has not been run.
+
+**SCR-07 VS Code setup, part two, landed (coordinator, 14 December 2026).** Landed at `9bf875171`, six commits. The side bar, status bar and Get Started steps now show whether the open folder is indexed, whether text search is ready and whether the folder is in a project.
+- **Live proof.** Lane B's maintained driver in `scripts/ui-review/setup-readiness/` ran the real reader against a private service with 1,600 files. The reader reported "building", its own timer fired once, it reported "ready", and no timer was left. The coordinator read the raw replies. The run found one more defect: a text job that waited behind model setup was not seen as a build. It is fixed, with a test that fails without the fix. The test replies now come from this run.
+- **Checks.** Coordinator, on the landed code: 659 of 661 VS Code package tests passed (2 skipped), 675 of 679 browser package tests passed (4 skipped), the script tests and the repository check passed.
+- **Not proven.** A real VS Code window. Eleven findings are closed with a named test. Only the first local folder is checked.
+
+**SCR-06 second review (coordinator, 14 December 2026).** The coordinator compared 20 rebuilt screens with their drawings and accepted the layout, with ten small corrections. Grok confirmed that its four accepted findings are fixed and found one more: a confirmed Connect, Repair or Disconnect could end without any visible result when the page refreshed or was closed. Accepted; lane C corrects it. Rejected: a warning when Clear runs with no folder open, because that window has no folder default, and a time comparison for a case that cannot occur.
+- **Full `airk-cli` suite.** Coordinator, on `0ed218ded`, while other lanes were working: 684 of 685 passed and 18 were skipped. `workbench_prepared_plans_execute_through_cli_and_public_mcp_without_source_writes` failed because one of two compared status replies carried an `index_error`. It then passed alone, three of three. The reply fits the "waiting for memory" status that AIRK returns under load, but the log does not show its code. Lane C makes the test wait for that status, with the other three tests of this kind. SCR-06 does not change the code involved.
+
+**SCR-06 Agents and VS Code Management landed (coordinator, 14 December 2026).** Landed at `963843aa7`, with a build-list correction at `50d343bd4`. The browser and VS Code now list the same agents, with what each one needs, Connect, Repair and Disconnect, and their settings behind one step. A confirmed change always ends in a visible result, also when the page refreshed or was closed.
+- **Review.** The coordinator and Grok 4.6 reviewed it twice. The last finding, a confirmed change without a visible result, is fixed with a test.
+- **Found while landing.** The container build did not copy three source files that the browser package now imports, and one of them was missing from the list that seals the browser build. A Docker build would have failed. The coordinator added them; the container test that failed now passes. No Docker image was built.
+- **Checks.** Coordinator, on `963843aa7`: Clippy passed; 1,451 Rust tests passed in the five affected crates (20 skipped); 679 of 681 VS Code package tests passed (2 skipped); 681 of 685 browser package tests passed (4 skipped). On `50d343bd4`: 1,419 script tests ran without a failure (18 skipped) and the repository check passed. The full `airk-cli` result on `0ed218ded` stands, because no Rust source, fixture or Cargo file changed after it.
+- **Not proven.** A real VS Code window, a real installation, the update of an open 1.9.0 window, and the corrected Unix test on Linux.
+
+**Project protection tool landed (coordinator, 14 December 2026).** Landed at `711eb9a3f` and `87fe8c31c`. It records a project before a user scenario and reports every change after it. Two real attempts on munarium stopped without writing a record: first at its nested worktrees, then at a `.bat` file, for which Windows reports different execute bits by path and by open file. Both are corrected with tests.
+- **Real run.** The coordinator recorded munarium twice and compared the records: 1,094 tracked files, 8,055 ignored files and 4,339 nested worktree files, about 3 seconds for a record, no unexpected difference. The tool only read the project. Save and restore have run only on test repositories.
+
+**Saved decisions that cite several folders (coordinator, 14 December 2026).** Lane A's run against a private service found a fault that 1.9.0 also has: "Find saved decisions" does not find a decision whose sources are in more than one folder, or in another folder than the one it was saved under. The page asks AIRK for one folder, and AIRK leaves such a record out. Ruling: the page asks for the folders of the open project and shows the decisions saved under the chosen folder. AIRK's scope check does not change. Lane A corrects the browser with SCR-02 and VS Code with SCR-03.
+
+**SCR-08 drawings approved with corrections (coordinator, 14 December 2026).** The coordinator looked at all 55 drawings in dark. The built pages must:
+- keep the Light/Dark switch and the menu icons, also on the sign-in pages;
+- show one primary button on a page, and offer the start command once;
+- keep Open Workbench usable while a check runs or has failed, and disable it only for a known unmet step;
+- take the setup words from the shared list;
+- name the Start menu only on Windows;
+- say what a command changes before they offer to copy it, and show only commands that the program accepts;
+- put the count of semantic units in Details, and call the model button "Check local models";
+- use real links and the real project ID, and show no address fragments;
+- claim that the log export includes older entries only if that is proved;
+- keep the present name of the Impact panel, and show the reason that AIRK reports when it is off.
+
+S-040, S-042, S-044 and S-045 stay out of 1.9.1, as do S-053, S-137 and S-138. The coordinator had asked lane C for them by mistake and withdrew that. Lane C builds the parts that do not touch SCR-02 first: indexing progress, the 401 page, Service and recovery, Usage, Local scoring and Record settings.
+
+**Approved drawings are kept in the repository (owner, 14 December 2026).** The owner agreed. The final drawings of SCR-01 to SCR-03 and SCR-06 to SCR-10 are in [docs/roadmap/1.9.1/drawings](../../roadmap/1.9.1/drawings/README.md). Until now they were only in the lanes' ignored folders, and earlier entries name those folders. New sets are added when they are approved.
+
+**Terminal follow-up landed (coordinator, 14 December 2026).** Landed at `718b11174`, eleven commits. F4 in an empty picker opens Management with the working folder filled in. `airk open` prints an address to copy when no browser can be opened. Messages name the project and the page to use. Six findings are closed with a named test.
+- **Found in review.** The picker printed `--root "C:\"` for a drive root, which breaks when it is pasted. It now prints a placeholder for a path that ends in a backslash.
+- **Checks.** Coordinator: Clippy passed; 703 Rust tests passed in `airkctl` and `airk-frontend` (21 skipped). In the full `airk-cli` run 600 of 687 tests passed. Of the 87 failures, 86 were the coordinator's mistake: the run used a temporary folder that those tests refuse. The last, `headless_workflow_exercises_query_and_management_commands`, was refused under load as "AIRK is already handling other work". With the right folder, all 117 tests of that group passed, this one included. It has failed once under load, so lane C still corrects it.
+- **Not proven.** Opening a real desktop browser, and F4 in a Unix terminal.
+
+**SCR-07, last part, landed (coordinator, 14 December 2026).** Landed at `86c697599`, two commits. VS Code Management says which setup step is missing and offers its action. Its Overview shows the setup checklist, with the signed-in agent, the connection and the scoring model. Add this folder opens the filled form in the editor. If the service reconnects, the form keeps its text and asks for a new review; a request already sent is not sent again.
+- **Review.** Grok 4.6 reviewed the first version. Four findings and a part of a fifth were accepted and fixed. The coordinator compared the corrected Overview with its drawing.
+- **Checks.** Coordinator, on the landed code: 698 of 700 VS Code package tests passed (2 skipped), 681 of 685 browser package tests passed (4 skipped); 1,408 script tests passed (18 skipped) and the repository check passed.
+- **Not proven.** A real VS Code window. Four findings are closed (AGY-VS-03 has two rows). The shared checklist findings stay open until the browser Overview and the Workbench notices land.
+
+**SCR-04 drawings approved with corrections; lane change (coordinator, 14 December 2026).** The coordinator looked at all 44 states in dark. The corrections are at the top of [controls.md](../../roadmap/1.9.1/drawings/scr-04/controls.md): every item keeps its actions, a result message does not replace the list, each removed item has its own Restore, and the page shows what is too large when evidence is over its limit. Lane B drew this set early so that lane A need not wait. Lane B also draws SCR-05 and builds it in place of lane C.
+
+**SCR-05 drawings approved with corrections (coordinator, 14 December 2026).** The coordinator looked at all 80 states in dark: Records, decisions, the six reviews, Activity and the role Help articles. The main correction returns to mockup 03: Records is one table, and the selected record opens below it with its own actions. The others are at the top of [controls.md](../../roadmap/1.9.1/drawings/scr-05/controls.md). Import stays limited to saved searches and workflow guides, as in 1.9.0, and the page says so. All screens now have approved drawings. Lane B starts with the SCR-05 parts in files that SCR-02 and SCR-08 do not change.
+
+**SCR-08, first part, and two terminal corrections landed (coordinator, 14 December 2026).** Landed at `3d6e4570b`, fourteen commits. These are the Management parts that do not touch files SCR-02 changes.
+- **Verification can run.** The browser could prepare a verification and never start it. It now shows the planned checks, asks for the first 12 characters of the plan and runs it. The progress stays when the reader changes folder or page. If AIRK cannot confirm the start, the page offers a new check, and the same plan again if it had not started. The service never starts one plan twice.
+- **Other pages.** The sign-in page reports whether Copy worked. Local scoring status can check the local models. Record settings says where each setting can be changed.
+- **Terminal.** `airk usage configure` waits for the inspection that AIRK accepted, up to 90 seconds, also when AIRK is busy. After a lost connection the Workbench shows the kept draft at once. Before, it first read the project scope, which under load could take longer than 15 seconds.
+- **Review.** Grok 4.6 found that a folder change lost a running verification and allowed a second one. The coordinator had read those lines and missed it. The coordinator found that an unconfirmed start could block a folder until a reload. Both are fixed with tests.
+
+**SCR-05, first part, landed (coordinator, 14 December 2026).** Landed at `46a0fab25`, four commits. The review forms list each missing input, and each message takes the reader to its field. A case review can choose a witnessed run from a list in place of a typed ID; both hosts still have to pass that list to the form. The four role Help articles describe the work without sample content, and Help topics no longer name controls that 1.9.1 removes.
+- **Review.** Grok 4.6 found one Help sentence for a removed control and three smaller points. All are fixed. One was the coordinator's wording: a limit given in characters that is counted in bytes.
+
+**Checks for both parts.** Coordinator, on `46a0fab25`: Clippy passed; 2,115 Rust tests passed in the four affected crates (21 skipped); all 687 tests of the full `airk-cli` suite passed (18 skipped); 700 of 705 browser package tests passed (5 skipped); 1,408 script tests passed (18 skipped); the repository and documentation link checks passed. One of 700 VS Code package tests failed because it looked for the old wording "1 check shown."; it is corrected at `eedea066c`, and its file passes, eight of eight.
+- **Not proven.** A real VS Code window, a real installation, and a verification against an installed service.
+
+**Deferred after 1.9.1.** When the service database is busy while AIRK looks up a project, people see `project_unresolved`, which does not say that trying again helps.
+
+**Coordinator handover (owner, 14 December 2026).** The owner asked whether the succession skill was in use. It was installed but not turned on. The owner approved a handover of the coordinator role to a fresh session after this landing. The role, its limits and the authorizations do not change.
+
+**Coordinator handover completed (14 December 2026).** The second coordinator session took over on 14 December at 12:30 local time. Orca cannot rename chat tabs, so the two chats keep their first titles. The owner approved finishing the handover without the new titles.
+
+**Review strategy approved (owner, 14 December 2026).** Decision 140. Large or behavior-heavy screens get two independent reviewers: a Codex Sol seat that did not write the code, and Grok 4.6. Small corrections get one reviewer, the one who found the problem. Grok only reviews.
+- **How it came about.** The first coordinator added Grok as a reviewer on 14 December without asking the owner. The plan did not name it. The owner asked why Grok was in use and whether its reviews had value, and then approved the split above.
+- **Reason.** Grok found a misread `airk index status` reply in SCR-07, a verification that was lost on a folder change in SCR-08, and a confirmed change without a visible result in SCR-06. On SCR-02, Sol reproduced seven failures where Grok asked for one correction; their assignments differed. Sol had the behavior, and Grok had the drawings, the wording and the tests.
+
+**SCR-02 reviewed, corrections under way (coordinator, 14 December 2026).** Lane A handed over the browser Search with the agent conversation at `f4ba9726e`. Sol and Grok both accept it after corrections, without a blocker. The built screens match the drawings. Ten corrections went back to lane A in one batch. The main ones: a permission answer that does not arrive cannot be given again; a turn that ends after a project refresh keeps the composer blocked; a late preview replaces the page that the user returned to; Refresh agents undoes a newer choice; and Open and Add to context on one row can block each other. Nothing of SCR-02 has landed yet. The helper limit stays as it is (decision 141).
+
+**SCR-02 landed (coordinator, 14 December 2026).** Landed at `47db7ec66`, 51 commits. The browser Workbench opens on Search with the agent conversation beside it. Agents load when the page opens, each missing step has one message with its action, a passage opens under its own row, and the seven Workbench pages change without a reload.
+- **Review.** Four rounds. Sol ran the behavior and Grok compared the drawings and wording; the coordinator read every product change. After the first ten corrections, Sol found six more faults, and the coordinator found one: an add under way was lost without a message when a new search started. Six were corrected and one moved to SCR-04. Most had the same cause: a late or failed reply replaced what the person had done since, or was reported as something that AIRK did not know. Lane A's next brief asks for these cases from the start.
+- **Moved to SCR-04.** A passage from a subfolder that has just left the project stays in Context until Preview refuses it. The plan has it as required work.
+- **Moved to SCR-08.** Installed suite case 5.7 in `scripts/integrated-suite/browser-admin.mjs` still expects the 1.9.0 page.
+- **Checks.** Coordinator, on `47db7ec66`: 699 of 701 VS Code package tests passed (2 skipped); 1,434 script tests passed (18 skipped); all 687 tests of the full `airk-cli` suite passed (18 skipped); the type, repository and documentation link checks passed. In the browser packages 815 of 821 tests passed and 5 were skipped. One failed: the test browser did not answer a cookie request within its limit, before the page opened. That file then passed five times in a row. Lane A had seen a test browser not open its page three times, also without a known cause. It is recorded as a test browser fault, not as a product result.
+- **Tracker.** 56 rows are closed with a named test. 42 rows have a note about what remains, most of them the VS Code part in SCR-03. ASTRA-011 stays open for Overview.
+- **Not proven.** A real permission request or agent failure from a real agent in the browser; ten control states were proved with the fixture only. User testing covers them. A real installation has not run.
+
+**Next screens started (coordinator, 14 December 2026).** A fresh worker builds SCR-03. Lane C builds the rest of SCR-08. Lane B builds the browser part of SCR-05 now instead of after SCR-03, because SCR-02 has landed; its VS Code part still follows SCR-03.
+
+**SCR-08 rulings (coordinator, 14 December 2026).**
+- Sign out gets a route that expires the browser's cookie (decision 142).
+- The drawn low-space warning on Overview is not built in 1.9.1. AIRK does not measure free space there, and the page must not guess it from the bytes used. Messages about a full disk or a storage limit link to the cleanup instead.
+- Actions on Impact rows move to SCR-04, which builds one set of row actions for Evidence and Impact. AGY-BM-11 stays open until then.
+
+**Coordinator handover completed (14 December 2026).** The third coordinator session took over on 14 December at about 18:15 local time, when the second had reached the 40-turn limit of the succession policy. The owner renamed the chat tabs by hand. The role, its limits and the authorizations do not change.
+
+**SCR-05 browser landed (coordinator, 14 December 2026).** Landed at `9ddd273f2`, nine commits from lane B (`c445b77c7` to `9ddd273f2`), and `0aa3d65b2`. Browser Records is one table, and the selected record opens below it with its own actions. Record bookmarks work in a clean browser. Activity keeps the selected run below its sessions, with its events and Details. Saved searches and workflow guides have their own name field, and their results open a source or add it to Context. Old Search and Review addresses keep their task after the person opens a project. `airk library --help` names AIRK Management.
+- **Review.** Sol and Grok both accepted after seven corrections in one batch, and each confirmed its own. Most of them were late replies: a recipe export that still downloaded after the person left the page, and an Activity folder change that kept the old error. The coordinator read the correction diff and found nothing.
+- **Coordinator correction.** The full `airk-cli` suite failed one test: it pins a digest of the root command Help, and lane B had changed the `airk library` summary in it. The coordinator checked that this summary line is the only difference and updated the digest at `0aa3d65b2`. The test then passed alone.
+- **Checks.** Coordinator, on `9ddd273f2`: 699 of 701 VS Code package tests passed (2 skipped); 837 of 842 browser package tests passed (5 skipped); 1,434 script tests passed (18 skipped); 686 of 687 tests of the full `airk-cli` suite passed (18 skipped), and the failure is the digest above; the compile, type, repository and documentation link checks passed. On `0aa3d65b2`: that test passed. The two failures that the second coordinator expected, a test browser profile release and a cookie request deadline, did not occur in this run.
+- **Known issue, deferred.** Exporting a single record through the browser is limited to 512 items per class in its project. Above that the page explains the limit, links to Projects so that the person can try a smaller project, and offers no retry of the same review. A bounded preview of one record needs a native contract and store change.
+- **Tracker.** 14 rows are closed with a named test. 9 rows have a note that their VS Code part follows in the VS Code half of SCR-05, which waits for SCR-03. In total 163 rows are closed and 242 are open.
+- **Not proven.** A real VS Code window, a real installation, and the browser pages against an installed service.
+
+**SCR-08 browser Management landed (coordinator, 14 December 2026).** Landed at `f88540043`, 31 commits from lane C, rebased onto `24593134f` after SCR-05. Overview shows the setup checklist and appends further pages of indexes while keeping the selection. Service and recovery has the reviewed Stop and the index worker check. Jobs and logs keep the index and job in a bookmark and resolve the project for them. Help guides and the project feedback form load from bookmarks. Sign out expires this browser's cookie (decision 142). Vector progress uses one shared formatter in the browser and in the VS Code Explorer. `airk open` without a project opens Overview. The Management assets are regenerated from the combined source.
+- **Review.** Sol and Grok both accepted after six corrections: Local scoring and Record settings showed read-only settings as disabled controls; the review scripts still looked for the worker check on Overview; a prepared Usage export stayed offered after the index or period changed; a Logs bookmark could stall or read the previous folder; an unconfirmed feedback review was lost on navigation; and an expired feedback status locked the form. Sol then found that a new feedback form opened from plain Help disappeared; lane C fixed it and Sol confirmed. Grok reviewed decision 142 and found no security issue: the route passes the same admission as every browser POST, accepts no body, and only expires the cookie. The coordinator read the native route, the corrections and the rebase resolution and found nothing.
+- **Rebase.** SCR-05 and SCR-08 both changed the Admin shell files. Lane C rebased onto the landed branch; the two conflicts in `BrowserProjects.tsx` keep the SCR-05 task routes and the SCR-08 bookmarks and diagnostics.
+- **Checks.** Coordinator, on `f88540043`: 696 of 698 VS Code package tests passed (2 skipped); 858 of 863 browser package tests passed (5 skipped); 1,434 script tests passed (18 skipped); Clippy passed; 749 Rust tests passed in `airk-endpoint`, `airk-https` and `airkctl` (20 skipped); all 687 tests of the full `airk-cli` suite passed (18 skipped); the compile, type, repository and documentation link checks passed.
+- **Tracker.** 52 rows are closed with a named test. AGY-BM-11 stays open for SCR-04. fable-BMG-09 and OPUS-042 stay open: the browser uses the browser shell, but the older non-browser page paths still host test fixtures, and removing them changes the test structure, which needs the owner. In total 215 rows are closed and 190 are open.
+- **Not proven.** An installed journey, a real VS Code window, macOS and Linux, and Sign out against an installed service.
+
+**Owner ruling: "Completed" (14 December 2026).** A finished agent turn is labelled "Completed" in both hosts, as built. The VS Code drawing's "Finished" is a slip. The owner chose this when lane A asked during SCR-03.
+
+**SCR-03 handed over (coordinator, 14 December 2026).** Lane A handed over the VS Code Workbench at `92726eac3`; its Antigravity companion assessed it separately. Lane B (Sol) and Grok review it.
+
+**SCR-08 unused shell removed (coordinator, 14 December 2026).** `f3324da93` to `9083c8516`, from lane C, on plan section 11 of `browser-management-pages-fix.md`. This supersedes the note above that the removal needs the owner: the approved plan already covers it.
+
+- **What changed.** `App` always runs as the browser shell. The non-browser menu, its hash addresses, the old Search page with its own scope control, and the two small files that only they used are gone. The scope checks that the Workbench still uses moved unchanged to `searchScope.ts`.
+- **Tests.** Tests of shipped behavior moved to the browser shell. Tests of the deleted controls were retired; lane C's handover names each one with its reason, and Grok checked the reasons.
+- **Review.** Grok accepted after one correction: `packages/ui/src/management.ts` still exported the deleted Search page. The coordinator removed that export. The coordinator read the production changes and found nothing else.
+- **Checks.** Coordinator, on `9083c8516`: 696 of 698 VS Code package tests passed (2 skipped); 828 of 833 browser package tests passed (5 skipped); 1,434 script tests passed (18 skipped); the compile, type, repository and documentation link checks passed. On `a6b2c20f8`, all 168 `airk-https` tests passed. The full `airk-cli` suite was not run again, because no Rust source changed.
+- **Tracker.** fable-BMG-09 and OPUS-042 are closed. In total 217 rows are closed and 188 are open.
+
+**SCR-03 reviews (coordinator, 14 December 2026).** Sol and Grok accepted after corrections, and both found that the suspected late Stop fault does not exist. The corrections cover an out-of-date review that closed, Context items outside the new folders, Tool activity that missed the last events, a late Open file, and a Stop during the admission check that let the message go out. The last one is the coordinator's finding. The corrected code adds four short texts that no drawing shows: two on the Context page, one after an early Stop, and one for a file that was still checked. The coordinator accepts them under the delegated screen approval. The reviewers confirm the corrections now.
+
+**Fewer agent rounds (owner and coordinator, 14 December 2026).** The owner asked how useful each round between the agents had been, because credits are running short, and approved the cuts in decision 143. The models stay as they are.
+
+- **Count.** The Run had 132 assignments, two of them still running. The coordinator sorted them by hand from the agents' reports. Elapsed time includes waiting and is only a rough guide to cost. Credits per assignment cannot be read from Orca.
+
+| Type | Assignments | Elapsed hours | Result |
+| --- | --- | --- | --- |
+| Building | 25 | 69 | One still running |
+| Build partners | 11 | 14 for the 7 with an end time | Mixed |
+| First reviews | 33 | 9 | 30 found something |
+| Fix rounds | 22 | 8 | One still running |
+| Rechecks | 36 | 3 | 11 found something, 25 found nothing new |
+| Housekeeping | 5 | 1 | No review value |
+
+- **What the count shows.** All 15 first reviews by Sol and Grok found something, and on the four screens that both reviewed, their main findings differed. Sol's rechecks found new problems in 5 of 8 rounds, Grok's in 1 of 7. The SCR-02 build partner called the screen complete three times before Sol found seven defects. Rechecks are many but short, so cutting them saves less than their number suggests.
+- **What changes.** Both first reviews stay. One batch of fixes and one Sol recheck follow. Copilot stops building and reviewing. Partners no longer sign off finished work. User testing uses about 35 agent turns instead of about 85; none has been used yet. The selection is in the [run plan](../../roadmap/1.9.1/user-test-run.md#limits-for-agent-turns).
+- **Expected saving.** The coordinator's guess is 15 to 25 percent of the remaining building and review work, plus about 50 testing turns. It is not measured.
+- **Risk and answer.** With fewer turns, a fault in one combination of agent and surface can be missed. The owner asked for steps against it on the same day. The agents now rotate through the browser, VS Code and the terminal, so each of the nine combinations gets at least two turns and one first question, still within about 35 turns. Lane C adds page tests for the nine combinations with a stand-in agent before the candidate is built. The shared turn fixtures for the browser and VS Code pages use Codex by default today, so they show little about Claude Code or Copilot there. A failure, a change to shared agent code or a new agent CLI version triggers more turns, and the release needs a pass in every combination. The rules are in the [run plan](../../roadmap/1.9.1/user-test-run.md#agents-and-surfaces).
+- **What remains.** A fault that appears only in a scenario run with one agent, such as follow-up questions, can still be missed.
+
+**Upgrade rehearsal targets (owner, 14 December 2026).** "My own AIRK on this machine (Windows and WSL) are entirely disposable. There are no throwaway VMs. We're not relying on the current AIRK install on this machine at all." The rehearsal of the upgrade from 1.9.0 to 1.9.1 therefore runs on the workstation, in Windows and in WSL, and may remove the AIRK that is installed there. Only AIRK is disposable: the WSL distributions, agent settings, indexed source folders and other files are not. Lane C prepared the rehearsal scripts and a tool that records and restores agent settings. The coordinator reviewed them and asked for one batch of changes: a script that stops an installer at a chosen point, and these targets. No installer has run yet.
+
+**SCR-03 VS Code Workbench landed (coordinator, 14 December 2026).** Landed at `d387889f1`, from lane A (`61319dbcf` to `e7c4c6d9b`, then `d82b755e8` and `d387889f1`). VS Code shows the shared Workbench page: Search with its inline passage, the folders and setup steps, and the agent conversation with review, permission requests, Stop and Tool activity. The old VS Code shell, launcher and record request are gone. The command that opens the Workbench accepts a project ID.
+
+- **Review.** Sol and Grok accepted after corrections; the entry "SCR-03 reviews" above lists them. The coordinator found one more fault, a Stop during the admission check that let the message go out, and lane A fixed it. The last batch corrects messages that blamed the folders when a search reply could not be verified, and four texts in the same file. Under decision 143 it did not go back to a reviewer: the coordinator read its code and tests and found nothing.
+- **Late finding.** The `airk-mcp` Help test had failed since the browser part of SCR-05 changed the text on saved records (`ffc123741`). That landing did not run `airk-mcp`. Lane A updated the test to the new text. A landing that changes a Help article now runs `airk-mcp`.
+- **Checks.** Coordinator, on `d387889f1`: 761 of 763 VS Code package tests passed (2 skipped); 378 Rust tests passed (210 in `airk-mcp`, 168 in `airk-https`); the compile, type, Management asset, repository and documentation link checks passed. On `e7c4c6d9b`: 687 tests of the full `airk-cli` suite passed (18 skipped) and 1,434 script tests passed (18 skipped). Lane A, on its identical source: 828 of 833 browser package tests passed (5 skipped). The `airk-cli` suite was not run again after the last two commits, which change no Rust source except the Help test but do change the embedded Management script.
+- **One intermittent failure.** Test 23 of `workbenchDelayed.dom` reached the deadline for releasing a browser profile once, on `e7c4c6d9b` beside a Rust build. It passed in the run on `d387889f1` with no build beside it.
+- **Tracker.** 73 rows are closed with named tests; 34 rows have a note that names what is left and its owner. In total 290 rows are closed and 115 are open.
+- **Not proven.** A real VS Code window, a real agent, an installed service, macOS and Linux.
+
+**Next screens started (coordinator, 14 December 2026).** Lane A builds SCR-04, Evidence and Context in both hosts. Lane B builds the VS Code part of SCR-05, Records and Activity, and opens the Workbench on a project from Management and Recent projects. Both change `packages/vscode/src/workbench/panel.ts`, so the lane that finishes second rebases.
+
+**Upgrade rehearsal and settings guard landed (coordinator, 14 December 2026).** Lane C's tools landed at `8025b6618`, with a test correction by the coordinator after it. [The rehearsal](../../../scripts/upgrade-rehearsal/README.md) installs the published 1.9.0, upgrades it to a 1.9.1 package, and compares the installation, index, setting and saved note. On Linux and macOS it can also stop the installer before or after the setup record is written, or make the new service fail to start. [The settings guard](../../../scripts/user-scenarios/README.md) records, compares and restores agent settings files.
+
+- **Removal of the AIRK that is here.** The rehearsal refuses an occupied machine by default. On this PC or the named WSL distribution, an option names one recorded installation, shows its version, folders and removal command, requires a saved copy of the agent settings, and uses that installation's own uninstaller.
+- **Review.** The coordinator read both tools and their tests in full, asked for one batch of changes, and found nothing in the result. No other reviewer read them. They are test tools and are not shipped.
+- **Checks.** All 1,465 script tests ran on Windows with no failure (24 skipped). Lane C ran the eight fault controller tests on the Mac Neo, and they passed. In the coordinator's first full run one test failed, because it took its import folder from a search path that other tests change; the coordinator corrected that line and ran the suite again. The repository and documentation link checks passed.
+- **Not proven.** No installer, uninstaller or WSL distribution has run. The tests use generated packages. The upgrade itself is proven only when the rehearsal runs with the 1.9.1 test build.
+- **Open.** The fault controller does not support Windows, so an interrupted Windows upgrade and a failed service start there have no controlled test yet. The Mac Neo run refuses an existing AIRK, and the owner has not said whether the one on the Neo is disposable.
+
+**Agent and surface tests landed (coordinator, 14 December 2026).** Landed at `c0ba2b47d`, from lane C (`bb4271b81` and `c0ba2b47d`). Claude Code, Codex and Copilot each have a test of an answer, an approved edit, a refused edit and Stop in the browser, in VS Code and in the terminal: 36 cells, of which 33 are new. They use stand-in agents, as decision 143 asks, and run before the test build. The terminal cells run on Windows only.
+
+- **Fault found and fixed.** VS Code showed an agent as "Ready" when AIRK could not check its sign-in, because it kept the agent's status only when the agent was unavailable. The browser showed "Sign-in not checked". VS Code now does too, for Copilot, Grok and Antigravity. What blocks Preview and Send did not change.
+- **Review.** The coordinator read all the tests and the fix and found nothing. No other reviewer read them.
+- **Checks.** Coordinator, on `c0ba2b47d`: 775 of 777 VS Code package tests passed (2 skipped); 838 of 843 browser package tests passed (5 skipped); 527 `airkctl` library tests passed (19 skipped); the compile, type, Management asset and repository checks passed.
+- **Not proven.** Sign-in, permission requests, edits and Stop with a real agent. The nine combinations in the [run plan](../../roadmap/1.9.1/user-test-run.md#agents-and-surfaces) still need a pass on the candidate.
+
+**SCR-05 in VS Code handed over (coordinator, 14 December 2026).** Lane B handed over Records, Activity, the reviews and the role Help articles at `11986e82c`. Sol, in a seat that did not write it, and Grok review it. Lane B adds the tests for three gaps that its own report names.
+
+**SCR-05 VS Code Workbench landed (coordinator, 15 December 2026).** Landed at `a428fdac1`, from lane B (`248eb56ca` to `c3cbf4e03`) and one test line by the coordinator. The VS Code Workbench shows Records with filters, details, export and import, recorded Activity, and the six review forms. Management and Recent projects open the Workbench on the chosen project. A project switch asks before it leaves a draft, a review or a running turn. The browser shares the record and review modules, so it gets the same corrections.
+
+- **First reviews.** Grok accepted after two corrections. Sol found one blocker, a decision whose save was not confirmed and could be written twice, and five smaller faults. Tests that the coordinator asked lane B to add for three gaps found four more. All went back as one batch of eleven, and Sol rechecked it.
+- **Recheck.** Sol found one more blocker: after a folder left the project, the open record from that folder stayed on screen, with its full text while the service was stopped. Lane B fixed it, together with six small corrections that the coordinator checked by reading: a second question when AIRK cannot confirm that a turn stopped, a dismissible export message, the "Save under" label, one name for the import file control, and two steps in import recovery.
+- **The blocker's fix.** Sol checked only this fix and found that it went too far: any folder change also cleared the address of an unconfirmed save, so the form offered a second save under a new ID, in both hosts. Lane B now keeps the record ID and folder until Check Records answers. While that folder is absent, only a save into another folder that the person chooses is possible. The coordinator read this last fix against the reproduction from Sol. No reviewer saw it.
+- **Moved to SCR-04.** Sol also found that Context in VS Code shows the text of a passage while AIRK cannot confirm that its source folder is still in the project. Preview already refuses to send it. The behavior came with SCR-03 (`e4fa8ece5`), and lane A fixes it on the Context page that it is rebuilding. It must be closed before 1.9.1 is released.
+- **Checks.** Coordinator, on `a428fdac1`: 814 of 816 VS Code package tests passed (2 skipped); 843 of 848 browser package tests passed (5 skipped); 1,465 script tests ran with no failure (24 skipped); 379 Rust tests passed in `airk-mcp` and `airk-https`; the compile, type, Management asset, repository and documentation link checks passed. An earlier run had one failure: the witnessed-run test passed a project without its folders, and the new code reads them. The coordinator corrected that test data. In the full `airk-cli` suite 686 of 687 tests passed (18 skipped).
+- **One load-dependent failure.** `management_evidence_reads_the_same_owned_i4_publication` failed once in the full `airk-cli` suite: a status read of the whole index did not complete beside the other tests. It passed alone three times out of three, in 67 to 74 seconds. This landing changes no Rust source in `airk-cli`. The owner approved running it apart from the others on 15 December, and `1c583d118` does that in `.config/nextest.toml`. `cargo nextest show-config` lists it in the one-at-a-time group; the full suite has not run with this setting yet.
+- **Tracker.** 15 rows are closed with named tests, and 5 have a note that names what is left. In total 305 rows are closed and 100 are open.
+- **Not proven.** A real VS Code window, an installed service, and a real save, export or import. User testing covers them.
+
+**SCR-04 Evidence and Context landed (coordinator, 15 December 2026).** Landed at `18887c51c` with its Management assets at `c9baed3f8`: 28 commits from lane A. Both Workbenches show Evidence and Context as drawn, with Impact on the Evidence page. Removed context items are kept so that they can be restored. An excerpt is hidden whenever AIRK cannot confirm its folder. `6b3f08845` follows it and brings the review scripts up to date with the new controls (lane B).
+
+- **First reviews.** Grok accepted after one correction: a failed Open file showed internal words. Sol found two release blockers. A: in VS Code an excerpt stayed readable after the search scope was cleared. B: in both hosts, a review save into another folder erased the recovery of the first, unconfirmed save.
+- **Where blocker B came from.** The coordinator's own ruling to lane B said that a save into another folder replaces the old attempt. That was wrong. It landed with SCR-05 in `14e03623b`, whose entry above describes it, and the coordinator had accepted that fix without a reviewer. The form now keeps one recovery for each folder (`4cc089e2a`).
+- **The batch.** Both blockers, plain words for every failed Open file, hidden excerpts in the browser while its project is not confirmed, and one unit for the evidence limit.
+- **Recheck.** Sol accepted the batch and reproduced both blockers as fixed. It found one smaller fault: when the browser could not read the folders of a project twice, Context kept saying that it was checking and offered no way on. Lane A fixed it in `18887c51c` with a test that failed before, and found no other such trap in 26 similar calls. The coordinator checked this last fix by reading. No reviewer saw it.
+- **One question without an independent review.** Codex's safety check stopped Sol while it looked at what the browser keeps on view while a project is not confirmed. The coordinator withdrew the question and answered it. In Chromium with a simulated service, two search rows stayed on view while the project read was pending and after it failed, and disappeared once the read confirmed that the folder had left. An Add in between named the old catalog revision. Ruling: keep this; the page shows only text that it already had. Evidence answers, the file card and exports were read in the source and not run in these states. A real service refusing the old revision from this page was not run either.
+- **Checks.** Coordinator, on `6b3f08845`: 876 of 878 VS Code package tests passed (2 skipped); 895 of 900 browser package tests passed (5 skipped); 1,465 script tests ran with no failure (24 skipped); 379 Rust tests passed in `airk-mcp` and `airk-https`; the compile, type, Management asset, repository and documentation link checks passed. In the full `airk-cli` suite all 687 tests passed (18 skipped, 926 seconds). It was the first full run with `management_evidence_reads_the_same_owned_i4_publication` apart from the others.
+- **Tracker.** 36 rows are closed with named tests. In total 341 rows are closed and 64 are open. "Billing: Unknown" (fable-BWB-08) does not change in 1.9.1: the approved SCR-02 and SCR-03 drawings show it, and another answer needs a change to the service reply.
+- **Not proven.** A real VS Code window, an installed service and a real agent turn. User testing covers them.
+
+**Close-out of the remaining code findings landed (coordinator, 15 December 2026).** Landed at `9074b44cf` with its Management assets at `0b069a740`: 14 commits from lane B on `6b3f08845`.
+
+- **What changed.** The last messages now say project and folder default. Help links in browser Management open the named guide. Launch messages say AIRK Management, and a failed desktop launch shows the address to open by hand. **Connect Coding Agent** in VS Code lists the agents from the native catalog; if no default covers the folder, **Set folder default** opens the real form with the folder filled in and writes nothing. The status bar and the setup checklist share one file count. The terminal, the browser and VS Code take their Workbench page titles from one file.
+- **Review.** The coordinator read all product changes. One correction was needed: the new file with the page titles was missing from the container build inputs, so that build would have failed. The existing container input tests showed it, and lane B added the file. No other reviewer saw this batch. The Fable and Astra review of the frozen commit covers it.
+- **Rulings.** The folder default form is built as the approved SCR-07 control table says (grok-022). `airk open` gets no `agent-settings` page name: Agent profiles is a tab inside Agents, which `--page agents` opens (AGY-CLI-08).
+- **Checks.** Coordinator, on `0b069a740`: 885 of 887 VS Code package tests passed (2 skipped); 898 of 903 browser package tests passed (5 skipped); 379 Rust tests passed in `airk-mcp` and `airk-https`, and 560 in `airkctl` (23 skipped); the compile, type, Management asset, repository, format and documentation link checks passed. Three script tests and workspace Clippy failed on small omissions in this batch: two new extension modules missing from the sealed package list, a Help test that still looked for the old menu format, and an import that only tests use. The coordinator corrected them in `6e21450ff`. On that commit workspace Clippy with warnings denied, the 560 `airkctl` tests, the repository check and the format check passed.
+- **One script test timed out.** The full script run on `6e21450ff` had 1,465 tests, 24 skipped and one error: the PowerShell example client took longer than its 20 seconds. The same test passed in the two earlier full runs that day, and its file passed alone. This batch does not touch it. No complete script run on `6e21450ff` is without an error.
+- **One `airk-cli` failure.** In the full suite on `0b069a740` 686 of 687 tests passed (18 skipped). `catalog_pages_and_project_settings_match_http_framed_editor_and_cli` failed once, when a folder change came back as an unknown result. It passed alone. Lane B found the cause and the coordinator confirmed it in the code: decision 145. Product code does not change; lane B corrects the test. The suite did not run again for `6e21450ff`, which changes only test imports and scripts.
+- **Tracker.** 23 rows are closed with named tests. In total 364 rows are closed and 41 are open. Of the 41, 40 wait for a check on an installed candidate, and one is "Billing: Unknown" (fable-BWB-08).
+- **Not proven.** A real desktop launch, a real VS Code window and an installed service.
+
+**Stage 1 review and its fixes landed (coordinator, 15 December 2026).** Step 1 of [the user-test plan](../../roadmap/1.9.1/user-test-run.md) is done. Two reviewers who wrote none of the 1.9.1 code read `v1.9.0..1d8e65f95`: Codex `gpt-6.3-astra` and Claude `claude-fable-5-2`. The fixes are landed at `77f837d17`.
+
+- **What the reviews found.** Astra found two release blockers, 11 problems to fix in 1.9.1 and 4 for later. Fable found no blocker, 6 problems to fix in 1.9.1 and 7 for later. Some of them are the same problem.
+- **Blocker 1.** In a VS Code window with folders from two projects, the review before Send named the folders of only one project, although the agent could read both. The review now names every project and folder that the turn is bound to.
+- **Blocker 2.** **Connect Coding Agent** in VS Code changed the agent's settings as soon as the person picked an agent. It now shows the agent, the folder and the changes first, and writes only after **Connect**.
+- **Other fixes, VS Code and browser.** A kept reply no longer moves into another VS Code project. Sign out ends access in every open AIRK tab of that browser, and its message no longer promises a way back to a permission question. A slow Save dialog or confirmation no longer looks like a failed save. The review forms show the last complete reply of the agent. AIRK names the recovery copy of an agent settings file that it changed, and says why it could not edit a hook (decision 146). Help and `airk open` name the controls that exist.
+- **Other fixes, terminal and installers.** Read only is kept apart from the saved permission. The chosen permission stays after a reconnect (decision 147). F8 stops a running turn from every view. The draft stays after index setup. After an installation with `--no-start`, the first step printed is the service start. A start that an unfinished setup refuses says what to do, and first says to wait if the installer is still running.
+- **Rehearsal tools.** Before it removes an installation, the upgrade rehearsal now compares the backup of the agent settings with the originals. It waits for the Windows uninstaller to end, and removes only a marker file that it verified. No rehearsal that removes AIRK ran before these fixes.
+- **Review of the fixes.** Fable reviewed both parts and found no blocker. Its corrections went back once, as decision 143 says. The coordinator read every product change and the last corrections. No other reviewer saw those last corrections.
+- **A fault that a fix caused.** Two Help tests in `airk-mcp` failed on part B and were reported as older failures. The coordinator traced them to two commits of part B: one removed a phrase that Help search needs, and one made the Agents topic larger than 2,000 bytes. Sol corrected the text.
+- **Rulings.** "AIRK cannot start again until setup is finished" stays, because the old service can still run at that moment. The terminal still clears a draft when the search scope changes in the ordinary way. The JSON reply of `/mode` does not name Read only in 1.9.1.
+- **Test plans.** The installed suite, the scenario catalog and the run table follow the reviewed controls. The run table has 35 agent turns and covers all nine combinations of agent and surface. Real questions and edits stay in munarium. The [owner's checklist](../../roadmap/1.9.1/manual-checklist.md) has ten steps.
+- **Checks.** Coordinator, on `ef948cbe5`: 902 of 904 VS Code package tests passed (2 skipped); 1,471 script tests ran with no failure (24 skipped); 2,121 Rust tests passed in `airk-mcp`, `airk-https`, `airk-core`, `airk-ipc` and `airk-service` (2 skipped), and 575 in `airkctl` (23 skipped); the compile, type, Management asset, repository, documentation link, format and workspace Clippy checks passed. On `0b1528d8f` 904 of 909 browser package tests passed (5 skipped), and 688 of 689 tests in the full `airk-cli` suite (18 skipped, 943 seconds). The setup, setup recovery and login path tests ran on two other systems: 108 of 109 passed on the Mac Neo at `0b1528d8f`, and 109 of 109 in WSL `Ubuntu` at `77f837d17`.
+- **Failures in this run, all in tests.** The first browser run had one failure: the test harness read Chromium's port file while Chromium was still writing it. `0b1528d8f` corrects the harness and five review scripts. On the Mac one login shell test allowed 350 ms for a new script to start; `658613be7` gives it the product's limit, and the five login tests then passed three times there. In `airk-cli` the pinned digest of the root Help text was out of date, because the line for `airk open` had changed. The coordinator confirmed that this line is the only difference, `77f837d17` updates the digest, and the three Help tests passed. The full suites did not run again for the last two commits, which change only these tests.
+- **After 1.9.1.** Decisions 144 and 145. Astra 9, 16 and 17. Fable 4, 5, 10, 11, 13, the Records dates of 12, and fewer login shells for **Find installed agents**. An unfinished uninstall names no command. The portable setup message does not name `--resume`. A second run of an installer can be refused for up to 10 minutes on Windows and on a first installation. The reconnect tests do not run the real reopen path. The browser's Back button after a project switch drops an unsent message without asking.
+- **Not proven.** Everything on an installed candidate, a real VS Code window, Edge, and the new messages in a real console or installation. Both reviews were readings of the source, and neither covers every changed line.
+
+**Linux login startup during the 1.9.0 upgrade rehearsal (15 December 2026).** On Ubuntu 24.04 in WSL, the published 1.9.0 installer exited 1 with `login_startup_failed`. The service ran, but the login unit was disabled. The installation, its original request and both recovery folders remain in place for the next package. No retry or upgrade ran.
+
+- **Cause and change.** Of the 25 properties read from the unit, only `WorkingDirectory` differed. For an omitted setting, [systemd's user manager](https://github.com/systemd/systemd/blob/v255/src/core/unit.c#L4338-L4351) uses [its own HOME or the account home](https://github.com/systemd/systemd/blob/v255/src/basic/user-util.c#L589-L624). The [D-Bus getter](https://github.com/systemd/systemd/blob/v255/src/core/dbus-execute.c#L354-L378) prefixes the optional directory with `!`. AIRK now accepts an empty value or exactly `!` followed by the effective user's account home. All other checks are unchanged.
+- **Self-review and tests.** Branch `fix/1.9.1-linux-login` from `b243961d2`. Windows desktop SID and owner matched the human running WSL as `tyler`, UID 1000. The regression failed with the old comparison. The corrected `airk-installer` passed 463 selected Nextest tests (9 skipped), plus one explicitly selected real user-manager test. It registered, verified, enabled and removed a private unit without starting it. The original unit and install records matched their hashes afterwards. The settings guard matched too. Workspace fmt and crate Clippy passed. Linux equivalents of the repository checks passed. Private logs, JUnit and Cargo timings are under `artifacts/linux-login-checks`. The two-job, nonincremental target and private cache were removed, reclaiming 3.63 GB.
+- **Still open.** Coordinator review, a corrected package, upgrade from this 1.9.0 installation, fresh installation and a real later login. An in-place upgrade preserves an existing disabled login unit.
+
+**Private test builds and the first rehearsals (coordinator, 15 December 2026).** The first private 1.9.1 packages were built from `3651c30dc`. Astra then rehearsed the installation, the upgrade from the published 1.9.0 and the removal on the owner's Windows PC and in WSL `Ubuntu`. The owner had ruled that the AIRK on this PC is disposable, and answered "Go ahead." to the removal of 1.8.234 with its indexes. The rehearsals found six faults. All are corrected and landed at `1ea96e43b`.
+
+- **What worked.** The upgrade on Windows took 103 seconds and kept the installation, the index, a saved note with its citation and the manual update setting. The 1.9.0 installer refused to replace 1.9.1 and changed nothing. The agent settings were the same before and after every removal.
+- **1. Windows uninstall, "file in use".** It failed at every removal, the known issue from 1.8.232. Decision 148 brings the correction into 1.9.1. With a signed package from `d8d065d78`, in silent mode, installation, removal with Keep, a new installation that found the index, and Remove everything all ended with exit 0. Each removal took 33 seconds.
+- **2. A refused Remove everything blocked every later removal.** Decision 149. Opus reviewed decisions 148 and 149 and found two blockers in the second: a wrong resume command after an interrupted removal, and a retired index with an excluded path that still blocked the purge. Both are corrected, with three smaller findings. Findings 4 to 6 of that review wait until after 1.9.1.
+- **3. Login startup on Ubuntu 24.04.** The 1.9.0 installer ends with an error although AIRK runs. See the entry above; landed as `c70c35a53`.
+- **4. No upgrade from that state.** 1.9.1 refused to upgrade such an installation. Decision 150. Its first version also changed how a new setup ends, so it went back once. The coordinator read the correction; no other reviewer saw decision 150.
+- **5. The terminal Workbench never started on Linux or macOS.** `airk workbench` called a command that no longer exists. 1.9.0 has this fault. Landed as `094508cb0`, with a sweep for other calls to removed commands.
+- **6. No new installation after a removal on Linux.** Empty program folders stayed and blocked the default location. Landed as `46a2cfe7d`. AIRK now accepts a program folder on Unix that holds only the user's own empty folders.
+- **Rehearsal tool.** Three corrections: it refused extended Windows paths, it refused empty AIRK folders that a settled removal leaves, and it put its index outside the data folder (`7a269b633`, `0e8353e0b`, `b243961d2`).
+- **Rulings.** An upgrade does not turn on a login unit that 1.9.0 failed to enable; the [known issue](known-issues.md) gives the steps. An `install.sh` installation can only be removed together with its data, by design. AIRK never deletes the installer copies in `airk-setup-recovery-*`, about 600 MB for each run of an installer; that waits until after 1.9.1.
+- **Checks.** On `f8bb1b64b` in Windows: 2,200 tests passed in the full `airk-store`, `airk-service` and `airk-process` suites (10 skipped), and workspace Clippy passed with warnings denied. The same Rust source had passed 544 `airkctl` tests (19 ignored) and, in WSL `Ubuntu`, 30 selected setup and history tests. The full script run had 1,475 tests, 26 skipped and one error: a test still looked for installer text that decision 149 had changed. `331c76a08` corrects that test, and its file passes. On the Mac Neo 145 of 145 setup, recovery, process and history tests passed, and 363 of 364 `airkctl` tests (2 skipped). The last one needs a built `airk` program, which the coordinator's command had left out; it passed after the build. The full `airk-cli`, browser and VS Code suites did not run again, because their source did not change, apart from the version.
+- **Second package set, 1.9.2.** Decision 151. Sol built the signed Windows installer, the VSIX, the portable ZIP and the Linux package from `ff9d0623b`, whose product source is the same as the landed head. Signatures, file lists, versions, the model check and the Management assets passed. Digests: Windows installer `ca1eaf6216481ddc9b349c947a29f1d7a49aaf26c1e8c3cde25250d687ec6d04`, VSIX `e9134f1d472c03b9687023768321157ec7c7fce152d680459e136dacf2b05aa3`, ZIP `ba4ce8e237111ab59590b386b3c5c5575cecef41d8d978db7d554b652b061f99`, Linux `fa92a7802ba1b951e21f67a334670bbb8d7fc66b585e1cfcf689bcc9e5eabd68`.
+- **Not proven yet.** The windows of the Windows upgrade and uninstall, the refused purge in a real uninstall, the upgrade on Ubuntu from the failed state, the refused downgrade on Linux, and an installed macOS build. The next rehearsal covers all but macOS.
+
+**Last rehearsals with 1.9.2 (Astra, 15 December 2026).** All 11 steps passed, six on Windows and five in WSL `Ubuntu`. Both systems now run a clean 1.9.2 in the default folders, without an index, for the user tests. The packages came from `ff9d0623b`. That commit and `331c76a08` landed as `1ea96e43b` and `9a50ef0aa`.
+
+- **Windows.** 1.9.0 installed in 103 seconds, and 1.9.2 upgraded it in 103 seconds. The installation ID, the folders, the index, the saved note with its citation and the manual update setting stayed. The 1.9.0 installer then refused and changed nothing. Removal with Keep took 35 seconds, and a new installation found the index and the note. **Remove everything** was refused while an index had its storage outside AIRK's data folder. The command that the refusal printed retired that index, and the second removal finished in 39 seconds. No program file, login task, PATH entry, shortcut or entry in Installed apps was left. The login task, started by hand, had the service ready in 4.5 seconds.
+- **Ubuntu.** 1.9.0 failed at login startup as expected, with the service running. 1.9.2 upgraded that installation with exit 0 and kept the same items. The steps in the [known issue](known-issues.md) turned the login unit on. The downgrade was refused, the removal finished, and a new installation enabled its login unit. At the next login the service started without an AIRK command.
+- **Agent settings and sources.** Every comparison before and after a removal matched, and no source file changed.
+- **Rehearsal commits.** `a42e5db06` and `85df6687a` landed as `53b7d861f` and `16477c612`: the tool reads the candidate version from the checkout, and the known issue explains the STATE and PRESET columns.
+- **Five issues.** UT-001 to UT-005 in the [run record](../../roadmap/1.9.1/user-test-run.md#issues). Decision 152 settles UT-001. The unclear words in the 1.9.0 installer's refusal are in a published package and cannot change.
+- **The Windows windows are not proven.** **I accept the agreement** takes the focus but is never selected, whether the click or key comes from Astra's tool or from the coordinator's. Cancel does not react either, but closing the window does. The published 1.9.0 installer behaves the same, and AIRK's script does not touch those two buttons. The same injected click works in another test window. The uninstaller's own choice window also ignored clicks, while its standard Yes/No question worked. The cause is unknown. The Windows steps therefore ran in silent mode, through the registered uninstall command. The owner is asked to try one real click.
+- **Also not proven.** A real Windows sign-out and sign-in, the uninstall started from Windows Settings, how the refused removal looks in the window, and an installed macOS build.
+
+**1.9.2 rehearsal corrections and the older Linux kernel refusal (15 December 2026).** Worker self-review on `fix/1.9.1-rehearsal-issues` from `415d4a62a`. Windows shell, token default owner and interactive Explorer matched `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. Ubuntu used `tyler`, UID and GID 1000. AIRK MCP navigation was unavailable. Execution used the private worktree and a separate WSL clone.
+
+- **UT-001, `9ab1d6289`.** The preview counted policy jobs but omitted the guarded cleanup that index retirement queues. The Rust and VS Code validators now require `file_data_changes: true` for retirement. `native_retirement_draft_remains_available_after_accepted_source_change` and “retirement draft discloses queued deletion of derived index files” failed on the old code. The first corrected runs had 42 native tests passed (1,880 filtered) and 9 VS Code catalog tests passed. An unexpected collection entry can still cause cleanup to refuse.
+- **UT-002, `fe41c88a0`.** Numbered reopen commands treated every Records row as the right kind. The terminal checks the local row type before checking the live scope, and points to Review note or Decision as appropriate. `numbered_reopen_commands_reject_wrong_record_classes_before_contacting_the_service` failed before the change. The terminal module run had 120 passed and 444 filtered.
+- **UT-003, `e2fff6a66`.** Inno's first question promised complete removal before the keep-data choice. The script overrides `ConfirmUninstall` and tells the person what the next window asks. `test_uninstall_confirmation_explains_the_data_choice` failed before the override. All 27 static installer source tests passed.
+- **UT-004, `233c45279`.** Setup formatted canonical Windows paths directly in its messages. Diagnostics and leftover reports use ordinary drive and UNC spelling, while ownership checks use the native paths. The refusal explains that successful retirement deletes AIRK's index files and leaves source files. The independent path, wording and command assertions in `purge_accepts_a_retired_catalog_index_with_a_retained_exclusion` rejected the old message. The setup and folder run had 76 passed and 1,134 filtered.
+- **UT-005 and decision 153.** Fake Claude was in the working directory excluded by agent discovery. The source-only invocation also lacked a verified installation for saved edit permissions. The fixture now puts Claude in its own bin directory, selects read-only Plan mode, and answers current scope and publication reads. On WSL kernel `5.15.167.4-microsoft-standard-WSL2`, the original fixture failed with `workbench_edit_mode_unavailable`. After the fixture changes the native send reached `workbench_turn_evidence_unavailable` before any vendor launch. A socket-pair probe returned ENOPROTOOPT for SO_PEERPIDFD. The subsequent refusal regression failed on the old binary because that binary still prepared the turn. The corrected host refuses at preview with `recording_peer_proof_unavailable`, and the browser's helper lookup and shared UI give the same recovery. The peer requirement and other evidence refusals retain their existing checks.
+- **Ubuntu evidence.** In `/home/tyler/airk-builds/ut192-w4Agbl`, `cargo build -p airkctl --bin airk --locked --timings --offline -j 4` used target `target` and incremental 0. The corrected build took 19.57 s. With an owned short XDG runtime directory, `python3 -B crates/airkctl/tests/workbench_console_posix.py ../target/debug/airk --expect-peer-refusal` and `--owner-only` each passed. The refusal run returned the kernel code and recovery, read back the exact draft with `/draft show`, and observed no vendor-start marker. The binary SHA-256 was `7d8d691584f46e5711349ce39110366faf301074f0b3ddca01b7151cdb4c6012` and the final fixture SHA-256 was `fa2ca160f0e9f7eeec08e6c0c466d62dd887fb0dda4fd8bc8b9cc2fabe4226ef`. The coordinator's update needed administrator confirmation and the WSL kernel stayed on 5.15.
+- **Ubuntu lint and cleanup.** `cargo clippy -p airkctl -p airk-service --lib --locked --timings -j 4 -- -D warnings` passed for the corrected native client and Linux browser fallback in 112.37 s. It used the same private target with incremental 0. Linux build and Clippy timing receipt SHA-256 values were `243d152822dc2b13d1f9b476b50854b3b24418a98678a73afe5f54a3a7137e3c` and `4b2cc06652f7163b64d4a427dfbb604ebe509523317b227f0d15322599623ed1`. After verifying the clone was owned and its processes had exited, removing it reclaimed 3,658,420,224 bytes in WSL. WSL free space rose to 863,718,535,168 bytes. Windows C: reported 2,101,251,731,456 bytes free after that cleanup. The installed service was untouched.
+- **UI and scripts.** The final VS Code compile plus catalog, Management, Workbench owner and wording selections passed 54 tests. Admin type checking, asset generation and sealed asset verification passed. The Admin/shared UI and Help selection passed 33 tests. The final static installer source run passed 27 tests. The repository and whitespace checks passed. The repository check reported 71 existing Help gaps and four pending entries.
+- **Final Windows native recheck.** `cargo fmt --all -- --check` passed. `cargo nextest run --profile ci -p airk-core -p airk-store -p airk-catalog-control -p airkctl -p airk-service -p airk-mcp --lib --offline --locked --timings -j 4 --no-fail-fast --status-level fail --final-status-level fail -E 'test(catalog_source_draft::) | test(registry::catalog::source_change::tests::) | test(catalog_source_change_control::tests::) | test(library_json_catalog_apply_commands_keep_every_step) | test(cli::workbench::chat::live::) | test(workbench::host::tests::) | test(setup_role::tests::) | test(setup_role::transaction::tests::) | test(service_runtime::folders::) | test(service_runtime::browser_workbench::tests::) | test(help::)'` passed 327 tests with 3,021 filtered in 69.08 s. Nextest ID `1c7885c8-46c2-4916-ad8d-0c4f8cb8e560`. `python -B scripts/dev-check.py -p airk-core -p airk-store -p airk-catalog-control -p airkctl -p airk-service -p airk-mcp --target-dir target --offline --skip-fmt` passed with warnings denied in 28.32 s. Both used the worktree's `target` and incremental 1. The final corrected Help source and generated-content tests also passed as a two-test check (212 filtered). The earlier batch exceeded the Help source limit by 12 bytes and found a redirected Codex home that had not been created. The final run uses shorter Help and existing private test homes. The Windows-only Clippy correction changes the lazy helper lookup to an equivalent `let Some(...) else` with the same Linux predicate.
+- **Remaining evidence.** The full two-Send journey needs a verified installed pair on macOS or Linux with SO_PEERPIDFD, plus a disposable project and published index. The exact fixture command is in the [POSIX test README](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/tests/README.md). Successful Linux Send, recorder registration and the scoped evidence connection require that run. macOS, actual vendor calls, interactive uninstall and installed browser and VS Code windows were outside this validation.
+
+**The dead installer buttons, and a console window that stops AIRK (coordinator, 15 December 2026).** The owner tried the 1.9.2 installer by hand. **I accept the agreement** did not react for the owner either. Two causes of trouble came out of this, one in our tests and one in AIRK.
+
+- **Installer buttons, UT-005: our page tests.** Windows keeps one table of 16,384 global atoms for each session, and 16,319 were in use. Of these, 16,131 had the profile name of our page tests (`airk-shared-ui-dom-…`), one for each test browser since the last start of Windows. Inno Setup's windows need an atom of their own to receive a click. The coordinator deleted exactly those 16,131, but new atoms still failed on most processors. After a restart of Windows 133 atoms were in use, and the same automated click that had failed selected the button in the same signed installer and enabled **Next**. The installer is not at fault. Sol corrects the page tests.
+- **Console window, UT-011: an AIRK fault, release blocker.** The service had stopped with the task result `0xC000013A`. The owner had closed "a console window that appeared stuck". After the restart the window was there again at sign-in, the owner closed it, and AIRK stopped again with the same result. Windows starts the console program `airksvc.exe`, and the code that releases its console is called only from an older entry that installations no longer use. 1.9.0 has the same code. No rehearsal looked at the desktop after a sign-in. Sol corrects it.
+- **Sol's corrections landed.** Sol's five commits, recorded above with their branch numbers, landed as `415b49d13`, `e59e167bd`, `e99770a5f`, `211b386ef` and `5fc7592d8`. The coordinator read every change. Where Sol's entry says UT-005, it means the Unix console test. The Linux kernel limit is decision 153 and a [known issue](known-issues.md).
+- **WSL.** The owner approved `wsl --update`. It stopped with error 1625, because it needs an administrator's confirmation. WSL stays at 2.4.13 with kernel 5.15, so no real agent turn has run on Linux.
+
+**Both blockers before 1.9.3 corrected, survey frozen (coordinator, 15 December 2026).** The source for the next private package set, 1.9.3, is complete. The coordinator read every product change.
+
+- **Installer by hand.** After the restart the owner clicked through the 1.9.2 installer: license, plan, **Install**, **Finish**. It ended on "AIRK Service is installed and running. Your indexes and settings were kept." and opened AIRK Management. The uninstaller's windows are still to be tried.
+- **UT-011, console window.** `407e1a7a1` releases the console in the sign-in entry that installations use. In its test the service stays alive after its classic console closes, and by hand also with Windows Terminal. `5439e67ac` is a correction from the coordinator's review: a console problem must never stop the service from starting. Windows can still show the console for a moment. A real sign-in with a package is not proven yet (U-07, owner).
+- **UT-005, page tests.** `a20d4bffc` uses one fixed profile folder name, so all test browsers share one Windows atom. A full page test run moved the count from 157 to 158.
+- **UT-008, project without default indexes.** `08246c087`, decision 154. The terminal opens `--index`, then the saved defaults, then every index that the browser Workbench reads, and names those it leaves out. A test opens the real console for a project from folder setup, with one index, with several and with none.
+- **UT-009, commands that do not exist.** `33072fe7a`. The sweep found more than the two reported: messages and two Help topics named `airk coverage`, `airk collections`, `airk runtime` and `airk index --full`. They now name a working command or the place in AIRK Management. A test takes every named command through the real parser.
+- **UT-006, evidence folders.** `f79a04cfc`. New folders inherit their access on Windows and are checked before and after creation.
+- **Survey.** Astra's survey and its correction batch landed as `9be9fede9` and `523f85714`: 1,011 controls and states, 989 of them in 102 scenarios and 22 with a reason. Fable reviewed it once, 13 points to settle before the scored runs and 13 smaller ones, all answered. The catalog is frozen at 35 agent turns.
+- **Nine combinations.** `5b3dae5de`. Page and console tests with a stand-in agent now cover answer, approved edit, refused edit and Stop for every combination, 36 of 36. Each has a paired native case that checks the file on disk and the empty process job. Real agents are not covered by this.
+- **Checks on `5439e67ac`.** 1,259 tests in the full `airk-process` and `airk-service` suites, 905 VS Code tests, 907 Admin and shared UI tests, and Clippy for both crates passed. Four browser tests that need private native inputs did not run. The full `airkctl`, `combined_reads` and script runs of the combined source come with the 1.9.3 build.
+
+**Private package set 1.9.3, built and installed (coordinator, 16 December 2026).** Sol tested the combined source at `b6311d376` and built all four packages from `4c0f02960`, which adds only the version change and landed with this entry.
+
+- **Tests.** 1,979 library tests in `airkctl`, `airk-mcp` and `airk-service`, 27 CLI integration tests, 1,451 script tests (30 skipped) and 31 Help tests passed, and workspace Clippy with all features. In `combined_reads` 111 of 114 passed at first. The other three had no fixture program or console path, and passed alone with the right fixture, without a code change. The kernel test `concurrent_source_publications_and_queries_preserve_project_evidence`, which had failed once for Opus in a parallel run of 2,800 tests, passed alone in 11.5 seconds. Load is the likely cause, not proven.
+- **Packages.** Signatures, file lists, versions, the model check and the Management assets passed. Digests: Windows installer `38bee8c489dd2e8dc4a87e0847209d988c8fed83fa342644b0d2e4c5675a8285`, VSIX `e8725959dea13f1fc5c9d50dec6237e15325bd8854048353fad089851670c7e0`, ZIP `6eb19bf0aad73e6370f2e6bef7a4bae824b5cf40cc02c63e4e36f638e6e002ed`, Linux `ae68a2aee3d7cf894b5ce5739dcc3ace32d0341821e0522cec30c1ac57b1e13e`.
+- **Installed.** The owner went to bed and asked for a headless install. The coordinator installed 1.9.3 silently over 1.9.2: exit 0 after 111 seconds, the same installation ID, one login task. The settings of Claude Code, Codex and Copilot did not change.
+- **UT-011 on the installed build.** The coordinator ended the service process, as a sign-out does, and started the real login task. A terminal window was visible for about 0.1 seconds and closed by itself. After 60 seconds no AIRK window was left, the task was running, one service process ran as `service-login`, and Management answered. Still open: a real Windows sign-in by the owner (U-07).
+- **A saved Stop.** After `airk service stop` the login task ends with result 1 and AIRK stays off. That is the designed behavior: a saved Stop keeps automatic starts off until `airk service start`.
+- **Service gone before the install.** The service that the 1.9.2 repair had started at 21:38 was no longer running and left no shutdown record. The coordinator had opened that installer from an agent shell. The service that the silent 1.9.3 install started was in a Windows job object, as the coordinator's shell was, so it would end with that shell if the job closes its processes. This is the likely cause, not proven. An installer opened from Explorer does not have such a parent. The service now runs from Task Scheduler.
+
+**First scored run on 1.9.3, driver record landed (coordinator, 16 December 2026).** Astra's six commits landed as `b743e15ec`. They change only the [run record](../../roadmap/1.9.1/user-test-run.md). It is a driver's record and holds no verdict yet. The coordinator read the whole change.
+
+- **Result so far.** One of the nine agent and surface combinations was tried, Copilot in the terminal, with 10 of 35 turns. None has passed. Munarium matched its starting record after each turn and at the close, and no agent setting was changed. The run added 23 issues, UT-012 to UT-034: one blocker, 13 major and nine minor, by the driver's grading.
+- **Blocker, UT-016.** Copilot in the terminal sometimes stops without an answer or a reason. Sol looks for the cause there and in UT-025, where a good answer still ends as unsuccessful, and then fixes it. This does not wait for the correction batch.
+- **Verdicts.** Fable checks the evidence against the agents' own logs, the records and the files, and grades the issues. One correction batch follows (decision 143).
+- **Why VS Code could not be driven.** The Codex app updated itself to 26.1212.4238.0. The desktop tool in the Codex settings still points to the program folder of 26.1209.5187.0, which no longer exists. A new driver seat would fail in the same way. The coordinator did not edit the owner's Codex settings. The owner is asked to open the Codex app once, which may renew the path; that is not proven.
+- **Model for one run, UT-019.** There is no way without settings. `client_environment` in `crates/airkctl/src/workbench/claude.rs` passes a fixed list of variables to an agent, and no model variable is in it. A private agent home is admitted, but it has no sign-in, and the coordinator will not copy one. This also concerns Claude Code and Codex in the browser and in VS Code, not only in the terminal. The owner is asked.
+- **Browser, UT-018.** The installed AIRK opens the default browser of Windows, which is Edge on this PC. The owner is asked to choose Chrome for the tests or to allow Edge.
+- **Checks.** Whitespace, repository and archive link checks passed. No product source changed.
+
+**Verdicts for the first scored run, and the correction batch (coordinator, 16 December 2026).** Fable checked the evidence of the 1.9.3 run against Copilot's own session records, the test project, the source and the installed CLI. The commit landed as `edce24771`. The coordinator read all of it.
+
+- **Verdicts.** Of 63 result rows three pass, three pass with a note and 20 fail. Fourteen are blocked, three were not run and 20 are not decided, each with the missing check named. Copilot in the terminal fails A-01 and passes A-07 with a note, so no agent and surface combination passes.
+- **Issues.** UT-012 to UT-043 leave one blocker and 12 major issues open, ten of the major ones product faults. UT-031 is merged into UT-021. UT-001, UT-002, UT-006, UT-008 and UT-009 are closed. UT-012 was an error in a tool README, corrected with this entry.
+- **In 1.9.0 too.** UT-014, UT-023, UT-024, UT-027 in part, UT-033, UT-035 and UT-036. New since 1.9.0: the wrong row number in scored terminal lists (UT-015), UT-034 and UT-037.
+- **Cause of UT-016, found by Sol.** AIRK ended the turn itself. It stopped an ACP agent when no answer text had arrived 15 seconds after the launch, and did not count the agent's tool work as a sign of life. This explains two of the four stopped turns and fits the other two. In the first A-01 Copilot used no tool and was only slow, so the coordinator sent the first correction back: silence after a sent prompt must not end the turn. Two real Copilot turns in a disposable folder were allowed to see what Copilot sends and how long it needs to exit.
+- **Cause of UT-025.** AIRK killed the agent directly after a finished answer, and then saved the exit status of its own kill.
+- **Correction batch (decision 143).** One batch, two lanes. Opus takes the browser, the shared pages and the service. Sol takes the terminal, the command line and the sub-agent tool after UT-016. Fable rechecks once on the next private build, 1.9.4.
+
+**UT-016 and UT-025 corrected (coordinator, 16 December 2026).** Sol's two commits landed as the two entries before this one, `Fix Workbench ACP acknowledgement and completed turn cleanup` and `Keep ready ACP turns waiting and give Copilot time to exit`. The coordinator read the whole product change and sent the first version back once.
+
+- **UT-016.** The 15-second limit now covers only the start of an ACP agent (Copilot, Grok; 45 seconds for Antigravity). After the prompt is sent the turn waits while the connection is healthy. Answer text, a thought, a tool call or a permission question counts as a sign of life. A thought is neither shown nor stored. Until then delivery stays unconfirmed. Stop, a lost owner, a closed stream and a process exit each end the turn at once. The messages say whether the prompt was sent. `copilot_silent_prompt_accepts_a_late_first_answer` failed before the change.
+- **UT-025.** After a finished answer AIRK closes the agent's input and gives Copilot one second to exit before it ends the job. The saved exit status is then the agent's own. After a read-only turn the next Send may wait in a queue of one during that second. `copilot_completed_turn_closes_input_before_terminating_job` failed before the change.
+- **Two real Copilot turns**, 11 and 12 of this run, both with Copilot 1.0.125, the normal Copilot home and a disposable folder. The first answer text came after 3.7 and 4.1 seconds, and Copilot exited with 0 after 330 and 287 ms. The old limit was 250 ms, so the first correction alone would have failed. The hashes of the three Copilot settings files did not change. The probe is in `scripts/dev/workbench-probes`.
+- **Checks by Sol.** 564 `airkctl` library tests (19 skipped), 908 Admin and shared UI tests (five skipped), 904 VS Code tests (two skipped), Clippy, format and repository checks passed.
+- **Not proven.** A real answer that starts later than 15 seconds, which only the test with a set clock covers. What Copilot sent in the four stopped turns of the run, because no transcript exists. The fix in the installed product, which the next build must show.
+
+**Terminal, command line and sub-agent batch landed (coordinator, 16 December 2026).** Sol's 21 commits landed by fast-forward, from `0fed19680` to `be519c45c`. They cover the waiting label, 15 assigned issues and the long help of the service program. The coordinator read the whole change and sent three points back before the landing.
+
+- **Major issues.** Numbered commands follow the order on the screen (UT-015). A cut search result is attached with its line range (UT-035). The sub-agent start tool names the one adapter it accepts and says how to correct a refused call (UT-036). After another project changes, the terminal reads its own project again once and then continues, as decision 155 says (UT-021, terminal half). `/excerpt` warns when the shown text may be out of date (UT-022). Sol reproduced UT-022, which the checker had left unconfirmed.
+- **Minor issues.** UT-017, UT-020, UT-024, UT-027, UT-030, UT-033, UT-034, UT-040, UT-041 and UT-043. The [issue table](../../roadmap/1.9.1/user-test-run.md) names the commit of each.
+- **Waiting label.** The terminal, the browser and VS Code now say "Waiting for the first reply" in place of "Waiting for agent · delivery unconfirmed". The delivery state itself did not change.
+- **Found in the review and corrected.** An ordinary refusal, such as a document outside the project, was reported as a failed refresh; the original reason now stays (`d03a86683`). A cut attachment always lost its first line, which is often the line that matched; AIRK now reads the complete lines again from the same indexed version, and says so when it cannot (`b4c038e78`, `be519c45c`). The same prompt pasted twice left the paste mark on (`55594923f`).
+- **Checks by Sol.** Each issue has a test that failed before its fix. At the end 810 tests passed (590 `airkctl`, 215 `airk-mcp`, five service program), with Clippy, format, repository and whitespace checks.
+- **Check by the coordinator.** The installed 1.9.3 service answered the same line read that the new attachment uses: lines 461 to 469 of a cut result came back complete, from the same publication. No test covers this against a real service.
+- **Not proven.** A real Copilot sub-agent, and the changed-project walk with two projects in the installed product. Fable's recheck on 1.9.4 covers both. The full command-line and browser suites run on the combined source after the browser batch lands.
+
+**Browser, VS Code and service batch landed (coordinator, 16 December 2026).** Opus's 15 commits landed by fast-forward, `1fadfca27` to `136b89243`, followed by two small corrections by Sol. The previous coordinator read all product changes and accepted them.
+
+- **Issues.** UT-014, UT-021 (browser and VS Code half), UT-023, UT-028, UT-029, UT-032, UT-037, UT-038 and UT-042 are fixed and wait for the recheck on 1.9.4. UT-013 and UT-026 are fixed in the browser and VS Code. Their terminal halves were never assigned, which was the coordinator's omission; Sol has them now. Decisions 155 and 156 belong to this batch.
+- **Corrections after the landing.** `ff1f25134` removes a module cycle that the boundary check found. `8f249e192` adds a new file to the container inputs; a script test had failed without it.
+- **Checks on the combined source.** At `136b89243`: 928 of 933 VS Code tests passed and two were skipped. Three failed because the test browser did not open the page (`net::ERR_ABORTED`), before any check ran; their three files passed alone and unchanged, 91 of 91. Admin and shared UI: 956 passed, five skipped. Scripts: 1,481 run with the one container failure, which is fixed. At `ff1f25134`: the Rust selection passed 3,229 tests with 12 skipped, `airkctl` 619 with 23 skipped, and formatting, Clippy and the boundary check passed.
+- **Full command-line suite at `ff1f25134`: 684 of 690 passed, six failed, 18 skipped.** The coordinator traced the causes in the source; no rerun yet. Sol corrects them.
+  1. One product fault from UT-027: a person who names a registration that does not exist is told to choose an index, and no longer learns that the registration is missing.
+  2. Three tests expect the old general error line, where UT-027 now prints the real reason.
+  3. The stale-passage test expects a refusal after another project was created. Decision 155 removed that refusal. The test never took a right away, although its comment says so, so that case is added.
+  4. One test asked for the AIRK installed on the machine, and got 1.9.3 instead of its own fixture.
+- **Known and left for later.** The folders of an index that had an exclusion stay fixed, because a change needs a new stored format; the page now says so, the command line does not. The VS Code project picker still says "Selection out of date" after any catalog change. A catalog list of several pages fails when the catalog changes between two pages, and a refresh helps. `airk session` does not compare folders when it selects again. The comparison of decision 155 does not see folder exclusions. VS Code notes folders only while the Workbench panel is open, so an earlier change can be reported without names. The terminal `/records` list shows no save time. The one-shot `airk search` does not say that scoring is off.
+- **Not proven.** VS Code has only host and page tests, no real window. The browser pages ran against page fixtures, not against the service during a real vector build.
+- **Owner's answers for the remaining user tests.** Chrome is now the default browser of the test PC, and the browser scenarios use it. A test may briefly set a small model in the Claude Code and Codex settings and then restores the file. The rule that no test starts Edge stays, and automated browser tests keep Playwright Chromium.
+
+**Terminal halves and the six command-line failures landed (coordinator, 16 December 2026).** Sol's five commits landed as `b9efa8059` to `a791f3965`. The coordinator read the whole change and had no correction. The four causes in the entry before this one were right.
+
+- **UT-013, terminal.** The Search header no longer says "complete" while meaning-based search is unfinished, failed or waiting for an update. One line gives the reason in the words of the browser. An index without meaning-based search, or with a shortened passage, still says "complete".
+- **UT-026, terminal.** "Showing index order because local scoring is off." appears once, also after `/more`. The results are shown first; the question about the scoring setting may take 500 ms at most and cannot hold them back.
+- **UT-027.** A person who names a registration that does not exist reads that again. Without a named registration the advice to choose an index stays.
+- **Tests.** Three expectations now name the real refusal. The stale-passage test is `console_keeps_passages_until_the_project_read_scope_changes`: a new, unrelated project changes nothing, and when the open project loses a folder, the old passage no longer opens, the draft stays and AIRK asks for a new search. The terminal already did both. The setup test gives its own data folder and no longer looks for the installed AIRK.
+- **Checks by Sol.** The six cases passed, then `airkctl` with 621 passed and 23 skipped, and the complete `tools` and `combined_reads` programs with 155 passed and 14 skipped. Clippy for both crates, formatting, boundary and repository checks passed. The landed source is the tested source plus two documents. The other `airk-cli` programs last ran at `ff1f25134`, where they all passed.
+- **Not proven.** No real agent session and no installed build. Every issue of the correction batch now waits for the recheck on 1.9.4.
+
+**Private package set 1.9.4 built, and its upgrade refused (coordinator, 16 December 2026).** Sol built all four packages from `97dbb94dc`, which adds only the version change and landed with this entry.
+
+- **Checks by Sol.** Workspace Clippy with all features, formatting, 1,451 script tests (30 skipped) and 31 Help tests (one skipped) passed at `76964ce41`. Signatures, file lists, versions, the model check and the Management assets passed for the packages. Digests: Windows installer `7052be05f0a06ad5100d2c5f5d03151774e45b00df0ec41b1a8a842c80f1655a`, VSIX `9df3e2ed9c7f1b88b4f87b424c119df49363fe9e5114d5fc2042724030e2f5d3`, ZIP `57baef74a840c23eca4ff916d7e727897106a5ff51173affefc017cec170dc53`, Linux `e38436310466b3d94bccf3ab9a6d0ffd6e89271f6814c46bdcd1d96c082fda68`.
+- **Not installed.** The silent upgrade from 1.9.3 stopped with exit 7 after 33 seconds. 1.9.3 kept running, and the settings of Claude Code, Codex and Copilot did not change.
+- **Cause (UT-044, release blocker).** A removed index that once had an excluded path leaves two small files. The format check before an upgrade opens the storage of every saved index, also of removed ones, and fails on that folder. It leaves removed indexes out only afterwards. The user test had removed such an index last night. 1.9.0 has the same code, so a person with 1.9.0 can meet it when they upgrade. The check for an installation over kept data is the same, so the advice to uninstall would not have helped. This part comes from the source and is not tried.
+- **Why earlier rehearsals passed.** None of them had a removed index with an exclusion.
+- **Next.** Sol corrects the check and looks for the same fault in other places. The next set is 1.9.5. Its upgrade runs on this PC with the state that failed, which stays untouched until then. The recheck of the correction batch moves to 1.9.5.
+
+**UT-044 fixed, and 1.9.5 installed over 1.9.3 (coordinator, 16 December 2026).** The fix is `a8d99b7a6`; `1b59eba1d` adds only the version change. The coordinator read both and had no correction.
+
+- **Fix.** The format check no longer opens the storage of an index that is removed and has no published data. It checks every other index as before. A refusal now names the index at fault, and the Unix installer prints the cause as well. The check for an installation over kept data is the same code. Sol looked for the fault in repair, uninstall, startup and backup and found no other place.
+- **Checks by Sol.** Two new tests failed before the fix and passed after it: a removed index with exclusion leftovers is accepted, and an active index without its manifest is refused by name. The Store and Service suites passed 2,156 tests with 11 skipped. At the landed source, workspace Clippy, formatting and the installer library (444 passed, 10 skipped) passed. Signatures, file lists and versions passed for both packages.
+- **Packages.** Windows installer `89cb801574ae09d9989b2f7633fb224d0aa49e8c8166950883f588779e0bfdf8` and VSIX `59558036cf94f0c5dafb123aae4c7408bcc3053dd46940f5c30b28f69e9c82e4`. The ZIP and the Linux installer wait for a later set.
+- **The upgrade that failed now works.** On the test PC, with the state that 1.9.4 refused, the silent upgrade from 1.9.3 ended with exit 0 after 100 seconds. The service runs as 1.9.5. The index munarium was kept, with all 1,441 files ready, and a search with scoring answered. The files of the removed index are still there and do no harm. The settings of Claude Code, Codex and Copilot did not change.
+- **Start through the sign-in task.** The coordinator ended the service process and started the task. One service process runs. A terminal window was visible for about 0.1 seconds and closed by itself, as with 1.9.3 (UT-011).
+- **Not proven.** An upgrade straight from 1.9.0 with a removed index of this kind, the Unix installers with it, an installation over kept data, and a real Windows sign-in (U-07).
+- **Next.** The one recheck of the correction batch, on this build.
+
+**Recheck of the correction batch on 1.9.5, and one analysis of all setup states (coordinator, 16 December 2026).**
+
+- **Recheck by Fable.** Of 27 issues, 19 are confirmed, two partly (UT-027, UT-035) and one is not (UT-028). Five need an agent turn. No rechecked issue blocks the release. UT-045 and UT-046 are new and minor. The [run record](../../roadmap/1.9.1/user-test-run.md#recheck-of-the-correction-batch-on-195) has the details. Fable's two session tools are in `scripts/user-scenarios/`.
+- **Why the analysis.** Setup kept failing on states that it did not expect, and each was found by accident and corrected alone. The owner asked for a deeper analysis and agreed to one: list every case, decide each, correct the blockers in one batch. No build is made before that batch.
+- **How.** Two agents read the source at `e03c13816` from opposite ends, without seeing each other's work. Sol listed 52 groups of refusals and proposed 13 blockers. Opus listed 69 states that AIRK can leave and proposed 14. The coordinator merged them into seven issues, UT-047 to UT-053, and read the main code paths.
+- **UT-047 is proven.** The release check of the published 1.9.0 extension refuses the published 1.9.0 release. The program names are wrong as well, which none of the four published installer manifests satisfies. Sol had graded it lower because a manual installation works. The coordinator grades it a blocker, because it is the first button that a new VS Code user is offered.
+- **Not proven.** UT-049 to UT-053 come from the source and were not reproduced. UT-048 is a known issue of 1.9.0. Every correction starts with a test that fails.
+- **After 1.9.1.** Keeping data in an uninstall on Linux and macOS, a program folder with more than 8,192 entries or a foreign link, a failed sign-in registration that a retry reports as complete, and about 20 cases where only the wording is poor.
+- **Kept.** Setup still refuses changed files, exchanged data folders, a downgrade and unknown owners.
+
+
+**VS Code installation, certificates, UT-028, UT-045 and UT-046 landed (16 December 2026).**
+
+- **Landed.** Opus's six commits, reviewed by the coordinator, are on `fix/1.9.1-fixes` as `96d06afc0` to `7d2cbe9cb`. The tree differs from the tested lane head `6d2feca22` only by decision 158. The lane's counts: VS Code 938 passed, Admin with shared UI 957, airkctl 620, no failures. The full `airk-service` and `airk-cli` suites run in the combined check.
+- **One certificate for several files.** The release step now attests four installers in one statement. The extension accepts up to 128 files in a statement and requires exactly one entry with the installer's name and digest, so this form is read. It has not been seen in a real release run.
+- **Published macOS installer, checked on Mac Neo (macOS 26.5.1, UID 501).** `airk-1.9.0-aarch64-apple-darwin-installer.dmg` has the published digest `a0271e8d…9230`. `codesign --verify --strict` with the extension's team requirement passes, `spctl` answers `source=Notarized Developer ID`, the ticket validates, and the image attaches read-only with `Install AIRK.command` and an accepted `AIRK.app` that holds `airk` and `airksvc`. Nothing was installed. The copy was removed.
+- **Not proven.** The certificate step in a release run, an installation started from VS Code on any system, and the Intel image on an Intel Mac. The VS Code installation is tried after publication and before the announcement.
+
+**Setup-state correction batch UT-048 through UT-053 (Sol, 16 December 2026).**
+
+- **Branch and custody.** Local branch `fix/1.9.1-setup-states` from `ea00f0c000d59a88b8240040854a1876107cf732`. Windows default shell, active Explorer session 2, effective account `TYAI\tdotn` and token owner matched SID `S-1-5-21-3678370870-3858642417-826968105-1002`. Ubuntu on TYAI ran as the logged-in distribution user `tyler`, UID/GID 1000, in a private 0700 folder. AIRK MCP was unavailable. The worker reviewed the combined diff and ran local source checks. No independent security review, push, package build, desktop installer, browser or installed-state changes.
+- **Corrections.** `0eaa4e62b` repairs missing package and Inno files, `1b18a201e` reports unavailable registered storage and identifies damaged storage, `2eb9a60c8` handles cache and logs replacement and absent settled uninstall roots, `fd49e128f` moves removal checks ahead of the service stop, `34b8d9f23` verifies and clears 1.9.0 uninstaller residue, and `d6f8c0092` resumes admitted operations and settles successful receipts. `8316bc3c0`, `2ccc4eb45`, `3a354c35e` and `e29e7d449` address live root binding, launcher wait, archived Keep, legacy login state, actionable guidance and verified expired publication. The installer and native setup contracts and known issues describe the revised paths. Request, receipt and persisted record formats are unchanged.
+- **Red controls.** The hand-authored Windows planning table and store table first ran against the pre-fix behavior, along with the five-second control. Nextest `77597466-4b6a-440e-ad86-713b8545a27e` ran three tests, with one pass, two failures and 2,051 skipped. The Windows table records the mismatched cases, including retired uninstaller, strict data, absent cache, re-made logs, absent settled roots, interrupted placement, foreign files, missing program and uninstaller files, and missing or damaged index. The five-second control passed on the baseline. The later store fixture cleared its setup job marker to exercise an active index with missing storage independently. Actual checks also cover the added-but-unopened index.
+- **Changed expectations.** `inno_reinstall_refuses_missing_or_forged_settled_removal_receipts` now allows the absent receipt case under decision 157 and still refuses forged receipts. `an_unfinished_setup_names_what_is_unfinished_and_a_next_step_that_is_true_for_it` and `a_start_that_an_unfinished_upgrade_refuses_says_what_to_do` assert available recovery commands. `expired_unstarted_removal_is_archived_but_prepared_removal_keeps_custody` drops a request hint with no saved path. The installer source tests `test_fresh_setup_waits_for_windows_registration_cleanup` and `test_silent_setup_leaves_interactive_plan_dialogs_to_interactive_runs` check native registration verification and silent saved-request discovery.
+- **Windows test evidence.** The full `ci` run with `--ignore-default-filter` on `d6f8c0092` selected 3,748 tests, with 3,742 passes, six failures and 41 skipped in 621.217 seconds of testing. Per crate, the selected tests and failures were Core 501/1, installer 444/0, IPC 47/0, service 1,214/3, store 924/0 and airkctl 618/2. On `e29e7d449`, all six failures passed along with the Windows setup table, session wait and IPC history checks, nine passed, 2,316 skipped. The installer source run passed 38 tests and skipped one pinned compiler test. The shortcut test passed. The independent focused receipts cover missing files (3), storage and five-second checks (6), folders (3), early refusal (10), Inno residue (4) and recovery (18).
+- **Ubuntu evidence.** Rust 1.100.1, Nextest 0.9.148 and an existing user-owned GCC 13.3 toolchain and sysroot were used. The focused folder and storage run passed 6 of 6 with 1,254 skipped. The broad setup-related selection on `d6f8c0092` passed 148 of 150 with 3,144 skipped. The final transaction, setup recovery, launcher wait and CLI selection on `e29e7d449` passed 41 of 41 with 1,971 skipped and includes both earlier failures.
+- **Proof limits and integration.** The correction after review covers signed-wrapper residue with a verified EXE and DAT and the original bounded Inno messages file. The native recovery test selects the original removal after `RemovalApplied` without recovery parameters. The inert compiled Pascal probe checks the retained image and inventory scan and registry-only matching. A newer installer still needs the original package when half-placed files cannot be authenticated. An unfinished 1.9.0 removal needs the verified command from Windows Setup whether its installed service image is present or absent. The user waits for the silent uninstaller to finish before running Setup again. Installed qualification is still needed for the signed uninstaller's launch, Windows registration and PATH effects, the running VS Code session handshake, a fresh-shell Unix interruption, a physical Unix device-number change, and a partial signed macOS application.
+- **Receipts and disk.** On Windows the private `artifacts/setup-states/` root holds the red/green outputs and exact commands, including `windows-full-suites.txt`, its archived JUnit, `windows-final-rechecks.txt`, and the Ubuntu copies. Windows Cargo used this worktree's warm `target` with incrementality enabled. WSL used incrementality disabled, on the Ubuntu ext4 VHD on Windows C, with VHD and swap both accounted on C. The admitted concurrent peaks were 50 GiB Windows, 40 GiB Ubuntu and 16 GiB swap with an 80 GiB free-space floor. Ubuntu retained receipts and timing reports under `/home/tyler/airk-builds/setup-states-xT4QTr/receipts`. After the writers exited, the verified private Ubuntu source, target, temp and copied cache were reclaimed (5,167,382,830 bytes of apparent file size). Ubuntu showed 850,199,928,832 free bytes and Windows C showed 1,826,498,437,120 free bytes after cleanup.
+- **Final static checks.** `cargo clippy --workspace --all-targets --all-features --locked --offline --timings -j 4 -- -D warnings` passed on `e29e7d449` in 99.510 seconds. The first invocation lacked model assets in the worktree. The successful run used the existing read-only verified MiniLM and gte cache at `D:/code/Github/airk/target/local-vector-model`, with all nine files matched to the checked-in checksums. Formatting, boundary, archive documentation, repository and whitespace checks ran locally. The target audit verified the Windows human owner on 16,372 files and 1,259 directories. The retained 3,149,307 bytes of Windows private fixture evidence were audited separately. The warm target remains available.
+
+
+**Setup review corrections on the integrated fix branch (Sol, 16 December 2026).**
+
+- **Branch and execution.** Rebased `fix/1.9.1-setup-states` onto `caf7ff979`. The ledger was the sole conflict, and both accounts of the work were retained. Windows ran as the logged-in Explorer user in session 2, `TYAI\tdotn`, with SID and default owner `S-1-5-21-3678370870-3858642417-826968105-1002`. Ubuntu ran as `tyler` with UID/GID 1000 under a private 0700 build root. The work used local tools because the AIRK MCP binding was unavailable. Source and fixture validation took place without an AIRK installation, changes to the installed AIRK, changes to agent settings, or publication.
+- **Corrections.** `fef8a6dca` handles B1 and L9, `78b51cb51` handles B2, `d9785bac1` handles L1 and L2, `82810e964` handles L4 and both open suspicions, `03232d7af` handles L5, `9753a9996` handles L3, and `3ef31e3a5` handles L7, L8 and L10. `d0c078966` checks definite Windows file absence and requires the handoff's verified EXE and DAT beside the MSG before removing it. It also adds the compiled inert discovery and registration probe. L6 was left under decision 157. There is no request, receipt or persisted format change.
+- **Focused Windows evidence.** The B1/L9 baseline selected two tests and both failed, then both passed. B2 first reproduced a real locked-log refusal at `RemovalApplied`, then the Windows native role selected the saved original without recovery parameters after its service image was removed. The plan emitted a verified PowerShell command and withheld it for a changed retained image. The notified-session and post-drain tests both failed their baseline and passed with the fixes. The three folder baselines failed, then all passed along with their adjacent checks. The CLI copy fixture reproduced a refused residue, then tested removal, a locked settled image and reaping on the next setup. The last ten focused Windows tests passed, including a portable purge that reached `RemovalApplied` with both executable files gone before the held log stopped the purge. The saved original completed after its handle was released.
+- **Ubuntu and installer evidence.** The Ubuntu archived Keep baseline failed on the original strict device check and passed with the correction, including refusal of a different inode. Three independent wording baselines failed before the edits. On `d0c078966`, Nextest passed 147 of 147 selected Ubuntu setup and CLI tests in 3.425 seconds of testing, with 2,680 skipped. The selection includes 23 terminal-module cases and the non-terminal console refusal. The pinned Inno compiler produced all 14 compile-only wrapper fixtures. All 41 installer source tests passed, including two inert compiled Pascal probes that exit during initialization, and the 22 shell, alias and shortcut tests passed. The recovery probe uses real file discovery and digest checks with private test files and supplies registry values through test doubles.
+- **Changed expectations.** Active setup and CLI tests now require the original installer wording, saved folders and the available portable recovery command. The registry source assertion now verifies the early refusal for subkeys. The hook logging assertion stops at the end of the hook routine rather than counting the new recovery scan diagnostic. The Windows table now carries the same-base MSG for both Keep and Remove everything and preserves it when the sealed pair is unavailable.
+- **Evidence boundary.** The installed build still has to exercise the signed 1.9.0 EXE/DAT/MSG residue, the real Installed apps registry entry, Windows PATH and sign-in behavior, actual VS Code session release with the replacement notice, and a second uninstaller process using its own retained image. The original package is still required when a newer installer cannot authenticate files half-placed by the earlier package. An old uninstaller can use the verified paste-ready command when its original request, image, inventory and wrapper files remain. The Unix tests compile and exercise the shared terminal behavior but do not simulate the Windows keyboard driver or a physical device-number change.
+- **Disk and receipts.** Windows Cargo used `target` with incrementality enabled. Ubuntu used incremental compilation disabled on the private ext4 target with its VHD and swap on Windows C. Original Windows/Ubuntu/swap peak reservations were 50/40/16 GiB with an 80 GiB free-space floor. The reviewed Windows fixture run reserved a further 65 GiB after releasing the Ubuntu reservation and measuring actual free space. Verified Ubuntu source, temporary files, build target and copied caches were reclaimed after Cargo exited, totaling 5,125,237,563 apparent bytes. The exact commands, Nextest runs and Windows/Ubuntu receipts are under `artifacts/setup-correction/`, with Unix timing originals under `/home/tyler/airk-builds/setup-correction-9qCLvj/receipts`. Ubuntu reported 850,206,986,240 available bytes after cleanup and Windows C reported 1,818,204,450,816.
+- **Combined Windows evidence.** The first attempt stopped at fixture admission. The second run, `4b4d986a-a164-45c0-99e2-f28df6b97550`, stopped when reviewed index tests needed local inference. The final model-backed run `103a30c7-c552-4b1b-b27a-bd312f97ad92` on `d0c078966` selected 4,721 tests from 80 binaries, with 4,719 passes, two failures and 63 skipped, in 1,427.316 seconds of testing. The long store backlog case passed in 209.160 seconds. Both failures came from optional browser variables passed to children as empty strings. Both passed with those variables unset in a targeted recheck on the same build, run `bf7ff46a-4dc3-4bf8-aa59-06178a00fef2`. Selected by crate, all covered across those receipts: service 1,244, store 924, IPC 47, Core 504, installer 444, airkctl 626, HTTPS 169, catalog control 72, and airk-cli 691. The two fixture preflights validated the approved scratch root, debug companion and model-backed runtime before the final batch.
+- **Static gates and retained Windows outputs.** Workspace Clippy with all targets, all features and warnings denied passed in 76.819 seconds. Formatting, boundary, archive documentation, repository and whitespace checks passed. The final JUnit, Cargo timings, counts and Windows ownership audit are retained with the other receipts. The command runner rejected the proposed verified deletion of duplicate Windows fixture binaries as blocked by policy before executing it. The two private Windows scratch roots remain available, with approximately 11.3 GB of audited files. The warm target was retained.
+
+## 16 December 2026 — Windows setup recovery recheck
+
+- The correction starts at `478db7075`. `7874c310e` restores the verified installed service image for `/AIRKOPERATION` without `/AIRKRECOVERYIMAGE`. `2e1152ead` offers the authenticated PowerShell command for unfinished Inno removals whether the installed image is present or absent, escapes all five single-quote characters, and tells the user to wait for the silent removal before running Setup again. Start refusal points to Windows Setup for the verified command. The prior prepared-removal test now expects that instruction. R1 and L-c change diagnostics. The original deletion choice, setup authority, and stored formats still apply.
+- In tagged `v1.9.0` (`fbc68cdb38cbf6c0036a3b43690211f4460dffe3`), the wrapper's explicit handoff keeps the original operation and uses the supplied verified image. The native role accepts the exact active operation at its original admission time, including after expiry. It can reopen a failed receipt at `Admitted`, runs the unrecorded phases at `Prepared`, and reads the recorded original installation at `RemovalApplied` when its live pointer and record are gone. The tagged wrapper keeps the original deletion choice and finishes its own tracked cleanup after native completion.
+- Focused Nextest run `7c5d61ce-b04b-4f15-acfb-d8c64f8b456f` failed all three regressions on the baseline. Run `0168be80-a7f1-464c-ac8e-b685f40dd30a` passed all three with 1,731 filtered. The command test covers present images at `Admitted` with a failed Locked receipt, `Admitted` after expiry with a Locked receipt, `Prepared` and `RemovalApplied`. The absent-image test checks the full escaped command and the wait/retry instruction. A PowerShell parser-only check round-tripped the five quote characters.
+- The compiled Pascal recovery probe failed on the baseline and passed with the restored fallback. All 41 installer source tests passed in 27.845 seconds. A focused rerun passed the retained negative scan assertion and the request-only refusal when the installed image is absent. The probe compiles the production image selection and digest checks using private inert files.
+- The real private-desktop wrapper scenarios `populated-reinstall`, `uninstall-handoff` and `uninstall-resume` each reached inert Setup and exited 7 before uninstall. The stub lacks the `matching-inno-request` projection used since `7f659761f`. Calling the same private stub with its recorded request and selector reproduced exit 92 and the missing dictionary key. The fixture repair below supersedes this partial run. Installed testing still needs to exercise the tagged signed uninstaller with the emitted command and verify native completion followed by Inno cleanup.
+- Final Windows Nextest run `f89b4622-f546-4853-aaa2-ff2be3de7823` passed 247 tests in 44.885 seconds of testing, with 2,178 filtered. It selected 172 service setup tests, 19 Core setup-recovery tests, all 47 IPC tests, and nine airkctl uninstall and start tests. Workspace Clippy passed with all targets and features and warnings denied in 60 seconds. Formatting, archive, boundary, repository and whitespace checks passed. The repository check covered 7,074 public files. The previous full suites were retained.
+- Windows ran as `TYAI\tdotn` with effective and owner SID `S-1-5-21-3678370870-3858642417-826968105-1002`. Cargo used the warm worktree `target`, incrementality enabled, and the previously verified local model cache for all-feature Clippy. C reported 1,742,315,515,904 free bytes before validation and 1,741,492,985,856 after it. The private fixture scratch is empty. The ownership audit covered 89 evidence entries and 4,850 current-build target entries. Commands, logs, JUnit and wrapper receipts are in `artifacts/setup-r1/`. The live AIRK installation was outside these runs.
+
+## 16 December 2026 — full inert Windows wrapper run
+
+- The stub now models both recovery projections against the admitted request. Automatic finalization and a bare Keep retry against an admitted purge first failed because the wrapper had already occupied the recovery backup path with the provisional request. Setup now leaves that path available during discovery. A fresh uninstall still saves its own exact request before acquiring its lease. Both cases passed after the fix.
+- `resume-finalization` now retries with the same folders and no explicit recovery request, and checks that Setup projects the admitted bytes and only seals. `uninstall-resume` now expects a late PATH warning and interrupts native program cleanup, because the wrapper proceeds after a late PATH conflict. The source assertions check deferred backup creation for discovery and an exact file copy for fresh removal. The new `uninstall-discover` case checks that an image-present Keep retry preserves and discloses the admitted purge, then that a bare retry after the installed image and inventory are absent discovers the saved purge, removes its data and program, and preserves the source canary.
+- All 14 original scenarios and `uninstall-discover` passed on the private desktop in 70.153 seconds. All 41 installer source tests passed, along with boundary, archive, repository and whitespace checks. `artifacts/wr/final/receipt.json` identifies the compiler, source, harness, exact commands and each scenario. The run used the verified `TYAI\tdotn` token and default owner, audited 2,931 private output entries, and ran no Cargo build.
+
+**Setup batch landed, with the review round and the checks on three systems (coordinator, 16 December 2026).**
+
+- **Landed.** `fix/1.9.1-fixes` now holds Sol's batch for UT-048 to UT-053, `76468c77e` to `e9b0f1fa5`. UT-047, UT-028, UT-045 and UT-046 landed before it. All ten issues are corrected in the source and wait for the recheck on 1.9.6.
+- **Recheck by Fable, source only.** Of the corrections to its review, everything held except one point. It was a blocker: a removal that the 1.9.0 uninstaller leaves unfinished still has its program files, and setup then sent the person back to an uninstaller that refuses. Setup now shows the verified command in that state. The coordinator confirmed the fault in the source, and checked the correction and its failing tests (decision 143).
+- **Found by the coordinator.** The uninstaller no longer accepted a saved request without an image path, which the installer contract allows. Corrected.
+- **Found by running the wrapper check for real.** The batch had made the check's imitation of AIRK out of date, so no scenario reached an uninstall. With the repair, all 15 scenarios pass, one of them new. The run showed one more product fault: starting the same installer or uninstaller again after an interruption could not continue, because its own backup file was in the way. Corrected in `e9b0f1fa5`.
+- **Checks on the landed source.** VS Code 938 passed, 0 failed, 2 skipped. Admin with shared UI 957 passed, 0 failed, 5 skipped. Both ran on `ffd36772b`; the commit after it changes no file that they read. The script tests ran 1,485, with 27 skipped and 2 failed. Both failures came from the batches and not from a product fault: the new review fixture of UT-028 was missing from the container inputs, and a source test expected the old handling of an unfinished PATH receipt. After the corrections the three affected groups pass, 51, 22 and 41 tests. The full script suite was not run again. Asset, type, boundary, repository and documentation checks passed.
+- **Mac Neo (macOS 26.5.1, UID 501, `478db7075`).** The terminal change of UT-046 compiles on macOS. `airkctl` passed 408 tests with 4 skipped. Of 182 setup, process and IPC tests, 178 passed. The other four failed because the coordinator's script passed the linked `/var` path as the temporary folder. With the real path, all 34 IPC tests pass. Nothing was installed, and the build folder was removed.
+- **Left for after 1.9.1,** from Fable's recheck: a final cleanup that stops between its last two files; the wording when the service image is missing and no removal is saved; a second way out in the refusal for a deleted data folder; a 1.9.0 command-line removal whose temporary folder was cleared; and a native test for a settled removal whose cleanup failed.
+- **Only an installed build can prove** the real 1.9.0 leftovers, a 1.9.0 uninstall with an open session followed by the shown command, a second start of the 1.9.6 uninstaller, the end of VS Code sessions during an uninstall, and the leftovers of a command-line uninstall.
+- **Next.** One build, 1.9.6, with all four packages.
+
+
+## 16 December 2026 — Installed setup corrections for the 1.9.7 candidate
+
+On `fix/1.9.1-installed-faults` from `d0cb7221f`, F1–F11 correct the installed 1.9.6 setup and removal findings. Windows uninstall verifies its own CLI alias files before removal, reports unrecognized program entries together and retires the verified old Start menu shortcut. Decision 159 limits purge to proved index storage and valid empty advisories, names files that remain and allows a new catalog in the original data location. The same settlement check now governs Keep recovery, wrapper review and placement. macOS recognizes the observed Service Management job with separate proof from the placed signed app and unregisters an enabled registration even when launchd has no loaded job. Unix setup verifies and names the exact retained command for a previously admitted CLI uninstall, and the CLI waits for its native result. Recovery cleanup bounds its open descriptors, setup waits briefly for the native lock, and start and installer errors give the relevant paths. Windows removes verified empty purge roots after settlement and names the retained setup records.
+
+Mac Neo targeted regressions reproduced the descriptor, lock, login observation, settled Keep, mixed storage, retained Unix command, early CLI success and start-message failures before correction. The broader Mac check finished with 3,292 Rust tests passed and 14 ignored across six packages. Concurrent service tests hit the host's 256-descriptor limit. The service suite passed serially with that limit unchanged, and the CLI suite passed once its test binary was built. Installer source checks passed 33 with nine skipped. The boundary and repository checks passed. Receipts and the program/storage census are in the private report at `artifacts/installed-faults/report.md`. The Mac tests verify source behavior. They do not qualify a signed installation, actual login, old package replay or the Windows native uninstaller. Windows and WSL testing is held until the coordinator finishes the installed 1.9.6 checks.
+
+
+The installed 1.9.6 run added F12–F15. CLI uninstall leaves the Inno pair free during native admission, rechecks the pair for the fresh or resumed launch, and releases its pins after creating the suspended uninstaller. A cancelled interactive continuation stops at a confirmation of the verified saved choice. The first uninstall still offers Keep by default. Session refusals list the process before the VS Code guidance, and static recovery dialogs explain how to copy the command. A Unix purge also removes verified empty roots and their owned program directories. It reports the setup records retained under state.
+
+The Mac retry fixture lets an open advisory stop purge after other owned storage is already gone, then releases it and verifies completion while preserving both source trees. The catalog refuses to register the source inside another project's data root. The Mac setup suite passed 101 tests and the installer source suite passed 36 with nine skipped. The native Windows sharing, saved-choice and signed-wrapper journeys and the WSL runs still await the coordinator's installed-test go-ahead.
+
+### Independent review correction for the 1.9.7 candidate
+
+The decision 143 correction keeps Unix CLI removal synchronous. The native
+role checks the direct parent's same-user installed client image during the
+session scan, and an unrelated process running that image still prevents
+removal. Windows admission ends before the drain and the CLI dispatches
+Inno without waiting for its final result. If no receipt appears, the CLI
+now explains how to continue. A resumed purge reopens the original pinned
+state and uses the catalog after pointer removal. It keeps the catalog until
+registered storage disposal has succeeded and reports paths whose ownership
+cannot be verified. Windows preflight reconstructs the alias note using the
+same native path spelling as installation and removal.
+
+Unix removes verified empty program subfolders that belong to the user and
+forbid group and other writes, including ordinary installer modes. A name
+that cannot be verified is retained and reported. Windows uninstaller
+recovery uses the PowerShell form of the command. Cancel or No discards only
+the wrapper's new private files. The Keep refusal explains that removing the
+original state folder starts fresh and loses the saved settings.
+
+The Mac subprocess fixture reproduced the waiting CLI deadlock and exercised
+successful removal and refusal of a second open client after the change.
+The Windows purge fixture stopped after pointer removal when an advisory was
+held and reproduced the retained index storage on retry. It checks catalog
+retention before the
+retry and source preservation through successful storage disposal. The
+private report at `artifacts/installed-faults/report.md` records exact test
+results, the deferred review observations and proof limits. The original
+Ubuntu validation also reproduced an independent Workbench PTY fixture
+failure on `http_endpoint`. It remains outside setup scope.
+
+## 16 December 2026 — 1.9.7 setup batch landed (coordinator generation 11)
+
+Coordinator generation 11 took over from generation 10 at 23:16 MST. Its
+self-review of the decision 143 correction round `cf1bcf02d..ac93af170`
+against Fable's review and the correction brief found no blocker:
+
+- B1: the native role exempts only its direct Unix parent, and only when the
+  saved request came from `airkctl`, the same-user process audit matches the
+  installed client image and the parent PID is unchanged before and after the
+  audit. A second process running that image still blocks. The new test runs
+  the real setup role under a compiled client at the installed path, with and
+  without a second client. Windows does not wait, because the CLI dispatches
+  the uninstaller detached (F12).
+- B2: purge control is now bound until `DataPurged`, so a continued purge
+  reopens the pinned state and its catalog after pointer removal. The Windows
+  journey test stops the purge after `PointerRemoved` with a held advisory,
+  continues it, and checks that storage, advisory and catalog are gone and
+  that the sources and a foreign file are unchanged.
+- L1 relaxes the Unix folder check only for removing empty inventory
+  folders that the user owns and that refuse group and other writes; Windows
+  keeps the private-handle check. L4 keeps and reports a name that cannot be
+  checked instead of stopping. L3, L6, L7 and L10 are texts and the
+  uninstaller's cancel cleanup, which deletes only files in the new private
+  folder of this run.
+
+`fix/1.9.1-fixes` was fast-forwarded from `d0cb7221f` to `ac93af170` (25
+signed-off commits, no agent trailer). No check was repeated at landing; Sol
+ran them on the final source (report `airk-191-fix-b/artifacts/installed-faults/report.md`):
+Windows 2,793 native tests, 48 installer source tests and all 15 inert wrapper
+scenarios; Mac Neo 2,445; Ubuntu 2,455 with one failure. That failure,
+`posix_workbench_console_receives_owner_greeting`, is a test fixture gap that
+was already there before the batch: its Python PTY responder does not answer
+`http_endpoint`, a method the real service implements. It is UT-069 and must
+pass before the final Linux qualification.
+
+`user-test-run.md`: UT-028, UT-045 and UT-046 are closed, confirmed on the
+installed 1.9.6 (Step 15 of `airk-191-sol2/artifacts/installed-1.9.6/report.md`).
+The installed 1.9.6 faults and the batch's own review findings are UT-054 to
+UT-068; next free issue UT-070. Decision 159 was written in the batch; next free
+decision 160.
+
+Deferred until after 1.9.1 (Fable's review, recorded here because the report
+is private): L2, a 1.9.0 Unix removal stranded when its only temporary recovery
+copy was cleaned (old, needs three rare steps); L5, an empty lifecycle advisory
+or quota record that a late failure can leave; L8, a suspended Windows
+uninstaller if the CLI is killed in a very short gap; L9, a duplicate signed
+Mac bundle with the same identifier during a real login; L11, an empty data
+folder recreated by hand after a purge; L12, two Mac descriptor-limit failures
+in parallel tests whose sites were not traced.
+
+Next: build 1.9.7 (all packages, and the Mac pair on the Neo, signed by the
+owner), then repeat the failed and unreached installed steps on Windows, WSL
+Ubuntu and the Mac Neo.
+
+## 17 December 2026 — installed 1.9.7 on Windows and Ubuntu; 1.9.8 fix batch landed (coordinator generation 11)
+
+Installed tests of 1.9.7 (`69e468ff5`, Windows installer SHA-256
+`8bd3ee48…0f64`, Linux archive `d000b0e8…22b61`) ran 15 steps on this
+workstation as the verified human `TYAI\tdotn` and in WSL `Ubuntu` as `tyler`
+UID 1000. Report: `airk-191-sol2/artifacts/installed-1.9.7/report.md`
+(private). Passed: the upgrade from 1.9.6 on both systems, Keep with open
+VS Code and terminal sessions, Cancel at both uninstall prompts, removal of
+real 1.9.0 leftovers, the CLI uninstall with the `rk` shortcut, repair right
+after a start, a removal resumed with `--resume` after its worker was killed,
+a purge with an open file on Ubuntu, and the 1.9.0 upgrade with one missing
+index storage. The issue statuses are in `user-test-run.md`.
+
+Faults: UT-070 (blocker, the visible Windows uninstaller failed with “Could not
+call proc” after a successful removal with leftovers: `ShowSetupNotice` used
+`WizardForm`, which the uninstaller lacks; the native receipt had closed and
+the printed command finished the removal), UT-071 to UT-074 (smaller texts and
+the empty Ubuntu parents). UT-075 and UT-076 wait until after 1.9.1. The Mac
+tests of 1.9.7 wait for the owner's signing.
+
+Sol fixed UT-070 to UT-074 in `dbce65472`, `ab7c47987` and `babca2bb6`
+(`fix/1.9.1-installed-faults2`), each with a test that failed before the fix;
+the new inert wrapper scenario `uninstall-visible-leftovers` reproduced the
+exact installed failure. Sol reports: Windows 1,869 native tests passed
+(`airk-service`, `airkctl`), 16 of 16 wrapper scenarios, 48 installer source
+tests, Clippy, format and repository checks; Ubuntu 1,564 of 1,565 with only
+UT-069 failing. One compiled source case that deletes a synthetic recovery
+folder was not run; its code did not change. I read the whole diff (decision
+143) and found no fault; `fix/1.9.1-fixes` was fast-forwarded to `babca2bb6`.
+Next free issue UT-077, next free decision 160.
+
+Next: the Mac tests of 1.9.7 after the owner signs; their faults join this
+batch; then build 1.9.8 and repeat steps 4, 7, 9, 12 and 13 here.
+
+## 17 December 2026 — build 1.9.8 and its installed recheck on Windows and Ubuntu (coordinator generation 11)
+
+Build 1.9.8 from `68e629e0f` (version commit on `8b9074317`, read by me: only
+versions and regenerated asset hashes). Packages, hashes rechecked by me:
+Windows installer `f5792097…3963` (Authenticode valid, Ioka LLC), VSIX
+`4c91d3db…df53a`, Windows portable `30148630…b5503`, Linux
+`1e2b6ae6…723c8b`; the Mac pair built on the Neo (BUILD-OK, clean source at
+`68e629e0f`) waits for the owner's signing. The Mac tests of 1.9.7 never ran
+(not signed); they run on 1.9.8 instead.
+
+Installed recheck of 1.9.8 (`airk-191-sol2/artifacts/installed-1.9.8/report.md`,
+private), seven steps, all passed except one inventory point: the upgrade from
+1.9.7 on both systems; the visible Windows Remove everything with mixed and
+retired storage and a missing cache now shows its leftovers and exits 0
+(UT-070); the held-file failure says the removal stopped partway, and the
+restarted uninstaller finishes in its own window (UT-070, UT-074); the
+start-fresh text leads to a successful Setup at the first retry (UT-072);
+Ubuntu names its two kept empty folders (UT-071) and prints a `--resume`
+command that finishes the interrupted removal (UT-073). New: UT-077, the empty
+Windows `cache`, `data` and `logs` folders stay unnamed (minor). Windows runs
+1.9.8 with munarium; Ubuntu has 1.9.8 installed and stopped. Next free issue
+UT-078.
+
+## 17 December 2026 — Windows 1.9.8 scored run, step 5
+
+The driver verified TYAI\tdotn against session 2 Explorer and the token owner (S-1-5-21-3678370870-3858642417-826968105-1002). No AIRK MCP tools were available. The old evidence parent failed the inheritance check, so the driver used the matching guards in the landing checkout. The service was stopped at entry. Starting its sign-in task restored 1.9.8. It reported that the previous instance ended without a record. The one munarium index returned generation 32. In a private editor window with only a tracked file open, the project picker and a typed search returned 32 matches, including the definition on lines 52–74 (V-before and V-results). Sending still needs a local workspace folder. The nine pairs of scenarios and issue rechecks remain. No turns spent in this batch.
+
+### Windows 1.9.8, first two surfaces and editor approval
+
+The driver recorded UT-078 through UT-081 in the run table. The browser helper failed in evidence preparation. Its own status control did not recover. The coordinator reserved later browser sends and both graphical Read only paths for the next build. VS Code reached both Claude edit requests with a private disposable workspace and no trust prompt interaction. Both changed files were restored. Claude settings returned to the original SHA-256 and Copilot settings matched before switching clients. Project comparisons through v04 matched. Continue terminal and editor edits, Stop and the no-turn checks.
+
+### 17 December 2026, Windows 1.9.8 edit and Stop checks
+
+The initial edit fixture inherited AIRK agent instructions. The driver moved the two disposable fixtures outside any repository and compared the edit baseline before repeating the terminal cases. Claude refusal passed. Codex could only deny an unresolved target again. UT-081, UT-082, UT-086 and UT-087 distinguish controls, fixture and answer accuracy. The assignment reserves UT-080 for Mac. Copilot Stop was visible on its own line. The project comparisons and settings restorations matched through t05clean. Graphical Read only cases and remaining browser sends are held for the next candidate. Next come the remaining terminal questions and project changes.
+
+### 17 December 2026, Windows 1.9.8 driver handoff
+
+No cell has two passes. The run record gives both results per cell and the evidence keys. Claude and Codex answered the terminal source questions correctly. The literal F8 check and one real Copilot child succeeded. Only one terminal process was observed for the double confirmation. The saved successful outlines omit the reply and attachment text. Project changes and the stale-result warning worked in the observed cases. VS Code lacks the rename and deletion reviews. UT-088 and UT-089 cover the remaining display faults.
+
+Signed-in subscriptions only. Count thirteen Sends including the browser interruption plus one child. The first run used ten Sends. No cross-checks beyond the allocated turns. The coordinator held remaining graphical cases for the next build. The next run needs the permission and browser helper fixes, an independent edit folder and the missing graphical and simultaneous cases.
+
+The private win198-scored2 evidence in the landing checkout includes the terminal screens and editor and browser pictures. All 13 score198 settings batches matched their original sizes, modes and SHA-256 values after use, including 22 final file checks against live settings. Both edit fixtures matched the eleven-file baseline. All munarium comparisons through final198 matched. The driver closed the private editor and terminal sessions, deleted the three disposable project registrations and retired their indexes. The catalog then listed only munarium. Only airksvc remained.
+
+All 963 private evidence entries had the verified human owner. The inherited-access check refused 106 paths in the unused runtime dependency tree and private VS Code Git askpass helpers. No ACL or owner changes. The PTY used the separately checked pty-libs tree. Service output, fixture, receipt and settings paths passed their separate checks.
+
+## 17 December 2026 — Mac installed tests of 1.9.8 and the 1.9.9 batch (coordinator generation 11)
+
+The owner signed the 1.9.8 Mac pair; the DMG (`b8c3d58f…2931`) has a valid
+Developer ID signature, Apple accepts its notarization and its ticket is
+stapled (checked by me). Mac tests (`airk-191-sol/artifacts/installed-1.9.8-mac/report.md`,
+private): the default install exits 0 (UT-057 fixed), indexing, lexical search
+and Workbench work, and a CLI uninstall with a Workbench open refuses, then
+finishes. The login job loops (UT-080). An interrupted removal cannot be
+resumed (UT-083) and the public uninstall refuses its own request file
+(UT-084). Steps 4 to 8 did not run; the Neo stays in this state as the first
+recovery test of 1.9.9. UT-085 (the `~/.local/bin` link not on PATH) waits.
+
+The issue numbers of the scored run were renumbered at landing so that the
+Mac findings keep UT-080, UT-083 and UT-084: the driver's UT-083 to UT-086 are
+UT-086 to UT-089. Decision 160 (the permission review field for UT-081) is
+written with the batch. The 1.9.9 batch holds UT-078 to UT-084. Next free
+issue UT-090, next free decision 160.
+
+## 17 December 2026 — 1.9.9 batch landed (coordinator generation 11)
+
+Sol's batch on `b99144ef1`: `dc9035ecc` (UT-078 Read only for the
+conversation with a saved permission; UT-079 browser helper host steps on the
+blocking pool; UT-081 and UT-082 live proposed-change review, decision 160),
+`5f75b5b46` (UT-080 scheduled login exits 0 for a held lease or a saved Stop;
+UT-083 a resumed Mac purge unregisters its own login job before waiting;
+UT-077 Windows names the empty default parents), `2585bff72` (UT-084 the
+retained Unix removal executable is checked under private directory custody,
+allowing Darwin deny-only ACLs), `192921e0c` and `c9dc4c1d9` (UT-082 multi-file
+Codex items, new files included). Each fault has a test that failed before the
+fix. Sol reports Windows 2,879 native and 938 VS Code tests, browser and editor
+matrices 12/12 and 13/13, Mac 2,568 native, Ubuntu 2,589 with only UT-069
+failing; then 17 and 11 focused tests for the two UT-082 commits, with Clippy,
+format and repository checks. I read the diffs (decision 143) and sent back
+two points, both fixed: two-file Codex items, and new files in them.
+
+Known and not from this batch: the full Admin and VS Code package suites fail
+94 and 76 cases on the Mac and five Admin appearance cases on Windows; samples
+fail on the base too. They matter for the final qualification. UT-090 (no
+helper relaunch after an active-turn crash) waits. Next free issue UT-091,
+next free decision 161.
+
+## 17 December 2026 — Installed 1.9.9 rechecks and scored run (coordinator generation 12)
+
+Generation 12 (Claude Opus 5.5, session `2231d863…`) took over at 08:12 MST
+under nonce `4c66bbda…`. Driver records `fix/1.9.1-scored-run2` (5 commits
+to `77ce9311b`) landed by fast-forward. Its issues UT-091 to UT-094 are
+renumbered UT-095 to UT-098, because UT-091 to UT-094 were reserved for the
+installed findings below.
+
+Windows and Ubuntu recheck on 1.9.9 (Sol line, `airk-191-sol2/artifacts/installed-1.9.9/report.md`):
+all five steps pass; UT-077 closed; the Ubuntu login unit exits 0 with no
+restarts. The Windows `AIRK Service` root itself is not named as a leftover
+(UT-092, Minor, deferred).
+
+Mac Neo on 1.9.9 (`airk-191-sol/artifacts/installed-1.9.9-mac/report.md`,
+evidence in `~/airk-builds/private-199/test/`): the held 1.9.8 removal could
+not be finished through any command 1.9.9 offered (UT-091) and needed an
+authorized file reset. Steps 2 to 6 passed: login job stable (UT-080),
+interrupted removal resumed (UT-083), retired-index purge (UT-055), partial
+removal resumed, upgrade from 1.9.0 with missing storage (UT-053). Step 7
+found a release blocker, UT-094: a 1.9.0 uninstall stopped by an open session
+cannot be finished by 1.9.9 setup or the 1.9.0 CLI. Step 8 failed for the same
+reason; the Neo is held in that state for 1.9.10. Every complete purge kept
+`install-pointer` unnamed, and the published 1.9.0 installer then refuses to
+install (UT-093; the refusal is a known downgrade issue). The archives of
+moved leftovers are kept in the test folder; no record was deleted.
+
+Scored run on 1.9.9 (Astra, 18 Sends, six per agent; 16 munarium and 16
+settings comparisons equal): confirmed fixed UT-078, UT-079, UT-082 (two
+existing files) and UT-086. Reopened UT-025 (saved record says exit 1 after a
+settled turn) and UT-081 (Copilot approvals still lack the proposed change).
+New Majors UT-095 (project switch during a reply loses Stop), UT-096 (VS Code
+Find recorded sessions refused, then `unknown field index_ids`) and UT-097
+(window reload during a reply leaves no settlement or interruption notice);
+UT-098 is an agent quotation slip. UT-087 is closed as an agent answer.
+A-20 concurrency, new-file approval, VS Code UT-028 and owner trust remain
+unrun. Milestone 2 stays open.
+
+1.9.10 batch (decision 143's one batch): Sol `fff89586c`, `2d06bdb4a`,
+`bf1c246cb` on `17b08ec46` fix UT-094, UT-091, UT-093 (naming) and name the
+file in a purge unlink error. Cause of UT-094: the retained 1.9.0 removal
+executable is mode 0755 and recovery applied the 0600 metadata rule. Decision
+161 records the newer-Mac-worker rule. Neo: 1,151 service and 2 integration,
+801 store and 88 integration, 15 shell tests, Clippy and format. I read the
+diff; no blocker. Windows and WSL validation runs now. UT-025, UT-081 and
+UT-095 to UT-097 join the batch before build 1.9.10.
+
+Neo space: removed the obsolete build trees `private-196/{src,runtime,196.bundle}`,
+`private-197/{src,197.bundle}` and `private-198/src`, keeping logs, scripts and
+test evidence; free space rose from 26,014,980 to 40,640,432 KiB. Next free
+issue UT-099, next free decision 162.
+
+## 17 December 2026 — 1.9.10 batch landed (coordinator generation 12)
+
+Part 1 (Mac removal recovery, UT-091, UT-093 naming, UT-094, named unlink
+error) landed as signed merge `326ddf2cc` after Sol's Windows and Ubuntu
+validation in a private scratch root: Windows 2,168 tests and Ubuntu 2,047
+passed, plus Windows Clippy, 64 installer source tests, 16 inert Inno
+scenarios, format and repository checks; Ubuntu retained-image replay, purge
+summary and unlink refusal probes passed. The first Windows run used a
+subfolder of `%LOCALAPPDATA%\Temp`, which grants Modify to
+`TYAI\CodexSandboxUsers`; the 20 resulting failures were correct custody
+refusals, not product faults. On Windows the newly named kept folder is
+`%LOCALAPPDATA%\AIRK\install-pointer`, not the UT-092 root.
+
+Part 2 (Sol, `airk-191-sol`, `fix/1.9.1-scored-faults`) landed by
+fast-forward to `20cf90a9b`: `786e811d2` (UT-025 exit sampled before forced job
+termination and recording publication on host events; UT-081 Copilot ACP
+proposed change kept from the tool update), `7e4118e6d` (UT-095 previous
+browser turn stays visible and stoppable after a project switch),
+`20cf90a9b` (UT-096 VS Code reads recorded sessions through the native records
+owner; UT-097 reload waits for the native close, settles the turn as
+interrupted and restores the tab with a notice). Each fault has a test that
+failed before the fix. Sol reports 1,879 native tests, VS Code 944 of 946
+(2 skipped), Admin and shared UI 962 of 967 (5 skipped), browser matrix 18 of
+18, editor Chromium 21 of 21, Clippy, format and repository checks, on the
+rebased branch. I read both diffs (decision 143); no blocker. Noted, not
+changed: the broker now waits up to 4 s for a host that does not exit when an
+editor window closes, to let it record the interruption.
+
+Owner, 17 December: the user-test limit is now 60 turns in total (41 used).
+Next: build 1.9.10, Mac recovery of the held Neo and steps 7 and 8, a short
+Windows and Ubuntu recheck, then the scored rerun of the failed and
+incomplete cells (about 12 turns).
+
+## 17 December 2026 — Installed 1.9.10 rechecks and the UT-094 fix (coordinator generation 12)
+
+Build 1.9.10 from `46c00bdce` (Sol, report `airk-191-fix-b/artifacts/test-build-1.9.10/report.md`):
+Windows installer `58f5d440…adb8` (Authenticode valid, Ioka LLC), VSIX
+`7f12b812…740e`, Windows portable `5cf1634c…2654`, Linux `f853fe94…0dd5`;
+Mac DMG `8b7a0af8…8d13`, signed and notarized by the owner on the Neo. I
+rechecked every hash and the Mac signature, notarization and staple.
+
+Mac (report `airk-191-sol/artifacts/installed-1.9.10-mac/report.md`): steps 2,
+3 and 5 passed (purge disclosure and interrupted resume, the named
+immutable-file error and saved purge, the index-preserving upgrade from 1.9.0
+with 13 stable login-job samples). UT-091 closed: setup now refuses and prints
+the exact disk-image resume command. Steps 1 and 4 failed: UT-094 reopened (the
+resume stops at the login-startup step). Step 6 was skipped so that a fresh
+stopped 1.9.0 removal (`383e22d8…`, Admitted, login startup off, no job) stays
+held on the Neo for the 1.9.11 recheck. Neo space: I removed an old Cargo
+target (`p7-native-20261104…/target-r2`, 24.4 GB) and `private-199/src`:
+20,808,492 to 48,446,212 KiB free.
+
+Windows and Ubuntu (report `airk-191-sol2/artifacts/installed-1.9.10/report.md`):
+upgrade, extension 1.9.10, reinstall, Windows sign-in task, Ubuntu upgrade
+and login unit, Ubuntu partial purge, printed resume and reinstall passed. The
+Windows purge names `install-pointer` and why it stays (UT-093 closed on
+Windows); the outer `AIRK Service` root is still unnamed (UT-092, deferred).
+The test's chmod fixture hit a temporary write first, so Linux did not prove
+the existing-file delete message; the Mac step 3 did. The leftover test index
+score199 was retired through the CLI before the purge: the retirement
+settled, but ten scaffold files stay in its external folder and neither the
+retirement nor Remove everything names them. New Minor issue, numbered after
+the scored run's issues and deferred with UT-092.
+
+UT-094 second fix (Sol, `46ff85cfb`, report
+`airk-191-fix-b/artifacts/ut094-login/report.md`, decision 162): the newer
+worker proves an opted-out placement and an absent launchd job itself; the
+old bundle runs only already-authorized calls at Prepared; a legacy Submitted
+job refuses with a System Settings action and the exact resume command. The
+Neo baseline reproduced the installed refusal; final Neo Clippy, format, six
+Unix removal journeys (one ignored), three session-wait and nine installer
+tests passed; Windows 15 wrapper tests, 189 setup-role and 12 affected native
+tests, scoped Clippy and repository checks passed. I read the diff; no
+blocker. Landed by fast-forward. Next: the 1.9.10 scored run (running), then
+one 1.9.11 build with any of its faults and the Mac recheck on the held Neo.
+
+Owner, 17 December, after the 1.9.10 scored run (55 of 60 turns used): the user-test limit is now 100 turns in total.
+
+Owner, 17 December: decision 163 approved (a real agent turn on a development build before every test build). Mac order: land Windows and Linux 1.9.11 first, then build the Mac; if UT-094 fails again, the owner signs another Mac build. Minor issues stay deferred; the rerun covers only the six combinations still missing a pass.
+
+## 17 December 2026 — 1.9.11 Workbench batch landed (coordinator generation 12)
+
+Sol (`airk-191-fix-b`, report `artifacts/scored-faults2/report.md`), merged as `87ab03170`:
+- `92ab6740c` UT-096 and UT-100: VS Code no longer adds `index_ids`, `project_ids` and `response_mode` to `trail_query` and `read_work`, which deny unknown fields.
+- `24bdd2b62` UT-099: agent decisions no longer carry the startup publication. Core requires none, so the 1.9.10 change for UT-025 refused the first approval and stopped the recording, for every client.
+- `725efaed4` UT-081: Copilot sends the proposed patch in `toolCall.rawInput.diff` of its permission request, not as ACP diff content. AIRK shows it when `fileName` matches the request.
+- `cf0af213c`: store-backed recording exchanges wait 6 s, not the UI-sized limit. This covers the read-only terminal Codex turn that lost its exit; the cause is reproduced, not proven, for that one installed turn.
+
+Each fix has a regression built from the installed run's recorded data or from the authorized Copilot ACP capture (3 prompts).
+
+The decision 163 gate passed on a private development service: one edit turn per agent showed the change before Allow once and saved the approval, edit, exit and complete settlement, with equal browser, VS Code and CLI reads; a read-only terminal Codex turn saved its exit. It took 7 turns, two of them reruns after harness faults. User-test turns used: 65 of 100.
+
+I read every diff; no blocker. New Minor UT-101 (deferred with UT-092): a retired external index keeps ten scaffold files that neither the retirement nor Remove everything names.
+
+Next: Windows and Linux 1.9.11 packages, a short installed recheck, the rerun of the six combinations still missing a pass, then the Mac.
+## 17 December 2026 — 1.9.11 installed recheck and scored rerun (coordinator generation 13)
+
+Coordinator generation 13 (Claude Opus 5.5 high) took over at 15:21 MST and bound Run `run_c640aec0d783`.
+
+The short installed recheck of 1.9.11 passed (report `artifacts/installed-1.9.11/report.md` in the `airk-191-sol2` worktree). On Windows, the upgrade from 1.9.10 kept munarium and score1910, and the VSIX and two sign-in runs passed. On Ubuntu, the upgrade kept the installation identity and the purge recorded exactly one login unregistration.
+
+The scored rerun on 1.9.11 used 8 Sends: Claude Code 3, Codex 3, Copilot 2. That brings the total to 73 of 100. Records are in `user-test-run.md`, landed by fast-forward to `3eab5f531`. All eight turns settled with complete saved records, and munarium, the fixture hashes and the agent settings matched.
+- UT-081, UT-096 and UT-100 are closed on 1.9.11. UT-099 is confirmed fixed for approved edits and the read-only exit; its creation case was not repeated.
+- New issues:
+  - UT-102 (Minor, deferred): VS Code gives no correction for a mixed window selection.
+  - UT-103 (Major, open): Chrome's live Tool activity stops at five of ten events after two Copilot approvals. The saved record, Activity and CLI are complete, so it is not a release blocker under decision 143. The owner decides before release.
+  - UT-101 row written (Minor, deferred with UT-092).
+- UT-098 recurred twice with Codex. It is an agent quoting slip, with no product fix.
+- Milestone 2 is still open:
+  - All three Copilot cells have two passes.
+  - The six Claude Code and Codex cells each have one pass. The other scenario answered correctly and saved a complete record, but has no independent client transcript: AIRK runs Claude Code without session persistence and Codex with ephemeral threads. The plan says an incomplete cell goes to the owner before release.
+  - Terminal Copilot has had no turn since 1.9.9, while UT-081 and UT-099 changed Copilot handling. One reserve Send reruns its A-01 on 1.9.11.
+
+Cleanup: I deleted the 11 decision 163 gate scratch roots under `airk-191-fix-b-source-scratch\sc1911`, after checking their owner, reparse points and process use (about 145 MB).
+
+Next:
+- The terminal Copilot A-01 turn on 1.9.11.
+- The Mac 1.9.11 build, which the owner signs, then the UT-094 recheck on the held Neo removal `383e22d8…`.
+- The owner's decisions on delivery evidence and UT-103.
+- Action 6, the final candidate.
+Owner, 17 December, after the Mac signing: "Except for this coordinator, replace all Claude Code agents with Antigravity. We've burned out our Claude Code tokens and we're running on costly paid usage credits." Then: "Instead of you reviewing code, assign a Grok agent to do it." Recorded as decision 164. No Claude Code worker was running at the time; the only live worker was the Mac tester (Codex Sol). The plan, run plan and current assignment now name Antigravity for the checker and the fix partner, Antigravity in place of the two Claude audit seats, and a Grok seat for code review.
+Owner, 17 December (decision 165): the delivery evidence for Claude Code and Codex is accepted, so all nine combinations pass and **milestone 2 is met**; UT-103 is fixed before release, confirmed by one Copilot turn in Chrome. Goal: less Claude Code spend, release as soon as possible. Next: Sol's final source batch (UT-103 under decision 163, release text, UT-069) → Grok review → land → seven-seat UI audit → final build 1.9.12 with the Mac → local qualification and the owner's checklist → stop for the owner's yes before any PR.
+## 17 December 2026 — final source batch landed (coordinator generation 13)
+
+Sol's final batch was reviewed by Grok (decision 164), with no blocker (report `artifacts/code-review-final/report.md` in `airk-191-fix-a`). It landed by fast-forward to `2de6e52fb`:
+- `62df0833f`: UT-069. The POSIX fixture answers `http_endpoint`.
+- `8c50fe833` and `2de6e52fb`: UT-103. Live Tool activity refreshes after the recorder settles, and the editor keeps its turn controls locked until recording settles. A regression is built from the recorded B04 events. One real Copilot turn on a development build showed all ten events live, and Activity matched the CLI.
+- `11458e613`: the public 1.9.12 release notes, with the Mac 1.9.0 footnote. The VS Code README's private-build sentence and its test assertion are removed.
+
+The owner made the Mac 1.9.0 upgrade (UT-104) a known issue.
+
+The Mac 1.9.11 tests passed steps 1 and 2: UT-094 is fixed on an installed Mac. Step 3 found UT-104, and steps 4 and 5 were skipped.
+
+The final UI audit is running with seven read-only seats; none is Claude Code. Six have reported. Grok and Copilot found no blockers. Astra claims 11, Sol 10, agy1 3 and agy3 1; these are claims from the source, not yet confirmed. Next: Grok merges the claims and checks each one against the source. Confirmed blockers go to one Sol batch, and the rest are deferred with reasons. Then come the 1.9.12 build, qualification and the owner's checklist.
+## 17 December 2026 — final UI audit and its fixes landed (coordinator generation 13)
+
+The seven read-only audit seats each reported on `bf00e953f`: Sol, Astra, Grok, Copilot and three Antigravity seats, none of them Claude Code. Grok merged their 26 distinct claims against `552d432fd` and confirmed 6 release blockers; it judged the other 20 not blocking or rejected (`artifacts/ui-audit-final/merged.md` in `airk-191-fix-a`). Sol fixed the six with failing-first tests (`artifacts/audit-fixes/report.md`). Results:
+- browser 34, VS Code 16 and native 224 tests passed;
+- real turns on a development build passed with Codex and Copilot only. No Claude Code turn ran (decision 164); the owner was told.
+
+Grok reviewed the fixes and found no blocker. They landed by fast-forward to `b00593c26` and are recorded as UT-105 to UT-110 (closed). Next: the 1.9.12 build (`landing-tools/build-1912.md`), the Mac pair (one try), local qualification and the owner's checklist.
+
+## 17–18 December 2026 — 1.9.12 to 1.9.14 qualification, UT-111 fix and private builds (coordinator generations 13 to 15)
+
+Each run's exact commands, selectors, Cargo target, incremental setting, timings and receipts are in the report named on its line. "Worktree" means a lane folder under `C:\Users\tdotn\orca\workspaces\airk`. Windows runs used `TYAI\tdotn` (SID …-1002), Ubuntu used `tyler` 1000, and the Neo used UID 501 = console, checked in every batch.
+
+**1.9.12 candidate.** `48d34972c` (tree `b7e5031e…`). Packages: Windows installer `ba942132…1945`, VSIX `33b5c860…abcd3`, portable `e6fa40ae…2a5a`, Linux `26410c89…861f`, all in `airk-191-fix-b/artifacts/test-build-1.9.12/report.md`. Mac DMG `30f98e61…4dc3`, owner-signed and notarized (Ioka LLC 5PX7D99PXA). Neo cleanup: four old AIRK DMGs detached and `private-196` to `private-1910` and `sol-1910` removed; later five 1.8-era checkouts were removed (25.23 GB, `airk-191-fix-a/artifacts/qual-1.9.12-mac/report.md`).
+
+**Windows source, step 1.**
+- On `48d34972c` (`airk-191-sol/artifacts/qual-1.9.12-win/report.md`): failures were Nextest 114, Admin 17, VS Code 15 and Python 4. Alone, 0 native, 2 Admin, 15 VS Code and 1 Python repeated. Four test-only fixes followed (`f27af160e`, `2ff7a15b4`, `07e3c84ad`, `dbe767bb3`). Grok found no blocker, and they landed by fast-forward to `dbe767bb3`.
+- Rerun on `53584a69d` (`…/qual-1.9.12-win-r2/report.md`): Nextest 6,389 passed, 134 failed, 105 skipped, and none repeated alone; a WSL run competed for the PC. Admin 966/0, VS Code 947/0, Python 1,461/0.
+
+**Linux.**
+- Docker container on `48d34972c` (`airk-191-sol2/artifacts/qual-1.9.12-linux/report.md`): `--cpus 2 --memory 7g`, ext4 named volume. Nextest 6,061 passed, 42 failed, 74 skipped; all 42 repeated alone. About 35 came from the naming boundary refusing the container's overlay root, which is the environment. Clippy's `seed_catalog` dead-code finding was fixed in `dbe767bb3`. The doctest command selected 0.
+- Final WSL Ubuntu run on `ce73136fd` (`…/qual-1.9.12-linux-final/report.md`), CPUs 0–1: Clippy passed. Nextest 6,102 passed, 1 failed, 74 skipped. The one failure was the `airkctl` uninstall resume runtime-directory check, a test fault: the fixture's custody folder was 0755. It was fixed in `e738a96da` (red then green on Ubuntu, `uninstall-diagnosis.md`). The workspace has no doctests.
+- WSL memory: user scope cannot cap memory (cgroup v1; system scope needs elevation). Coordinator ruling: no elevation; the CPU cap holds and peak memory was sampled at 4.68 GiB. The capped Docker run on `48d34972c` is the memory-capped evidence, and no product code changed between the two commits. Together they form Linux qualification.
+
+**Mac.** Nextest on `48d34972c` (`airk-191-fix-a/artifacts/qual-1.9.12-mac/report.md`): 6,026 passed, 58 failed, 69 skipped. 45 passed alone. Ten source-policy and watch failures were the environment: `GIT_CONFIG_GLOBAL=/dev/null` in the ad hoc shell. The bundled-model case was product fault UT-111. Catalog parity and permanent-trim passed on the Neo in the UT-111 fix run.
+
+**Installed 1.9.12, Windows and Ubuntu** (`airk-191-fix-b/artifacts/installed-1.9.12/report.md`).
+- Passed: the 1.9.11 Keep uninstall after retiring `score1911`, Ubuntu runtime checks, lifecycle (on an isolated retry), teardown, the owner's install with munarium Ready, and the headless VSIX check.
+- Windows `check-publication-faults.py` failed twice because of a harness race: automatic model setup wrote `vector-policy.json` between inspect and configure. AIRK behaved correctly. Harness-only fix `38b68cccb` (one real kill and recovery on 1.9.12, 58.4 s).
+- The integrated 4.7 tombstone expectation was stale; test fix `53584a69d`.
+- Grok found no blocker; landed `53584a69d`. Installed scoring median: 3.79 s on 1.9.12 against 1.29 s on 1.9.11. 1.9.11 kept no scored evidence, so the two are not comparable. Model 10-pair time was about 0.73 s on both.
+
+**Owner rulings, 17 December.**
+- (a) The Linux qualification container may use root for image setup and UID 10001 for build and test writes, in that container only.
+- (b) Both Mac runtime checks were skipped by owner decision, and the Neo's AIRK was left alone.
+- (c) The owner's reinstall here is 1.9.12. It was later replaced: this PC now runs 1.9.13 with munarium Ready, and Ubuntu has 1.9.13 stopped and empty.
+- (d) "Keep 1.9.12": the built packages stay the candidate, with no rebuild. Decision 166 later superseded this.
+- "I approve in advance. Get it released." With it, "Release without it": the owner's hand checklist is waived, and its items are listed in the release record as not done by the owner.
+- Release documentation `ce73136fd` landed.
+
+**UT-111 and decision 166.** Owner, 18 December: "Fix first". Fix `bc1b9cf35` (`airk-191-fix-a/artifacts/mem-floor-1913/report.md`) changes only the 8 GiB rows (3,104 → 3,616 MiB). The regression failed first and then passed. Neo kernel 607/0 and three CLI cases passed (time scale 4, regular Git config), and Clippy passed on Windows and on the Neo. Grok found no blocker in `bc1b9cf35` or `e738a96da`. They landed as `f004c8dd4`, with `e738a96da` cherry-picked and its sign-off kept. Open: Windows kernel `source_watch::tests::permanent_watch_policy_prunes_denies_and_reports_unknown_names_and_ignore_controls` fails alone in `airk-191-fix-a` and passed in both full `airk-191-sol` runs. To confirm in the decision 167 rerun.
+
+**1.9.13, private** (`a921910d4`, `airk-191-fix-b/artifacts/test-build-1.9.13/report.md`): Windows installer `cfe07a6b…8f92`, VSIX `07ee661c…3eb45`, Linux `57069704…a719`. The short installed check passed (`…/installed-1.9.13/report.md`). The in-place Windows upgrade kept installation ID `caa91e87…`, munarium and `score1910`. Scored searches took 3.98, 4.14, 3.14 and 2.28 s, against 5.10, 4.37, 3.21 and 2.38 s on 1.9.12. Both runtime checks passed on Windows and Ubuntu, each with one real kill. The headless VSIX check passed. The 202 s launcher wait was PowerShell waiting for the service child, not AIRK.
+
+**1.9.14, for the owner's review** (`c252108b1`, `…/test-build-1.9.14/report.md`): Windows installer `airk-service-1.9.14-x86_64-pc-windows-msvc-installer.exe`, 347,814,488 bytes, `1080db8c…a9de`, Authenticode valid (Ioka LLC, timestamped). Mac DMG `587aa7a5…8d91`, signed by the owner on the Neo. The setup first refused for UT-104. The owner turned AIRK off in Login Items, and the printed 1.9.11 recovery then completed. On the Neo, UT-111 is validated (`airk-191-fix-a/artifacts/installed-1.9.14-mac/report.md`). The limit was 3,616 MiB. Both projects finished model setup and indexing on the first attempt and reached Ready in 71.8 s and 127.4 s, with ten scored hits each. Startup at sign-in was restored and verified read-only. New Minors, deferred: UT-112 (Admin login request 503) and UT-113 (stale wait sample).
+
+**Windows quiet-PC run on `c252108b1`** (`airk-191-sol/artifacts/qual-1.9.14-win/report.md`): the five quick gates and Clippy passed. Nextest 6,404 passed, 120 failed, 105 skipped, and none of the 120 failed alone. Admin 965/1/5, and the one passes alone. VS Code 947/0/2, Python 1,461/0/32. The census found no competing process and about 1% CPU. The failures were airk-cli fixture readiness deadlines while the suite competed with itself. Owner chose decision 167 (test groups). Worker `ctx_d5899d62cc7a` builds it on `fix/1.9.1-nextest-groups`; Grok review and one full Windows rerun follow.
+
+**State.** `fix/1.9.1-fixes` = origin = `c252108b1`. No PR, merge or publication until the owner reports that his 1.9.14 review passed (decision 166). Generation 15 took over at 08:22 MST on 18 December (nonce `a54bd107…`).
+
+## 18 December 2026 — Windows Nextest test groups landed (coordinator generation 15)
+
+Sol's `597995a86` (`fix/1.9.1-nextest-groups`, `.config/nextest.toml` only) puts `package(airk-cli) & kind(test)` on Windows in the `windows-cli-fixtures` group with `max-threads = 2` (decision 167). The cases that `ci` keeps single-slot or exclusive stay that way. A Windows-only fallback in `ci` keeps the 595 ungrouped CLI cases in the global pool, so hosted Windows CI schedules as before, and Linux `ci` is unchanged. Grok found 0 release blockers (`airk-191-sol/artifacts/review-nextest-groups/report.md`).
+
+- Scoped run: 666 passed, 0 failed, 1,743 s (`…/nextest-groups-win/report.md`).
+- Full rerun on `597995a86` (`…/nextest-groups-win/full-run.md`): `cargo nextest run --profile default --workspace --all-features --locked --timings --no-fail-fast`, target `airk-191-sol\target`, incremental 1, two build jobs, offline, quiet PC (census: 0 competing processes). Exit 100 after 2,197 s: 6,520 passed, 4 failed, 105 skipped. The 1.9.14 baseline was 6,404/120/105.
+- The four failures all passed alone. They are kernel `automatic_verify_restores_missing_plain_fts_before_canonical_search` (FTS repair cancelled or expired), CLI `concurrent_window_searches_coalesce_one_fts_repair` (automatic Verify failed), kernel `concurrent_source_publications_and_queries_preserve_project_evidence` (`quota_inventory`: accounting ledger busy, lock would block), and store `concurrent_best_effort_workers_initialize_and_record_without_losing_calls` (usage state busy). Three of them also failed in the baseline. They are being diagnosed as contention versus product limit before any further change.
+- The Windows kernel `source_watch::tests::permanent_watch_policy_prunes_denies_and_reports_unknown_names_and_ignore_controls` passed in the full run, which closes the question from the UT-111 fix run.
+- Landed as the cherry-pick `7b656b8ae`, whose `.config/nextest.toml` matches `597995a86`. The worker's 78-file scratch (3.2 MB) was archived and SHA-verified (`scratch-evidence.zip`), and the coordinator deleted it as `tdotn` after the worker's command policy blocked the deletion.
+- Read-only diagnosis of the four (`…/nextest-groups-win/residual-diagnosis.md`, Sol): kernel Verify is a product deadline-handling gap (UT-114). CLI Verify is probably the same; its inner cause is unproven. The publication case is quota-lock contention at the direct fixture's 2 s budget; native jobs have 30 s and deferral. Usage is the intended best-effort loss. Owner chose "Known issue" (decision 168): the four are Windows qualification exceptions, UT-114 is fixed after 1.9.1, and there is no rebuild or rerun. Windows source qualification for 1.9.15 therefore rests on the 1.9.14 quiet-PC run (gates, Clippy, Admin, VS Code, Python), this grouped Nextest run and these exceptions.
+- Owner drop: `D:\airkinstallers\Windows\1.9.14\` holds the signed installer (`1080db8c…a9de`) and a 1.9.14 VSIX that the coordinator built from `c252108b1`: `scripts/build-local-vsix.ps1 -ForceBuild` in `airk-191-fix-b`, exit 0, 35 s, 127 entries, 1,440,497 bytes, `8dc93b7e…676e`, receipt `artifacts/local-vsix/20261218-103701/receipt.json`.
+- Owner, 18 December: switch the coordinator to a Sol instance (decision 169). Generation 15 hands over to a Codex `gpt-6.2-sol` session as generation 16 by the succession protocol.
+
+## 18 December 2026 — Windows 1.9.14 owner upgrade failed (UT-115)
+
+The owner ran the signed private 1.9.14 installer on a Windows laptop with 1.9.0 installed. Setup reported that the service files were installed, then returned `service_not_healthy` because a native reply frame exceeded its read deadline. The dialog offered recovery with the exact original installer and saved request. The screenshot establishes a failed setup completion. Service liveness, the cause of the timeout, index readiness and the resume result are unverified. [UT-115](../../roadmap/1.9.1/user-test-run.md#issues)
+
+Source inspection traced the notice from Inno post-install completion through the installed CLI service start and native reply read. Correlate the failed setup receipt, service startup diagnostics and original-request resume outcome. Reproduce the upgrade on disposable Windows state before changing the startup path. Qualify one reviewed correction batch against the original upgrade and the resume path. This failure holds the release. Decisions 166 and 168 still govern approval and the earlier Windows exceptions.
+
+### UT-115 recovery and private 1.9.15 order
+
+The owner resumed the same 1.9.14 request on the laptop. The CLI and service both showed 1.9.14, installation complete, no pending lifecycle, and a closed, successful setup receipt. This proves recovery. The cause of the first slow reply and index readiness remain unknown. The owner will test the next installer. Decision 170 authorizes the timing change and a Windows installer only. No installation on the build host or publication.
+
+Coordinator generation 17 verified TYAI\tdotn with user, default owner and interactive Explorer SID S-1-5-21-3678370870-3858642417-826968105-1002. AIRK MCP unavailable. Sol dispatch ctx_54a33e38d7c5 owns the warm airk-191-fix-b target from 470bf209a. Initial free bytes C 977735364608 and D 1934442950656. No competing Cargo owner. Reserve up to 120 GiB on C including Cargo, fixtures, caches, temporary files and packaging, 1 GiB on D for the signed copy, with floors of 100 and 200 GiB respectively. Retain the signed installer and receipts, retire disposable staging after verification. Require focused slow-start and failure checks and independent Grok review before packaging.
+
+### Laptop extension findings during UT-115 work
+
+The 1.9.14 extension skipped one project configuration during its check (UT-116). The screenshot did not identify the file or cause. In a separate action, Claude Code Connect failed before writing the configuration (UT-117). The project parent had both explicit and inherited Modify grants outside the protected set. The CLI rejects that parent before preparing its recovery copy. No permission or configuration changes. Keep both findings separate from the signed Windows installer work.
+
+### Decision 171 adds UT-117 to the private Windows installer
+
+The owner held 1.9.15 for shared project editing. Sol ctx_c03384f2993f owns the configuration changes in airk-191-sol from 470bf209a. C 975350108160 and D 1934437171200 free bytes at admission, 120 GiB C and 1 GiB D already reserved, up to 90 GiB extra C for this lane including caches and temporary files. Preserve the 100 GiB C and 200 GiB D floors. The UT-115 producer has the Cargo turn first. Review both changes before one build. The owner will run the installer.
+
+### UT-115 check and UT-117 recovery decision
+
+A delayed Health reply on the old code reproduced the native frame deadline error. On 340c3f346 scoped Clippy passed and Windows Nextest passed 20 selected tests (1,912 skipped), including slow success, the deadline, fatal responses, child exit and original-request resume. Evidence in airk-191-fix-b/artifacts/test-build-1.9.15/receipts. This reproduces the timeout mechanism only. The laptop delay is unexplained. Grok ctx_965f981db9d4 reviews the change.
+
+The owner chose decision 172 after reviewing the risk of a shared source retaining its broad permissions when moved. The Windows shared-file path must use a private byte backup and locked editing. An interrupted write may need manual restoration. Existing private-file behavior stays in place.
+
+The owner clarified that UT-117 covers every agent CLI Connect action. The supported project writers are Claude Code, Codex and GitHub Copilot under U91. Require evidence for each. Discovery-only agents keep their existing scope. Grok found no release blockers for UT-115. Track child exit during an in-flight probe and transport classification at the deadline as follow-ups. The installed upgrade remains for the owner to test.
+
+### Implementation and review assignments
+
+Sol stopped UT-117 after the baseline failed on changed file identity (1 selected, 638 skipped). The compiler census was clear. GPT-6.3 Astra high, ctx_62a1de4c1ea8, took over the unstaged test, binding and helper draft on fix/1.9.1-shared-config. Antigravity reviews the implementation under decision 174. Grok approved the 1.9.15 version synchronization commit 7aae15e3e with no blockers. The reviewer checked lockfiles, Admin integrity and version-only generated changes.
+
+### UT-117 approved for integration
+
+Astra 0df3f367e implements the locked shared-file writer and private byte backup. Scoped Clippy and 86 selected Windows tests passed (559 skipped) on the 1.9.14 base. Claude Code, Codex and GitHub Copilot paths ran with real local NTFS files, synthetic permission records and a test selector. No live user profile, real group grant or laptop was exercised. Evidence in airk-191-sol/artifacts/ut117/astra.md.
+
+Antigravity ctx_977cd106343a reported zero blockers (artifacts/review-ut117/report.md). Deferred findings concern an internal call bypassing normal CLI path canonicalization on substituted drives, error ordering before parent validation, a final directory flush after updating an existing receipt, and incomplete transaction error details. Production CLI input is canonical, early failures do not mutate files, and an incomplete receipt blocks replay. No claim of power-loss qualification.
+
+Astra ctx_4e08b5b5bd0d owns the warm airk-191-fix-b target for integration on 7aae15e3e, combined validation and one signed service installer. Compiler census clear. C 961902338048 and D 1934428606464 free bytes before integration. The UT-117 working reservation is released. The existing 120 GiB C build and 1 GiB D delivery reservations remain in force with 100 and 200 GiB floors. No installation or release authorized.
+
+Decision 175 directs the coordinator to push the fix branch after verifying the installer copy and then suspend 1.9.x. The simplification proposal and its mockups belong on feat/1.10-trim and are outside this candidate.
+
+The combined candidate is 1dae9dd21fb673a9e7ad45da07ef05e85bd7c03b. The eight integrated UT-117 files matched the independently reviewed 0df3f367e exactly, with the human DCO trailer verified. The local fix branch fast-forwarded to that commit. Combined Clippy, Windows Nextest (110 passed, 2,214 skipped), 37 Inno source tests, version and repository checks passed. Receipts in airk-191-fix-b/artifacts/test-build-1.9.15/receipts/combined-*. The release gates remain unclaimed. Decisions 168 and 175 govern the Windows exceptions and suspension.
+
+### 1.9.15 Windows installer delivered for owner testing
+
+Astra ctx_4e08b5b5bd0d built only the signed Windows service installer at clean 1dae9dd21. The local wrapper exited 0 in 1,109.24 s with four jobs, incremental 1 and target C:\Users\tdotn\AppData\Local\airk-191-fix-b\target. Build identity and commands are in airk-191-fix-b/artifacts/test-build-1.9.15/receipts/combined-installer.json and artifacts/local-service-installer/20261218-173312/receipt.json. Combined Nextest took 178.729 s with the worktree target, incremental 1. No VSIX or other platform package was produced.
+
+The coordinator copied airk-service-1.9.15-x86_64-pc-windows-msvc-installer.exe to D:\airkinstallers\Windows\1.9.15. Both files were owner-checked and have valid timestamped Ioka LLC signatures, version 1.9.15, 347,806,048 bytes and SHA-256 2d5e0075a42d632dbb2ca60ed681acc1401fa167f27e9afa2cd468450569aa89 matching the build receipt. After the copy C had 942016610304 free bytes and D had 1934080409600. The retained owner drop replaces the D reservation. No installation or upgrade was run on this host. Owner testing of UT-115 and UT-117 remains open. Suspend 1.9.x after the authorized backup push.
+
+The signed installer verification receipt combined-verified-installer.json matches the delivered SHA-256 and enumerates 777 payload files. The embedded MiniLM smoke repeated exactly at 384 dimensions and the GTE logit was 3.264596700668335. A preliminary check against the standalone download-cache layout had reported a missing manifest. The embedded runtime and its sealed payload passed independent checks.
+
+## 18 December 2026 — 1.10.0 product planning after decision 175
+
+On `feat/1.10-trim` at `819d11d97`, the owner requested the revised [simplification plan](../../drastically-simplify.md). Internal installers start at 1.9.201 and advance per installer. The plan proposes deterministic project profiles, Office requirements, search controls, optional skills, two installation routes and staged removal of the models and agent host. The owner requested a screen inventory only. No mock, product, installer or release work ran.
+
+The Windows shell matched active Explorer session 2 as TYAI\tdotn, SID and default owner S-1-5-21-3678370870-3858642417-826968105-1002. AIRK MCP was absent from tool discovery, so source and fixture inspection used local reads. Self-review checked the Payments workbook, linked code and vendor setup references. The saved plan matched the draft. `pwsh -NoProfile -File scripts/check-repo.ps1` passed for 7,097 public files with 72 existing Help gaps, four pending and zero errors. `git diff --check` passed. These are documentation checks only. Next discuss minimum profile fields, link evidence and result order before implementation or new mockups.
+
+## 18 December 2026 — 1.10.0 design studies
+
+The owner requested the ten planned views, replacement of the initial three studies and a PNG for every SVG. The [gallery](../../drastically-simplify/README.md) covers 32 states including the console. The [drawing tools](../../../scripts/design-screens/README.md#airk-110-proposal) reproduce the assets. Same Windows session and SID as the planning entry, with the output guard before and after writes. This work supersedes the earlier instruction to defer mockups.
+
+Self-review inspected the rendered states and corrected selection contrast and menu state. All 32 saved SVGs matched the generator and each 2160 × 1440 PNG matched the pixel signature of a fresh RSVG render. All pairs are linked. These are illustrative studies. The app, client integrations and installer were not exercised. Next review the Payments workflow and proposed screen states with the owner.
+
+## 18 December 2026 — Proposed 1.10 CLI
+
+The owner requested a powerful scriptable CLI, retained installer choice of `rk`, direct use by coding agents and MCP access. The owner explicitly allowed replacing the 1.9 command surface. The [CLI proposal](../../drastically-simplify.md#cli-for-people-scripts-and-coding-agents) separates five everyday reads from administration, with automation, typed MCP calls, migration notes and installer checks. Command names, output schemas and review behavior remain proposals pending contract decisions.
+
+Same verified Windows human, SID and owner as the preceding planning entry. Self-review checked the existing parser, installer alias handling and exit classes. Five JSON inputs or replies and the PowerShell example parsed, local anchors resolved and whitespace passed. No CLI, installer, mock or wire behavior changed. Next review the five verbs, scope selection and automation contract before implementation.
+
+## 18 December 2026 — Service web UI and offline Help proposal
+
+The owner confirmed Workbench belongs in the local service web UI as well as VS Code. The [revised plan](../../drastically-simplify.md#the-local-service-web-ui) retains Workbench, Admin and Help in the standalone installation, specifies `airk open` and offline `airk help`, and retires browser agent turns. Implementation and runtime qualification remain future work.
+
+The Windows execution guard verified the same human SID and owner as above. Self-review covered [nine new browser studies](../../drastically-simplify/README.md#browser-workbench), including the first-run Admin route. All nine have the three navigation destinations and matching pixel signatures on a fresh render. The 41 SVGs match their generator and all pairs are linked. Next review the standalone path from first folder to search, evidence and Help.
+
+## 18 December 2026 — Project profile and agent interaction design
+
+On the same verified Windows account, SID and default owner as the earlier planning entry, reviewed the session map owner, contract, tests and Payments sources. The [profile design](../../drastically-simplify.md#build-a-project-profile-from-indexed-evidence) proposes on-demand structural claims, progressive detail and independent freshness checks. The [agent walkthrough](../../drastically-simplify.md#how-an-agent-would-use-the-profile) separates the v1 writer, candidate patch, document and consumer fixture. The interaction options leave execution in the client. The initial 4 KiB target, added selectors and priorities are proposals.
+
+Documentation self-review checked the six proposed MCP reads, 32 local anchors, table and code fence structure, and whitespace. No native, model, agent, installer or runtime work was performed. Next assess the starting budget and evidence rules on the approved forward evaluation projects before fixing the profile contract.
+
+## 18 December 2026 — Searching mixed repository and folder trees
+
+The same verified Windows account, SID and default owner as above were used for this planning update. Reviewed the current marker discovery, catalog path predicates and combined read scope. The [proposal](../../drastically-simplify.md#search-selected-repositories-and-subfolders) separates repository boundaries from recursive folder selections. The [CLI examples](../../drastically-simplify.md#search-and-save-locations-from-the-cli) cover discovery, exclusion, saved groups and filtered reads across one or several roots.
+
+Documentation self-review resolved 42 plan anchors, checked tables, fences and whitespace and parsed the PowerShell pagination example. No runtime commands from the proposal were executed. Next review how exclusions and changed repository boundaries can preserve reviewed grants, then test the mixed tree across CLI, both Workbenches and MCP during implementation.
+
+## 18 December 2026 — Location, group and appearance studies
+
+Verified TYAI\tdotn and Windows SID S-1-5-21-3678370870-3858642417-826968105-1002 against the desktop session and default owner. Used the guarded renderer. The [gallery](../../drastically-simplify/README.md#locations-and-groups) now includes the Work tree, Payouts group, matching CLI and browser examples, host appearance menus and compact dark and light layouts. Self-review found two stale citation overlays after the Workbench header changed. Regenerated both and verified the remaining pairs. All 50 SVGs match the generator, have gallery links and match the pixels of their 2160 × 1440 PNG renders. Checked plan anchors, tables, fences and the example PowerShell syntax. These are static designs. No product or installer behavior was tested.
+
+Next review which features belong in the first internal installer and how the proposed location rules interact with grant changes. No implementation decision or release authorization is implied.
+
+## 18 December 2026 — Final design review applied to the 1.10 proposal
+
+On feat/1.10-trim, the same Windows human TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 and matching default owner were verified against the desktop session. Used the checked shell and guarded renderer. The [shorter product plan](../../drastically-simplify.md) now links nine design specifications. Added index freshness independent of source verification, three Workbench tabs, staged recognition rules, a compact briefing, proposed read_source transition, explicit agent startup, the migration matrix, initial engineering budgets and revised [installer milestones](../../drastically-simplify/implementation-plan.md). Saved queries and supplied-path review stay in the pilot list. The original asset paths remain stable.
+
+Self-review of the [63 studies](../../drastically-simplify/README.md) covered the new flows and removed the folder count from a failed connection. Verified each SVG against its generator and gallery links, 2160 × 1440 geometry and pixel equality with the rendered PNG. Checked local links, table and fence structure, one PowerShell example and two JSON replies. No product behavior, installer, model, agent session, migration or performance target was exercised. Next use the [acceptance scenarios](../../drastically-simplify/acceptance-criteria.md) to prepare the baseline and record pending contracts before implementation. No implementation, commit or publication is implied.
+
+## 18 December 2026 — Trim implementation plan for owner review
+
+The Windows shell verified TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 and matching default owner. Used the checked output guard. AIRK MCP was unavailable in this session. Read the live design and assigned workflow sources locally. The [Trim draft](../../trim-plan.md) assigns the proposed Sol coordination and Sol lead / Antigravity review pairs on feat/1.10-trim. Decision 175 keeps the 1.9 repair assignment suspended. The existing shared local HTTP session needs a contract decision before claiming enforced per-connection scope.
+
+Documentation self-review walked first startup without the revised untracked inputs, a T07 handoff with a pending correction and installer renumbering after a repair. Checked 18 ordered packages, 75 local links including 51 anchors, table structure and whitespace. No chain, Run, dispatch, implementation, build or publication started. Next action belongs to the owner reviewing the draft. Only a subsequent execution assignment starts the coordinator procedure.
+
+## 18 December 2026 — Shared MCP availability in the trim design
+
+The checked shell verified TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 and matching default owner against the Windows desktop session. AIRK MCP was unavailable for this session. Used local inspection and the guarded renderer on feat/1.10-trim.
+
+The owner selected [one shared availability policy and client defaults](../../drastically-simplify/mcp-and-skills.md#shared-mcp-availability) for the proposed 1.10 product. This resolves the previous design question. The shared loopback session cannot identify a client by its selected group. Apply the same policy to MCP and equivalent HTTP tool routes. [Trim work packages](../../trim-plan.md#shared-mcp-availability) retain the contract, storage and security review. Off for new and unreviewed migrated folders is a proposed default. No current gateway behavior changed.
+
+Documentation self-review covered the Work and Payouts selection, revision and revocation examples, upgrade, CLI and mock flows. Verified 18 ordered packages and 79 trim links, the product links and examples, and all [65 gallery pairs](../../drastically-simplify/README.md) against source, dimensions and rendered pixels. Compared the 17 skills in [the peer repository](https://github.com/iokaio/peer-skills-and-workflows-iokaio/tree/5f6588bfbe25a1ee09442bffdfa0078e36258898/skills) at matching local and remote HEAD. Additional skill candidates remain recommendations for owner review. No skill installation, agent dispatch, implementation, live access test or installer run. The next action is owner review of the proposals.
+
+## 18 December 2026 — Standalone skills and a proposed Install all action
+
+On feat/1.10-trim the Windows shell verified TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 and matching default owner against the interactive desktop. Used the checked shell and guarded renderer. AIRK MCP remained unavailable in this session.
+
+The owner accepted the [eleven-skill design](../../drastically-simplify/skills.md) for a user with one agent. Each guide can stand alone. The first five have priority. [T15 and T16](../../trim-plan.md#t16-delivery-and-review) distinguish on-demand Help from optional local installation. The proposed bulk action selects every available skill for one reviewed destination, preserves edits and never changes MCP access. The implementation team’s tools remain outside the product. The bulk installation design and future native contracts remain for review.
+
+Documentation self-review covered the six published client guides, the CLI examples, clean and mixed profiles, and all nine changed screens. Verified all 71 [SVG and PNG pairs](../../drastically-simplify/README.md) against the generator and rendered pixels. Matched 11 names and five recommendations, the Help JSON example, 199 supporting locations, 87 trim links and all 18 work packages. No skill was installed. No live agent, product feature, installer or client integration was tested. Next action is owner review of the revised design and installation proposal. No execution chain or implementation assignment started.
+
+## 18 December 2026 — Required distribution formats and upgrade guidance
+
+The checked Windows shell verified TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 and matching default owner against the desktop session on feat/1.10-trim. Used guarded edits and local source inspection. AIRK MCP was unavailable in this session.
+
+The owner requires a self-contained offline VSIX, independent standalone installer and zero-install portable ZIP for every supported platform. The [release matrix](../../drastically-simplify/installation-and-migration.md#required-packages) covers twelve combinations on the current four targets. [Trim delivery](../../trim-plan.md#required-release-packages) carries the checks through T17. Added instructions for existing VSIX users, both upgrade orders, ZIP replacement and rollback. The existing Linux portable tarball and registered portable setup require changes. Direct launch, isolated portable data and an explicit import into new storage are design proposals pending implementation and contract review.
+
+Documentation self-review checked the four targets, three formats, seven installation scenarios, both walkthroughs, 203 supporting locations, 98 implementation links and 18 ordered packages. No distribution artifact was built, installed or upgraded. Next action is owner review of the revised plans. Execution, publication and release remain separate assignments.
+
+## 18 December 2026 — Trim assignment and planning handoff
+
+On `feat/1.10-trim` at `819d11d97`, the checked Windows shell verified TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 and matching default owner against the interactive session. AIRK MCP was unavailable in this session. Used local inspection and guarded edits.
+
+[AGENTS.md](../../../AGENTS.md) holds the standing rules. The [Trim assignment](../agent-current-work.md) directs agents to [the plan](../../drastically-simplify.md) and [implementation sequence](../../trim-plan.md) for owner review. The [archive through 1.9.15](../../history/campaigns/agent-assignments-through-1.9.15.md) retains the earlier instructions as history. Previous budgets, purchased credits, data grants and ownership exceptions confer no Trim permission. Planning requires no new spending. Obtain specific approval before any uncovered charge.
+
+Documentation self-review compared the archived entries with the original after link relocation. Checked 880 local references including 270 fragments across 20 documents, the 165 expected planning paths, the renderer syntax and all 71 linked SVG and PNG pairs with 2160 × 1440 PNG dimensions. Native and VSIX sources remain at 1.9.15. No product build, installer, implementation Run or worker dispatch.
+
+The owner authorized the planning commit and a single push to `origin/feat/1.10-trim`, then a fresh GPT-6.2 Sol session in this checkout. Verify the pushed revision before opening the session. The next action is owner review. Wait for an explicit execution assignment before T00 or succession.
+
+Execution from T00 onward continues in the [Trim ledger](../trim/ledger.md).

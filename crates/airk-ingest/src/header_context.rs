@@ -49,7 +49,8 @@ pub fn capture_configuration(logical_path: &str, bytes: &[u8]) -> Result<Capture
         bytes.len() <= MAX_CONFIGURATION_BYTES,
         "header configuration exceeds 128 KiB"
     );
-    let entries: Vec<Entry> = serde_json::from_slice(bytes)?;
+    let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let entries: Vec<Entry> = serde_json::from_slice(json)?;
     ensure!(
         entries.len() <= 1024,
         "header configuration exceeds entry limit"
@@ -133,6 +134,20 @@ pub fn capture_configuration(logical_path: &str, bytes: &[u8]) -> Result<Capture
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compilation_database_utf8_bom_is_parsed_but_kept_in_the_digest() -> Result<()> {
+        let text =
+            "\u{feff}[{\"file\":\"include/beacon.h\",\"arguments\":[\"clang++\",\"-x\",\"c++\"]}]";
+        let bytes = text.as_bytes();
+        let context = capture_configuration("compile_commands.json", bytes)?;
+        assert_eq!(context.adapter("include/beacon.h"), Some("cpp"));
+        assert_eq!(
+            context.digest(),
+            Sha256Digest::from_bytes(Sha256::digest(bytes).into())
+        );
+        Ok(())
+    }
+
     #[test]
     fn actual_bytes_and_configuration_parent_bind_header_context() -> Result<()> {
         let bytes=br#"[{"directory":".","file":"include/beacon.h","arguments":["compiler","-x","c++","include/beacon.h"]}]"#;

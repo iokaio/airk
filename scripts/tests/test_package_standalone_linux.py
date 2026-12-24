@@ -149,7 +149,7 @@ OPERATION_FIELDS = ["schema", "operation_id", "kind", "created_unix_ms", "expire
 def split_fixture(base):
     runtime, publish = base / "split-runtime", base / "split-native/publish"
     runtime.mkdir(); publish.mkdir(parents=True)
-    _, build = native_tests.split_runtime(runtime, package.TARGET, SOURCE)
+    native_tests.split_runtime(runtime, package.TARGET, SOURCE)
     files, executables = package.native.validate_runtime(runtime, SPLIT_VERSION, package.TARGET, SOURCE)
     archive = publish / f"airk-{SPLIT_VERSION}-{package.TARGET}.zip"
     package.native.write_archive(runtime, archive, files, executables)
@@ -160,39 +160,119 @@ def split_fixture(base):
               "rustc": "rustc fixture\nhost: " + package.TARGET, "cargo": "cargo fixture",
               "archive": archive.name, "archive_sha256": package.native.sha256(archive),
               "install_manifest_sha256": files["airk-install.json"], "payload": files,
-              "bundled_model": {"manifest": "fixture.json"}, "embedded_models": {}, "signed_distribution": False,
+              "signed_distribution": False,
               "signing": None}
-    model_smoke = {**build["embedded_model_smoke"], "profile": "fixture"}
-    receipt = package.native.split_candidate(common, files, executables, runtime, model_smoke)
+    receipt = package.native.split_candidate(common, files, executables, runtime)
     seal_receipt(publish, receipt)
     return publish, receipt
 
 
-FAKE_AIRK = b"""#!/bin/sh
-# Fictional setup role: records each call and answers --plan from the environment.
+FAKE_AIRK = rb"""#!/bin/sh
+# Fictional setup role: records each call and answers from the environment.
 operation=$4
+folder=$(dirname "$operation")
 mode=${5:-complete}
+location() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "$operation"; }
+result() { printf '{"schema":"airk-installer-result/1",%s}\n' "$1" > "$folder/installer-result.json"; }
+refuse() { # the native refusal, or another installer's finished work
+    printf '%s\n' "$1" > "$folder/error.txt"
+    printf 'Error: %s\n' "$1" >&2
+    case $1 in
+        setup_already_current:*) result '"state":"reviewed","action":"reuse"' ;;
+        *) result '"state":"failed"' ;;
+    esac
+    exit 1
+}
 if [ "$mode" = --recovery-field ]; then
-    [ "$6" = wrapper-lease-held ] || exit 3
-    printf '%s\\n' wrapper-lease-held >> "$AIRK_FAKE_LOG"
-    printf '%s\\n' true
+    case $6 in
+        wrapper-lease-held) printf '%s' "${AIRK_FAKE_LEASED:-false}" ;;
+        kind) printf install ;;
+        requested-by) printf install-sh ;;
+        inventory-sha256) printf '%s' "$(location payload_inventory_sha256)" ;;
+        program|data|state|cache|logs) printf '%s' "$(location "$6")" ;;
+        start|placement-required|completion-required) printf true ;;
+        operation-id) location operation_id ;;
+        *) exit 3 ;;
+    esac
     exit 0
 fi
-printf '%s\\n' "$mode" >> "$AIRK_FAKE_LOG"
+printf '%s\n' "$mode" >> "$AIRK_FAKE_LOG"
 cp "$operation" "$AIRK_FAKE_LOG.${mode#--}.json"
-if [ "$mode" = --plan ]; then
-    printf '{"predecessors":[{"removed":%s}],"location_problems":[%s],"blockers":[]}\\n' "$AIRK_FAKE_REMOVED" "$AIRK_FAKE_PROBLEM" > "$(dirname "$operation")/plan.json"
-    printf 'fictional plan\\r\\n' > "$(dirname "$operation")/plan.txt"
-fi
-printf '{"schema":"airk-setup-result/1","status":"fixture"}\\n'
+case $mode in
+    --plan)
+        # The native plan names a folder without a slash at its end.
+        scalar() { printf '%s\n' "${2%/}" > "$folder/plan-$1.txt"; }
+        scalar operation-id "$(location operation_id)"
+        scalar action install; scalar kind install; scalar transition fresh
+        scalar prior-record-sha256 none
+        scalar needs-predecessor-acknowledgement "$AIRK_FAKE_REMOVED"
+        scalar has-location-problems "$AIRK_FAKE_PROBLEM"; scalar has-blockers false
+        for role in data state cache logs; do
+            eval "$role=$(location "$role")"
+        done
+        shift 5
+        while [ $# -gt 0 ]; do
+            case $1 in --review-data-base|--review-state-base|--review-cache-base|--review-logs-base)
+                role=${1#--review-}; eval "${role%-base}=\$2"; shift ;; esac
+            shift
+        done
+        scalar location-program "$(location program)"
+        for role in data state cache logs; do
+            eval "scalar location-$role \"\$$role\"; scalar base-$role \"\$$role\""
+        done
+        printf 'fictional plan\r\n' > "$folder/plan.txt"
+        result '"state":"reviewed","action":"install"' ;;
+    --wrapper-lease-script)
+        [ -z "${AIRK_FAKE_LEASE_REFUSAL:-}" ] || refuse "$AIRK_FAKE_LEASE_REFUSAL"
+        script=$6; shift 6
+        for value do
+            shift
+            case $value in
+                --auto-cli-alias) ;;
+                --cli-alias-search-path) skip=true ;;
+                --wrapper-silent) set -- "$@" --silent ;;
+                *) if [ "${skip:-false}" = true ]; then skip=false; else set -- "$@" "$value"; fi ;;
+            esac
+        done
+        AIRK_FAKE_LEASED=true exec /bin/bash "$script" --resume "$operation" --initial-lease-handoff --wait-until 9000 \
+            --review-operation-sha256 "$(sha256sum "$operation" | cut -d' ' -f1)" "$@" ;;
+    --prepare)
+        rm -f "$folder/installer-result.json"
+        [ -z "${AIRK_FAKE_PREPARE_REFUSAL:-}" ] || refuse "$AIRK_FAKE_PREPARE_REFUSAL" ;;
+    complete)
+        [ -z "${AIRK_FAKE_OCCUPY:-}" ] || printf 'the caller file' > "$AIRK_FAKE_OCCUPY" ;;
+    --report-complete)
+        if [ -L "$HOME/.local/bin/airk" ] || [ -e "$HOME/.local/bin/airk" ]; then linked=true; else linked=false; fi
+        result "\"state\":\"complete\",\"linked\":$linked" ;;
+    --report-failure) result "\"state\":\"failed\",\"message\":\"$(cat "$folder/failure.txt")\"" ;;
+esac
+printf '{"schema":"airk-setup-result/1","status":"fixture"}\n'
 """
+
+
+def shell_path(path):
+    """The POSIX name of a path; Git Bash names a Windows drive /c."""
+    text = Path(path).as_posix()
+    return f"/{text[0].lower()}{text[2:]}" if text[1:2] == ":" else text
+
+
+def portable_package(case, base):
+    """The Linux package, runnable by a POSIX shell on every development host."""
+    stage, _ = service_package(base)
+    script = stage / "install.sh"
+    # Only the platform gate is replaced; every other line is the package's own.
+    text = script.read_text(encoding="utf-8")
+    gate = """[ "$(uname -s)" = Linux ] || fail 'this package is for Linux x86-64.'\n"""
+    case.assertEqual(text.count(gate), 1)
+    script.write_text(text.replace(gate, ""), encoding="utf-8", newline="")
+    return stage
 
 
 def service_package(base, airk=FAKE_AIRK):
     """A split package built from the packager's own layout, inventory, roster and template code."""
     stage = base / "package"
     layout = stage / "payload"
-    for name, data in (("service/airksvc", airk), ("bin/airk", b"fictional airk\n"),
+    for name, data in (("service/airksvc", airk), ("bin/airk", b"#!/bin/sh\nexit 81\n"),
                        ("notices/LICENSE", b"fictional license\n")):
         (layout / name).parent.mkdir(parents=True, exist_ok=True)
         (layout / name).write_bytes(data)
@@ -203,7 +283,8 @@ def service_package(base, airk=FAKE_AIRK):
               "PAYLOAD_FILE_COUNT": count, "PAYLOAD_SUMS_SHA256": package.native.sha256(stage / "payload.sha256"),
               "INVENTORY_SHA256": package.native.sha256(layout / "payload-inventory.json"),
               "AIRK_SHA256": inventory["files"]["service/airksvc"]["sha256"]}
-    (stage / "install.sh").write_bytes(package.render_template("install.sh.in", values).encode())
+    for name, data in package.wrapper_files(values).items():
+        (stage / name).write_bytes(data)
     return stage, values
 
 
@@ -267,7 +348,9 @@ class LinuxServiceInstaller(unittest.TestCase):
         self.assertEqual(receipt["runtime_source"], original["source"])
         self.assertEqual(receipt["runtime_install_sha256"], original["payload"]["airk-install.json"])
         self.assertEqual(set(receipt["installer_sources"]), {"scripts/package-standalone-linux.py",
-                         "installers/linux/install.sh.in", "installers/linux/README.txt.in"})
+                         "installers/linux/install.sh.in", "installers/linux/README.txt.in",
+                         "installers/unix-finish.sh.in", "scripts/install_guide.py",
+                         "installers/guide/installation.md", "installers/guide/upgrades.md"})
         directory = receipt["artifact"].removesuffix(".tar.gz")
         artifact = self.base / "first/publish" / receipt["artifact"]
         package.verify_installer(artifact, receipt["payload"], directory)
@@ -276,15 +359,16 @@ class LinuxServiceInstaller(unittest.TestCase):
             inventory_bytes = archive.extractfile(members["payload/payload-inventory.json"]).read()
             shell = archive.extractfile(members["install.sh"]).read().decode()
             readme = archive.extractfile(members["README.txt"]).read().decode()
+            instructions = archive.extractfile(members["GUIDE.txt"]).read().decode("ascii")
             roster = archive.extractfile(members["payload.sha256"]).read().decode()
         inventory = json.loads(inventory_bytes)
         layout = split_layout(original["payload"])
-        self.assertIn("notices/all-MiniLM-L6-v2/LICENSE", layout)
+        self.assertIn("notices/inventory.json", layout)
         self.assertEqual(set(inventory["files"]), layout)
         self.assertEqual({name for name in members if name.startswith("payload/")},
                          {"payload/" + name for name in (*layout, "payload-inventory.json")})
         self.assertEqual({name for name in members if not name.startswith("payload/")},
-                         {"install.sh", "README.txt", "payload.sha256"})
+                         {"install.sh", "README.txt", "GUIDE.txt", "payload.sha256"})
         self.assertEqual(inventory["schema"], "airk-service-payload/1")
         self.assertEqual(inventory["executables"], {"airk": "service/airksvc", "airkctl": "bin/airk"})
         self.assertEqual(inventory["signing"], {"platform": "linux", "signed": False, "integrity": "record-sha256"})
@@ -305,8 +389,11 @@ class LinuxServiceInstaller(unittest.TestCase):
         self.assertIn(f"  payload/payload-inventory.json\n", roster)
         self.assertIn('__airk_role setup --operation "$operation"', shell)
         self.assertIn('"requested_by":"install-sh"', shell)
+        self.assertEqual(shell.count("airk_finish() ("), 1)
+        self.assertIn('airk_finish "$version" "$airkctl" "$linked_cli" "$invoking_path" "$start"', shell)
         # Every package check runs before the first native execution.
-        first_native = shell.index('run_setup "$image" --plan')
+        first_native = shell.index("run_placement_review ||")
+        self.assertIn('--plan --managed-placement-review', shell)
         for check in ("sha256sum --check --strict --status payload.sha256", '"$airk_sha256" payload/service/airksvc',
                       '"$inventory_sha256" payload/payload-inventory.json', "-links +1"):
             self.assertLess(shell.index(check), first_native, check)
@@ -318,6 +405,9 @@ class LinuxServiceInstaller(unittest.TestCase):
         self.assertIn("gh attestation verify " + receipt["artifact"], readme)
         self.assertIn("--signer-workflow iokaio/airk/.github/workflows/github-release.yml", readme)
         self.assertIn("No Python, jq", readme)
+        self.assertIn(f"AIRK {SPLIT_VERSION}", instructions)
+        self.assertIn("If you already installed the VS Code extension", instructions)
+        self.assertIn("If an upgrade stops", instructions)
 
     def test_split_layout_refuses_files_outside_the_service_layout(self):
         runtime = self.base / "runtime"
@@ -360,8 +450,8 @@ class LinuxServiceInstaller(unittest.TestCase):
                 alias.symlink_to(checksum)
         env = {**os.environ, "PATH": os.pathsep.join((str(tool_path), str(Path(SH).parent), os.environ.get("PATH", ""))),
                "HOME": str(home), "AIRK_FAKE_LOG": str(log), "AIRK_FAKE_REMOVED": "false",
-               "AIRK_FAKE_PROBLEM": "", **environment}
-        result = subprocess.run([SH, str(stage / "install.sh"), *arguments], capture_output=True, text=True,
+               "AIRK_FAKE_PROBLEM": "false", **environment}
+        result = subprocess.run([SH, shell_path(stage / "install.sh"), *arguments], capture_output=True, text=True,
                                 env=env, stdin=subprocess.DEVNULL, timeout=60)
         calls = log.read_text().split() if log.exists() else []
         return result, calls
@@ -420,7 +510,7 @@ class LinuxServiceInstaller(unittest.TestCase):
     @unittest.skipUnless(SH and sys.platform.startswith("linux"), "runs the package on Linux only")
     def test_location_problems_stop_before_any_change(self):
         stage, _ = service_package(self.base)
-        result, calls = self.run_installer(stage, "--yes", AIRK_FAKE_PROBLEM='"fixture problem"')
+        result, calls = self.run_installer(stage, "--yes", AIRK_FAKE_PROBLEM="true")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, ["--plan"])
 
@@ -434,7 +524,7 @@ class LinuxServiceInstaller(unittest.TestCase):
         options = [f"--{role}-dir={path}/" for role, path in locations.items()]
         result, calls = self.run_installer(stage, "--yes", "--acknowledge-reset", *options, AIRK_FAKE_REMOVED="true")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls, ["--plan", "wrapper-lease-held", "--prepare", "complete"])
+        self.assertEqual(calls, ["--plan", "--wrapper-lease-script", "--prepare", "complete", "--report-complete"])
         log = self.base / "airk.log"
         prepared = (Path(str(log) + ".prepare.json")).read_bytes()
         self.assertEqual(prepared, Path(str(log) + ".complete.json").read_bytes(), "placement resumes one operation")
@@ -444,7 +534,7 @@ class LinuxServiceInstaller(unittest.TestCase):
         self.assertEqual(operation["locations"], locations)
         self.assertEqual(operation["requested_by"], "install-sh")
         self.assertEqual(operation["acknowledgements"], {"predecessor_removal": True, "index_reset": True})
-        self.assertEqual(operation["options"], {"login_startup": True, "start": True,
+        self.assertEqual(operation["options"], {"login_startup": False, "start": True,
                                                 "delete_indexes": "keep"})
         self.assertEqual(operation["payload_inventory_sha256"], values["INVENTORY_SHA256"])
         self.assertEqual(operation["expires_unix_ms"] - operation["created_unix_ms"], 600000)
@@ -457,6 +547,86 @@ class LinuxServiceInstaller(unittest.TestCase):
         self.assertEqual(os.readlink(link), str(program / "bin/airk"))
         self.assertEqual((program / "airkctl-link-owner.txt").read_text(),
                          f"airk-airkctl-link/1\n{link}\n{program / 'bin/airk'}\n")
+
+    # The review leaves no files. A run that started setup keeps its recovery folder.
+    def outcome(self, *arguments, target=True, **environment):
+        base = self.base / f"case-{len(list(self.base.glob('case-*')))}"
+        base.mkdir()
+        stage = portable_package(self, base)
+        folder = base / "result folder"
+        folder.mkdir()
+        home = self.base / "home"
+        for left in home.glob(".airk-setup-recovery.*"):
+            shutil.rmtree(left)
+        requested = ("--result", shell_path(folder / "setup.json")) if target else ()
+        locations = [f"--{role}-dir={shell_path(base / role)}" for role in
+                     ("program", "data", "state", "cache", "logs")]
+        if "--occupy" in arguments:
+            arguments = [value for value in arguments if value != "--occupy"]
+            environment["AIRK_FAKE_OCCUPY"] = shell_path(folder / "setup.json")
+        if "--block-program" in arguments:
+            arguments = [value for value in arguments if value != "--block-program"]
+            (base / "program").write_text("a file is in the way", encoding="utf-8")
+        result, calls = self.run_installer(stage, "--yes", *arguments, *requested, *locations, **environment)
+        published = folder / "setup.json"
+        self.assertLessEqual({path.name for path in folder.iterdir()}, {"setup.json"}, "no partial result")
+        return (result, calls, published.read_text(encoding="utf-8") if published.exists() else None,
+                len(list(home.glob(".airk-setup-recovery.*"))))
+
+    @unittest.skipIf(SH is None or gnu_sha256sum() is None, "needs a POSIX sh and GNU sha256sum")
+    def test_each_run_publishes_one_result_and_keeps_only_a_started_setup(self):
+        lease = ["--plan", "--wrapper-lease-script"]
+        reused = "setup_already_current: another installer already set up AIRK Service. Nothing was changed."
+        busy = "installation_in_progress: another outer installer owns placement/finalization"
+        cases = [
+            ("complete", [], {}, 0, [*lease, "--prepare", "complete", "--report-complete"], '"state":"complete"', 2, ""),
+            ("review", ["--review"], {}, 0, ["--plan"], '"state":"reviewed","action":"install"', 0, ""),
+            ("another action was approved", ["--approve", "repair"], {}, 1, ["--plan"],
+             '"state":"reviewed","action":"install"', 0, "setup_action_changed: you approved repair"),
+            ("another installer won before the lease", [], {"AIRK_FAKE_LEASE_REFUSAL": reused}, 0, lease,
+             '"action":"reuse"', 0, ""),
+            ("another installer won before placement", [], {"AIRK_FAKE_PREPARE_REFUSAL": reused}, 0,
+             [*lease, "--prepare"], '"action":"reuse"', 0, ""),
+            ("another installer is still working", [], {"AIRK_FAKE_LEASE_REFUSAL": busy}, 1, lease,
+             '"state":"failed"', 0, busy),
+            ("a file could not be placed", ["--block-program"], {}, 1, [*lease, "--prepare", "--report-failure"],
+             '"state":"failed","message":"files could not be placed in', 2, "AIRK setup recovery:"),
+            ("the result name was taken during setup", ["--occupy"], {}, 13,
+             [*lease, "--prepare", "complete", "--report-complete"], "the caller file", 2,
+             "AIRK setup itself finished, but its result could not be written to"),
+        ]
+        for label, arguments, environment, code, calls, published, kept, message in cases:
+            with self.subTest(case=label):
+                result, observed, text, folders = self.outcome(*arguments, **environment)
+                self.assertEqual((result.returncode, observed), (code, calls), result.stderr)
+                self.assertIn(published, text)
+                self.assertEqual(folders, kept)
+                self.assertIn(message, result.stderr)
+        self.assertIn("another installer already set up AIRK Service",
+                      self.outcome(AIRK_FAKE_LEASE_REFUSAL=reused, target=False)[0].stdout)
+
+    @unittest.skipIf(SH is None or gnu_sha256sum() is None, "needs a POSIX sh and GNU sha256sum")
+    def test_a_result_needs_a_new_name_in_an_existing_folder(self):
+        stage = portable_package(self, self.base)
+        folder = self.base / "results"
+        folder.mkdir()
+        occupied = folder / "occupied.json"
+        occupied.write_text("keep me", encoding="utf-8")
+        targets = [(occupied, "already in use"), (folder / "missing/setup.json", "existing folder of yours")]
+        if sys.platform.startswith("linux"):
+            (folder / "dangling.json").symlink_to(folder / "nowhere")
+            (self.base / "linked").symlink_to(folder)
+            (folder / "open").mkdir()
+            (folder / "open").chmod(0o777)
+            targets += [(folder / "dangling.json", "already in use"),
+                        (self.base / "linked/setup.json", "existing folder of yours"),
+                        (folder / "open/setup.json", "existing folder of yours")]
+        for target, message in targets:
+            with self.subTest(target=target.name):
+                result, calls = self.run_installer(stage, "--yes", "--result", shell_path(target))
+                self.assertEqual((result.returncode, calls), (1, []))
+                self.assertIn(message, result.stderr)
+        self.assertEqual(occupied.read_text(encoding="utf-8"), "keep me")
 
 
 if __name__ == "__main__":

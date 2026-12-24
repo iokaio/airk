@@ -119,7 +119,7 @@ fn fts_preserves_identifiers_unicode_literal_scope_and_incremental_replacement()
     )?;
     assert_eq!(
         connection.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        2
+        5
     );
     assert!(
         !state
@@ -191,12 +191,10 @@ fn explicit_full_rebuild_replaces_old_state_with_bound_empty_policy() -> Result<
     // supplies that authority; damaged metadata alone cannot establish absence.
     let rebuilding = rebuilding.with_expected_source_policy(None)?;
     assert!(rebuilding.prepare_full_rebuild()?);
-    assert!(!rebuilding.vector_status()?.enabled);
     assert!(!rebuilding.prepare_full_rebuild()?);
     rebuilding.reindex()?;
     assert!(!rebuilding.prepare_full_rebuild()?);
     assert_eq!(rebuilding.status()?.files, 1);
-    assert!(!rebuilding.vectors_enabled()?);
     assert!(!directory.join("lexical-0").exists());
     assert!(!legacy.exists());
     assert!(!directory.join("fts5-rebuild.json").exists());
@@ -218,7 +216,207 @@ fn explicit_full_rebuild_replaces_old_state_with_bound_empty_policy() -> Result<
     rebuilding.scheduled_index(true, false)?;
     assert!(!legacy.exists());
     assert_eq!(rebuilding.status()?.files, 1);
-    assert!(!rebuilding.vectors_enabled()?);
+    Ok(())
+}
+
+/// A plain index from either retired schema version is no index this build
+/// reads. Ordinary indexing refuses it and leaves it as it is; an explicit
+/// rebuild removes it and creates a new one.
+#[test]
+fn a_plain_index_of_the_previous_schema_is_rebuilt_only_on_request() -> Result<()> {
+    for predecessor in [3, 4] {
+        rebuild_previous_plain_index(predecessor)?;
+    }
+    Ok(())
+}
+
+fn rebuild_previous_plain_index(predecessor: i64) -> Result<()> {
+    let root = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
+    let state = tempfile::tempdir()?;
+    fs::write(root.path().join("source.md"), "Current source evidence")?;
+    let kernel = Kernel::open(root.path(), Some(state.path().into()))?;
+    kernel.configure_vectors(false)?;
+    kernel.index()?;
+    drop(kernel);
+    let directory = state.path().join("collections-1.2/default");
+    let database = directory.join("index.sqlite3");
+    let user_version = |connection: &rusqlite::Connection| -> Result<i64> {
+        Ok(connection.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+    };
+    let connection = rusqlite::Connection::open(&database)?;
+    assert_eq!(user_version(&connection)?, 5);
+    if predecessor == 4 {
+        connection.execute(
+            "INSERT INTO resources(key, body) VALUES(?1, ?2)",
+            rusqlite::params![
+                "source-measurement/source.md",
+                b"retired measurement".as_slice()
+            ],
+        )?;
+    }
+    connection.pragma_update(None, "user_version", predecessor)?;
+    connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+    drop(connection);
+    fs::write(directory.join("unrelated-settings.json"), "preserve me")?;
+    let previous = fs::read(&database)?;
+    let store = airk_store::FileStore::new(directory.clone());
+    assert!(store.plain_previous_version()?);
+    assert!(!store.plain_old_format()?);
+
+    let ordinary = Kernel::open(root.path(), Some(state.path().into())).and_then(|k| k.index());
+    assert!(ordinary.is_err(), "ordinary indexing refuses it");
+    assert_eq!(fs::read(&database)?, previous, "and leaves it unchanged");
+
+    let rebuilding =
+        Kernel::open_collection_for_diagnostics(root.path(), Some(state.path().into()), "default")?
+            .with_expected_source_policy(None)?;
+    assert!(rebuilding.prepare_full_rebuild()?);
+    assert!(!database.exists(), "the old index is gone");
+    assert!(!rebuilding.prepare_full_rebuild()?);
+    rebuilding.reindex()?;
+    assert_eq!(rebuilding.status()?.files, 1);
+    assert!(!store.plain_previous_version()?);
+    assert_eq!(user_version(&rusqlite::Connection::open(&database)?)?, 5);
+    assert_eq!(
+        fs::read_to_string(directory.join("unrelated-settings.json"))?,
+        "preserve me"
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join("source.md"))?,
+        "Current source evidence"
+    );
+    Ok(())
+}
+
+/// A valid plain index of the previous schema version whose own stored scope
+/// names another incarnation or another collection, placed in this
+/// collection's directory, is not this collection's to remove: ordinary
+/// indexing and an explicit rebuild both leave it and its SQLite files.
+#[test]
+fn a_previous_version_index_of_another_scope_is_kept() -> Result<()> {
+    for case in ["another incarnation", "another collection"] {
+        let root = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
+        let state = tempfile::tempdir()?;
+        fs::write(root.path().join("source.md"), "Current source evidence")?;
+        let kernel = Kernel::open(root.path(), Some(state.path().into()))?;
+        kernel.configure_vectors(false)?;
+        kernel.index()?;
+        drop(kernel);
+        let directory = state.path().join("collections-1.2/default");
+        let database = directory.join("index.sqlite3");
+        let connection = rusqlite::Connection::open(&database)?;
+        let stored: Vec<u8> =
+            connection.query_row("SELECT value FROM meta WHERE key='scope'", [], |row| {
+                row.get(0)
+            })?;
+        let own: airk_store::current::CurrentScope = serde_json::from_slice(&stored)?;
+        let mut other = own.clone();
+        match case {
+            "another incarnation" => {
+                other.incarnation = airk_core::identity::Incarnation::from_bytes([9; 16]);
+            }
+            _ => other.collection = "other".into(),
+        }
+        assert_ne!(other, own, "{case}");
+        connection.execute(
+            "UPDATE meta SET value=?1 WHERE key='scope'",
+            [serde_json::to_vec(&other)?],
+        )?;
+        connection.pragma_update(None, "user_version", 3)?;
+        connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        drop(connection);
+        let store = airk_store::FileStore::new(directory.clone());
+        assert!(
+            store.plain_previous_version()?,
+            "{case}: a valid predecessor"
+        );
+        let sqlite_files = || -> Result<Vec<String>> {
+            let mut names = Vec::new();
+            for entry in fs::read_dir(&directory)? {
+                let name = entry?.file_name().to_string_lossy().into_owned();
+                if name.starts_with("index.sqlite3") {
+                    names.push(name);
+                }
+            }
+            names.sort();
+            Ok(names)
+        };
+        let files = sqlite_files()?;
+        let kept = fs::read(&database)?;
+
+        let ordinary = Kernel::open(root.path(), Some(state.path().into())).and_then(|k| k.index());
+        assert!(ordinary.is_err(), "{case}: ordinary indexing refuses it");
+        assert_eq!(
+            fs::read(&database)?,
+            kept,
+            "{case}: after ordinary indexing"
+        );
+
+        let rebuilding = Kernel::open_collection_for_diagnostics(
+            root.path(),
+            Some(state.path().into()),
+            "default",
+        )?
+        .with_expected_source_policy(None)?;
+        assert!(
+            rebuilding.prepare_full_rebuild().is_err(),
+            "{case}: a rebuild refuses to remove it"
+        );
+        assert!(rebuilding.reindex().is_err(), "{case}: and does not index");
+        assert_eq!(fs::read(&database)?, kept, "{case}: after a rebuild");
+        let after = sqlite_files()?;
+        assert!(
+            files.iter().all(|name| after.contains(name)),
+            "{case}: {files:?} kept, {after:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A database of a later schema version, or another program's database, is
+/// not recognized: neither ordinary indexing nor an explicit rebuild removes
+/// or changes it.
+#[test]
+fn an_unknown_index_database_is_never_removed() -> Result<()> {
+    for (case, pragma, value) in [
+        ("a later version", "user_version", 99_i64),
+        ("another program", "application_id", 0x1234_5678),
+    ] {
+        let root = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
+        let state = tempfile::tempdir()?;
+        fs::write(root.path().join("source.md"), "Current source evidence")?;
+        let kernel = Kernel::open(root.path(), Some(state.path().into()))?;
+        kernel.configure_vectors(false)?;
+        kernel.index()?;
+        drop(kernel);
+        let database = state.path().join("collections-1.2/default/index.sqlite3");
+        let connection = rusqlite::Connection::open(&database)?;
+        connection.pragma_update(None, pragma, value)?;
+        connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        drop(connection);
+        let unknown = fs::read(&database)?;
+
+        let ordinary = Kernel::open(root.path(), Some(state.path().into())).and_then(|k| k.index());
+        assert!(ordinary.is_err(), "{case}: ordinary indexing refuses it");
+        assert_eq!(
+            fs::read(&database)?,
+            unknown,
+            "{case}: after ordinary indexing"
+        );
+
+        let rebuilt = Kernel::open_collection_for_diagnostics(
+            root.path(),
+            Some(state.path().into()),
+            "default",
+        )
+        .and_then(|k| k.with_expected_source_policy(None))
+        .and_then(|k| {
+            let _ = k.prepare_full_rebuild();
+            k.reindex()
+        });
+        assert!(rebuilt.is_err(), "{case}: a rebuild refuses it");
+        assert_eq!(fs::read(&database)?, unknown, "{case}: after a rebuild");
+    }
     Ok(())
 }
 
@@ -368,3 +566,5 @@ fn retired_rollback_journal_requires_reset_and_preserves_files() -> Result<()> {
     assert_eq!(fs::read(source.join("captured.txt"))?, original);
     Ok(())
 }
+
+mod file_check_measurement;

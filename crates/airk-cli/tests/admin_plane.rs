@@ -37,7 +37,7 @@ impl Reply {
 }
 
 #[test]
-fn native_lightweight_status_is_not_a_complete_semantic_readiness_document() -> Result<()> {
+fn native_full_and_summary_status_have_lexical_shape() -> Result<()> {
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     std::fs::write(
@@ -45,29 +45,18 @@ fn native_lightweight_status_is_not_a_complete_semantic_readiness_document() -> 
         "# Native status fixture\nOriginal indexed text.\n",
     )?;
     let kernel = airk_kernel::Kernel::open(source.path(), Some(data.path().into()))?;
-    kernel.configure_vectors(false)?;
     kernel.index()?;
     let summary = kernel.status_summary()?;
-    assert!(summary["semantic_readiness"].get("version").is_none());
-    assert!(summary.get("vectors_enabled").is_none());
-    assert!(
-        serde_json::from_value::<airk_core::readiness::SemanticReadiness>(
-            summary["semantic_readiness"].clone()
-        )
-        .is_err()
-    );
     let complete = serde_json::to_value(kernel.status()?)?;
-    let typed: airk_core::readiness::SemanticReadiness =
-        serde_json::from_value(complete["semantic_readiness"].clone())?;
-    assert_eq!(typed.version, 1);
-    assert_eq!(typed.state, airk_core::readiness::SemanticState::Disabled);
-    let readiness: airk_core::readiness::SemanticReadiness =
-        serde_json::from_value(complete["semantic_readiness"].clone())?;
-    assert_eq!(
-        readiness.state,
-        airk_core::readiness::SemanticState::Disabled
-    );
-    assert_eq!(complete["vectors_enabled"], false);
+    for status in [summary, complete] {
+        assert_eq!(status["schema"], "airk.index.status/3");
+        assert_eq!(status["freshness"]["state"], "unknown");
+        assert_eq!(status["freshness"]["reason"], "unwatched");
+        assert_eq!(status["files"], 1);
+        assert_eq!(status["discovery_readiness"]["state"], "ready");
+        assert!(status.get("semantic_readiness").is_none());
+        assert!(status.get("vectors_enabled").is_none());
+    }
     Ok(())
 }
 
@@ -162,188 +151,78 @@ fn http_request(method: &str, target: &str, headers: &[(&str, &str)], body: &str
     text
 }
 
-/// `airk admin url`: (exit code, stdout, stderr).
-fn admin_url(control: &Path) -> (u8, String, String) {
-    management_cli(control, &["admin", "url"])
+/// The clean address that `airk open --url` prints, without a sign-in proof.
+fn admin_url(control: &Path) -> Result<String> {
+    open_address(control, &[])
 }
 
-fn management_cli(control: &Path, arguments: &[&str]) -> (u8, String, String) {
+fn open_address(control: &Path, page: &[&str]) -> Result<String> {
     let output = common::ctl::Ctl::new()
         .arg("--service-runtime-dir")
         .arg(control)
-        .args(arguments)
-        .output()
-        .expect("owned Admin CLI invocation");
-    (
-        u8::try_from(output.status.code().expect("CLI exit code")).unwrap(),
-        String::from_utf8(output.stdout).unwrap(),
-        String::from_utf8(output.stderr).unwrap(),
-    )
+        .arg("open")
+        .args(page)
+        .args(["--url", "--json"])
+        .output()?;
+    let data = common::ctl::data(&output)?;
+    let url = data["url"].as_str().context("open printed no address")?;
+    ensure!(
+        data["target"]
+            .as_str()
+            .is_some_and(|target| url.ends_with(target)),
+        "the address and its target differ: {data}"
+    );
+    Ok(url.to_owned())
 }
 
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 #[test]
-fn management_usage_preserves_reports_and_refusals_over_http_i2_and_cli() -> Result<()> {
-    use airk_core::{
-        identity::Incarnation,
-        native_admin::{NativeAdminAssembly, NativeAdminChunk},
-    };
-    use airkctl::contract::{I2_CONTRACT, MAX_RESPONSE_FRAME_BYTES, SESSION_PROTOCOL};
-    use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
-
+fn open_prints_a_clean_bookmark_when_the_desktop_is_unavailable() -> Result<()> {
+    use std::os::windows::process::CommandExt;
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
-    let service = common::Service::reviewed(source.path(), data.path(), "management-parity");
-    if !PEER_PROOF {
-        return service.shutdown_reviewed();
-    }
-    let (code, url, stderr) = admin_url(&service.control);
-    assert_eq!(code, 0, "{stderr}");
-    let port = bookmark_port(&url);
-    let host = format!("127.0.0.1:{port}");
-    let origin = format!("http://{host}");
-    let bearer = admin_bearer(&service)?;
-    let http = |operation: &str, body: &Value| {
-        exchange(
-            port,
-            http_request(
-                "POST",
-                &format!("/admin/api/v1/call/{operation}"),
-                &[
-                    ("Host", &host),
-                    ("Origin", &origin),
-                    ("Authorization", &bearer),
-                    ("X-AIRK-Request", "1"),
-                    ("Content-Type", "application/json"),
-                ],
-                &body.to_string(),
-            ),
-        )
+    let service = common::Service::reviewed(source.path(), data.path(), "open-feedback");
+    let ControlResponse::HttpEndpoint {
+        endpoint: Some(endpoint),
+    } = service.request(ControlMethod::HttpEndpoint)
+    else {
+        anyhow::bail!("fixture has no local HTTP endpoint");
     };
-
-    let pipe = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let mut stream = TcpStream::connect(pipe.local_addr()?)?;
-    stream.set_read_timeout(Some(Duration::from_secs(20)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(20)))?;
-    let (writer, _) = pipe.accept()?;
-    let reader = writer.try_clone()?;
-    let mut options =
-        airkctl::cli::session::Options::new(env!("CARGO_PKG_VERSION"), "0".repeat(64));
-    options.control_root = Some(service.control.clone());
-    options.capabilities = vec!["admin-management/1".into()];
-    let discovery = service.fixture_discovery();
-    let command_discovery = discovery.clone();
-    let options = options.with_fixture_discovery(move || command_discovery());
-    let session = std::thread::spawn(move || {
-        airkctl::install::with_fixture_discovery(
-            move || discovery(),
-            || airkctl::cli::session::serve_streams(reader, writer, options),
-        )
-    });
-
-    let result = (|| -> Result<()> {
-        let mut next = 1;
-        let mut request = |body: Value| -> Result<(Incarnation, Value)> {
-            let id = Incarnation::from_bytes([next; 16]);
-            next += 1;
-            airk_ipc::frame::write_frame(&mut stream, &json!({"id":id,"request":body}))?;
-            let reply: Value =
-                airk_ipc::frame::read_frame_limited(&mut stream, MAX_RESPONSE_FRAME_BYTES)?
-                    .context("I2 management session closed before the response")?;
-            assert_eq!(reply["id"], json!(id));
-            Ok((id, reply["outcome"].clone()))
-        };
-        let (_, hello) = request(json!({"hello":{"protocol":SESSION_PROTOCOL,
-            "client":{"name":"management-parity","version":"1"},"i2_contracts":[I2_CONTRACT]}}))?;
-        assert_eq!(hello["status"], "hello");
-
-        let mut observe = |operation: &str, body: Value| -> Result<(u16, Value)> {
-            let browser = http(operation, &body)?;
-            let (target, mut outcome) = request(json!({"admin_call":{
-                "operation":operation,"body":body,"deadline_ms":15000
-            }}))?;
-            let mut assembly = NativeAdminAssembly::default();
-            let result = loop {
-                assert_eq!(outcome["status"], "admin_chunk", "{outcome}");
-                let chunk: NativeAdminChunk = serde_json::from_value(outcome["chunk"].clone())?;
-                assert_eq!(chunk.http_status, browser.status, "{operation}");
-                if let Some(result) = assembly.push(&chunk)? {
-                    break result;
-                }
-                (_, outcome) = request(json!({"admin_read":{
-                    "target":target,"offset":chunk.validate()?
-                }}))?;
-            };
-            assert_eq!(
-                result,
-                browser.json(),
-                "complete {operation} response for {body}"
-            );
-            Ok((browser.status, result))
-        };
-
-        let binding = service.project.binding.to_string();
-        for format in ["json", "csv", "markdown"] {
-            let body = json!({"usage_document":{"project":binding,"read":{"report":{"days":30,"format":format}}}});
-            let (status, native) = observe("usage.document", body)?;
-            assert_eq!(status, 200, "{native}");
-            let (code, stdout, stderr) = management_cli(
-                &service.control,
-                &[
-                    "--service-project",
-                    &binding,
-                    "usage",
-                    "report",
-                    "--days",
-                    "30",
-                    "--format",
-                    format,
-                ],
-            );
-            assert_eq!((code, stderr.as_str()), (0, ""));
-            let document = &native["result"]["document"];
-            if format == "json" {
-                assert_eq!(*document, serde_json::from_str::<Value>(&stdout)?);
-            } else {
-                assert_eq!(document.as_str(), Some(stdout.as_str()));
-            }
-        }
-
-        let input = json!({"usage_document":{"project":binding,"read":{"report":{"days":31,"format":"json"}}}});
-        let (status, native) = observe("usage.document", input)?;
-        assert!(status >= 400, "{native}");
-        assert_eq!(native["error"]["retryable"], false);
-        let (code, stdout, stderr) = management_cli(
-            &service.control,
-            &[
-                "--output",
-                "json",
-                "--service-project",
-                &binding,
-                "usage",
-                "report",
-                "--days",
-                "31",
-                "--format",
-                "json",
-            ],
-        );
-        assert_ne!(code, 0, "{stdout}");
-        let error: Value = serde_json::from_str(&stderr)?;
-        assert_eq!(error["retryable"], native["error"]["retryable"], "{error}");
-        assert_eq!(error["native"], native["error"]["native"], "{error}");
-        Ok(())
-    })();
-    let _ = stream.shutdown(Shutdown::Both);
-    session.join().expect("management I2 worker panicked");
-    service.shutdown_reviewed()?;
-    result
+    let origin = format!("http://127.0.0.1:{}", endpoint.url.port());
+    for (page, target) in [
+        (&[][..], "/admin"),
+        (&["diagnostics"][..], "/admin/manage/diagnostics"),
+    ] {
+        let mut client = std::process::Command::new(service.install_dir().join("airk.exe"));
+        let output = client
+            .creation_flags(0x08000000)
+            .arg("--service-runtime-dir")
+            .arg(&service.control)
+            .arg("open")
+            .args(page)
+            .env("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 0")
+            .output()?;
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr)?;
+        assert!(stderr.starts_with("airk: "), "{stderr}");
+        let bookmark = open_address(&service.control, page)?;
+        assert_eq!(bookmark, format!("{origin}{target}"));
+        // The refusal gives the same copyable address, whole and once.
+        let printed: Vec<_> = stderr
+            .split_whitespace()
+            .filter(|word| word.starts_with("http"))
+            .collect();
+        assert_eq!(printed, [bookmark.as_str()], "{stderr}");
+    }
+    service.shutdown_reviewed()
 }
 
 fn bookmark_port(url: &str) -> u16 {
     url.trim()
         .strip_prefix("http://127.0.0.1:")
         .unwrap()
-        .strip_suffix("/admin/spaces/service/manage/index-library")
+        .strip_suffix("/admin")
         .unwrap()
         .parse()
         .unwrap()
@@ -376,214 +255,33 @@ fn management_agent_settings_preserve_full_reads_and_owner_revision() -> Result<
         common::i4_fixture::isolated_client(std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT"))?;
     let parent = std::env::temp_dir().canonicalize()?;
     let fixture = common::i4_fixture::I4Fixture::prepare(&parent, &airkctl)?;
-    let trail = seed_management_trail(&fixture)?;
+    drop(airk_host::catalog_test_fixture::authority_one(
+        &fixture.control,
+        airk_core::identity::Incarnation::from_bytes([0x62; 16]),
+    )?);
     let service = fixture.start()?;
-    compare_agent_management_transports(&service.installation().control, &trail, |method| {
+    compare_agent_management_transports(&service.installation().control, |method| {
         service.request(method)
     })?;
     service.shutdown()
 }
 
-/// A native editor grant and a browser request offer the same ordinary read
-/// and both refuse an unknown operation through the actual service.
-#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-#[test]
-fn unknown_read_refuses_across_admin_transports() -> Result<()> {
-    let airkctl = std::env::var_os("AIRK_TEST_I4_AIRKCTL")
-        .context("set AIRK_TEST_I4_AIRKCTL to the locally built companion")?;
-    let parent = std::env::temp_dir().canonicalize()?;
-    let fixture = common::i4_fixture::I4Fixture::prepare(&parent, Path::new(&airkctl))?;
-    let trail = seed_management_trail(&fixture)?;
-    let service = fixture.start()?;
-    let control = &service.installation().control;
-    let (code, url, stderr) = admin_url(control);
-    assert_eq!(code, 0, "{stderr}");
-    let port = bookmark_port(&url);
-    let host = format!("127.0.0.1:{port}");
-    let origin = format!("http://{host}");
-    let bearer = admin_bearer_from(control, service.request(ControlMethod::HttpEndpoint)?)?;
-    let request = |method| service.request(method);
-    let deadline = || -> Result<u64> {
-        airk_process::monotonic::now_ns()?
-            .checked_add(30_000_000_000)
-            .context("Admin original deadline")
-    };
-    let ControlResponse::AdminNativeOpened { session, .. } =
-        request(ControlMethod::AdminNativeOpen {
-            deadline_ns: deadline()?,
-        })?
-    else {
-        anyhow::bail!("private editor Admin slot unavailable");
-    };
-    let grant = native_admin_call_with(
-        &request,
-        &session,
-        0x51,
-        "search.select_scope",
-        json!({"admin_scope_grant": {"selection": trail.selection}}).to_string(),
-        deadline()?,
-    )?;
-    assert_eq!(grant["result"]["status"], "admin_scope_granted", "{grant}");
-    let project = trail.selection["project_ids"][0]
-        .as_str()
-        .context("fixture project")?;
-    let path = format!("/admin/api/v1/spaces/{project}/call/search.call");
-    let read = |id, tool: &str, arguments: Value| -> Result<[Value; 2]> {
-        let method = json!({"tools_call": {"tool": tool, "arguments": arguments,
-            "selection": "admin", "response_mode": "full", "usage_client": "unknown"}});
-        let input = json!({"selection": trail.selection, "method": method});
-        let browser = exchange(
-            port,
-            http_request(
-                "POST",
-                &path,
-                &[
-                    ("Host", &host),
-                    ("Origin", &origin),
-                    ("Authorization", &bearer),
-                    ("Sec-Fetch-Site", "same-origin"),
-                    ("X-AIRK-Request", "1"),
-                    ("Content-Type", "application/json"),
-                ],
-                &input.to_string(),
-            ),
-        )?;
-        let editor = native_admin_call_with(
-            &request,
-            &session,
-            id,
-            "search.call",
-            method.to_string(),
-            deadline()?,
-        )?;
-        Ok([browser.json(), editor])
-    };
-    for reply in read(0x52, "airk_query_scope", json!({"view": "projects"}))? {
-        assert_eq!(reply["ok"], true, "{reply}");
-        assert_eq!(reply["result"]["status"], "tool_result", "{reply}");
-    }
-    for reply in read(0x53, "unknown_read", json!({}))? {
-        assert_eq!(reply["result"]["status"], "tool_result", "{reply}");
-        let refusal = &reply["result"]["result"];
-        assert_eq!(refusal["isError"], true, "{refusal}");
-        assert_eq!(
-            refusal["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
-            "{refusal}"
-        );
-        let text = refusal["content"][0]["text"]
-            .as_str()
-            .context("tool refusal text")?;
-        assert_eq!(
-            serde_json::from_str::<Value>(text)?,
-            refusal["structuredContent"]
-        );
-    }
-    assert!(
-        std::fs::read_dir(service.installation().root.join("trail-source"))?
-            .next()
-            .is_none()
-    );
-    service.shutdown()
-}
-
-#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-struct ManagementTrail {
-    selection: Value,
-    index: airk_core::index_catalog::IndexId,
-    sessions: [airk_core::workbench_records::WorkbenchId; 2],
-}
-
-#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-fn seed_management_trail(fixture: &common::i4_fixture::I4Fixture) -> Result<ManagementTrail> {
-    use airk_core::{
-        catalog_setup::SetupSource, identity::Incarnation, index_catalog::QueryProjectId,
-        workbench_records::TrailEvent,
-    };
-    use airk_service::workbench_records::{RecordScope, WriteResult};
-
-    let source = fixture.root.join("trail-source");
-    airk_cli::local_ipc::prepare_root(&source)?;
-    let registration =
-        airk_host::service_registration::prepare(&source, &fixture.root.join("data"), "trail")?;
-    let mut registry = airk_host::catalog_test_fixture::authority_one(
-        &fixture.control,
-        Incarnation::from_bytes([0x62; 16]),
-    )?;
-    let seed = 0x63;
-    airk_host::catalog_test_fixture::reviewed_index(
-        &mut registry,
-        &registration,
-        vec![SetupSource {
-            canonical_path: registration.root.clone(),
-            aliases: Vec::new(),
-            owner: true,
-        }],
-        seed,
-    )?;
-    let index = registry
-        .catalog_index_for_binding(registration.binding)?
-        .context("fixture index unavailable")?
-        .id;
-    let clock = registry
-        .catalog_state()?
-        .context("fixture catalog unavailable")?;
-    let project = QueryProjectId::from_identity(Incarnation::from_bytes([seed; 16]));
-    let selection = json!({
-        "namespace": clock.namespace, "expected_catalog_revision": clock.revision,
-        "index_ids": [index], "project_ids": [project]
-    });
-    drop(registry);
-
-    let saved =
-        include_str!("../../airk-core/tests/fixtures/workbench_records/trail-event-v1.jsonl");
-    let mut event = TrailEvent::decode(
-        saved
-            .lines()
-            .next()
-            .context("launch trail fixture")?
-            .as_bytes(),
-    )?
-    .draft();
-    event.index_id = index;
-    let repo = airk_service::workbench_records::bind(&fixture.control)?;
-    let scope = RecordScope::new(index, []);
-    let first = event.session_id;
-    assert!(matches!(
-        repo.append(&scope, event.clone())?,
-        WriteResult::Accepted(_)
-    ));
-    event.id = Incarnation::from_bytes([0x64; 16]).try_into()?;
-    event.session_id = Incarnation::from_bytes([0x65; 16]).try_into()?;
-    let second = event.session_id;
-    assert!(matches!(
-        repo.append(&scope, event)?,
-        WriteResult::Accepted(_)
-    ));
-    Ok(ManagementTrail {
-        selection,
-        index,
-        sessions: [first, second],
-    })
-}
-
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 fn compare_agent_management_transports(
     control: &Path,
-    trail: &ManagementTrail,
     request: impl Fn(ControlMethod) -> Result<ControlResponse>,
 ) -> Result<()> {
-    let (code, url, stderr) = admin_url(control);
-    assert_eq!(code, 0, "{stderr}");
+    let url = admin_url(control)?;
     let port = bookmark_port(&url);
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://{host}");
     let bearer = admin_bearer_from(control, request(ControlMethod::HttpEndpoint)?)?;
-    let http_call = |path: &str, input: &Value| {
+    let http = |operation: &str, input: &Value| {
         exchange(
             port,
             http_request(
                 "POST",
-                path,
+                &format!("/admin/api/v1/call/{operation}"),
                 &[
                     ("Host", &host),
                     ("Origin", &origin),
@@ -596,9 +294,6 @@ fn compare_agent_management_transports(
             ),
         )
     };
-    let http = |operation: &str, input: &Value| {
-        http_call(&format!("/admin/api/v1/call/{operation}"), input)
-    };
     let deadline = || -> Result<u64> {
         airk_process::monotonic::now_ns()?
             .checked_add(30_000_000_000)
@@ -610,24 +305,6 @@ fn compare_agent_management_transports(
         })?
     else {
         anyhow::bail!("private editor Admin slot unavailable");
-    };
-    let cli = |args: &[&str], input: Vec<u8>| {
-        common::ctl::Ctl::new()
-            .without_installation()
-            .args(["--output", "json", "--service-runtime-dir"])
-            .arg(control)
-            .args(args)
-            .input(input)
-            .output()
-    };
-    let cli_result = |args: &[&str], input: Vec<u8>| -> Result<Value> {
-        let output = cli(args, input)?;
-        ensure!(
-            output.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        Ok(serde_json::from_slice(&output.stdout)?)
     };
     let compare_read = |call_id, section: &str| -> Result<Value> {
         let read = ControlMethod::AgentSettings {
@@ -649,12 +326,6 @@ fn compare_agent_management_transports(
             deadline()?,
         )?;
         assert_eq!(editor, admin);
-        if section.is_empty() {
-            assert_eq!(
-                cli_result(&["settings", "show"], Vec::new())?,
-                native["document"]
-            );
-        }
         Ok(native["document"].clone())
     };
     let endpoint = ControlMethod::AgentEndpoint {};
@@ -676,59 +347,27 @@ fn compare_agent_management_transports(
         )?,
         browser_endpoint
     );
-    // The standalone CLI prints the descriptor itself, with the full manual
-    // entries beside its fields rather than in the Admin envelope.
-    let mut cli_endpoint = native_endpoint["endpoint"].clone();
-    cli_endpoint["manual"] = native_endpoint["manual"].clone();
-    assert_eq!(
-        cli_result(&["agents", "endpoint"], Vec::new())?,
-        cli_endpoint
-    );
-
     let help_args = json!({"question": "How do I connect an agent and configure its hooks?",
         "max_bytes": 32768});
-    let help_body = json!({"tools_call": {"tool":"help", "arguments":help_args,
-        "selection":"unselected", "response_mode":"terse", "usage_client":"unknown"}});
-    let compare_help = |call_id| -> Result<Value> {
-        let native = serde_json::to_value(request(serde_json::from_value(help_body.clone())?)?)?;
-        let response = http("search.call", &help_body)?;
-        assert_eq!(response.status, 200, "{}", response.json());
-        let admin = response.json();
-        assert_eq!(admin["result"], native);
-        assert_eq!(
-            native_admin_call_with(
-                &request,
-                &session,
-                call_id,
-                "search.call",
-                help_body.to_string(),
-                deadline()?
+    let read_help = || -> Result<Value> {
+        let native = serde_json::to_value(request(ControlMethod::AgentTool {
+            name: "airk_help".into(),
+            arguments: serde_json::from_value(help_args.clone())?,
+            scope: None,
+            workspace: None,
+            usage_client: airk_core::usage::ClientFamily::Unknown,
+            read_attempt: common::registry::read_attempt(
+                std::time::Instant::now()
+                    + airk_core::read_attempt::read_budget_for_tool("airk_help"),
             )?,
-            admin
-        );
-        let output = common::ctl::Ctl::new()
-            .without_installation()
-            .args(["--output", "json", "--service-runtime-dir"])
-            .arg(control)
-            .args(["tools", "call", "help", "--args"])
-            .arg(help_args.to_string())
-            .output()?;
-        ensure!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert_eq!(
-            serde_json::from_slice::<Value>(&output.stdout)?,
-            native["result"]
-        );
+        })?)?;
         Ok(serde_json::from_str(
             native["result"]["content"][0]["text"]
                 .as_str()
                 .context("Help text result")?,
         )?)
     };
-    let help_before = compare_help(0xe7)?;
+    let help_before = read_help()?;
     assert!(
         help_before["documents"]
             .as_array()
@@ -742,8 +381,8 @@ fn compare_agent_management_transports(
         "[profile:qa]"
     );
     let mutation = json!({"expected_revision": before["revision"], "section": "",
-        "changes": [{"key": "hooks.timeoutSeconds.postToolUse", "value": 17},
-            {"key": "help.documents", "value": 1}, {"key":"find.defaultLimit", "value": 5}]});
+        "changes": [{"key": "covering.maxRead", "value": 17},
+            {"key": "help.documents", "value": 1}, {"key":"find.definitionFiles", "value": 5}]});
     let apply_body = json!({"agent_settings_apply": {"request": mutation}});
     let raw = http("agents.settings_apply", &apply_body)?;
     assert_eq!(raw.status, 409);
@@ -756,8 +395,10 @@ fn compare_agent_management_transports(
     );
     assert_eq!(compare_read(0xe2, "")?, before);
 
-    let bytes = serde_json::to_vec(&mutation)?;
-    let applied = cli_result(&["settings", "apply"], bytes.clone())?;
+    let apply: ControlMethod = serde_json::from_value(apply_body)?;
+    let changed = serde_json::to_value(request(apply.clone())?)?;
+    let applied = changed["document"].clone();
+    ensure!(applied.is_object(), "settings were not applied: {changed}");
     assert_ne!(applied["digest"], before["digest"]);
     assert_ne!(applied["revision"], before["revision"]);
     let entry = |document: &Value, key: &str| -> Result<Value> {
@@ -769,17 +410,14 @@ fn compare_agent_management_transports(
             .cloned()
             .context("requested setting is absent")
     };
-    let mut expected = entry(&before, "hooks.timeoutSeconds.postToolUse")?;
+    let mut expected = entry(&before, "covering.maxRead")?;
     expected["value"] = json!(17);
     expected["stored"] = json!(true);
-    assert_eq!(
-        entry(&applied, "hooks.timeoutSeconds.postToolUse")?,
-        expected
-    );
+    assert_eq!(entry(&applied, "covering.maxRead")?, expected);
     assert_eq!(compare_read(0xe3, "")?, applied);
-    assert_eq!(entry(&applied, "find.defaultLimit")?["value"], 5);
+    assert_eq!(entry(&applied, "find.definitionFiles")?["value"], 5);
     assert_eq!(entry(&applied, "help.documents")?["value"], 1);
-    let help_after = compare_help(0xe8)?;
+    let help_after = read_help()?;
     assert_eq!(
         help_after["documents"],
         json!([help_before["documents"][0]])
@@ -787,110 +425,16 @@ fn compare_agent_management_transports(
 
     let path = control.join(airk_core::agent_assist::settings::SETTINGS_FILE);
     let saved = std::fs::read(&path)?;
-    let stale = cli(&["settings", "apply"], bytes)?;
-    assert!(!stale.status.success());
-    assert!(stale.stdout.is_empty());
-    let line: airkctl::contract::ErrorLine = serde_json::from_slice(&stale.stderr)?;
-    assert_eq!(line.code, "settings_revision_changed");
+    let stale = request(apply)?;
+    assert!(
+        matches!(&stale, ControlResponse::Failure { code } if code == "settings_revision_changed"),
+        "{}",
+        serde_json::to_string(&stale)?
+    );
     assert_eq!(std::fs::read(&path)?, saved);
     assert_eq!(compare_read(0xe4, "")?, applied);
 
-    let project = trail.selection["project_ids"][0]
-        .as_str()
-        .context("project fixture")?;
-    let browser_list = |arguments: &Value| {
-        http_call(
-            &format!("/admin/api/v1/spaces/{project}/call/search.call"),
-            &json!({
-                "selection": trail.selection,
-                "method": {"tools_call": {"tool":"workbench_trail_sessions", "arguments":arguments,
-                    "selection":"admin","response_mode":"full","usage_client":"unknown"}}
-            }),
-        )
-    };
-    compare_activity_management_transports(trail, &request, &cli_result, &browser_list)
-}
-
-#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-fn compare_activity_management_transports(
-    trail: &ManagementTrail,
-    request: &impl Fn(ControlMethod) -> Result<ControlResponse>,
-    cli: &impl Fn(&[&str], Vec<u8>) -> Result<Value>,
-    browser: &impl Fn(&Value) -> Result<Reply>,
-) -> Result<()> {
-    use airk_core::workbench_records::{
-        trail_management::{TRAIL_SESSIONS_SCHEMA, TrailSessionsQuery},
-        transfer::owner::{NativeScope, Request},
-    };
-    let index = trail.index.to_string();
-    let work = |request| ControlMethod::WorkbenchRecordsOwner { request };
-    let scope = NativeScope {
-        index_id: trail.index,
-        roots: Vec::new(),
-    };
-    let list = |sessions: &[airk_core::workbench_records::WorkbenchId]| -> Result<()> {
-        let query = TrailSessionsQuery::default();
-        let expected = json!({"schema":TRAIL_SESSIONS_SCHEMA,"index_id":trail.index,
-            "sessions":sessions,"next_after":null,"scan_limited":false});
-        let ControlResponse::WorkbenchRecords { result } = request(work(Request::TrailSessions {
-            scope: scope.clone(),
-            query,
-        }))?
-        else {
-            anyhow::bail!("owner roster unavailable");
-        };
-        assert_eq!(result, expected);
-        assert_eq!(
-            cli(&["agents", "sessions", "--index", &index], Vec::new())?,
-            expected
-        );
-        let response = browser(&serde_json::to_value(query)?)?;
-        assert_eq!(response.status, 200, "{}", response.json());
-        let body = response.json();
-        let tool = body
-            .pointer("/result/result")
-            .context("browser roster result")?;
-        let text = tool["content"][0]["text"].as_str().context("text mirror")?;
-        assert_eq!(serde_json::from_str::<Value>(text)?, expected);
-        assert_eq!(
-            *tool,
-            json!({"structuredContent": expected, "isError":false,
-            "content":[{"type":"text","text":text}]})
-        );
-        Ok(())
-    };
-    list(&trail.sessions)?;
-    let [session_id, other] = trail.sessions;
-    let session_arg = session_id.to_string();
-    let args = [
-        "agents",
-        "sessions",
-        "--index",
-        &index,
-        "--clear",
-        "--session",
-        &session_arg,
-    ];
-    let preview = cli(&args, Vec::new())?;
-    assert_eq!(preview["status"], "previewed");
-    assert_eq!(preview["class"], "activity");
-    assert_eq!(preview["index_id"], json!(trail.index));
-    assert_eq!(preview["plan"]["session_id"], json!(session_id));
-    assert_eq!(preview["plan"]["event_count"], 1);
-    assert_eq!(preview["plan"]["last_sequence"], 1);
-    let review = preview["review"].as_str().context("review identifier")?;
-    assert!(matches!(
-        request(work(Request::ApplyTrailRemoval { scope: scope.clone(), session_id: other, review: review.parse()? }))?,
-        ControlResponse::Failure { code } if code == "workbench_trail_removal_preview_changed"
-    ));
-    list(&trail.sessions)?;
-    let args: Vec<_> = args.into_iter().chain(["--review", review]).collect();
-    assert_eq!(
-        cli(&args, Vec::new())?,
-        json!({"status":"applied","class":"activity",
-        "index_id":trail.index,"review":review,"session_id":session_id,"removed":1})
-    );
-    list(&[other])
+    Ok(())
 }
 
 #[test]
@@ -904,9 +448,7 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
     assert!(!control.join("http-1").join("ca.pem").exists());
     assert!(!control.join("http-1").join("tls-identity.json").exists());
 
-    let (code, stdout, stderr) = admin_url(&control);
-    assert_eq!(code, 0, "{stderr}");
-    assert!(stderr.is_empty(), "{stderr}");
+    let stdout = admin_url(&control)?;
     let port = bookmark_port(&stdout);
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://{host}");
@@ -947,12 +489,8 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
             "",
         ),
     )?;
-    assert_eq!(shell.status, 308);
-    assert_eq!(
-        shell.header("location"),
-        Some("/admin/spaces/service/manage/index-library")
-    );
-    assert_eq!(shell.header("cache-control"), Some("no-store"));
+    assert_eq!(shell.status, 200);
+    assert!(shell.header("set-cookie").is_none());
     let bearer = exchange(
         port,
         http_request(
@@ -967,20 +505,23 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
         (401, "admin_bearer_refused")
     );
 
-    let shell = exchange(
+    // An address of an earlier release leads to Admin, without its own words.
+    let moved = exchange(
         port,
         http_request(
             "GET",
-            "/admin/spaces/service/manage/index-library",
+            "/admin/spaces/service/manage/index-library?q=private",
             &[("Host", host.as_str()), authenticated[0]],
             "",
         ),
     )?;
-    assert_eq!(shell.status, 200);
-    assert!(shell.header("set-cookie").is_none());
+    assert_eq!(
+        (moved.status, moved.header("location")),
+        (303, Some("/admin/"))
+    );
+    assert!(moved.header("set-cookie").is_none());
     for target in [
         "/admin/api/v1/session",
-        "/admin/api/v1/session/logout",
         "/admin/api/v1/workbench/bootstrap",
         "/admin/api/v1/workbench/renew",
     ] {
@@ -991,6 +532,39 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
         );
         assert!(retired.header("set-cookie").is_none());
     }
+    let refused = api("/admin/api/v1/session/logout", &authenticated, "")?;
+    assert_eq!(refused.status, 401);
+    assert!(refused.header("set-cookie").is_none());
+    let entry = airkctl::admin::browser_entry_for_fixture(
+        &control,
+        env!("CARGO_PKG_VERSION"),
+        "/admin/manage/folders",
+    )
+    .map_err(|error| anyhow::anyhow!("CLI browser entry refused: {}", error.code))?;
+    let entry = entry
+        .strip_prefix(&origin)
+        .context("CLI launch changed the listener")?;
+    let issued = exchange(port, http_request("GET", entry, &[("Host", &host)], ""))?;
+    assert_eq!(issued.status, 303);
+    let (cookie, _) = issued
+        .header("set-cookie")
+        .context("missing cookie")?
+        .split_once(';')
+        .context("missing cookie attributes")?;
+    let logout = api("/admin/api/v1/session/logout", &[("Cookie", cookie)], "")?;
+    assert_eq!(logout.status, 204);
+    assert_eq!(
+        logout.header("set-cookie"),
+        Some("airk_local=; HttpOnly; SameSite=Strict; Path=/admin; Max-Age=0")
+    );
+    assert!(logout.body.is_empty());
+    let browser = exchange(
+        port,
+        http_request("GET", "/admin", &[("Host", host.as_str())], ""),
+    )?;
+    assert_eq!(browser.status, 401);
+    assert!(String::from_utf8_lossy(&browser.body).contains("airk open"));
+    // Cookie expiry does not revoke the native Bearer credential.
     let health = api(
         "/admin/api/v1/call/service.health",
         &authenticated,
@@ -1009,46 +583,15 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
     );
     assert_eq!(health["result"]["status"], "health");
 
-    // indexes.list answers exactly what the pipe answers at the same registry
-    // revision. The service's own registry writers (the source watcher's
-    // roots and configuration observations, worker admission) may advance the
-    // revision between the two reads (change-log entry 68 part 5), so the
-    // pipe reads the page at the revision Admin answered; a moved revision
-    // refuses that cursor and both are read again, under a deadline. The
-    // pages are compared once, in full.
-    let projects = json!({"projects": {"after": null, "revision": null, "limit": 32}}).to_string();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    let (listed, pipe) = loop {
-        let listed = api("/admin/api/v1/call/indexes.list", &authenticated, &projects)?;
-        assert_eq!(
-            listed.status,
-            200,
-            "{}",
-            String::from_utf8_lossy(&listed.body)
-        );
-        let listed = listed.json();
-        let revision = listed["result"]["page"]["revision"]
-            .as_u64()
-            .with_context(|| format!("Admin page revision: {listed}"))?;
-        let pipe = service.request(ControlMethod::Projects {
-            after: None,
-            revision: Some(revision),
-            limit: 32,
-        });
-        if matches!(pipe, airk_core::service::ControlResponse::Projects { .. }) {
-            break (listed, pipe);
-        }
-        anyhow::ensure!(
-            std::time::Instant::now() < deadline,
-            "the registry revision never held still across two reads: {}",
-            serde_json::to_string(&pipe)?
-        );
-        eprintln!(
-            "registry revision {revision} moved before the pipe read: {}",
-            serde_json::to_string(&pipe)?
-        );
-    };
-    assert_eq!(listed["result"], serde_json::to_value(pipe)?);
+    let retired_list = api(
+        "/admin/api/v1/call/indexes.list",
+        &authenticated,
+        r#"{"projects":{"after":null,"revision":null,"limit":32}}"#,
+    )?;
+    assert_eq!(
+        (retired_list.status, retired_list.code().as_str()),
+        (404, "admin_operation_unknown")
+    );
 
     let with_old_headers = api(
         "/admin/api/v1/call/service.health",
@@ -1117,62 +660,21 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
     }
 
     let selection = service.reviewed_scope();
-    let ControlResponse::Health { observation } = service.request(ControlMethod::Health) else {
-        anyhow::bail!("health unavailable");
-    };
-    let clock = observation.catalog_clock.context("catalog clock")?;
-    let scope = json!({
-        "namespace": clock.namespace,
-        "expected_catalog_revision": clock.revision,
-        "index_ids": [selection.index_id],
-        "project_ids": [selection.project_id]
-    });
-    let grant = json!({"admin_scope_grant": {"selection": scope}}).to_string();
-    assert_eq!(
-        api(
-            "/admin/api/v1/call/search.select_scope",
-            &authenticated,
-            &grant
-        )?
-        .status,
-        404
-    );
 
-    let native_deadline = || -> Result<u64> {
-        airk_process::monotonic::now_ns()?
-            .checked_add(30_000_000_000)
-            .context("Admin original deadline")
-    };
-    let ControlResponse::AdminNativeOpened {
-        session: native_session,
-        ..
-    } = service.request(ControlMethod::AdminNativeOpen {
-        deadline_ns: native_deadline()?,
-    })
-    else {
-        anyhow::bail!("private native Admin slot unavailable")
-    };
-    let response = native_admin_call(
-        &service,
-        &native_session,
-        0x54,
-        "search.select_scope",
-        grant,
-        native_deadline()?,
-    )?;
-    assert_eq!(response["result"]["status"], "admin_scope_granted");
-
-    let project_api = |screen: &str| {
-        format!(
-            "/admin/api/v1/spaces/{}/call/{screen}",
+    let retired = api(
+        &format!(
+            "/admin/api/v1/spaces/{}/call/project.describe",
             selection.project_id
-        )
-    };
-    assert_eq!(
-        api(&project_api("project.describe"), &authenticated, "{}")?.status,
-        200
-    );
-    let owner_policy = api(&project_api("agents.settings_apply"), &authenticated, "{}")?;
+        ),
+        &authenticated,
+        "{}",
+    )?;
+    assert_eq!(retired.status, 404, "{}", retired.json());
+    let owner_policy = api(
+        "/admin/api/v1/call/agents.settings_apply",
+        &authenticated,
+        "{}",
+    )?;
     assert_eq!(
         (owner_policy.status, owner_policy.code().as_str()),
         (409, "settings_owner_required")
@@ -1181,24 +683,7 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
     service.shutdown_reviewed()
 }
 
-fn native_admin_call(
-    service: &common::Service,
-    session: &airk_core::native_admin::NativeAdminSessionSecret,
-    identity: u8,
-    operation: &str,
-    body: String,
-    deadline_ns: u64,
-) -> Result<Value> {
-    native_admin_call_with(
-        &|method| Ok(service.request(method)),
-        session,
-        identity,
-        operation,
-        body,
-        deadline_ns,
-    )
-}
-
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 fn native_admin_call_with(
     request: &impl Fn(ControlMethod) -> Result<ControlResponse>,
     session: &airk_core::native_admin::NativeAdminSessionSecret,
@@ -1234,344 +719,4 @@ fn native_admin_call_with(
             offset: next,
         })?;
     }
-}
-
-#[cfg(windows)]
-fn compare_chromium_bookmark(input: Value) -> Result<()> {
-    use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
-
-    let script =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/admin/test/nativeBookmark.mjs");
-    let mut browser = Command::new("node")
-        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-        .arg(script)
-        .stdin(Stdio::piped())
-        .spawn()
-        .context("start the isolated Chromium bookmark check")?;
-    let stdin = browser.stdin.take().context("browser fixture stdin")?;
-    let sent = serde_json::to_writer(stdin, &input);
-    let status = browser.wait()?;
-    sent?;
-    ensure!(status.success(), "Chromium bookmark comparison failed");
-    Ok(())
-}
-
-#[cfg(windows)]
-#[test]
-fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Result<()> {
-    use airk_core::{
-        identity::Incarnation,
-        index_catalog::QueryProjectId,
-        workbench_records::{Authority, RecordBody, RecordDraft, WorkbenchId},
-    };
-    use airk_service::workbench_records::{RecordScope, WriteResult};
-
-    let source = tempfile::tempdir()?;
-    let data = tempfile::tempdir()?;
-    let service = common::Service::reviewed(source.path(), data.path(), "wb-browser-pair");
-    let scope = service.reviewed_scope();
-    let ControlResponse::Health { observation } = service.request(ControlMethod::Health) else {
-        anyhow::bail!("health unavailable");
-    };
-    let clock = observation.catalog_clock.context("catalog clock")?;
-    let record: WorkbenchId = "50505050505050505050505050505050".parse()?;
-    let private_text = "Decision text retained for the explicit record expansion";
-    let store = airk_service::workbench_records::bind(&service.control)?;
-    assert!(matches!(
-        store.save_record(
-            &RecordScope::new(scope.index_id, []),
-            RecordDraft {
-                id: record,
-                index_id: scope.index_id,
-                body: RecordBody::Decision {
-                    text: private_text.into(),
-                    decided_by: "Fixture owner".into(),
-                    authority: Authority::Unverified,
-                    scope: "Isolated project".into(),
-                    corrects: None,
-                    references: vec![],
-                },
-            }
-        )?,
-        WriteResult::Accepted(_)
-    ));
-    let (status, url, stderr) = admin_url(&service.control);
-    assert_eq!(status, 0, "{stderr}");
-    let port = bookmark_port(&url);
-    let host = format!("127.0.0.1:{port}");
-    let origin = format!("http://{host}");
-    let project = scope.project_id;
-    let shell = format!("/admin/spaces/{project}/workbench/records");
-    let locked = exchange(port, http_request("GET", &shell, &[("Host", &host)], ""))?;
-    assert_eq!(locked.status, 401);
-    assert!(locked.header("set-cookie").is_none());
-    assert!(String::from_utf8_lossy(&locked.body).contains("airk open --path"));
-
-    let entry = airkctl::admin::browser_entry_for_fixture(
-        &service.control,
-        env!("CARGO_PKG_VERSION"),
-        &shell,
-    )
-    .map_err(|error| anyhow::anyhow!("CLI browser entry refused: {}", error.code))?;
-    let entry = entry
-        .strip_prefix(&origin)
-        .context("CLI launch changed the listener")?;
-    let get_entry = || {
-        http_request(
-            "GET",
-            entry,
-            &[("Host", &host), ("Sec-Fetch-Site", "none")],
-            "",
-        )
-    };
-    let admitted = exchange(port, get_entry())?;
-    assert_eq!(admitted.status, 303);
-    assert_eq!(admitted.header("location"), Some(shell.as_str()));
-    let cookie_value = admitted
-        .header("set-cookie")
-        .context("CLI launch returned no browser cookie")?;
-    for attribute in ["HttpOnly", "SameSite=Strict", "Path=/admin"] {
-        assert!(cookie_value.split(';').any(|item| item.trim() == attribute));
-    }
-    let (cookie, _) = cookie_value
-        .split_once(';')
-        .context("cookie attributes missing")?;
-    let repeated = exchange(port, get_entry())?;
-    assert_eq!(repeated.status, 401);
-    assert!(repeated.header("set-cookie").is_none());
-    for _ in 0..2 {
-        let response = exchange(
-            port,
-            http_request(
-                "GET",
-                &shell,
-                &[
-                    ("Host", &host),
-                    ("Cookie", cookie),
-                    ("Sec-Fetch-Site", "none"),
-                ],
-                "",
-            ),
-        )?;
-        assert_eq!(response.status, 200);
-        assert!(response.header("set-cookie").is_none());
-        assert!(String::from_utf8_lossy(&response.body).contains("/admin/assets/app."));
-    }
-
-    let call_at = |space: QueryProjectId,
-                   operation: &str,
-                   body: Value,
-                   host: &str,
-                   origin: &str,
-                   site: &str,
-                   marker: &str| {
-        let target = format!("/admin/api/v1/spaces/{space}/call/{operation}");
-        exchange(
-            port,
-            http_request(
-                "POST",
-                &target,
-                &[
-                    ("Host", host),
-                    ("Origin", origin),
-                    ("Cookie", cookie),
-                    ("Sec-Fetch-Site", site),
-                    ("X-AIRK-Request", marker),
-                    ("Content-Type", "application/json"),
-                ],
-                &body.to_string(),
-            ),
-        )
-    };
-    let call = |operation: &str, body: Value| {
-        call_at(project, operation, body, &host, &origin, "same-origin", "1")
-    };
-    for (authority, from, site, marker, expected) in [
-        (
-            "other.invalid",
-            origin.as_str(),
-            "same-origin",
-            "1",
-            "admin_host_refused",
-        ),
-        (
-            host.as_str(),
-            "http://localhost:1",
-            "same-origin",
-            "1",
-            "admin_origin_refused",
-        ),
-        (
-            host.as_str(),
-            origin.as_str(),
-            "cross-site",
-            "1",
-            "admin_origin_refused",
-        ),
-        (
-            host.as_str(),
-            origin.as_str(),
-            "same-origin",
-            "0",
-            "admin_malformed_request",
-        ),
-    ] {
-        let refused = call_at(
-            project,
-            "project.describe",
-            json!({}),
-            authority,
-            from,
-            site,
-            marker,
-        )?;
-        assert_eq!(refused.code(), expected);
-    }
-    let reference = json!({"class":"decision","id":record});
-    let summary_request = json!({
-        "selection":{"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
-                     "index_ids":[scope.index_id],"project_ids":[project]},
-        "method":{"tools_call":{"tool":"read_work","arguments":{"ref":reference,"view":"detail"},
-                  "selection":"admin","response_mode":"full","usage_client":"unknown"}}
-    });
-    let summary = call("search.call", summary_request.clone())?;
-    assert_eq!(summary.status, 200, "{}", summary.json());
-    let value = summary.json();
-    let work = value
-        .pointer("/result/result/structuredContent/result")
-        .context("saved work summary")?;
-    assert_eq!(work["status"], "found");
-    assert_eq!(work["record"]["title"], "Decision");
-    assert!(work["record"]["full_text"].is_null());
-    assert!(!String::from_utf8_lossy(&summary.body).contains(private_text));
-    let expand_request = json!({"index_id":scope.index_id,"ref":reference});
-    let expanded = call("workbench.record.details", expand_request.clone())?;
-    assert_eq!(expanded.status, 200, "{}", expanded.json());
-    assert_eq!(
-        expanded
-            .json()
-            .pointer("/result/result/record/full_text/body/text"),
-        Some(&json!(private_text))
-    );
-
-    if std::env::var_os("AIRK_TEST_NATIVE_BOOKMARK_BROWSER").as_deref() == Some("1".as_ref()) {
-        let browser_entry = airkctl::admin::browser_entry_for_fixture(
-            &service.control,
-            env!("CARGO_PKG_VERSION"),
-            &shell,
-        )
-        .map_err(|error| anyhow::anyhow!("Browser launch refused: {}", error.code))?;
-        compare_chromium_bookmark(json!({
-            "entry": browser_entry,
-            "bookmark": format!("{origin}{shell}"),
-            "calls": [
-                {"operation": "search.call", "request": summary_request, "expected": value},
-                {"operation": "workbench.record.details", "request": expand_request, "expected": expanded.json()}
-            ],
-        }))?;
-    }
-
-    let generation = Incarnation::from_bytes([0x71; 16]);
-    let control = service.control.clone();
-    let folder = source.path().canonicalize()?;
-    let (closed, stop_helper) = tokio::sync::oneshot::channel();
-    let helper = std::thread::spawn(move || -> Result<()> {
-        use airk_core::{
-            service::{ControlRequest, PROTOCOL_VERSION},
-            workbench_owner::{WorkbenchOwnerRequest, WorkbenchOwnerRequestFrame},
-        };
-        use airk_ipc::{
-            endpoint,
-            workbench::{HELPER_FRAME_DEADLINE, HELPER_REQUEST_BYTES, read_helper_frame},
-        };
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
-        runtime.block_on(async {
-            let mut stream = endpoint::connect(&endpoint::endpoint(&control, "control")?).await?;
-            endpoint::write_message(&mut stream, &ControlRequest {
-                protocol: PROTOCOL_VERSION,
-                expected_instance: Some(observation.instance),
-                method: ControlMethod::WorkbenchRegisterHelper {
-                    project: Some(project), working_directory: folder.to_string_lossy().into_owned(),
-                    owner_id: generation,
-                },
-            }, HELPER_FRAME_DEADLINE).await?;
-            let response: ControlResponse = endpoint::read_message(&mut stream, HELPER_FRAME_DEADLINE)
-                .await?.context("helper registration response")?;
-            ensure!(matches!(response, ControlResponse::WorkbenchHelperRegistered {project: received, port: active }
-                if received == project && active == port), "helper registration refused");
-            let mut stop_helper = stop_helper;
-            loop {
-                let frame: WorkbenchOwnerRequestFrame = tokio::select! {
-                    _ = &mut stop_helper => break,
-                    frame = read_helper_frame(&mut stream, HELPER_REQUEST_BYTES) => frame?.context("helper proof connection closed")?,
-                };
-                let result = match serde_json::from_str::<WorkbenchOwnerRequest>(frame.request.get())? {
-                    WorkbenchOwnerRequest::Hello { .. } => json!({"status":"hello","protocol":1,"owner_id":generation,"lease_ms":0}),
-                    WorkbenchOwnerRequest::Capabilities {} => json!({"status":"capabilities","clients":[]}),
-                    _ => anyhow::bail!("browser observation tried to start work"),
-                };
-                endpoint::write_message(&mut stream, &json!({"id":frame.id,"outcome":result}), HELPER_FRAME_DEADLINE).await?;
-            }
-            Ok(())
-        })
-    });
-    let connected = (|| -> Result<()> {
-        let deadline = std::time::Instant::now() + Duration::from_secs(15);
-        loop {
-            let response = call("workbench.capabilities", json!({}))?;
-            if response.status == 200 {
-                assert_eq!(
-                    response.json()["result"]["owner_generation"],
-                    json!(generation)
-                );
-                break;
-            }
-            ensure!(
-                response.code() == "workbench_helper_unavailable"
-                    && std::time::Instant::now() < deadline,
-                "helper capability observation failed: {}",
-                response.json()
-            );
-            std::thread::yield_now();
-        }
-        let foreign = QueryProjectId::from_identity(Incarnation::from_bytes([0x72; 16]));
-        let refused = call_at(
-            foreign,
-            "workbench.capabilities",
-            json!({}),
-            &host,
-            &origin,
-            "same-origin",
-            "1",
-        )?;
-        assert_eq!(refused.code(), "workbench_helper_unavailable");
-        let crossed_permission = call(
-            "workbench.permission.decide",
-            json!({
-                "owner_generation":Incarnation::from_bytes([0x73; 16]),
-                "conversation_id":Incarnation::from_bytes([0x74; 16]),
-                "click_id":Incarnation::from_bytes([0x75; 16]),
-                "permission_id":Incarnation::from_bytes([0x76; 16]),
-                "choice_id":"allow"
-            }),
-        )?;
-        assert_eq!(crossed_permission.code(), "workbench_permission_stale");
-        if std::env::var_os("AIRK_TEST_BROWSER_INSPECT").is_some() {
-            eprintln!(
-                "Browser fixture {origin}{shell} index={} record={record}",
-                scope.index_id
-            );
-            let _ = std::io::stdin().read_line(&mut String::new())?;
-        }
-        Ok(())
-    })();
-    let _ = closed.send(());
-    let helper_result = helper.join().expect("registered helper fixture panicked");
-    let shutdown = service.shutdown_reviewed();
-    connected?;
-    helper_result?;
-    shutdown
 }

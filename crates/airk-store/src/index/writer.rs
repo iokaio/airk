@@ -2,11 +2,7 @@
 //! The single writer of one plain index: one SQLite transaction per batch.
 use super::{
     DATABASE_FILE, FORMAT, FileChange, FileEntry, FileStat, MAX_METADATA_BYTES, MAX_RECORD_BYTES,
-    MAX_RESOURCE_BYTES, ResourceChange, schema, validate_path, vector_retirement,
-    vectors::{self, VectorFile},
-};
-use crate::current::semantic_work::{
-    SEMANTIC_WORK_RESOURCE, SemanticWork, StaleVectorRegeneration,
+    MAX_REFUSALS, MAX_RESOURCE_BYTES, Refusal, ResourceChange, schema, validate_path,
 };
 use airk_core::identity::Sha256Digest;
 use anyhow::{Context, Result, ensure};
@@ -16,20 +12,18 @@ use std::path::{Path, PathBuf};
 /// Citation units of one file; the old store allowed the same number.
 pub const MAX_CHUNKS_PER_FILE: usize = 8192;
 pub const MAX_SELECTORS_PER_FILE: usize = 65_536;
-pub const MAX_UNITS_PER_FILE: usize = airk_core::extraction::MAX_EXTRACTION_CHUNKS;
-
-const STATE_NOT_SELECTED: i64 = 0;
-const STATE_PENDING: i64 = 1;
-const STATE_DONE: i64 = 2;
-const STATE_FAILED: i64 = 3;
-
 /// One base publication: changed files, stat refreshes and resources, in one
 /// transaction.
 #[derive(Clone, Debug, Default)]
 pub struct Batch {
     pub files: Vec<FileChange>,
-    /// Unchanged files whose observed stat moved; no new sequence on their own.
-    pub stats: Vec<(String, FileStat)>,
+    /// Observed values of stored files, written after `files`; `None` clears
+    /// them. A path without a `files` row is ignored. No new sequence on their
+    /// own.
+    pub stats: Vec<(String, Option<FileStat>)>,
+    /// Remembered refusals to write (`Some`) or forget (`None`), by sorted
+    /// path. No new sequence on their own.
+    pub refusals: Vec<(String, Option<Refusal>)>,
     pub resources: Vec<ResourceChange>,
     /// Caller meta values (for example `scope` or `collection_state`), written
     /// in the same transaction. The engine's own keys are refused.
@@ -47,60 +41,21 @@ pub(super) const ENGINE_META_KEYS: [&str; 7] = [
     "vector_rows",
 ];
 
+/// What a scan records beside the publication it confirmed, without creating
+/// another one: caller meta values, observed file values and refusals.
+#[derive(Clone, Debug, Default)]
+pub struct Recorded {
+    pub meta: Vec<(String, Vec<u8>)>,
+    pub stats: Vec<(String, Option<FileStat>)>,
+    pub refusals: Vec<(String, Option<Refusal>)>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Commit {
     pub sequence: u64,
     pub files_changed: usize,
     pub chunks_added: u64,
     pub payloads_written: usize,
-}
-
-/// The embedding pipeline that produced every row of the vector file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VectorSetup {
-    pub dimensions: u32,
-    pub pipeline: Sha256Digest,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UnitEntry {
-    pub ordinal: u32,
-    pub embedding_key: Sha256Digest,
-    /// The caller's member spans, returned unchanged with a vector hit.
-    pub members: Vec<u8>,
-}
-
-/// One file's semantic units, planned against the source hash it names.
-#[derive(Clone, Debug)]
-pub struct FileVectors {
-    pub path: String,
-    pub source_hash: Sha256Digest,
-    pub units: Vec<UnitEntry>,
-    /// Planning or inference failed for this file; it stays without units.
-    pub failed: bool,
-}
-
-#[derive(Clone, Debug)]
-pub struct VectorBatch {
-    pub setup: VectorSetup,
-    pub files: Vec<FileVectors>,
-    /// Vectors for keys that may be new. Keys already stored are ignored.
-    pub vectors: Vec<(Sha256Digest, Vec<f32>)>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VectorCommit {
-    pub sequence: u64,
-    pub rows_added: u64,
-    pub files_done: usize,
-    /// Files whose source changed or that were removed after planning.
-    pub files_stale: usize,
-}
-
-pub(crate) struct RegenerationGuard<'a> {
-    pub sequence: u64,
-    pub generation: u64,
-    pub work: &'a SemanticWork,
 }
 
 pub struct IndexWriter {
@@ -216,15 +171,13 @@ impl IndexWriter {
     pub(super) fn restore_missing_fts_row(
         &mut self,
         proposal: &FtsRestore<'_>,
-        deadline: std::time::Instant,
-        cancelled: impl Fn() -> bool,
+        checkpoint: impl Fn() -> Result<()>,
     ) -> Result<u64> {
         Self::restore_fts(
             &self.directory,
             proposal,
             FtsPublication::Detached,
-            deadline,
-            cancelled,
+            checkpoint,
             |_, _| unreachable!("detached repair uses the raw source"),
         )
     }
@@ -235,22 +188,15 @@ impl IndexWriter {
         directory: &Path,
         proposal: &FtsRestore<'_>,
         publication: FtsPublication<'_>,
-        deadline: std::time::Instant,
-        cancelled: impl Fn() -> bool,
+        checkpoint: impl Fn() -> Result<()>,
         current_chunk_terms: impl FnOnce(&[u8], &[u8]) -> Result<String>,
     ) -> Result<u64> {
         use crate::current::{lexical, plain_writer};
         use sha2::{Digest, Sha256};
-        use std::time::Instant;
 
         const MAX_BYTES: usize = FTS_RESTORE_MAX_BYTES;
 
-        let check_budget = || {
-            ensure!(!cancelled(), "FTS repair cancelled");
-            ensure!(Instant::now() < deadline, "FTS repair deadline expired");
-            Ok::<(), anyhow::Error>(())
-        };
-        check_budget()?;
+        checkpoint()?;
         let (ordinal, stable_id, citation) = proposal
             .missing
             .expected
@@ -270,10 +216,9 @@ impl IndexWriter {
         );
 
         let mut connection = schema::open_writer_nowait(&directory.join(DATABASE_FILE))?;
-        connection.progress_handler(1000, Some(move || Instant::now() >= deadline))?;
         let transaction =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        check_budget()?;
+        checkpoint()?;
         ensure!(
             sequence(&transaction)? == proposal.sequence,
             "FTS repair publication is stale"
@@ -367,7 +312,7 @@ impl IndexWriter {
         verify_fts_witness(&transaction, proposal.missing, None)?;
         verify_fts_witness(&transaction, proposal.positive, proposal.positive.expected)?;
         verify_fts_witness(&transaction, proposal.no_match, None)?;
-        check_budget()?;
+        checkpoint()?;
         transaction.execute(
             "INSERT INTO fts(rowid,terms) VALUES(?1,?2)",
             params![id, proposal.canonical_terms],
@@ -388,129 +333,15 @@ impl IndexWriter {
             )?;
         }
         schema::set_meta(&transaction, "sequence", i64::try_from(next)?)?;
-        check_budget()?;
+        checkpoint()?;
         transaction.commit()?;
         Ok(next)
     }
 }
 
-fn vector_file_id(
-    transaction: &Transaction<'_>,
-    file: &FileVectors,
-    regeneration: bool,
-) -> Result<Option<i64>> {
-    let stored: Option<(i64, Vec<u8>, i64)> = transaction
-        .query_row(
-            "SELECT id,source_hash,vector_state FROM files WHERE path=?1",
-            [&file.path],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    Ok(stored
-        .filter(|(_, hash, state)| {
-            hash == digest_bytes(&file.source_hash)
-                && (*state == STATE_PENDING || (regeneration && *state == STATE_DONE))
-        })
-        .map(|(id, _, _)| id))
-}
-
-fn verify_regeneration(
-    transaction: &Transaction<'_>,
-    batch: &VectorBatch,
-    resources: &[ResourceChange],
-    guard: &RegenerationGuard<'_>,
-    setup: &VectorSetup,
-    generation: u64,
-    committed: u64,
-) -> Result<u64> {
+fn apply_resource(transaction: &Connection, resource: &ResourceChange) -> Result<()> {
     ensure!(
-        sequence(transaction)? == guard.sequence
-            && generation == guard.generation
-            && setup.pipeline == guard.work.pipeline_digest
-            && batch.setup == *setup,
-        StaleVectorRegeneration
-    );
-    let boundary = guard.work.regeneration_boundary(generation, committed)?;
-    let manifest: Option<Vec<u8>> = transaction
-        .query_row(
-            "SELECT body FROM resources WHERE key=?1",
-            [SEMANTIC_WORK_RESOURCE],
-            |row| row.get(0),
-        )
-        .optional()?;
-    ensure!(
-        manifest.as_deref() == Some(guard.work.canonical_bytes()?.as_slice()),
-        StaleVectorRegeneration
-    );
-    for file in &batch.files {
-        ensure!(
-            guard
-                .work
-                .authorizes(&file.path, digest_bytes(&file.source_hash))
-                && vector_file_id(transaction, file, true)?.is_some()
-                && !file.failed,
-            StaleVectorRegeneration
-        );
-    }
-    let keys: std::collections::BTreeSet<_> = batch
-        .files
-        .iter()
-        .flat_map(|file| file.units.iter().map(|unit| unit.embedding_key))
-        .collect();
-    ensure!(
-        batch.vectors.iter().all(|(key, _)| keys.contains(key)),
-        StaleVectorRegeneration
-    );
-    let mut successors = resources
-        .iter()
-        .filter(|resource| resource.key == SEMANTIC_WORK_RESOURCE);
-    let bytes = successors
-        .next()
-        .and_then(|resource| resource.body.as_deref())
-        .ok_or(StaleVectorRegeneration)?;
-    ensure!(successors.next().is_none(), StaleVectorRegeneration);
-    let next = SemanticWork::from_bytes(bytes)?;
-    let paths: std::collections::BTreeSet<_> =
-        batch.files.iter().map(|file| file.path.as_str()).collect();
-    ensure!(
-        paths.len() == batch.files.len()
-            && next.regeneration_job == guard.work.regeneration_job
-            && next.recompute_boundary == guard.work.recompute_boundary
-            && next.force_recompute
-            && next.pipeline_digest == guard.work.pipeline_digest
-            && next.selection_digest == guard.work.selection_digest
-            && next.selected_artifacts == guard.work.selected_artifacts
-            && next.pending.iter().eq(guard
-                .work
-                .pending
-                .iter()
-                .filter(|item| !paths.contains(item.path.as_str()))),
-        StaleVectorRegeneration
-    );
-    Ok(boundary.first_id)
-}
-
-fn key_references_are_authorized(
-    connection: &Connection,
-    key: &Sha256Digest,
-    work: &SemanticWork,
-) -> Result<bool> {
-    let mut references = connection.prepare_cached(
-        "SELECT f.path,f.source_hash FROM units u JOIN files f ON f.id=u.file_id WHERE u.embedding_key=?1",
-    )?;
-    let mut rows = references.query([digest_bytes(key)])?;
-    while let Some(row) = rows.next()? {
-        if !work.authorizes(row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_blob()?) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn apply_resource(transaction: &Transaction<'_>, resource: &ResourceChange) -> Result<()> {
-    ensure!(
-        resource.key != vector_retirement::KEY
-            && !resource.key.is_empty()
+        !resource.key.is_empty()
             && resource.key.len() <= 256
             && resource
                 .body
@@ -525,6 +356,17 @@ fn apply_resource(transaction: &Transaction<'_>, resource: &ResourceChange) -> R
         )?,
         None => transaction.execute("DELETE FROM resources WHERE key=?1", [&resource.key])?,
     };
+    Ok(())
+}
+
+fn validate_meta(key: &str, value: &[u8]) -> Result<()> {
+    ensure!(
+        !key.is_empty()
+            && key.len() <= 256
+            && !ENGINE_META_KEYS.contains(&key)
+            && value.len() <= MAX_METADATA_BYTES,
+        "invalid index meta value"
+    );
     Ok(())
 }
 
@@ -576,91 +418,14 @@ impl IndexWriter {
 
     /// Publish one batch. Either all of it is visible to the next reader or none.
     pub fn apply(&mut self, batch: Batch) -> Result<Commit> {
-        let mut previous: Option<&str> = None;
-        for change in &batch.files {
-            validate_path(change.path())?;
-            ensure!(
-                previous.is_none_or(|prior| prior < change.path()),
-                "batch paths are unsorted or repeated"
-            );
-            previous = Some(change.path());
-        }
-        for resource in &batch.resources {
-            ensure!(
-                resource.key != vector_retirement::KEY
-                    && !resource.key.is_empty()
-                    && resource.key.len() <= 256
-                    && resource
-                        .body
-                        .as_ref()
-                        .is_none_or(|body| body.len() <= MAX_RESOURCE_BYTES),
-                "invalid index resource"
-            );
-        }
-        for (key, value) in &batch.meta {
-            ensure!(
-                !key.is_empty()
-                    && key.len() <= 256
-                    && !ENGINE_META_KEYS.contains(&key.as_str())
-                    && value.len() <= MAX_METADATA_BYTES,
-                "invalid index meta value"
-            );
-        }
+        validate_batch(&batch)?;
         let publishes =
             !batch.files.is_empty() || !batch.resources.is_empty() || !batch.meta.is_empty();
         let transaction = self.connection.transaction()?;
         let next = sequence(&transaction)?
             .checked_add(u64::from(publishes))
             .context("index sequence overflow")?;
-        let mut commit = Commit {
-            sequence: next,
-            files_changed: batch.files.len(),
-            chunks_added: 0,
-            payloads_written: 0,
-        };
-        // Remove every changed file first: a moved handle or payload may pass
-        // from a later path to an earlier one within the same batch.
-        let mut retired = Vec::new();
-        for change in &batch.files {
-            retired.extend(remove_file(&transaction, change.path())?);
-        }
-        for change in &batch.files {
-            if let FileChange::Upsert(entry) = change {
-                let (chunks, written) = insert_file(&transaction, entry, next)?;
-                commit.chunks_added += chunks;
-                commit.payloads_written += usize::from(written);
-            }
-        }
-        for digest in retired {
-            transaction.execute(
-                "DELETE FROM payloads WHERE digest=?1 AND NOT EXISTS (SELECT 1 FROM files WHERE payload=?1)",
-                [digest_bytes(&digest)],
-            )?;
-        }
-        for (path, stat) in &batch.stats {
-            validate_path(path)?;
-            transaction.execute(
-                "UPDATE files SET stat_size=?2, stat_modified_ns=?3, stat_file_id=?4 WHERE path=?1",
-                params![
-                    path,
-                    i64::try_from(stat.size)?,
-                    stat.modified_ns,
-                    stat.file_id
-                ],
-            )?;
-        }
-        for resource in &batch.resources {
-            apply_resource(&transaction, resource)?;
-        }
-        for (key, value) in &batch.meta {
-            if key == crate::current::plain_writer::COLLECTION_STATE_KEY
-                && let Some((setup, _, committed)) = vector_setup(&transaction)?
-                && committed > 0
-            {
-                bind_vector_engine(&transaction, value, setup.pipeline, committed)?;
-            }
-            schema::set_meta(&transaction, key, value.as_slice())?;
-        }
+        let commit = write_batch(&transaction, &batch, next)?;
         if publishes {
             schema::set_meta(&transaction, "sequence", i64::try_from(next)?)?;
         }
@@ -668,283 +433,27 @@ impl IndexWriter {
         Ok(commit)
     }
 
-    /// Select the embedding pipeline. A different pipeline starts an empty
-    /// vector generation and returns every file with vectors to pending.
-    /// `None` turns vectors off and clears them.
-    pub fn configure_vectors(&mut self, setup: Option<&VectorSetup>) -> Result<bool> {
-        let current = vector_setup(&self.connection)?;
-        if current.as_ref().map(|(setup, _, _)| setup) == setup {
-            return Ok(false);
+    /// Write caller meta values, file values and refusals beside the
+    /// committed publication `sequence`, in one transaction, without creating
+    /// another publication. Open readers keep the values of their snapshot.
+    pub fn record(&mut self, expected: u64, recorded: &Recorded) -> Result<()> {
+        for (key, value) in &recorded.meta {
+            validate_meta(key, value)?;
         }
-        let generation = if setup.is_some() {
-            vector_retirement::next_generation(
-                &self.directory,
-                current.as_ref().map(|(_, generation, _)| *generation),
-            )?
-        } else {
-            0
-        };
-        if let Some(setup) = setup {
-            VectorFile::create(&self.directory, generation, setup)?;
-        }
-        let transaction = self.connection.transaction()?;
-        transaction.execute("DELETE FROM units", [])?;
-        transaction.execute("DELETE FROM vector_rows", [])?;
-        transaction.execute(
-            "DELETE FROM resources WHERE key=?1",
-            [vector_retirement::KEY],
-        )?;
-        // A new generation has no producer until its first vector publication.
-        transaction.execute("DELETE FROM meta WHERE key='vector_engine'", [])?;
-        match setup {
-            Some(setup) => {
-                transaction.execute(
-                    "UPDATE files SET vector_state=?1 WHERE vector_state IN (?2,?3)",
-                    params![STATE_PENDING, STATE_DONE, STATE_FAILED],
-                )?;
-                schema::set_meta(
-                    &transaction,
-                    "vector_dimensions",
-                    i64::from(setup.dimensions),
-                )?;
-                schema::set_meta(
-                    &transaction,
-                    "vector_pipeline",
-                    digest_bytes(&setup.pipeline),
-                )?;
-                schema::set_meta(
-                    &transaction,
-                    "vector_generation",
-                    i64::try_from(generation)?,
-                )?;
-                schema::set_meta(&transaction, "vector_rows", 0i64)?;
-            }
-            None => {
-                transaction.execute("UPDATE files SET vector_state=?1", [STATE_NOT_SELECTED])?;
-                for key in [
-                    "vector_dimensions",
-                    "vector_pipeline",
-                    "vector_generation",
-                    "vector_rows",
-                ] {
-                    transaction.execute("DELETE FROM meta WHERE key=?1", [key])?;
-                }
-            }
-        }
-        let next = sequence(&transaction)? + 1;
-        schema::set_meta(&transaction, "sequence", i64::try_from(next)?)?;
-        transaction.commit()?;
-        Ok(true)
-    }
-
-    /// Store one embedded batch. New vectors reach the file and its disk
-    /// before the transaction that makes them reachable commits.
-    pub fn commit_vectors(&mut self, batch: VectorBatch) -> Result<VectorCommit> {
-        self.commit_vectors_with_resources(batch, &[], None)
-    }
-
-    pub(crate) fn commit_vectors_with_resources(
-        &mut self,
-        batch: VectorBatch,
-        resources: &[ResourceChange],
-        regeneration: Option<RegenerationGuard<'_>>,
-    ) -> Result<VectorCommit> {
-        let transaction = self.connection.transaction()?;
-        let configured = vector_setup(&transaction)?;
-        let (setup, generation, committed) = match (configured, &regeneration) {
-            (Some(configured), _) => configured,
-            (None, Some(_)) => return Err(StaleVectorRegeneration.into()),
-            (None, None) => anyhow::bail!("vectors are not configured"),
-        };
-        let recompute_from = regeneration
-            .as_ref()
-            .map(|guard| {
-                verify_regeneration(
-                    &transaction,
-                    &batch,
-                    resources,
-                    guard,
-                    &setup,
-                    generation,
-                    committed,
-                )
-            })
-            .transpose()?;
-        ensure!(
-            setup == batch.setup,
-            "vector batch was planned for another embedding pipeline"
-        );
-        // Collection publications bind their model and generation to the same
-        // transaction as the new rows. The standalone index API has no collection.
-        if let Some(bytes) = schema::meta_blob(
-            &transaction,
-            crate::current::plain_writer::COLLECTION_STATE_KEY,
-        )? {
-            bind_vector_engine(&transaction, &bytes, setup.pipeline, committed)?;
-        }
-        let mut fresh = Vec::new();
-        let mut retired = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
-        {
-            let mut known =
-                transaction.prepare_cached("SELECT row FROM vector_rows WHERE embedding_key=?1")?;
-            for (key, vector) in &batch.vectors {
-                vectors::validate(vector, setup.dimensions)?;
-                let row: Option<i64> = known
-                    .query_row([digest_bytes(key)], |row| row.get(0))
-                    .optional()?;
-                let replace = match (row, recompute_from) {
-                    (Some(row), Some(first)) => u64::try_from(row)? < first,
-                    _ => false,
-                };
-                if !seen.insert(*key) {
-                    continue;
-                }
-                if replace {
-                    let guard = regeneration.as_ref().expect("regeneration selected");
-                    ensure!(
-                        key_references_are_authorized(&transaction, key, guard.work)?,
-                        StaleVectorRegeneration
-                    );
-                    retired.push(u64::try_from(row.context("replaced vector row missing")?)?);
-                }
-                if row.is_none() || replace {
-                    fresh.push((*key, vector.as_slice()));
-                }
-            }
-        }
-        vector_retirement::record(&transaction, generation, committed, retired)?;
-        if !fresh.is_empty() {
-            let mut file = VectorFile::open_append(&self.directory, generation, &setup, committed)?;
-            file.write_rows(committed, fresh.iter().map(|(_, vector)| *vector))?;
-            file.sync()?;
-        }
-        let next = sequence(&transaction)? + 1;
-        for (offset, (key, _)) in fresh.iter().enumerate() {
-            transaction.execute(
-                "INSERT INTO vector_rows(embedding_key,row) VALUES(?1,?2)
-                 ON CONFLICT(embedding_key) DO UPDATE SET row=excluded.row",
-                params![digest_bytes(key), i64::try_from(committed + offset as u64)?],
-            )?;
-        }
-        let mut result = VectorCommit {
-            sequence: next,
-            rows_added: fresh.len() as u64,
-            files_done: 0,
-            files_stale: 0,
-        };
-        for file in &batch.files {
-            validate_path(&file.path)?;
-            ensure!(
-                file.units.len() <= MAX_UNITS_PER_FILE,
-                "file has too many semantic units"
-            );
-            let row = vector_file_id(&transaction, file, regeneration.is_some())?;
-            let Some(id) = row else {
-                debug_assert!(regeneration.is_none());
-                result.files_stale += 1;
-                continue;
-            };
-            transaction.execute("DELETE FROM units WHERE file_id=?1", [id])?;
-            for unit in &file.units {
-                ensure!(
-                    unit.members.len() <= MAX_RECORD_BYTES,
-                    "semantic unit members exceed byte limit"
-                );
-                transaction.execute(
-                    "INSERT INTO units(file_id,ordinal,embedding_key,members) VALUES(?1,?2,?3,?4)",
-                    params![
-                        id,
-                        i64::from(unit.ordinal),
-                        digest_bytes(&unit.embedding_key),
-                        unit.members
-                    ],
-                )?;
-            }
-            transaction.execute(
-                "UPDATE files SET vector_state=?2, changed_sequence=?3 WHERE id=?1",
-                params![
-                    id,
-                    if file.failed {
-                        STATE_FAILED
-                    } else {
-                        STATE_DONE
-                    },
-                    i64::try_from(next)?
-                ],
-            )?;
-            result.files_done += 1;
-        }
-        ensure!(
-            resources.is_empty() || result.files_stale == 0,
-            "semantic work changed before its vector publication"
-        );
-        for resource in resources {
-            apply_resource(&transaction, resource)?;
-        }
-        schema::set_meta(
-            &transaction,
-            "vector_rows",
-            i64::try_from(committed + fresh.len() as u64)?,
-        )?;
-        schema::set_meta(&transaction, "sequence", i64::try_from(next)?)?;
-        transaction.commit()?;
-        Ok(result)
-    }
-
-    pub(crate) fn regeneration_key_is_covered(
-        &self,
-        key: &Sha256Digest,
-        work: &SemanticWork,
-    ) -> Result<bool> {
-        key_references_are_authorized(&self.connection, key, work)
-    }
-
-    /// Count old canonical rows still referenced by eligible files after
-    /// allowing for the replacements in the terminal transaction.
-    pub(crate) fn unreplaced_rows(
-        &self,
-        before: u64,
-        eligible: &std::collections::BTreeSet<String>,
-        replacing: &[(Sha256Digest, Vec<f32>)],
-    ) -> Result<usize> {
-        let replacing: std::collections::BTreeSet<_> = replacing
-            .iter()
-            .map(|(key, _)| key.as_bytes().as_slice())
-            .collect();
-        let mut scan = self.connection.prepare(
-            "SELECT v.row,v.embedding_key,f.path FROM vector_rows v
-             JOIN units u ON u.embedding_key=v.embedding_key JOIN files f ON f.id=u.file_id
-             WHERE v.row<?1 ORDER BY v.row",
-        )?;
-        let mut rows = scan.query([i64::try_from(before)?])?;
-        let mut last = None;
-        let mut count = 0;
-        while let Some(row) = rows.next()? {
-            let position: i64 = row.get(0)?;
-            if last != Some(position)
-                && !replacing.contains(row.get_ref(1)?.as_blob()?)
-                && eligible.contains(row.get_ref(2)?.as_str()?)
-            {
-                last = Some(position);
-                count += 1;
-            }
-        }
-        Ok(count)
-    }
-
-    /// The row a stored key occupies, if any.
-    pub fn vector_row(&self, key: &Sha256Digest) -> Result<Option<u64>> {
-        Ok(self
+        validate_observed(&recorded.stats, &recorded.refusals)?;
+        let transaction = self
             .connection
-            .query_row(
-                "SELECT row FROM vector_rows WHERE embedding_key=?1",
-                [digest_bytes(key)],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()?
-            .map(u64::try_from)
-            .transpose()?)
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        ensure!(
+            sequence(&transaction)? == expected,
+            "index publication moved before its annotation"
+        );
+        write_observed(&transaction, &recorded.stats, &recorded.refusals)?;
+        for (key, value) in &recorded.meta {
+            schema::set_meta(&transaction, key, value.as_slice())?;
+        }
+        transaction.commit()?;
+        Ok(())
     }
 
     /// Run SQLite's own checks: the database and the lexical index.
@@ -992,10 +501,6 @@ impl IndexWriter {
                 UNION ALL
                 SELECT 1 FROM handles h WHERE NOT EXISTS (
                     SELECT 1 FROM files f WHERE f.id=h.file_id)
-                UNION ALL
-                SELECT 1 FROM units u WHERE NOT EXISTS (
-                    SELECT 1 FROM files f WHERE f.id=u.file_id)
-                    OR NOT EXISTS (SELECT 1 FROM vector_rows v WHERE v.embedding_key=u.embedding_key)
             )
             AND (SELECT count(*) FROM fts)=(SELECT count(*) FROM chunks)
             AND (SELECT count(*) FROM fts JOIN chunks c ON c.id=fts.rowid)
@@ -1008,41 +513,8 @@ impl IndexWriter {
                 .context("plain index contains missing or unbound rows");
         }
 
-        let setup = vector_setup(&transaction)?;
-        let committed = setup.as_ref().map_or(0, |(_, _, rows)| *rows);
-        vector_retirement::verify(
-            &transaction,
-            setup.as_ref().map(|(_, generation, _)| *generation),
-            committed,
-        )
-        .context("plain index vector slots disagree with the committed extent")?;
-        let tail = match setup {
-            Some((setup, generation, rows)) => {
-                vectors::verified_extent(directory, generation, &setup, rows, false)?
-                    .uncommitted_bytes
-            }
-            None => 0,
-        };
         transaction.rollback()?;
-        Ok(tail)
-    }
-
-    /// Old generations stay on disk while a reader may still map them.
-    pub(crate) fn reclaim_vector_slots<T>(
-        directory: &Path,
-        reserve: impl FnOnce(u64) -> Result<T>,
-    ) -> Result<super::VectorSweep> {
-        let mut connection = schema::open_writer(&directory.join(DATABASE_FILE))?;
-        vector_retirement::reclaim(&mut connection, directory, reserve)
-    }
-
-    /// Caller holds the collection writer and exclusive reader gate.
-    pub(crate) fn reclaim_obsolete_vector_generations(
-        directory: &Path,
-    ) -> Result<super::VectorSweep> {
-        let connection = schema::open_writer(&directory.join(DATABASE_FILE))?;
-        let keep = vector_setup(&connection)?.map(|(_, generation, _)| generation);
-        vector_retirement::reap(directory, keep)
+        Ok(0)
     }
 }
 
@@ -1061,74 +533,231 @@ fn verify_database(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn bind_vector_engine(
-    tx: &Transaction<'_>,
-    metadata: &[u8],
-    pipeline: Sha256Digest,
-    committed: u64,
+/// The WAL file size that SQLite aims for when it can reset the log after a
+/// stage. An older reader prevents the reset, so this is no limit.
+const STAGE_WAL_RETAINED_BYTES: u64 = 64 << 20;
+
+/// One publication assembled from several bounded batches in one open write
+/// transaction. Readers keep the previous publication until `commit`; dropping
+/// the stage, or a crash, leaves it exactly as it was.
+///
+/// SQLite spills changed pages beyond the connection's page cache to the WAL and
+/// cannot checkpoint them before the commit. The WAL holds at most one copy of each page that
+/// the publication changes, plus the batches' own rewrites of spilled pages.
+pub struct IndexStage {
+    reader: super::IndexReader,
+    next: u64,
+    intact: bool,
+}
+
+impl IndexStage {
+    pub fn begin(directory: &Path) -> Result<Self> {
+        let connection = schema::open_writer(&directory.join(DATABASE_FILE))?;
+        connection.execute_batch(&format!(
+            "PRAGMA journal_size_limit={STAGE_WAL_RETAINED_BYTES}; BEGIN IMMEDIATE"
+        ))?;
+        let reader = super::IndexReader::within(connection)?;
+        let next = reader
+            .sequence()
+            .checked_add(1)
+            .context("index sequence overflow")?;
+        Ok(Self {
+            reader,
+            next,
+            intact: true,
+        })
+    }
+
+    /// Reads that include every staged batch. `sequence` is still the
+    /// committed publication.
+    pub fn reader(&self) -> &super::IndexReader {
+        &self.reader
+    }
+
+    /// Add one batch. A failed batch spoils the stage, which then cannot commit.
+    pub fn apply(&mut self, batch: &Batch) -> Result<Commit> {
+        ensure!(self.intact, "staged index publication already failed");
+        validate_batch(batch)?;
+        self.intact = false;
+        let commit = write_batch(self.reader.connection(), batch, self.next)?;
+        self.intact = true;
+        Ok(commit)
+    }
+
+    /// Make every staged batch visible at once, as one publication.
+    pub fn commit(self) -> Result<u64> {
+        ensure!(self.intact, "staged index publication already failed");
+        let connection = self.reader.connection();
+        schema::set_meta(connection, "sequence", i64::try_from(self.next)?)?;
+        connection.execute_batch("COMMIT")?;
+        Ok(self.next)
+    }
+}
+
+fn validate_batch(batch: &Batch) -> Result<()> {
+    let mut previous: Option<&str> = None;
+    for change in &batch.files {
+        validate_path(change.path())?;
+        ensure!(
+            previous.is_none_or(|prior| prior < change.path()),
+            "batch paths are unsorted or repeated"
+        );
+        previous = Some(change.path());
+    }
+    for resource in &batch.resources {
+        ensure!(
+            !resource.key.is_empty()
+                && resource.key.len() <= 256
+                && resource
+                    .body
+                    .as_ref()
+                    .is_none_or(|body| body.len() <= MAX_RESOURCE_BYTES),
+            "invalid index resource"
+        );
+    }
+    for (key, value) in &batch.meta {
+        validate_meta(key, value)?;
+    }
+    validate_observed(&batch.stats, &batch.refusals)
+}
+
+fn validate_observed(
+    stats: &[(String, Option<FileStat>)],
+    refusals: &[(String, Option<Refusal>)],
 ) -> Result<()> {
-    use crate::current::collection::CollectionState;
-    let state = CollectionState::decode_canonical(metadata)?;
-    let engine = state.vector_engine(pipeline)?;
-    if committed > 0 {
-        match schema::meta_blob(tx, "vector_engine")? {
-            Some(previous) => ensure!(
-                previous == engine.as_bytes(),
-                "published vector engine differs from committed generation"
-            ),
+    for (path, stat) in stats {
+        validate_path(path)?;
+        if let Some(stat) = stat {
+            stat.validate()?;
+        }
+    }
+    ensure!(
+        refusals.len() <= MAX_REFUSALS,
+        "too many remembered refusals"
+    );
+    let mut previous: Option<&str> = None;
+    for (path, refusal) in refusals {
+        validate_path(path)?;
+        ensure!(
+            previous.is_none_or(|prior| prior < path.as_str()),
+            "refusal paths are unsorted or repeated"
+        );
+        previous = Some(path);
+        if let Some(refusal) = refusal {
+            refusal.validate()?;
+        }
+    }
+    Ok(())
+}
+
+/// Observed values update stored files, then refusals are written or
+/// forgotten. A row whose values are already stored is left untouched, so
+/// the transaction writes only what changed.
+fn write_observed(
+    transaction: &Connection,
+    stats: &[(String, Option<FileStat>)],
+    refusals: &[(String, Option<Refusal>)],
+) -> Result<()> {
+    let mut update = transaction.prepare_cached(
+        "UPDATE files SET stat_size=?2, stat_modified_ns=?3, stat_changed_ns=?4, stat_file_id=?5, stat_rules=?6
+         WHERE path=?1 AND (stat_size IS NOT ?2 OR stat_modified_ns IS NOT ?3
+           OR stat_changed_ns IS NOT ?4 OR stat_file_id IS NOT ?5 OR stat_rules IS NOT ?6)",
+    )?;
+    for (path, stat) in stats {
+        update.execute(params![
+            path,
+            stat.as_ref()
+                .map(|stat| i64::try_from(stat.size))
+                .transpose()?,
+            stat.as_ref().map(|stat| stat.modified_ns),
+            stat.as_ref().map(|stat| stat.changed_ns),
+            stat.as_ref().map(|stat| stat.file_id.as_slice()),
+            stat.as_ref().map(|stat| digest_bytes(&stat.rules)),
+        ])?;
+    }
+    if refusals.is_empty() {
+        return Ok(());
+    }
+    let mut forget = transaction.prepare_cached("DELETE FROM refusals WHERE path=?1")?;
+    let mut remember = transaction.prepare_cached(
+        "INSERT INTO refusals(path,cause,reason,stat_size,stat_modified_ns,stat_changed_ns,stat_file_id,stat_rules)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+         ON CONFLICT(path) DO UPDATE SET cause=excluded.cause, reason=excluded.reason,
+           stat_size=excluded.stat_size, stat_modified_ns=excluded.stat_modified_ns,
+           stat_changed_ns=excluded.stat_changed_ns, stat_file_id=excluded.stat_file_id,
+           stat_rules=excluded.stat_rules
+         WHERE cause IS NOT excluded.cause OR reason IS NOT excluded.reason
+           OR stat_size IS NOT excluded.stat_size OR stat_modified_ns IS NOT excluded.stat_modified_ns
+           OR stat_changed_ns IS NOT excluded.stat_changed_ns OR stat_file_id IS NOT excluded.stat_file_id
+           OR stat_rules IS NOT excluded.stat_rules",
+    )?;
+    for (path, refusal) in refusals {
+        match refusal {
             None => {
-                let bytes =
-                    schema::meta_blob(tx, crate::current::plain_writer::COLLECTION_STATE_KEY)?
-                        .context("committed vectors lack a previous model reference")?;
-                let prior = CollectionState::decode_canonical(&bytes)?;
-                ensure!(
-                    prior.version == 1
-                        && prior.vector_engine(pipeline)? == airk_core::embedding::WORD_ENGINE_ID
-                        && engine == airk_core::embedding::WORD_ENGINE_ID,
-                    "committed vectors lack an engine marker"
-                );
+                forget.execute([path])?;
+            }
+            Some(refusal) => {
+                remember.execute(params![
+                    path,
+                    refusal.cause,
+                    refusal.reason,
+                    i64::try_from(refusal.stat.size)?,
+                    refusal.stat.modified_ns,
+                    refusal.stat.changed_ns,
+                    refusal.stat.file_id,
+                    digest_bytes(&refusal.stat.rules),
+                ])?;
             }
         }
     }
-    schema::set_meta(tx, "vector_engine", engine.as_bytes())
+    let count: i64 =
+        transaction.query_row("SELECT count(*) FROM refusals", [], |row| row.get(0))?;
+    ensure!(
+        usize::try_from(count)? <= MAX_REFUSALS,
+        "too many remembered refusals"
+    );
+    Ok(())
 }
 
-pub(super) fn vector_setup(connection: &Connection) -> Result<Option<(VectorSetup, u64, u64)>> {
-    let Some(dimensions) = schema::meta_integer(connection, "vector_dimensions")? else {
-        let orphaned: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM meta WHERE key IN ('vector_pipeline','vector_rows','vector_engine'))
-                OR EXISTS(SELECT 1 FROM vector_rows)",
-            [], |row| row.get(0),
-        )?;
-        ensure!(!orphaned, "vector publication lacks dimensions");
-        return Ok(None);
+/// Write one validated batch inside the caller's transaction.
+fn write_batch(transaction: &Connection, batch: &Batch, next: u64) -> Result<Commit> {
+    let mut commit = Commit {
+        sequence: next,
+        files_changed: batch.files.len(),
+        chunks_added: 0,
+        payloads_written: 0,
     };
-    let pipeline = digest_from(
-        schema::meta_blob(connection, "vector_pipeline")?.context("vector pipeline missing")?,
-    )?;
-    let generation = schema::meta_integer(connection, "vector_generation")?
-        .context("vector generation missing")?;
-    let rows =
-        schema::meta_integer(connection, "vector_rows")?.context("vector row count missing")?;
-    let out_of_range: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM vector_rows WHERE row<0) OR EXISTS(SELECT 1 FROM vector_rows WHERE row>=?1)", [rows], |row| row.get(0),
-    )?;
-    ensure!(
-        !out_of_range,
-        "vector mapping exceeds the committed generation"
-    );
-    Ok(Some((
-        VectorSetup {
-            dimensions: u32::try_from(dimensions)?,
-            pipeline,
-        },
-        u64::try_from(generation)?,
-        u64::try_from(rows)?,
-    )))
+    // Remove every changed file first: a moved handle or payload may pass
+    // from a later path to an earlier one within the same batch.
+    let mut retired = Vec::new();
+    for change in &batch.files {
+        retired.extend(remove_file(transaction, change.path())?);
+    }
+    for change in &batch.files {
+        if let FileChange::Upsert(entry) = change {
+            let (chunks, written) = insert_file(transaction, entry, next)?;
+            commit.chunks_added += chunks;
+            commit.payloads_written += usize::from(written);
+        }
+    }
+    for digest in retired {
+        transaction.execute(
+            "DELETE FROM payloads WHERE digest=?1 AND NOT EXISTS (SELECT 1 FROM files WHERE payload=?1)",
+            [digest_bytes(&digest)],
+        )?;
+    }
+    write_observed(transaction, &batch.stats, &batch.refusals)?;
+    for resource in &batch.resources {
+        apply_resource(transaction, resource)?;
+    }
+    for (key, value) in &batch.meta {
+        schema::set_meta(transaction, key, value.as_slice())?;
+    }
+    Ok(commit)
 }
 
 /// Delete a file's rows; return its old payload digest for reclamation.
-fn remove_file(transaction: &Transaction<'_>, path: &str) -> Result<Option<Sha256Digest>> {
+fn remove_file(transaction: &Connection, path: &str) -> Result<Option<Sha256Digest>> {
     let row: Option<(i64, Vec<u8>)> = transaction
         .query_row(
             "SELECT id,payload FROM files WHERE path=?1",
@@ -1143,7 +772,7 @@ fn remove_file(transaction: &Transaction<'_>, path: &str) -> Result<Option<Sha25
         "DELETE FROM fts WHERE rowid IN (SELECT id FROM chunks WHERE file_id=?1)",
         [id],
     )?;
-    for table in ["chunks", "selectors", "handles", "units"] {
+    for table in ["chunks", "selectors", "handles"] {
         transaction.execute(&format!("DELETE FROM {table} WHERE file_id=?1"), [id])?;
     }
     transaction.execute("DELETE FROM files WHERE id=?1", [id])?;
@@ -1151,11 +780,7 @@ fn remove_file(transaction: &Transaction<'_>, path: &str) -> Result<Option<Sha25
 }
 
 /// Insert one file; return its chunk count and whether its payload was new.
-fn insert_file(
-    transaction: &Transaction<'_>,
-    entry: &FileEntry,
-    sequence: u64,
-) -> Result<(u64, bool)> {
+fn insert_file(transaction: &Connection, entry: &FileEntry, sequence: u64) -> Result<(u64, bool)> {
     ensure!(
         entry.record.len() <= MAX_RECORD_BYTES && entry.metadata.len() <= MAX_METADATA_BYTES,
         "file record or metadata exceeds byte limit"
@@ -1175,9 +800,12 @@ fn insert_file(
         ],
     )? == 1;
     let stat = entry.stat.as_ref();
+    if let Some(stat) = stat {
+        stat.validate()?;
+    }
     transaction.execute(
-        "INSERT INTO files(path,source_hash,language,record,metadata,payload,stat_size,stat_modified_ns,stat_file_id,vector_state,changed_sequence)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        "INSERT INTO files(path,source_hash,language,record,metadata,payload,stat_size,stat_modified_ns,stat_changed_ns,stat_file_id,stat_rules,changed_sequence)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
         params![
             entry.path,
             digest_bytes(&entry.source_hash),
@@ -1187,8 +815,9 @@ fn insert_file(
             digest_bytes(&entry.payload.digest),
             stat.map(|stat| i64::try_from(stat.size)).transpose()?,
             stat.map(|stat| stat.modified_ns),
+            stat.map(|stat| stat.changed_ns),
             stat.map(|stat| stat.file_id.as_slice()),
-            if entry.vector_pending { STATE_PENDING } else { STATE_NOT_SELECTED },
+            stat.map(|stat| digest_bytes(&stat.rules)),
             i64::try_from(sequence)?
         ],
     )?;

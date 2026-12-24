@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Browser Admin</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, browser skills view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#f3f7f8" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1440" height="48" rx="0" fill="#e8eef1" stroke="none" stroke-width="1"/>
+<path d="M34 16l-9 8 9 8M25 24h19" fill="none" stroke="#4c6471" stroke-width="2"/>
+<path d="M3 12h18m-7-7 7 7-7 7" transform="translate(64 14) scale(0.8333)" fill="none" stroke="#6b808b" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6" transform="translate(107 14) scale(0.8333)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="153" y="6" width="1196" height="36" rx="18" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<circle cx="177" cy="24" r="5" fill="#006c60"/>
+<text x="194" y="30" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">127.0.0.1:48210  /  admin</text>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1383 12) scale(1.0000)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="0" y="48" width="1440" height="68" rx="0" fill="#112e3b" stroke="none" stroke-width="1"/>
+<path transform="translate(46 67) scale(1)" d="M0 28 14 0l14 28H17l-3-7-3 7Z" fill="#78e1c4"/>
+<text x="84" y="91" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start" xml:space="preserve">AIRK</text>
+<text x="217" y="89" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#e2ecf0" text-anchor="start" xml:space="preserve">Workbench</text>
+<text x="364" y="89" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#91ebd4" text-anchor="start" xml:space="preserve">Admin</text>
+<rect x="360" y="112" width="63" height="4" rx="2" fill="#81e7cf" stroke="none" stroke-width="1"/>
+<text x="470" y="89" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#e2ecf0" text-anchor="start" xml:space="preserve">Help</text>
+<circle cx="1036" cy="82" r="4" fill="#81e7cf"/>
+<text x="1050" y="88" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="400" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Local service running</text>
+<rect x="1217" y="69" width="1" height="26" rx="0" fill="#3d5965" stroke="none" stroke-width="1"/>
+<path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2" transform="translate(1244 72) scale(0.8333)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1275" y="88" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="400" fill="#ffffff" text-anchor="start" xml:space="preserve">Follow system</text>
+<path d="M6 9l6 6 6-6" transform="translate(1385 73) scale(0.7500)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="110" y="165" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Admin    /    Agent setup</text>
+<text x="110" y="219" font-family="Segoe UI, Arial, sans-serif" font-size="31" font-weight="700" fill="#142f3c" text-anchor="start" xml:space="preserve">Choose AIRK skills</text>
+<text x="110" y="251" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Each skill works on its own. Open a guide to see the steps and an example.</text>
+<text x="1072" y="168" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="600" fill="#4c6471" text-anchor="start" xml:space="preserve">Client</text>
+<rect x="1072" y="184" width="258" height="46" rx="6" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="1085" y="213.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Codex</text>
+<path d="M6 9l6 6 6-6" transform="translate(1301 198.0) scale(0.7500)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="110" y="286" width="473" height="49" rx="8" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<rect x="115" y="291" width="210" height="39" rx="6" fill="#d9f4ed" stroke="none" stroke-width="1"/>
+<text x="220" y="317" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="middle" xml:space="preserve">Recommended  ·  5</text>
+<text x="388" y="317" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#4c6471" text-anchor="middle" xml:space="preserve">All 11</text>
+<rect x="448" y="298" width="1" height="24" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="514" y="317" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#4c6471" text-anchor="middle" xml:space="preserve">Custom</text>
+<path d="M12 6Q6 3 2 5v14q4-2 10 1 6-3 10-1V5q-4-2-10 1ZM12 6v14" transform="translate(1132 302) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1157" y="317" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Use a guide once</text>
+<rect x="110" y="364" width="392" height="407" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 7 7" transform="translate(133 391) scale(0.9167)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="169" y="409" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Understand and investigate</text>
+<rect x="131" y="433" width="350" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<rect x="135" y="454" width="18" height="18" rx="4" fill="#006c60" stroke="#006c60" stroke-width="1"/>
+<path d="M4 12l5 5L20 6" transform="translate(136 455) scale(0.6667)" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="163" y="469" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve"></text>
+<text x="170" y="469" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Navigate</text>
+<text x="170" y="494" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Find where a feature starts</text>
+<path d="M9 5l7 7-7 7" transform="translate(457 461) scale(0.7917)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="131" y="514" width="350" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<rect x="135" y="535" width="18" height="18" rx="4" fill="#006c60" stroke="#006c60" stroke-width="1"/>
+<path d="M4 12l5 5L20 6" transform="translate(136 536) scale(0.6667)" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="163" y="550" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve"></text>
+<text x="170" y="550" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Map change</text>
+<text x="170" y="575" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Trace callers and consumers</text>
+<path d="M9 5l7 7-7 7" transform="translate(457 542) scale(0.7917)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="131" y="595" width="350" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<rect x="135" y="616" width="18" height="18" rx="4" fill="#006c60" stroke="#006c60" stroke-width="1"/>
+<path d="M4 12l5 5L20 6" transform="translate(136 617) scale(0.6667)" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="163" y="631" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve"></text>
+<text x="170" y="631" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Requirements</text>
+<text x="170" y="656" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Check a rule against the code</text>
+<path d="M9 5l7 7-7 7" transform="translate(457 623) scale(0.7917)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="131" y="676" width="350" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<rect x="135" y="697" width="18" height="18" rx="4" fill="#ffffff" stroke="#6b808b" stroke-width="1"/>
+<text x="163" y="712" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve"></text>
+<text x="170" y="712" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Troubleshoot</text>
+<text x="170" y="737" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Narrow down a failure</text>
+<path d="M9 5l7 7-7 7" transform="translate(457 704) scale(0.7917)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="524" y="364" width="392" height="407" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<path d="M5 8v8M5 16c0-5 14 0 14-8M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" transform="translate(547 391) scale(0.9167)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="583" y="409" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Plan and verify</text>
+<rect x="545" y="433" width="350" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<rect x="549" y="454" width="18" height="18" rx="4" fill="#006c60" stroke="#006c60" stroke-width="1"/>
+<path d="M4 12l5 5L20 6" transform="translate(550 455) scale(0.6667)" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="577" y="469" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve"></text>
+<text x="584" y="469" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Plan</text>
+<text x="584" y="494" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Outline the change and checks</text>
+<path d="M9 5l7 7-7 7" transform="translate(871 461) scale(0.7917)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="545" y="514" width="350" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<rect x="549" y="535" width="18" height="18" rx="4" fill="#006c60" stroke="#006c60" stroke-width="1"/>
+<path d="M4 12l5 5L20 6" transform="translate(550 536) scale(0.6667)" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="577" y="550" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve"></text>
+<text x="584" y="550" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Review</text>
+<text x="584" y="575" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Look for missed consequences</text>
+<path d="M9 5l7 7-7 7" transform="translate(871 542) scale(0.7917)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="545" y="595" width="350" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<rect x="549" y="616" width="18" height="18" rx="4" fill="#ffffff" stroke="#6b808b" stroke-width="1"/>
+<text x="577" y="631" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve"></text>
+<text x="584" y="631" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Test</text>
+<text x="584" y="656" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Find gaps in test coverage</text>
+<path d="M9 5l7 7-7 7" transform="translate(871 623) scale(0.7917)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="545" y="676" width="350" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<rect x="549" y="697" width="18" height="18" rx="4" fill="#ffffff" stroke="#6b808b" stroke-width="1"/>
+<text x="577" y="712" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve"></text>
+<text x="584" y="712" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Decide</text>
+<text x="584" y="737" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Compare design alternatives</text>
+<path d="M9 5l7 7-7 7" transform="translate(871 704) scale(0.7917)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="938" y="364" width="392" height="407" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<path d="M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6m-6 4h6" transform="translate(961 391) scale(0.9167)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="997" y="409" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Document and communicate</text>
+<rect x="959" y="433" width="350" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<rect x="963" y="454" width="18" height="18" rx="4" fill="#ffffff" stroke="#6b808b" stroke-width="1"/>
+<text x="991" y="469" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve"></text>
+<text x="998" y="469" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Issue</text>
+<text x="998" y="494" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Draft a reproducible issue</text>
+<path d="M9 5l7 7-7 7" transform="translate(1285 461) scale(0.7917)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="959" y="514" width="350" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<rect x="963" y="535" width="18" height="18" rx="4" fill="#ffffff" stroke="#6b808b" stroke-width="1"/>
+<text x="991" y="550" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve"></text>
+<text x="998" y="550" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">PR</text>
+<text x="998" y="575" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Explain a change and its proof</text>
+<path d="M9 5l7 7-7 7" transform="translate(1285 542) scale(0.7917)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="959" y="595" width="350" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<rect x="963" y="616" width="18" height="18" rx="4" fill="#ffffff" stroke="#6b808b" stroke-width="1"/>
+<text x="991" y="631" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve"></text>
+<text x="998" y="631" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Handoff</text>
+<text x="998" y="656" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Prepare the next session</text>
+<path d="M9 5l7 7-7 7" transform="translate(1285 623) scale(0.7917)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="959" y="676" width="350" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="963" y="715" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Drafts stay in your client.</text>
+<text x="963" y="740" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">AIRK never sends them.</text>
+<rect x="110" y="813" width="1220" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="110" y="858" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">5 of 11 selected</text>
+<text x="110" y="894" font-family="Consolas, monospace" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">~/.agents/skills/</text>
+<text x="303" y="894" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Shared personal folder</text>
+<text x="938" y="877" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Cancel</text>
+<rect x="1056" y="845" width="274" height="49" rx="7" fill="#006c60" stroke="#006c60" stroke-width="1"/>
+<path d="M3 12h18m-7-7 7 7-7 7" transform="translate(1070 860.5) scale(0.7500)" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1205.0" y="875.5" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle" xml:space="preserve">Review 5 skills</text>
+</svg>

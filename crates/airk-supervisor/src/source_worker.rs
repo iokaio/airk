@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read-only directory notifications in a separately supervised lightweight process.
+//! Read-only directory notifications on a supervised thread of the service.
 use crate::{
     source_protocol::{self as protocol, Command, Reply},
-    worker_scope::Residency,
-    worker_transport::{FrameSink, FrameSource, StdinFrames, StdoutFrames},
+    worker_transport::{FrameSink, FrameSource},
 };
 use airk_core::service::{PROTOCOL_VERSION, ProjectBinding};
 use airk_kernel::source_watch::{Binding, SourceWatcher};
@@ -12,14 +11,80 @@ use anyhow::{Context, Result, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
-        Arc, OnceLock,
+        Arc, LazyLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
 };
 
-static OWNERSHIP: OnceLock<airk_store::service::SourceWatchLease> = OnceLock::new();
+/// Where the watcher's and its supervisor's common clock starts. Both are
+/// threads of the service process. A moment, unlike an age, stays true however
+/// long its frame waits to be read.
+static CLOCK: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// `at` on the common clock. `None` if it lies before the clock's start.
+fn clock_ms(at: Instant) -> Option<u64> {
+    let since = at.checked_duration_since(*CLOCK)?;
+    u64::try_from(since.as_millis()).ok()
+}
+
+pub(crate) fn clock_instant(ms: u64) -> Option<Instant> {
+    CLOCK.checked_add(Duration::from_millis(ms))
+}
+
+/// How long the watcher waits for the service to take up the replies that say
+/// which folders it no longer watches, before it ends the adapter that watched
+/// them. The service's reply thread takes up each reply at once, so only a
+/// service that has stopped reading takes this long. The watcher then ends.
+const WITHDRAWAL_LIMIT: Duration = Duration::from_secs(2);
+
+/// The watcher's standing on the service's continuity board, which the
+/// service's reply thread writes from the watcher's replies.
+pub(crate) trait Standing: Send {
+    /// Nothing that this watcher vouched for counts any longer.
+    fn release(&self);
+    /// Wait until the reply thread has taken up the first `sent` replies, or
+    /// the board no longer accepts this watcher. False if neither happens
+    /// within `limit`.
+    fn settle(&self, sent: u64, limit: Duration) -> bool;
+    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+    fn test_time(&self, _: Option<Instant>) {}
+}
+
+/// The watcher's replies, and its standing. Dropping them ends that standing
+/// at once, so nothing that the watcher vouched for counts any longer,
+/// whatever replies still wait to be read.
+struct Outgoing {
+    sink: Box<dyn FrameSink<Reply>>,
+    standing: Box<dyn Standing>,
+    /// Every reply sent so far.
+    sent: u64,
+}
+
+impl Outgoing {
+    fn send(&mut self, reply: Reply) -> Result<()> {
+        self.sink.send(reply)?;
+        self.sent += 1;
+        Ok(())
+    }
+    /// Wait until the board shows every reply sent so far. Call this after the
+    /// replies that withdraw folders and before the adapter that watched them
+    /// ends, which can take seconds.
+    fn settle(&self) -> Result<()> {
+        ensure!(
+            self.standing.settle(self.sent, WITHDRAWAL_LIMIT),
+            "the service did not take up the withdrawn folders in time"
+        );
+        Ok(())
+    }
+}
+
+impl Drop for Outgoing {
+    fn drop(&mut self) {
+        self.standing.release();
+    }
+}
 
 struct Pending {
     registration: airk_core::service::ProjectRegistration,
@@ -118,43 +183,231 @@ fn cleanup_removed_project(
 #[cfg(test)]
 mod policy_tests;
 
-pub fn run() -> Result<()> {
-    let mut commands = StdinFrames;
-    let init: protocol::Init = FrameSource::<protocol::Init>::recv(&mut commands)?
-        .context("watcher initialization missing")?;
-    serve(
-        init,
-        Box::new(commands),
-        Box::new(StdoutFrames),
-        Residency::Process,
-    )
+/// Lets a test end the adapter of the watcher that runs for a runtime root, hold
+/// the watcher where a given-up adapter ends, see the watchers that ran there,
+/// and set the period of its scans.
+#[cfg(all(test, windows))]
+pub(crate) mod adapter_fault {
+    use super::*;
+    use airk_core::identity::Incarnation;
+    use std::{
+        path::{Path, PathBuf},
+        sync::{Condvar, Mutex},
+    };
+
+    #[derive(Default)]
+    struct Fixture {
+        workers: Vec<Incarnation>,
+        faults: usize,
+        scan_period: Option<Duration>,
+        /// As if no further adapter could be created in this process.
+        exhausted: bool,
+        /// The next given-up adapter waits to end until the test lets it go,
+        /// as when Windows is slow to finish the reads that it cancels.
+        hold: bool,
+        /// A watcher is held there now.
+        held: bool,
+    }
+    static FIXTURES: Mutex<BTreeMap<PathBuf, Fixture>> = Mutex::new(BTreeMap::new());
+    static TURNED: Condvar = Condvar::new();
+
+    pub(crate) fn arm(root: &Path) {
+        let mut fixtures = FIXTURES.lock().unwrap();
+        fixtures.insert(root.into(), Fixture::default());
+    }
+    fn change(root: &Path, change: impl FnOnce(&mut Fixture)) {
+        change(FIXTURES.lock().unwrap().get_mut(root).unwrap());
+    }
+    /// End the adapter in the next turn that a watcher takes.
+    pub(crate) fn fail(root: &Path) {
+        change(root, |fixture| fixture.faults += 1);
+    }
+    pub(crate) fn exhaust_adapters(root: &Path) {
+        change(root, |fixture| fixture.exhausted = true);
+    }
+    pub(crate) fn adapters_exhausted(root: &Path) -> bool {
+        FIXTURES
+            .lock()
+            .unwrap()
+            .get(root)
+            .is_some_and(|fixture| fixture.exhausted)
+    }
+    pub(crate) fn hold_ending(root: &Path) {
+        change(root, |fixture| fixture.hold = true);
+    }
+    /// Whether a watcher waits where its given-up adapter ends.
+    pub(crate) fn ending_held(root: &Path) -> bool {
+        FIXTURES
+            .lock()
+            .unwrap()
+            .get(root)
+            .is_some_and(|fixture| fixture.held)
+    }
+    pub(crate) fn release_ending(root: &Path) {
+        change(root, |fixture| fixture.hold = false);
+        TURNED.notify_all();
+    }
+    /// Where a given-up adapter ends. A held watcher waits here, for at most a
+    /// minute.
+    pub(super) fn ending(init: &protocol::Init) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut fixtures = FIXTURES.lock().unwrap();
+        let Some(fixture) = fixtures.get_mut(&init.runtime) else {
+            return;
+        };
+        fixture.held = fixture.hold;
+        TURNED.notify_all();
+        while fixtures[&init.runtime].hold {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            fixtures = TURNED.wait_timeout(fixtures, remaining).unwrap().0;
+        }
+        fixtures.get_mut(&init.runtime).unwrap().held = false;
+    }
+    pub(crate) fn set_scan_period(root: &Path, period: Duration) {
+        change(root, |fixture| fixture.scan_period = Some(period));
+    }
+    pub(crate) fn scan_period(root: &Path) -> Option<Duration> {
+        FIXTURES.lock().unwrap().get(root)?.scan_period
+    }
+    pub(super) fn turn(init: &protocol::Init, watcher: &SourceWatcher) {
+        if let Some(fixture) = FIXTURES.lock().unwrap().get_mut(&init.runtime) {
+            if fixture.workers.last() != Some(&init.worker) {
+                fixture.workers.push(init.worker);
+            }
+            if fixture.faults > 0 {
+                fixture.faults -= 1;
+                watcher.fail_adapter();
+            }
+            TURNED.notify_all();
+        }
+    }
+    /// The watchers that have taken a turn, after the next turn of any watcher
+    /// or after this wait.
+    pub(crate) fn workers(root: &Path, wait: Duration) -> Vec<Incarnation> {
+        let fixtures = FIXTURES.lock().unwrap();
+        let (fixtures, _) = TURNED.wait_timeout(fixtures, wait).unwrap();
+        fixtures[root].workers.clone()
+    }
 }
 
-/// The one source watcher over either control carrier. Its watch lease lives
-/// for the process, or, in process, until this function returns.
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+mod test_notice_hold {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::{Ipv4Addr, SocketAddrV4, TcpStream},
+        path::Path,
+    };
+
+    const LIMIT: Duration = Duration::from_secs(20);
+
+    pub(super) struct Hold {
+        socket: TcpStream,
+        armed: Arc<AtomicBool>,
+        noticed: mpsc::Receiver<()>,
+    }
+
+    impl Hold {
+        pub(super) fn connect(watcher: &mut SourceWatcher) -> Result<Option<Self>> {
+            let Some(port) = std::env::var_os("AIRK_TEST_WATCH_HOLD_PORT") else {
+                return Ok(None);
+            };
+            let port = port.to_str().context("test watch hold port")?.parse()?;
+            let target = std::env::var_os("AIRK_TEST_WATCH_HOLD_TARGET")
+                .context("test watch hold relative path")?;
+            let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+            let socket = TcpStream::connect_timeout(&address.into(), LIMIT)?;
+            socket.set_nonblocking(true)?;
+            socket.set_read_timeout(Some(LIMIT))?;
+            socket.set_write_timeout(Some(LIMIT))?;
+            let (notify, noticed) = mpsc::sync_channel(1);
+            let armed = Arc::new(AtomicBool::new(false));
+            let watch_armed = armed.clone();
+            watcher.observe_test_windows_events(move |event| {
+                if watch_armed.load(Ordering::Acquire)
+                    && event
+                        .paths
+                        .iter()
+                        .any(|path| path.ends_with(Path::new(&target)))
+                {
+                    let _ = notify.try_send(());
+                }
+            });
+            Ok(Some(Self {
+                socket,
+                armed,
+                noticed,
+            }))
+        }
+
+        pub(super) fn after_pulse(
+            &mut self,
+            reply: &Outgoing,
+            emptied: Option<Instant>,
+        ) -> Result<()> {
+            let Some(emptied) = emptied else {
+                return Ok(());
+            };
+            let mut command = [0];
+            match self.socket.read(&mut command) {
+                Ok(0) => return Ok(()),
+                Ok(_) => ensure!(command[0] == b'h', "invalid test watch hold request"),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
+                Err(error) => return Err(error.into()),
+            }
+            reply.settle()?;
+            // Retain the genuine empty pulse while the test drives the read.
+            // This clock applies only to the board's silence check during the hold.
+            reply.standing.test_time(Some(emptied));
+            let result = self.hold();
+            reply.standing.test_time(None);
+            result
+        }
+
+        fn hold(&mut self) -> Result<()> {
+            self.socket.set_nonblocking(false)?;
+            self.armed.store(true, Ordering::Release);
+            let result = (|| -> Result<()> {
+                self.socket.write_all(b"h")?;
+                self.noticed
+                    .recv_timeout(LIMIT)
+                    .context("native edit did not reach the watcher")?;
+                self.socket.write_all(b"n")?;
+                let mut release = [0];
+                self.socket.read_exact(&mut release)?;
+                ensure!(release[0] == b'r', "invalid test watch release");
+                Ok(())
+            })();
+            self.armed.store(false, Ordering::Release);
+            self.socket.set_nonblocking(true)?;
+            result
+        }
+    }
+}
+
+/// The one source watcher. It holds the source-watch lease until its adapter has
+/// ended and this function returns.
 pub(crate) fn serve(
     init: protocol::Init,
     mut commands: Box<dyn FrameSource<Command>>,
-    mut replies: Box<dyn FrameSink<Reply>>,
-    residency: Residency,
+    replies: Box<dyn FrameSink<Reply>>,
+    standing: Box<dyn Standing>,
 ) -> Result<()> {
-    let mut reply = |reply: Reply| -> Result<()> { Ok(replies.send(reply)?) };
+    let mut outgoing = Outgoing {
+        sink: replies,
+        standing,
+        sent: 0,
+    };
     ensure!(
         init.protocol == PROTOCOL_VERSION && init.version == env!("CARGO_PKG_VERSION"),
         "incompatible watcher initialization"
     );
     crate::local_ipc::prepare_root(&init.runtime)?;
-    let ownership = airk_store::service::SourceWatchLease::acquire(&init.runtime)?;
-    let _ownership = match residency {
-        Residency::Process => {
-            OWNERSHIP
-                .set(ownership)
-                .map_err(|_| anyhow::anyhow!("watcher ownership already established"))?;
-            None
-        }
-        Residency::Service(_) => Some(ownership),
-    };
-    reply(Reply::Ready {
+    let _ownership = airk_store::service::SourceWatchLease::acquire(&init.runtime)?;
+    outgoing.send(Reply::Ready {
         service: init.service,
         worker: init.worker,
     })?;
@@ -165,7 +418,13 @@ pub(crate) fn serve(
     );
     // No source traversal or native directory registration precedes activation.
     let mut watcher = SourceWatcher::new();
-    reply(Reply::Activated)?;
+    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+    let mut test_hold = test_notice_hold::Hold::connect(&mut watcher)?;
+    // Declared after the watcher, so that every return ends the watcher's
+    // standing on the board and closes its replies before its adapter ends,
+    // which can take seconds.
+    let mut reply = outgoing;
+    reply.send(Reply::Activated)?;
     let closing = Arc::new(AtomicBool::new(false));
     let reader_closing = closing.clone();
     let (sender, receiver) = mpsc::sync_channel(8);
@@ -188,7 +447,6 @@ pub(crate) fn serve(
     let mut policy_fences = BTreeMap::new();
     let mut removal_registry = None;
     let mut failed_removals = BTreeSet::new();
-    let mut last_pulse = Instant::now();
     while !closing.load(Ordering::Acquire) {
         for _ in 0..32 {
             let command = match receiver.try_recv() {
@@ -206,6 +464,14 @@ pub(crate) fn serve(
                         service == init.service && worker == init.worker && pending.is_none(),
                         "source checkpoint owner or binding changed"
                     );
+                    // Nothing is watched from here on. Say so before the adapter
+                    // ends, and send the receipts after.
+                    watcher.retire_adapter();
+                    report_continuity(&mut watcher, &mut reply)?;
+                    reply.settle()?;
+                    #[cfg(all(test, windows))]
+                    adapter_fault::ending(&init);
+                    watcher.end_retired();
                     let targets = watcher
                         .checkpoint_notices()?
                         .into_iter()
@@ -216,13 +482,13 @@ pub(crate) fn serve(
                         })
                         .collect::<Vec<_>>();
                     for target in &targets {
-                        reply(Reply::Event {
+                        reply.send(Reply::Event {
                             project: target.project,
                             configuration_epoch: target.configuration_epoch,
                             sequence: target.sequence,
                         })?;
                     }
-                    reply(Reply::Checkpoint {
+                    reply.send(Reply::Checkpoint {
                         service,
                         worker,
                         operation_id,
@@ -263,7 +529,7 @@ pub(crate) fn serve(
                     }
                     // This synchronous owner turn has discarded its retained
                     // traversal plan before it acknowledges the exact fence.
-                    reply(Reply::PolicyFenced {
+                    reply.send(Reply::PolicyFenced {
                         service,
                         worker,
                         project,
@@ -291,7 +557,7 @@ pub(crate) fn serve(
                     }
                     // No retained configuration is restored here. Only a new
                     // native registry observation may install another binding.
-                    reply(Reply::PolicyReleased {
+                    reply.send(Reply::PolicyReleased {
                         service,
                         worker,
                         project,
@@ -306,7 +572,7 @@ pub(crate) fn serve(
                     // Full removal never resolves or enumerates the old source.
                     // A busy project lease or filesystem failure retains the durable
                     // guard; the next coordinator sweep resumes the same removal.
-                    reply(cleanup_removed_project(
+                    reply.send(cleanup_removed_project(
                         &init,
                         &mut removal_registry,
                         &mut failed_removals,
@@ -330,7 +596,7 @@ pub(crate) fn serve(
                             && *prior == stamp
                             && now.duration_since(*since) >= Duration::from_secs(10)
                         {
-                            reply(Reply::MissingSource {
+                            reply.send(Reply::MissingSource {
                                 project,
                                 registration_epoch,
                                 configuration_epoch,
@@ -463,11 +729,28 @@ pub(crate) fn serve(
                     configuration_epoch,
                     sequence,
                 } => watcher.acknowledge(project, configuration_epoch, sequence),
+                Command::Close { project, job } => watcher.close(project, job),
             }
         }
-        watcher.poll()?;
+        // A policy fence or a missing policy gave the adapter up. Every folder
+        // it served is shown on the board as no longer watched before it ends.
+        if watcher.retired() {
+            report_continuity(&mut watcher, &mut reply)?;
+            reply.settle()?;
+            #[cfg(all(test, windows))]
+            adapter_fault::ending(&init);
+            watcher.end_retired();
+        }
+        #[cfg(all(test, windows))]
+        adapter_fault::turn(&init, &watcher);
+        if let Err(error) = watcher.poll() {
+            // Ending the watcher's standing withdraws everything that it vouched
+            // for. Ending its adapter can take seconds, so that comes second.
+            drop(reply);
+            return Err(error);
+        }
         for observation in watcher.observations(16) {
-            reply(Reply::Observation {
+            reply.send(Reply::Observation {
                 project: observation.project,
                 configuration_epoch: observation.epoch,
                 native_roots: observation.native_roots,
@@ -477,22 +760,37 @@ pub(crate) fn serve(
             })?;
         }
         for event in watcher.notices(16)? {
-            reply(Reply::Event {
+            reply.send(Reply::Event {
                 project: event.project,
                 configuration_epoch: event.epoch,
                 sequence: event.sequence,
             })?;
         }
-        if last_pulse.elapsed() >= Duration::from_millis(250) {
-            let (directories, projects) = watcher.counts();
-            reply(Reply::Pulse {
-                watched_directories: directories,
-                projects,
-                pending_events: watcher.pending_count(),
-            })?;
-            last_pulse = Instant::now();
+        report_continuity(&mut watcher, &mut reply)?;
+        let (directories, projects) = watcher.counts();
+        reply.send(Reply::Pulse {
+            watched_directories: directories,
+            projects,
+            pending_events: watcher.pending_count(),
+            emptied_ms: watcher.emptied().and_then(clock_ms),
+        })?;
+        #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+        if let Some(hold) = &mut test_hold {
+            hold.after_pulse(&reply, watcher.emptied())?;
         }
         std::thread::sleep(Duration::from_millis(250));
+    }
+    Ok(())
+}
+
+/// Send every change of a folder's continuity since the last report.
+fn report_continuity(watcher: &mut SourceWatcher, reply: &mut Outgoing) -> Result<()> {
+    for update in watcher.continuity_updates(1024) {
+        reply.send(Reply::Continuity {
+            project: update.project,
+            configuration_epoch: update.epoch,
+            continuity: update.continuity,
+        })?;
     }
     Ok(())
 }

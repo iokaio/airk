@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Project overview</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, overview view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#f3f7f8" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1440" height="68" rx="0" fill="#112e3b" stroke="none" stroke-width="1"/>
+<path transform="translate(30 20) scale(1)" d="M0 28 14 0l14 28H17l-3-7-3 7Z" fill="#78e1c4"/>
+<text x="68" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start" xml:space="preserve">AIRK</text>
+<text x="174" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#91ebd4" text-anchor="start" xml:space="preserve">Folders</text>
+<rect x="173" y="64" width="64" height="4" rx="2" fill="#81e7cf" stroke="none" stroke-width="1"/>
+<text x="292" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Groups</text>
+<text x="410" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Diagnostics</text>
+<text x="564" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Agent setup</text>
+<path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2" transform="translate(1223 24) scale(0.8333)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1253" y="41" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ffffff" text-anchor="start" xml:space="preserve">Follow system</text>
+<path d="M6 9l6 6 6-6" transform="translate(1364 25) scale(0.7500)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1398 23) scale(0.9167)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="112" y="126" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Groups    /    Payments    /    Overview</text>
+<text x="112" y="190" font-family="Segoe UI, Arial, sans-serif" font-size="31" font-weight="700" fill="#142f3c" text-anchor="start" xml:space="preserve">Payments</text>
+<text x="112" y="222" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">3 indexed folders    ·    Index current    ·    Sources verified just now</text>
+<rect x="1102" y="163" width="222" height="46" rx="7" fill="#006c60" stroke="#006c60" stroke-width="1"/>
+<path d="M2 4h20v16H2ZM16 4v16" transform="translate(1116 177.0) scale(0.7500)" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1225.0" y="192.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle" xml:space="preserve">Open Workbench</text>
+<rect x="112" y="263" width="1212" height="146" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="142" y="304" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#4c6471" text-anchor="start" xml:space="preserve">Languages</text>
+<text x="142" y="343" font-family="Segoe UI, Arial, sans-serif" font-size="23" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Rust, Python</text>
+<text x="142" y="377" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Source and checks</text>
+<rect x="414" y="290" width="1" height="92" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="442" y="304" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#4c6471" text-anchor="start" xml:space="preserve">Interface</text>
+<text x="442" y="343" font-family="Segoe UI, Arial, sans-serif" font-size="23" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">CSV export</text>
+<text x="442" y="377" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">3 columns in v1</text>
+<rect x="714" y="290" width="1" height="92" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="742" y="304" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#4c6471" text-anchor="start" xml:space="preserve">Requirements</text>
+<text x="742" y="343" font-family="Segoe UI, Arial, sans-serif" font-size="23" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Payments.xlsx</text>
+<text x="742" y="377" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Payouts worksheet</text>
+<rect x="1014" y="290" width="1" height="92" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="1042" y="304" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#4c6471" text-anchor="start" xml:space="preserve">Validation</text>
+<text x="1042" y="343" font-family="Segoe UI, Arial, sans-serif" font-size="23" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">2 test files</text>
+<text x="1042" y="377" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Not run</text>
+<rect x="112" y="435" width="363" height="440" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="140" y="483" font-family="Segoe UI, Arial, sans-serif" font-size="21" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Explore</text>
+<path d="M12 2 2 7v10l10 5 10-5V7ZM2 7l10 5 10-5M12 12v10M7 4.5l10 5" transform="translate(143 530) scale(0.8333)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="183" y="548" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Components</text>
+<path d="M9 5l7 7-7 7" transform="translate(419 532) scale(0.8333)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="125" y="580" width="337" height="52" rx="7" fill="#d9f4ed" stroke="none" stroke-width="1"/>
+<path d="M5 8v8M5 16c0-5 14 0 14-8M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" transform="translate(143 595) scale(0.8333)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="183" y="613" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Relationships</text>
+<path d="M9 5l7 7-7 7" transform="translate(419 597) scale(0.8333)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M8 2h8M10 2v7l-7 11q0 2 2 2h14q2 0 2-2L14 9V2M7 14h10" transform="translate(143 660) scale(0.8333)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="183" y="678" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Tests</text>
+<path d="M9 5l7 7-7 7" transform="translate(419 662) scale(0.8333)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M12 6Q6 3 2 5v14q4-2 10 1 6-3 10-1V5q-4-2-10 1ZM12 6v14" transform="translate(143 725) scale(0.8333)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="183" y="743" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Guidance</text>
+<path d="M9 5l7 7-7 7" transform="translate(419 727) scale(0.8333)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M11 4H4v16h16v-7M14 3h7v7M21 3 11 13" transform="translate(142 820) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="167" y="835" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Export profile</text>
+<rect x="496" y="435" width="828" height="440" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="530" y="484" font-family="Segoe UI, Arial, sans-serif" font-size="23" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Who reads the export?</text>
+<rect x="1179" y="461" width="108" height="28" rx="14" fill="#fff1d8" stroke="none" stroke-width="1"/>
+<text x="1233.0" y="480" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#905008" text-anchor="middle" xml:space="preserve">Inferred</text>
+<rect x="530" y="523" width="306" height="140" rx="8" fill="#f3f7f8" stroke="#cfdee2" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(550 546) scale(0.9583)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="587" y="565" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Exporter</text>
+<text x="550" y="604" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#006c60" text-anchor="start" xml:space="preserve">src/csv.rs:89</text>
+<circle cx="554" cy="635" r="4" fill="#006c60"/>
+<text x="570" y="640" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Current   ·   8ab71e2</text>
+<rect x="980" y="523" width="306" height="140" rx="8" fill="#f3f7f8" stroke="#cfdee2" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(1000 546) scale(0.9583)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1037" y="565" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Importer</text>
+<text x="1000" y="604" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#006c60" text-anchor="start" xml:space="preserve">tests/payout.rs:31</text>
+<circle cx="1004" cy="635" r="4" fill="#006c60"/>
+<text x="1020" y="640" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Current   ·   35c80bd</text>
+<rect x="837" y="593" width="133" height="2" rx="0" fill="#006c60" stroke="none" stroke-width="1"/>
+<path d="M3 12h18m-7-7 7 7-7 7" transform="translate(951 582) scale(1.0000)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="905" y="576" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="600" fill="#4c6471" text-anchor="middle" xml:space="preserve">CSV v1</text>
+<text x="530" y="711" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Both files put submission date in column two.</text>
+<text x="530" y="747" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">The importer check uses a fixture. It has not read the changed export.</text>
+<rect x="530" y="785" width="756" height="48" rx="7" fill="#fff1d8" stroke="none" stroke-width="1"/>
+<path d="M12 3 2 21h20ZM12 10v4m0 3v.4" transform="translate(544 799) scale(0.8333)" fill="none" stroke="#905008" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="576" y="815" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#905008" text-anchor="start" xml:space="preserve">Compatibility remains open. Compare both sides before changing v1.</text>
+</svg>

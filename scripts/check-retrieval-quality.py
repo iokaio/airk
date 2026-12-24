@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Binary/source-bound retrieval receipts through native HTTPS (historical stdio).
 
-Default static vectors exercise adapter contracts; --corpus with --model-dir
-measures a small original graded corpus using a catalog-pinned offline model.
+Synthetic lexical cases and a separately supplied graded corpus exercise evidence retrieval.
 Judgments stay outside indexed sources. Reports retain full native inputs/results,
 including refusals, fallback/readiness/partial fields, and are private evidence.
 Neither path proves general relevance or exact-vs-ANN task quality.
@@ -52,14 +51,13 @@ process_spec.loader.exec_module(processes)
 
 CASES = [
     {"name": "code", "query": "revoke_session", "mode": "lexical", "expected": "code/auth.rs"},
-    {"name": "prose", "query": "recovery", "mode": "hybrid", "path_prefix": "docs/", "expected": "docs/recovery.md"},
-    {"name": "synonym", "query": "login", "mode": "vector", "path_prefix": "code/", "expected": "code/auth.rs"},
+    {"name": "prose", "query": "recovery", "mode": "lexical", "path_prefix": "docs/", "expected": "docs/recovery.md"},
     {"name": "minified", "query": "compacttoken", "mode": "lexical", "expected": "code/minified.js"},
-    {"name": "long-line", "query": "tailmarker", "mode": "hybrid", "expected": "long.txt", "expected_text": "tailmarker"},
-    {"name": "spanish", "query": "recuperar", "mode": "hybrid", "path_prefix": "es/", "expected": "es/access.txt"},
-    {"name": "french", "query": "connexion", "mode": "hybrid", "path_prefix": "fr/", "expected": "fr/access.txt"},
-    {"name": "alias", "query": "requirement", "mode": "hybrid", "path_prefix": "@specs/", "expected": "@specs/limits.md"},
-    {"name": "sparse-scope", "query": "needle", "mode": "vector", "path_prefix": "wanted/", "expected": "wanted/only.txt"},
+    {"name": "long-line", "query": "tailmarker", "mode": "lexical", "expected": "long.txt", "expected_text": "tailmarker"},
+    {"name": "spanish", "query": "recuperar", "mode": "lexical", "path_prefix": "es/", "expected": "es/access.txt"},
+    {"name": "french", "query": "connexion", "mode": "lexical", "path_prefix": "fr/", "expected": "fr/access.txt"},
+    {"name": "alias", "query": "requirement", "mode": "lexical", "path_prefix": "@specs/", "expected": "@specs/limits.md"},
+    {"name": "sparse-scope", "query": "needle", "mode": "lexical", "path_prefix": "wanted/", "expected": "wanted/only.txt"},
 ]
 
 
@@ -125,13 +123,20 @@ def freeze_source_oracle(service, name, roots):
     if not service.catalog_authority:
         return None
     selected = deepcopy(service.scopes[name])
-    descriptor = service.rpc({"catalog_host_context": {"key": selected["context_key"], "expected_catalog_revision": None}})["descriptor"]
-    assert descriptor["namespace"] == selected["namespace"], "source oracle namespace differs"
-    response = service.rpc({"catalog_page": {"request": {"kind": "sources", "index_id": selected["index_id"],
-        "project_id": None, "after": None, "expected_catalog_revision": descriptor["catalog_revision"],
+    index = selected["index_id"]
+    if service.single_image:
+        clock = service.rpc("health")["observation"]["catalog_clock"]
+        namespace, revision = clock["namespace"], clock["revision"]
+    else:
+        descriptor = service.rpc({"catalog_host_context": {
+            "key": selected["context_key"], "expected_catalog_revision": None}})["descriptor"]
+        namespace, revision = descriptor["namespace"], descriptor["catalog_revision"]
+        assert namespace == selected["namespace"], "source oracle namespace differs"
+    response = service.rpc({"catalog_page": {"request": {"kind": "sources", "index_id": index,
+        "project_id": None, "after": None, "expected_catalog_revision": revision,
         "limit": 32, "max_bytes": 48000}}})
     page = response["page"]
-    assert (page["namespace"] == selected["namespace"] and page["revision"] == descriptor["catalog_revision"]
+    assert (page["namespace"] == namespace and page["revision"] == revision
             and page["continuation"] is None), "source oracle catalog page incomplete or changed"
     # Current HTTPS is an explicit open IndexSet: Core resolve_open carries
     # no Project membership. Its management grant must not be borrowed here.
@@ -261,7 +266,6 @@ def judge_combined(value, sources, grades, *, expected_members=None):
 class Session:
     def __init__(self, command):
         environment = dict(os.environ)
-        environment.pop("AIRK_USAGE_MODE", None)
         environment["AIRK_MCP_RESPONSE_MODE"] = "full"
         self.process = subprocess.Popen(command + ["mcp"], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=environment)
@@ -375,6 +379,16 @@ class Session:
             return {"case": case["name"], "latency_ms": elapsed, "admission_retries": attempt,
                     "recall_at_5": 1, "reciprocal_rank_at_5": 1 / rank, "publication": publication,
                     "input": deepcopy(case), "native_result": deepcopy(value), "native_attempt": deepcopy(self.last_attempt)}
+        if "result" in value:
+            hits = value["result"]["output"]["results"]
+            ranked = next(((offset, hit) for offset, hit in enumerate(hits, 1)
+                           if hit["path"] == case["expected"] and self.has_expected_text(hit, case)), None)
+            assert ranked is not None, f"fixed retrieval judgment failed: {case['name']}; returned {[hit['path'] for hit in hits]}"
+            rank, hit = ranked
+            assert hit["content_hash"] == case["source_sha256"], f"fixture citation hash differs: {case['name']}"
+            return {"case": case["name"], "latency_ms": elapsed, "admission_retries": attempt, "recall_at_5": 1,
+                    "reciprocal_rank_at_5": 1 / rank, "publication": publication,
+                    "input": deepcopy(case), "native_result": deepcopy(value), "native_attempt": deepcopy(self.last_attempt)}
         paths = [hit["citation"]["path"] for hit in value["hits"]]
         rank = next((index + 1 for index, hit in enumerate(value["hits"])
                      if hit["citation"]["path"] == case["expected"]
@@ -395,6 +409,16 @@ class Session:
                     "response_json_bytes": len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode()),
                     "native_result": deepcopy(value), **judge_combined(value, sources, grades,
                         expected_members={key[0] for key in oracle["sources"]})}
+        if "result" in value:
+            hits = value["result"]["output"]["results"]
+            paths = [hit["path"] for hit in hits]
+            for hit in hits:
+                path = hit["path"]
+                assert path.startswith(case.get("path_prefix", "")) and source_hashes.get(path) == hit["content_hash"], hit
+            return {"status": "ok", "latency_ms": elapsed, "admission_retries": attempt,
+                    "response_json_bytes": len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode()),
+                    "truncated": bool(value.get("continuation")), "partial": bool(value["status"].get("gaps")),
+                    "native_result": deepcopy(value), **judgments.score(paths, case["grades"])}
         paths = []
         for hit in value["hits"]:
             citation = hit["citation"]
@@ -461,7 +485,7 @@ class Session:
 
 
 class HttpSession(Session):
-    """Reuse ranking assertions over the canonical authenticated HTTPS fixture."""
+    """Measure the public agent's configured folder over the loopback endpoint."""
     def __init__(self, service, name):
         self.service, self.sequence, self.publication = service, 0, None
         self.closed = False
@@ -469,8 +493,8 @@ class HttpSession(Session):
         health = service.rpc("health")["observation"]
         http_fixture.validate_native_identity(endpoint, health)
         assert health["instance"] == service.managed_health["instance"], "Retrieval service owner changed"
-        self.network = http_fixture.McpClient(endpoint, service.control,
-            scope={"index_ids": [service.scopes[name]["index_id"]]})
+        self.index_id = service.scopes[name]["index_id"]
+        self.network = http_fixture.McpClient(endpoint, service.control, configured=self.index_id)
         try:
             self.request("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                                        "clientInfo": {"name": "airk-qualification", "version": "1"}})
@@ -510,6 +534,81 @@ class HttpSession(Session):
         finally:
             timer.cancel()
             timer.join()
+
+    def query(self, case, limit):
+        assert case.get("mode", "lexical") == "lexical", case
+        assert all(key not in case for key in ("project_ids", "index_ids", "member_availability")), case
+        arguments = {"query": case["query"], "limit": limit, "max_bytes": 65536}
+        if case.get("path_prefix"):
+            arguments["path"] = [case["path_prefix"].rstrip("/")]
+        params = {"name": "search", "arguments": arguments}
+        self.last_attempt = {"request": deepcopy(params), "configured_index": self.index_id,
+                             "budget": deepcopy(native_read_budget()), "responses": []}
+        def observe(until):
+            response = self.request("tools/call", params, until)
+            self.last_attempt["responses"].append(deepcopy(response))
+            return response
+        started = time.perf_counter_ns()
+        self.read_deadline = time.monotonic() + read_seconds()
+        reply, attempts = clients.read_envelope(observe, self.read_deadline, 601)
+        elapsed = (time.perf_counter_ns() - started) / 1_000_000
+        value = http_fixture.agent_reply(reply)
+        clients.assert_agent_evidence(value, self.index_id)
+        assert value["result"]["op"] == "search", value
+        member, = value["status"]["members"]
+        publication = member["revision"]
+        if self.publication is not None:
+            assert self.publication == publication, "fixed fixture publication changed during session"
+        self.publication = publication
+        self.last_attempt["native_result"] = deepcopy(value)
+        if self.source_oracle is not None:
+            for row in value["result"]["output"]["results"]:
+                source = self.source_oracle["virtual"].get(row["path"])
+                assert source and (row["at"]["index_id"], row["at"]["source_root_id"], row["at"]["path"]) == source, row
+                assert row["content_hash"] == self.source_oracle["sources"][source]["sha256"]
+                assert row["revision"] == publication, row
+        return value, elapsed, attempts
+
+    def has_expected_text(self, hit, case):
+        expected = case.get("expected_text", "")
+        if expected in hit.get("text", ""):
+            return True
+        # A search excerpt is bounded independently of the original line.
+        # Keep the same path, rank, content hash and text witness by opening
+        # the exact citation through the same configured agent session.
+        params = {"name": "read_source", "arguments": {"ref": hit["ref"], "max_bytes": 65536}}
+        witness = {"request": deepcopy(params), "responses": []}
+        self.last_attempt.setdefault("cited_reads", []).append(witness)
+
+        def observe(until):
+            response = self.request("tools/call", params, until)
+            witness["responses"].append(deepcopy(response))
+            return response
+
+        reply, _ = clients.read_envelope(observe, self.read_deadline, 601)
+        value = http_fixture.agent_reply(reply)
+        witness["native_result"] = deepcopy(value)
+        clients.assert_agent_evidence(value, self.index_id)
+        member, = value["status"]["members"]
+        assert member["revision"] == self.publication, value
+        assert value["result"]["op"] == "read", value
+        read = value["result"]["output"]
+        assert (read["path"], read["at"], read["citation"]) == (hit["path"], hit["at"], hit["citation"]), read
+        assert read["truncated"] is False, read
+        return expected in read["text"]
+
+    def compact_plan_probe(self, probe):
+        """The current service has a bounded evidence call in place of plan execution."""
+        compact, rich = [], []
+        for detail, observations in ((False, compact), (True, rich)):
+            request = {"query": probe["name"], "path": [probe["path"]], "kind": "definition", "detail": detail}
+            reply, _ = clients.read_envelope(
+                lambda until: self.request("tools/call", {"name": "search", "arguments": request}, until),
+                time.monotonic() + 15, 601)
+            value = http_fixture.agent_reply(reply)
+            clients.assert_agent_evidence(value, self.index_id)
+            observations.append({"request": request, "reply": value})
+        return {"operation": "search", "concise": compact[0], "detailed": rich[0]}
 
     def counters(self, metrics_module, binary):
         health = self.service.rpc("health")["observation"]
@@ -570,10 +669,10 @@ def add_fixture_root(service, name, alias, root):
 def static_measurement(count, trials):
     """Freeze every original query slot even if setup or an early check refuses."""
     records = []
-    for usage in ("usage_disabled", "usage_enabled"):
-        records.append({"stage": usage + "/cold", "trial": 0, "case": CASES[0]["name"],
+    for sample in ("native_first", "native_second"):
+        records.append({"stage": sample + "/cold", "trial": 0, "case": CASES[0]["name"],
                         "input": deepcopy(CASES[0]), "status": "not_run"})
-        records.extend({"stage": usage + "/warm", "trial": trial, "case": case["name"],
+        records.extend({"stage": sample + "/warm", "trial": trial, "case": case["name"],
                         "input": deepcopy(case), "status": "not_run"}
                        for trial in range(trials) for case in CASES)
     records.extend({"stage": "parallel", "trial": trial, "case": CASES[-1]["name"],
@@ -619,19 +718,11 @@ def fixture(binary, base, count, trials, metrics_module, detail="balanced", cli=
         path.parent.mkdir(exist_ok=True)
         path.write_text(text, encoding="utf-8")
     (alias / "limits.md").write_text("The requirement sets a timeout of 30 seconds.\n", encoding="utf-8")
-    vocabulary = {word: [1.0, 0.0] for word in ("authenticate", "login", "recovery", "password", "needle", "tailmarker", "recuperar", "connexion", "requirement")}
-    vocabulary["banana"] = [0.0, 1.0]
     (root / "distractors").mkdir()
     for index in range(count):
         word = f"word{index}"
-        vocabulary[word] = [1.0, (index + 1) / (count * 10)]
         (root / "distractors" / f"{index:05d}.txt").write_text(word + "\n", encoding="utf-8")
     state.mkdir()
-    model = base / "model-input"
-    model.mkdir(parents=True)
-    (model / "vocabulary.json").write_text(json.dumps(vocabulary), encoding="utf-8")
-    (model / "model.json").write_text(json.dumps({"schema": 1, "name": "original-qualification-fixture",
-        "license": "Apache-2.0", "dimensions": 2, "sha256": digest(model / "vocabulary.json")}), encoding="utf-8")
     service = clients.Fixture(binary.parent, base, cli=cli)
     try:
         require_source_change_contract(service)
@@ -641,39 +732,34 @@ def fixture(binary, base, count, trials, metrics_module, detail="balanced", cli=
     assert service.binary == binary
     with service:
         service.register("qualification", root, state)
+        if service.named_index_scope:
+            # Folder setup starts its initial publication. Settle that work
+            # before reviewing the source roster that the next index will use.
+            service.job("qualification", "index")
         add_fixture_root(service, "qualification", "specs", alias)
         service.configure("qualification", {"operation": "detail", "level": detail})
-        service.configure("qualification", {"operation": "install_model", "directory": str(model)})
         service.job("qualification", "index")
-        deadline = time.monotonic() + 300
-        while True:
-            status = service.published_status("qualification", deadline)
-            readiness = clients.semantic_readiness(status)
-            assert readiness["state"] != "failed", "Semantic work explicitly failed"
-            if readiness["state"] == "ready" and readiness["completed_artifacts"] == count + 8:
-                break
-            assert time.monotonic() < deadline, readiness
-            time.sleep(0.05)
+        service.make_available_to_agents("qualification")
+        status = service.published_status("qualification")
+        assert status["files"] == count + len(sources) + 1, status
         cases = [dict(case, source_sha256=digest(
             alias / case["expected"].removeprefix("@specs/")
             if case["expected"].startswith("@specs/") else root / case["expected"])) for case in CASES]
         oracle = freeze_source_oracle(service, "qualification", [(root, ""), (alias, "@specs/")])
-        measurement.update(source_oracle=oracle_receipt(oracle), semantic_status=deepcopy(status))
+        measurement.update(source_oracle=oracle_receipt(oracle), discovery_status=deepcopy(status))
         modes = {}
         publications = set()
-        for disabled in (True, False):
-            service.configure("qualification", {"operation": "usage", "mode": "disabled" if disabled else "aggregates_only"})
+        for sample in ("native_first", "native_second"):
             session = open_session(service, "qualification")
             session.source_oracle = oracle
             try:
-                usage = "usage_disabled" if disabled else "usage_enabled"
-                cold = [capture(session, cases[0], usage + "/cold")]
-                warm = [capture(session, case, usage + "/warm", trial) for trial in range(trials) for case in cases]
+                cold = [capture(session, cases[0], sample + "/cold")]
+                warm = [capture(session, case, sample + "/warm", trial) for trial in range(trials) for case in cases]
                 publications.add(session.publication)
                 resources = session.counters(metrics_module, binary)
             finally:
                 session.close()
-            modes["usage_disabled" if disabled else "usage_enabled"] = {"cold": stats(cold), "warm": stats(warm),
+            modes[sample] = {"cold": stats(cold), "warm": stats(warm),
                 "process_counters": resources, "judgments": warm[:len(CASES)], "attempts": warm, "cold_attempts": cold}
         def concurrent(ordinal):
             session = open_session(service, "qualification")
@@ -686,11 +772,11 @@ def fixture(binary, base, count, trials, metrics_module, detail="balanced", cli=
             parallel = list(pool.map(concurrent, range(8)))
         publications.update(record["publication"] for record in parallel)
         if len(publications) != 1:
-            raise AssertionError("usage modes/processes observed different fixture publications")
+            raise AssertionError("native measurement sessions observed different fixture publications")
         modes["four_https_clients" if service.single_image else "four_processes"] = {**stats(parallel), "attempts": parallel}
         measurement.update(publication=publications.pop(),
                 source_hashes={case["expected"]: case["source_sha256"] for case in cases},
-                modes=modes, usage=json.loads(service.run(*service.management_arguments("qualification"), "usage", "report").stdout)["report"],
+                modes=modes,
                 complete=all(row["status"] == "ok" for row in measurement["attempts"]))
         return measurement
 
@@ -732,8 +818,8 @@ def index_controls(service, root, source_hashes, publication, control):
             "basis": "Explicit source-job elapsed time and exact-job native progress, after query samples. Semantic drain time is separate; no inference or physical-I/O claim."}
 
 
-def representative_fixture(binary, base, corpus, corpus_hash, trials, detail, model, measurement=None, cli=None):
-    """Measure actual pinned-model results; misses remain measurements, not test failures."""
+def representative_fixture(binary, base, corpus, corpus_hash, trials, detail, measurement=None, cli=None):
+    """Measure lexical results; misses remain measurements, not test failures."""
     root, state = base / "root", base / "index-data"
     root.mkdir(parents=True)
     state.mkdir()
@@ -744,36 +830,22 @@ def representative_fixture(binary, base, corpus, corpus_hash, trials, detail, mo
     source_hashes = {name: digest(root / name) for name in corpus["sources"]}
     records = [{"case": case["id"], "mode": mode, "split": case["split"], "family": case["family"],
                 "trial": trial, "input": deepcopy(case), "status": "not_run"}
-               for trial in range(trials) for case in corpus.get("queries", []) for mode in case["modes"]]
+               for trial in range(trials) for case in corpus.get("queries", []) for mode in case["modes"] if mode == "lexical"]
     measurement = measurement if measurement is not None else {}
-    measurement.update(schema="airk.relevance-measurement/1", corpus_sha256=corpus_hash,
+    measurement.update(schema="airk.relevance-measurement/2", corpus_sha256=corpus_hash,
                        source_hashes=source_hashes, attempts=records, scheduled_attempts=len(records),
                        read_budget=deepcopy(native_read_budget()), complete=False)
     service = clients.Fixture(binary.parent, base, cli=cli)
     with service:
         service.register("relevance", root, state)
-        # Use the paired helper's canonical default object identity. Reimporting
-        # an equivalent manifest with different JSON bytes is a custom identity,
-        # which the existing semantic-upgrade guard deliberately does not adopt.
-        print("Relevance fixture: prepare paired offline model", flush=True)
-        service.job("relevance", "setup-model")
         service.configure("relevance", {"operation": "detail", "level": detail})
-        service.configure("relevance", {"operation": "usage", "mode": "disabled"})
         service.job("relevance", "index")
-        print("Relevance fixture: wait for complete semantic publication", flush=True)
-        deadline = time.monotonic() + 300
-        while True:
-            status = service.published_status("relevance", deadline)
-            measurement["semantic_status"] = deepcopy(status)
-            readiness = clients.semantic_readiness(status)
-            assert readiness["state"] != "failed", "Pinned-model semantic work failed"
-            if readiness["state"] == "ready" and readiness["completed_artifacts"] == len(source_hashes):
-                break
-            assert time.monotonic() < deadline, readiness
-            time.sleep(0.05)
+        service.make_available_to_agents("relevance")
+        status = service.published_status("relevance")
+        assert status["files"] == len(source_hashes), status
         oracle = freeze_source_oracle(service, "relevance", [(root, "")])
         measurement["source_oracle"] = oracle_receipt(oracle)
-        measurement["semantic_status"] = deepcopy(status)
+        measurement["discovery_status"] = deepcopy(status)
         session = open_session(service, "relevance")
         session.source_oracle = oracle
         try:
@@ -795,11 +867,8 @@ def representative_fixture(binary, base, corpus, corpus_hash, trials, detail, mo
         assert source_hashes == {name: digest(root / name) for name in source_hashes}, "Relevance sources changed"
         controls = (index_controls(service, root, source_hashes, session.publication, corpus["index_control"])
                     if corpus.get("index_control") else {"state": "not_configured"})
-    measurement.update({"schema": "airk.relevance-measurement/1", "corpus_sha256": corpus_hash,
+    measurement.update({"schema": "airk.relevance-measurement/2", "corpus_sha256": corpus_hash,
             "source_hashes": source_hashes, "publication": session.publication,
-            "verification_manifest_sha256": digest(model / "model.json"),
-            "model_manifest": json.loads((model / "model.json").read_text(encoding="utf-8")),
-            "model_source": "Native service bundled default; --model-dir independently verifies the same catalog-pinned manifest and assets, not a reimported model identity.",
             "ranking_unit": corpus["ranking_unit"], "judgment_scope": corpus["judgment_scope"],
             "limit": 10, "max_bytes": 65536, "attempts": records,
             "compact_plan_probe": plan_probe,
@@ -818,47 +887,17 @@ def main():
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--detail", choices=("balanced", "agent_lean", "essential", "detailed"),
                         default="balanced", help="Explicit evidence mode under test")
-    parser.add_argument("--corpus", type=Path, help="Original graded corpus; separate from synthetic static-vector qualification")
-    parser.add_argument("--model-dir", type=Path, help="Verified pinned offline model directory, required with --corpus")
+    parser.add_argument("--corpus", type=Path, help="Original graded corpus; separate from synthetic lexical qualification")
     args = parser.parse_args()
     if not 2 <= args.trials <= 30:
         parser.error("trials must be 2..30")
-    if bool(args.corpus) != bool(args.model_dir):
-        parser.error("--corpus and --model-dir must be supplied together")
-    corpus, corpus_hash, model = None, None, None
-    if args.corpus:
-        corpus, corpus_hash = judgments.load(args.corpus)
-        provisioner_spec = importlib.util.spec_from_file_location("pinned_model", Path(__file__).with_name("provision-local-model.py"))
-        provisioner = importlib.util.module_from_spec(provisioner_spec)
-        provisioner_spec.loader.exec_module(provisioner)
-        model = args.model_dir.resolve(strict=True)
-        manifest = json.loads((model / "model.json").read_text(encoding="utf-8"))
-        profile = next((p for p in provisioner.CATALOG["profiles"] if p["manifest"] == manifest), None)
-        if profile is None:
-            parser.error("--model-dir must contain one catalog-pinned MiniLM profile")
-        provisioner.provision(model, profile=profile)
+    corpus, corpus_hash = judgments.load(args.corpus) if args.corpus else (None, None)
     binary = args.binary.resolve(strict=True)
-    # A split pair: model-catalog is an airk user command; airk answers
-    # --version only behind the U93 interim selector.
     cli = clients.split_cli(binary, args.airkctl)
-    if corpus:
-        if cli:
-            # Split airk answers model-catalog only from a running service; the offline
-            # service-image smoke names the selected profile, as package-native.py reads it.
-            smoke = json.loads(subprocess.check_output(
-                [str(binary), "--verify-model-smoke"], text=True, encoding="utf-8", timeout=120))
-            selected_profile = clients.verify_model_smoke(smoke)["profile"]
-            selected = [p for p in provisioner.CATALOG["profiles"] if p["id"] == selected_profile]
-            runtime_manifest = selected[0]["manifest"] if len(selected) == 1 else None
-        else:
-            runtime_manifest = json.loads(subprocess.check_output(
-                [str(binary), "model-catalog"], text=True, encoding="utf-8", timeout=15))["bundled_model"]["manifest"]
-        if runtime_manifest != manifest:
-            parser.error("--model-dir must match this runtime's selected bundled profile")
     spec = importlib.util.spec_from_file_location("scale_metrics", Path(__file__).with_name("benchmark-scale.py"))
     metrics = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(metrics)
-    report = {"schema": "airk-retrieval-qualification/1", "source": source_identity(), "index_detail": args.detail,
+    report = {"schema": "airk-retrieval-qualification/2", "source": source_identity(), "index_detail": args.detail,
         "binary_sha256": digest(binary), "binary_version": subprocess.check_output(
             [str(binary), *(clients.INTERIM_SELECTOR if cli else ()), "--version"], text=True, timeout=15).strip(),
         "airkctl_sha256": digest(cli) if cli else None,
@@ -868,7 +907,7 @@ def main():
         "source_binding": "Observed checkout and binary digests must stay stable during this run. Local dirty-tree receipts do not prove binary build provenance; CI associates a clean checkout with its build.",
         "ranking_units": "Top five returned chunks, with each fixed judgment requiring its expected path and any expected text. Repeated paths retain their chunk rank.",
         "process_cleanup": "Modern HTTPS sessions send DELETE and close their sockets; historical MCP children must exit after EOF; each owned service must drain. No external provider or source deletion.",
-        "scope": "Original synthetic static vectors and fixed judgments outside indexed sources. No production semantic-quality, larger-than-memory, physical-I/O, installed-editor or power-loss qualification.",
+        "scope": "Original synthetic lexical corpus and fixed judgments outside indexed sources. No general relevance, larger-than-memory, physical-I/O, installed-editor or power-loss qualification.",
         "read_budget": deepcopy(native_read_budget()), "workloads": []}
     if corpus:
         report.update(judgments_sha256=corpus_hash, ranking_units=corpus["ranking_unit"],
@@ -879,14 +918,22 @@ def main():
             retained_fixture = Path(temporary).name
             base = Path(temporary).resolve()
             if corpus:
-                report["scope"] = "Small original file-judged corpus using the pinned offline model; lexical/vector/hybrid measured separately. No installed-editor or general relevance claim."
+                report["scope"] = "Small original file-judged corpus with lexical retrieval. No installed-editor or general relevance claim."
                 report["representative"] = {}
-                representative_fixture(binary, base, corpus, corpus_hash, args.trials, args.detail, model, report["representative"], cli)
+                representative_fixture(binary, base, corpus, corpus_hash, args.trials, args.detail, report["representative"], cli)
             else:
                 report["workloads"] = [static_measurement(count, args.trials) for count in (32, 256)]
                 for measurement in report["workloads"]:
                     count = measurement["distractors"]
-                    fixture(binary, base / str(count), count, args.trials, metrics, args.detail, cli, measurement=measurement)
+                    workload = base / str(count)
+                    # The outer audited fixture prepared only its own Git
+                    # config. Each nested workload needs the same explicit
+                    # Windows inheritance before the shared Git helper runs.
+                    if expected_sid := os.environ.get("AIRK_PRIVATE_CENSUS_EXPECTED_SID"):
+                        clients.check_windows_client_fixture(base, workload, expected_sid, created=False)
+                        workload.mkdir()
+                        clients.check_windows_client_fixture(base, workload, expected_sid, created=True, prepare_git=True)
+                    fixture(binary, workload, count, args.trials, metrics, args.detail, cli, measurement=measurement)
     except (AssertionError, RuntimeError, TimeoutError, OSError, ValueError, KeyError, TypeError) as error:
         report["failure_class"] = type(error).__name__
         if retained_fixture is not None:

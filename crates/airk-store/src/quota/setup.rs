@@ -370,7 +370,7 @@ impl SetupMetadataAllowance {
         let lifecycle = existing_or_new(root, OsStr::new(Namespace::Service.lifecycle()))?;
         lifecycle
             .try_lock_shared()
-            .context("data root relocation in progress")?;
+            .context("data root is being retired")?;
         reject_retired(root)?;
         let control = root.create_dir(OsStr::new(Namespace::Service.control()))?;
         let reservations = control.create_dir(OsStr::new("reservations"))?;

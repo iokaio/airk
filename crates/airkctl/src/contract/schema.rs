@@ -45,32 +45,11 @@ pub fn document() -> serde_json::Value {
     root::<SessionEventFrame>(&mut generator, &mut roots);
     root::<ServiceStatus>(&mut generator, &mut roots);
     root::<super::SetupReceiptObservation>(&mut generator, &mut roots);
-    root::<super::Entry>(&mut generator, &mut roots);
+    root::<super::reply::CliReply>(&mut generator, &mut roots);
+    root::<airk_core::agent_clients::Entry>(&mut generator, &mut roots);
     root::<airk_core::agent_manual::AgentManualEntry>(&mut generator, &mut roots);
     root::<airk_core::agent_manual::AgentConfigRefusal>(&mut generator, &mut roots);
-    root::<airk_core::combined_reads::agent_evidence::AgentEvidence>(&mut generator, &mut roots);
     root::<airk_core::combined_reads::query_scope::IndexWatchState>(&mut generator, &mut roots);
-    root::<airk_core::service_events::workbench::WorkbenchTrailReadRequest>(
-        &mut generator,
-        &mut roots,
-    );
-    root::<airk_core::service_events::workbench::WorkbenchTrailReadOutcome>(
-        &mut generator,
-        &mut roots,
-    );
-    root::<airk_core::service_events::workbench_lifecycle::WorkbenchOwnerEvent>(
-        &mut generator,
-        &mut roots,
-    );
-    root::<airk_core::service_events::workbench_lifecycle::WorkbenchTurnSnapshot>(
-        &mut generator,
-        &mut roots,
-    );
-    root::<super::workbench_admission::WorkbenchAdmissionRequest>(&mut generator, &mut roots);
-    root::<super::workbench_owner::WorkbenchOwnerRequestFrame>(&mut generator, &mut roots);
-    root::<super::workbench_owner::WorkbenchOwnerOutputFrame>(&mut generator, &mut roots);
-    root::<super::workbench_agent::WorkbenchAgentRequestFrame>(&mut generator, &mut roots);
-    root::<super::workbench_agent::WorkbenchAgentReplyFrame>(&mut generator, &mut roots);
     let definitions: std::collections::BTreeMap<String, serde_json::Value> = generator
         .definitions()
         .iter()

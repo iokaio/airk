@@ -40,12 +40,9 @@ function checkOperations() {
   const admin = new Set(
     table.operations.filter((row) => row.surfaces.includes('admin')).map((row) => row.operation),
   );
-  // The single pure C9/browser UI catalog retains the exact pre-migration OPS.
-  const source = readFileSync(join(here, '../vscode/src/adminUiContract.ts'), 'utf8');
-  const block = source.match(/export const OPS = \{([\s\S]*?)\} as const;/);
-  if (!block) throw new Error('adminUiContract.ts: OPS table not found');
-  const used = [...block[1].matchAll(/'([a-z_]+\.[a-z_]+)'/g)].map((m) => m[1]);
-  if (used.length === 0) throw new Error('adminUiContract.ts: OPS table is empty');
+  const block = readFileSync(join(here, 'src/operations.ts'), 'utf8').match(/export const CALLS = \{([\s\S]*?)\} as const;/);
+  const used = [...(block?.[1] ?? '').matchAll(/'([a-z_]+\.[a-z_]+|airk\.search-expression\/1)'/g)].map((m) => m[1]);
+  if (used.length === 0) throw new Error('src/operations.ts: CALLS has no operations');
   const missing = used.filter((op) => !admin.has(op));
   if (missing.length > 0) {
     throw new Error(`operations without an admin surface in ${operationsFixture}: ${missing.join(', ')}`);

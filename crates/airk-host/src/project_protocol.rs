@@ -73,28 +73,23 @@ pub enum Command {
     Renew {
         identity: WorkerIdentity,
     },
+    #[serde(rename = "activate_v2")]
     Activate {
         identity: WorkerIdentity,
         allowance: QueryAllowance,
-        pool: Option<Box<crate::embedding_pool_protocol::Access>>,
-        #[serde(default)]
-        pool_pending: bool,
-    },
-    ConfigurePool {
-        identity: WorkerIdentity,
-        pool: Option<Box<crate::embedding_pool_protocol::Access>>,
-        #[serde(default)]
-        pool_pending: bool,
     },
     RunJob {
         identity: WorkerIdentity,
         allowance: airk_core::service_resources::WorkAllowance,
+        /// How the folder was watched before this job. A scan records it, so that
+        /// later reports can be ordered against it.
+        watch: Option<airk_core::index_freshness::WatchOpening>,
     },
     WorkStatus {
         identity: WorkerIdentity,
         control: Option<WorkControl>,
         keep_for_maintenance: bool,
-        freshness: Option<Box<airk_core::changes::FreshnessObservation>>,
+        freshness: Option<Box<airk_core::index_freshness::SourceObservation>>,
     },
     Grant {
         caller: Incarnation,
@@ -135,7 +130,6 @@ pub enum Reply {
     QueriesConfigured,
     Renewed,
     Activated,
-    PoolConfigured,
     WorkAccepted,
     WorkStatus {
         #[serde(flatten)]
@@ -215,7 +209,7 @@ pub struct Query {
 #[cfg(test)]
 #[test]
 fn query_preserves_ordinary_bytes_and_refuses_retired_allocations() -> serde_json::Result<()> {
-    let ordinary = r#"{"frontend":null,"tool":"airk_status","arguments":{},"native":null,"status_receipt":{}}"#;
+    let ordinary = r#"{"frontend":null,"tool":"airk_status","arguments":{},"native":null,"status_receipt":{"schema":"airk.status.receipt/2"}}"#;
     let query: Query = serde_json::from_str(ordinary)?;
     assert_eq!(serde_json::to_string(&query)?, ordinary);
     for field in ["context_partition", "answer_partition"] {
@@ -261,31 +255,6 @@ pub fn role(worker: Incarnation) -> String {
 #[cfg(test)]
 mod helper_admission_tests {
     use super::*;
-
-    #[test]
-    fn source_yield_control_requires_an_explicit_compatible_private_frame() -> anyhow::Result<()> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct PreviousControl {
-            #[serde(rename = "grant")]
-            _grant: Incarnation,
-            #[serde(rename = "paused")]
-            _paused: bool,
-            #[serde(rename = "canceled")]
-            _canceled: bool,
-        }
-        let mut frame = serde_json::json!({
-            "grant":Incarnation::from_bytes([9;16]), "paused":false, "canceled":false
-        });
-        assert!(serde_json::from_value::<WorkControl>(frame.clone()).is_err());
-        frame["yield_to_source"] = true.into();
-        let current: WorkControl = serde_json::from_value(frame.clone())?;
-        assert!(current.yield_to_source);
-        assert!(serde_json::from_value::<PreviousControl>(frame.clone()).is_err());
-        frame["yield_to_source"] = "true".into();
-        assert!(serde_json::from_value::<WorkControl>(frame).is_err());
-        Ok(())
-    }
 
     #[test]
     fn scoped_private_commands_require_explicit_contract_and_worker_identity() {
@@ -348,61 +317,6 @@ mod helper_admission_tests {
         assert!(!serde_json::to_string(&proof)?.contains(nonce_text));
         Ok(())
     }
-
-    #[test]
-    fn legacy_activation_and_pool_updates_never_invent_pending_authority() -> anyhow::Result<()> {
-        let identity = WorkerIdentity {
-            service: Incarnation::from_bytes([1; 16]),
-            worker: Incarnation::from_bytes([2; 16]),
-            project: ProjectBinding::from_bytes([3; 32]),
-            fencing_generation: 1,
-        };
-        for (kind, body) in [
-            (
-                "activate",
-                serde_json::json!({"identity":identity,"allowance":{"concurrent_queries":1,"response_bytes":airk_core::service::MAX_FRAME_BYTES},"pool":null}),
-            ),
-            (
-                "configure_pool",
-                serde_json::json!({"identity":identity,"pool":null}),
-            ),
-        ] {
-            let mut frame = serde_json::json!({});
-            frame[kind] = body;
-            let command: Command = serde_json::from_value(frame.clone())?;
-            assert!(matches!(
-                command,
-                Command::Activate {
-                    pool: None,
-                    pool_pending: false,
-                    ..
-                } | Command::ConfigurePool {
-                    pool: None,
-                    pool_pending: false,
-                    ..
-                }
-            ));
-            let mut pending = frame.clone();
-            pending[kind]["pool_pending"] = true.into();
-            let command: Command = serde_json::from_value(pending)?;
-            assert!(matches!(
-                command,
-                Command::Activate {
-                    pool: None,
-                    pool_pending: true,
-                    ..
-                } | Command::ConfigurePool {
-                    pool: None,
-                    pool_pending: true,
-                    ..
-                }
-            ));
-            let mut invalid = frame;
-            invalid[kind]["pool_pending"] = "true".into();
-            assert!(serde_json::from_value::<Command>(invalid).is_err());
-        }
-        Ok(())
-    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -411,12 +325,12 @@ pub struct WorkControl {
     pub grant: Incarnation,
     pub paused: bool,
     pub canceled: bool,
-    pub yield_to_source: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkObservation {
+    pub schema: WorkObservationSchema,
     pub active: Option<Incarnation>,
     pub finished: Option<Incarnation>,
     pub maintenance: Option<airk_core::service::MaintenanceObservation>,
@@ -427,4 +341,10 @@ pub struct WorkObservation {
     pub failure: Option<crate::service_logs::JobFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integrity_observation_failure: Option<String>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+pub enum WorkObservationSchema {
+    #[serde(rename = "airk.worker.work-observation/2")]
+    V2,
 }

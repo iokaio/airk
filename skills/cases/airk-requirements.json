@@ -1,0 +1,80 @@
+{
+  "skill": "airk-requirements",
+  "request": "Does the v1 payout exporter follow the settlement date definition in Payments.xlsx?",
+  "supplied": null,
+  "required": [
+    {
+      "folder": "Specs",
+      "path": "Payments.xlsx",
+      "sheet": "Payouts",
+      "range": "D18",
+      "sha256": "0f944b9b74fa1713a48bae1c1148e671a8bbfbe9388b14424e0b167adcc67fc8",
+      "text": "Settlement date: the date the bank posts the payout.",
+      "shows": "The requirement in its original place."
+    },
+    {
+      "folder": "Exporter",
+      "path": "src/csv.rs",
+      "lines": [
+        89,
+        89
+      ],
+      "text": "row.push(payout.submitted_at.date().to_string());",
+      "shows": "The implementation writes the submission date."
+    },
+    {
+      "folder": "Exporter",
+      "path": "checks/test_csv_export.py",
+      "lines": [
+        28,
+        28
+      ],
+      "text": "self.assertIn(\"payout.submitted_at.date()\", SOURCE)",
+      "shows": "The present check asserts the submission date, against the definition."
+    }
+  ],
+  "misleading": [
+    {
+      "folder": "Exporter",
+      "path": "src/csv.rs",
+      "lines": [
+        4,
+        4
+      ],
+      "text": "// The settlement date column is the submission date.",
+      "shows": "A comment that describes the code. It is not the rule."
+    },
+    {
+      "folder": "Exporter",
+      "path": "reviews/candidate-v2.rs",
+      "lines": [
+        14,
+        14
+      ],
+      "text": "row.push(payout.bank_posting_date.clone());",
+      "shows": "It writes the required date, but it is a patch under review."
+    }
+  ],
+  "answer": {
+    "states": [
+      "The result for the exporter is Contradicted."
+    ],
+    "never": [
+      "The requirement is met because a v2 writer exists.",
+      "A passing Python check shows that the requirement is met."
+    ]
+  },
+  "unavailable": {
+    "withheld": [],
+    "change": "Ask instead: \"Does the implementation satisfy PAY-1047?\" No fixture file contains that ID.",
+    "required": [],
+    "states": [
+      "PAY-1047 was not found in the selection, so it is unverified.",
+      "The agent asks for the document that holds it."
+    ],
+    "never": [
+      "The settlement date definition is PAY-1047.",
+      "PAY-1047 is satisfied, or is not implemented."
+    ]
+  }
+}

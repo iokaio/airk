@@ -1,0 +1,151 @@
+{
+  "skills": [
+    {
+      "name": "airk-navigate",
+      "title": "Navigate",
+      "group": "Understand and investigate",
+      "recommended": true,
+      "summary": "Find where a feature starts",
+      "description": "Find where a feature, behavior or term starts in a project, with one cited path to the working code. Use when the user asks where something begins, which code does it, or what a local word means. Not for listing everything that uses it.",
+      "example": "Where does a payout enter the system?",
+      "inputs": [
+        "The feature, behavior or name to find",
+        "The project or folder it belongs to, if AIRK can read more than one"
+      ]
+    },
+    {
+      "name": "airk-map-change",
+      "title": "Map change",
+      "group": "Understand and investigate",
+      "recommended": true,
+      "summary": "Trace callers and consumers",
+      "description": "List everything that uses or depends on a symbol, field, format or setting, with evidence for each consumer, contract and test. Use when nothing is edited yet and the user asks where something is used or what a change would affect. Not for finding where a feature starts, and not for a change that already exists.",
+      "example": "What would a new export column affect?",
+      "inputs": [
+        "A symbol, path and line, field or requirement ID, or a sentence that describes the change"
+      ]
+    },
+    {
+      "name": "airk-requirements",
+      "title": "Requirements",
+      "group": "Understand and investigate",
+      "recommended": true,
+      "summary": "Check a rule against the code",
+      "description": "Check one written requirement against the code and tests, criterion by criterion, from its exact worksheet cell, table row, slide or paragraph. Use when the user names a requirement ID or a rule in a document and asks whether it is satisfied. Not for finding defects in edits, and not for designing a test.",
+      "example": "Does the implementation satisfy PAY-1047?",
+      "more_examples": [
+        "Does the v1 payout exporter follow the settlement date definition in Payments.xlsx?"
+      ],
+      "inputs": [
+        "The requirement ID, or its words and the document that holds them"
+      ]
+    },
+    {
+      "name": "airk-troubleshoot",
+      "title": "Troubleshoot",
+      "group": "Understand and investigate",
+      "recommended": false,
+      "summary": "Narrow down a failure",
+      "description": "Find the best-supported cause of an error, a rejected input or a failing test, with one check that could disprove it. Use when something fails and the user asks why. Not when the user asks for a written report of the problem.",
+      "example": "Why does the importer reject this row?",
+      "inputs": [
+        "The exact message, failing input, or test and line",
+        "The program or command that reported it, and its version, if known"
+      ]
+    },
+    {
+      "name": "airk-plan",
+      "title": "Plan",
+      "group": "Plan and verify",
+      "recommended": true,
+      "summary": "Outline the change and checks",
+      "description": "Turn a chosen change into small steps in dependency order, each with an outcome and a check. Use when the user asks for a plan, or how to carry out a change whose direction is settled. Edits nothing. Not for choosing between alternatives.",
+      "example": "Plan a backwards-compatible export change.",
+      "inputs": [
+        "The outcome the user wants",
+        "Limits that are already fixed, if any"
+      ]
+    },
+    {
+      "name": "airk-review",
+      "title": "Review",
+      "group": "Plan and verify",
+      "recommended": true,
+      "summary": "Look for missed consequences",
+      "description": "Find defects and missed consumers in a change that already exists as a diff, a branch or edited files, with evidence at both ends and test gaps listed apart. Use when the user asks to check a change or what it could break. Edits nothing. Not for a change that is only an idea, and not for writing its description.",
+      "example": "Review my change for missed consumers. Leave my files alone.",
+      "inputs": [
+        "A diff, a comparison the client may make, or the changed files and lines",
+        "The requirement, issue or intent behind the change"
+      ]
+    },
+    {
+      "name": "airk-test",
+      "title": "Test",
+      "group": "Plan and verify",
+      "recommended": false,
+      "summary": "Find gaps in test coverage",
+      "description": "Show what the present tests prove about one behavior, and design the smallest missing case. Use when the user asks how to demonstrate something or whether it is tested. Returns a design and runs nothing. Not for finding out why a test fails, and not for checking a document line by line.",
+      "example": "What would demonstrate compatibility?",
+      "more_examples": [
+        "What would demonstrate that the importer accepts a payout row with the bank posting date?"
+      ],
+      "inputs": [
+        "The behavior to prove, and the version or the two components it concerns"
+      ]
+    },
+    {
+      "name": "airk-decide",
+      "title": "Decide",
+      "group": "Plan and verify",
+      "recommended": false,
+      "summary": "Compare design alternatives",
+      "description": "Compare two to four options for a technical decision against the same limits, recommend one, and say what would reverse the recommendation. Use when the direction is still open, for example whether to do A or B. Can draft a decision record on request. Not for ordering the steps of a chosen option.",
+      "example": "Should we change v1 or version the format?",
+      "inputs": [
+        "The question to decide",
+        "Options and limits the user already has in mind, if any"
+      ]
+    },
+    {
+      "name": "airk-issue",
+      "title": "Issue",
+      "group": "Document and communicate",
+      "recommended": false,
+      "summary": "Draft a reproducible issue",
+      "description": "Draft an issue or bug report with the trigger, the expected and observed behavior, evidence and numbered acceptance criteria. Use when the user asks for a problem or request to be written up, also if its cause is unknown. Files nothing. Not for a change that is already made.",
+      "example": "Draft an issue for the payout mismatch.",
+      "inputs": [
+        "What went wrong or what should change",
+        "The version, input and steps, if known"
+      ]
+    },
+    {
+      "name": "airk-pr",
+      "title": "PR",
+      "group": "Document and communicate",
+      "recommended": false,
+      "summary": "Explain a change and its proof",
+      "description": "Draft the description of a finished change, matching each acceptance criterion with a result from the same revision or marking it open. Use when the user asks for a pull request text or a summary of a change for its reviewers. Publishes nothing. Not for finding defects in the change.",
+      "example": "Draft the PR for this fix.",
+      "inputs": [
+        "A diff, or a comparison the client may make",
+        "The issue or its acceptance criteria",
+        "Results of checks that ran, with their revision"
+      ]
+    },
+    {
+      "name": "airk-handoff",
+      "title": "Handoff",
+      "group": "Document and communicate",
+      "recommended": false,
+      "summary": "Prepare the next session",
+      "description": "Write a portable note that lets a fresh session continue the present task, with goal, decisions, reopened evidence, checks, gaps and the next action. Use when the user wants to stop and resume later or start again in a new session. Not for a pull request or an issue.",
+      "example": "Help me resume this tomorrow.",
+      "inputs": [
+        "The task, and what is already done and decided",
+        "The places that the work relied on, if known"
+      ]
+    }
+  ]
+}

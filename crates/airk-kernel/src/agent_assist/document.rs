@@ -5,33 +5,76 @@ use airk_core::{
     Artifact, Chunk, DocumentLocation, Fact,
     agent_assist::{
         document::{
-            CellRange, DOCUMENT_SCHEMA, DocumentExcerpt, DocumentOutcome, DocumentReply,
-            DocumentRequest, TIME_LIMIT, document_error,
+            CONTINUATION_PREFIX, DOCUMENT_SCHEMA, DocumentExcerpt, DocumentOutcome, DocumentReply,
+            DocumentRequest, TIME_LIMIT, UnavailableContent, UnavailableKind, continuation_parts,
+            document_error,
         },
         tools::{AgentToolErrorCode::*, LimitReached},
     },
-    identity::{RevisionToken, framed_digest},
+    identity::{RevisionToken, Sha256Digest, framed_digest},
     scoped_reads::ScopeReadRefused,
     verification::{DEFAULT_BYTES, SourceCheckState},
 };
 use airk_store::current::CurrentRead;
 use anyhow::{Context, Result};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     path::Path,
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+mod tests;
+mod worksheet;
+
+/// The original deadline of one read. Every loop over the document ticks it once a
+/// step, so a test can count the work of a page or end it at any step.
+struct Clock<'c> {
+    expired: &'c dyn Fn() -> bool,
+}
+
+impl Clock<'_> {
+    /// `None` when the deadline has passed.
+    fn tick(&self) -> Option<()> {
+        (!(self.expired)()).then_some(())
+    }
+}
+
 impl Kernel {
+    /// One page of an indexed document in at most `max_bytes` of serialized
+    /// reply, which T10's own cap may lower. `bound` ties the excerpt token to
+    /// the caller's request and scope (`evidence_read::document_binding`).
     pub fn read_document(
         &self,
         request: &DocumentRequest,
+        bound: Sha256Digest,
+        max_bytes: usize,
         deadline: Instant,
+    ) -> Result<DocumentReply> {
+        request.validate()?;
+        self.check_document_time(deadline)?;
+        let read = self.current_reader().map_err(document_read_error)?;
+        self.document_from(&read, request, bound, max_bytes, deadline, &|stop| {
+            Instant::now() >= stop
+        })
+    }
+
+    /// The same page from the publication that the caller already reads. The
+    /// reply names that publication, and a later one does not end the read.
+    /// `past` says whether the time for looking through the document is over.
+    pub(super) fn document_from(
+        &self,
+        read: &CurrentRead,
+        request: &DocumentRequest,
+        bound: Sha256Digest,
+        max_bytes: usize,
+        deadline: Instant,
+        past: &dyn Fn(Instant) -> bool,
     ) -> Result<DocumentReply> {
         let started = Instant::now();
         let deadline = deadline.min(started + TIME_LIMIT);
         request.validate()?;
         self.check_document_time(deadline)?;
-        let read = self.current_reader().map_err(document_read_error)?;
         read.require_path(&request.path)
             .map_err(document_read_error)?;
         let current = revision(read.token().map_err(document_read_error)?);
@@ -40,7 +83,7 @@ impl Kernel {
             .map_err(document_read_error)?
             .ok_or_else(|| document_error(missing_document(&request.path)))?;
         let source = self
-            .document_source(&read, &request.path)
+            .document_source(read, &request.path)
             .map_err(document_read_error)?;
         let attribution = self
             .scoped_source_attribution(&source.root, &source.relative_path)
@@ -56,7 +99,7 @@ impl Kernel {
             return Err(document_error(UseFileTools).into());
         }
         self.verify_document(&compact, &source, deadline)?;
-        let binding = document_binding(&read, current, request)?;
+        let binding = document_binding(&bound, current, request)?;
         let position = Position::decode(request.continuation.as_deref(), &binding)?;
         let artifact = read
             .load_retained_bounded(&compact, 64 * 1024 * 1024)
@@ -68,26 +111,32 @@ impl Kernel {
         let elapsed = started.elapsed();
         let reserve = elapsed.clamp(Duration::from_millis(100), Duration::from_secs(2));
         let scan_deadline = deadline.checked_sub(reserve).unwrap_or(started);
-        let mut reply = document_page(
+        let max_bytes = max_bytes.min(request.max_bytes());
+        let reply = document_page(
             &artifact,
             request,
             current,
             position,
             &binding,
-            scan_deadline,
+            max_bytes,
+            &Clock {
+                expired: &|| past(scan_deadline),
+            },
         )?;
+        // A page that ends for size where it began would never end.
+        if matches!(reply.limit_reached, Some(LimitReached::Size))
+            && reply.continuation == Some(position.encode(&binding))
+        {
+            return Err(document_error(InvalidInput).into());
+        }
+        // Whatever form the page took, it is not longer than was asked for.
+        if serde_json::to_vec(&reply)?.len() > max_bytes {
+            return Err(document_error(InvalidInput).into());
+        }
         self.verify_document(&compact, &source, deadline)?;
-        // The document contract checks the live head after its second saved-source check.
-        let now = self.open_current_reader().map_err(document_read_error)?;
-        now.require_path(&request.path)
-            .map_err(document_read_error)?;
-        if revision(now.token().map_err(document_read_error)?) != current {
-            return Err(document_error(Stale).into());
-        }
+        // A permission that was withdrawn during the read still refuses it.
+        read.token().map_err(document_read_error)?;
         self.check_document_time(deadline)?;
-        if reply.locations.is_empty() && reply.continuation.is_none() {
-            reply.outcome = DocumentOutcome::NothingFound;
-        }
         Ok(reply)
     }
 
@@ -136,8 +185,9 @@ impl Kernel {
         );
         match result.state {
             SourceCheckState::Matched => Ok(()),
-            SourceCheckState::Missing
-            | SourceCheckState::Mismatch
+            // The caller's scope admitted this path before the check began.
+            SourceCheckState::Missing => Err(document_error(SourceMissing).into()),
+            SourceCheckState::Mismatch
             | SourceCheckState::ChangedDuringCheck
             | SourceCheckState::PublicationExpired => Err(document_error(Stale).into()),
             SourceCheckState::OutOfScope => Err(document_error(ScopeRefused).into()),
@@ -155,24 +205,45 @@ fn document_read_error(error: anyhow::Error) -> anyhow::Error {
     .into()
 }
 
+/// Which reads one indexed language accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReadForm {
+    /// Lines only.
+    Code,
+    /// A document that is stored and cited by lines: a page of it, or the lines
+    /// that are asked for.
+    TextDocument,
+    /// A document whose places are blocks, sheets or slides and never lines.
+    PackagedDocument,
+}
+
+pub(super) fn read_form(language: &str) -> ReadForm {
+    match language {
+        "markdown" | "instruction-markdown" | "csv" | "tsv" | "xml" | "html" | "svg" => {
+            ReadForm::TextDocument
+        }
+        "docx" | "xlsx" | "pptx" => ReadForm::PackagedDocument,
+        _ => ReadForm::Code,
+    }
+}
+
 fn document_format(language: &str) -> bool {
-    matches!(
-        language,
-        "docx"
-            | "xlsx"
-            | "pdf"
-            | "pptx"
-            | "markdown"
-            | "instruction-markdown"
-            | "csv"
-            | "tsv"
-            | "xml"
-            | "html"
-            | "svg"
-    )
+    read_form(language) != ReadForm::Code
+}
+
+/// The error for a file that the index does not hold: a format it cannot read,
+/// or simply not indexed.
+pub(super) fn absent(path: &str) -> anyhow::Error {
+    document_error(missing_document(path)).into()
 }
 
 fn missing_document(path: &str) -> airk_core::agent_assist::tools::AgentToolErrorCode {
+    if Path::new(path)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+    {
+        return UnsupportedFormat;
+    }
     let registry = airk_ingest::adapters::registry::AdapterRegistry::baseline();
     let policy = airk_ingest::adapters::profile::ExtractionPolicy {
         version: 1,
@@ -194,26 +265,25 @@ fn missing_document(path: &str) -> airk_core::agent_assist::tools::AgentToolErro
     }
 }
 
+/// The caller's binding, the publication and the document's own selectors. It
+/// names no grant, so an unchanged request continues after a reconnect.
 fn document_binding(
-    read: &CurrentRead,
+    bound: &Sha256Digest,
     revision: RevisionToken,
     request: &DocumentRequest,
 ) -> Result<String> {
     let filters = serde_json::to_vec(&(
-        &request.path,
+        (&request.path, &request.index),
         &request.section,
-        request.page,
+        (request.slide, request.block, request.table, request.row),
         &request.sheet,
         &request.range,
+        &request.header,
         &request.phrase,
     ))?;
     Ok(framed_digest(
-        b"airk.agent.document.cursor/1",
-        &[
-            read.scope_bound_cursor_identity(&revision.to_string())
-                .as_bytes(),
-            &filters,
-        ],
+        b"airk.agent.document.cursor/2",
+        &[bound.as_bytes(), revision.to_string().as_bytes(), &filters],
     )
     .to_string())
 }
@@ -229,25 +299,19 @@ impl Position {
         let Some(token) = token else {
             return Ok(Self::default());
         };
-        let (identity, rest) = token
-            .strip_prefix("airk-doc1:")
-            .and_then(|value| value.split_once(':'))
-            .ok_or_else(|| document_error(InvalidInput))?;
-        let (row, offset) = rest
-            .split_once(':')
-            .ok_or_else(|| document_error(InvalidInput))?;
-        let position = Self {
-            row: row.parse().map_err(|_| document_error(InvalidInput))?,
-            offset: offset.parse().map_err(|_| document_error(InvalidInput))?,
-        };
+        let (identity, row, offset) =
+            continuation_parts(token).ok_or_else(|| document_error(InvalidInput))?;
         if identity != binding {
             return Err(document_error(Stale).into());
         }
-        Ok(position)
+        Ok(Self { row, offset })
     }
 
     fn encode(self, binding: &str) -> String {
-        format!("airk-doc1:{binding}:{}:{}", self.row, self.offset)
+        format!(
+            "{CONTINUATION_PREFIX}{binding}:{}:{}",
+            self.row, self.offset
+        )
     }
 }
 
@@ -257,162 +321,172 @@ fn heading_path(fact: &Fact) -> &[String] {
         .map_or(&[], |doc| doc.heading_path.as_slice())
 }
 
-fn headings(artifact: &Artifact) -> Vec<&Fact> {
-    let mut headings: Vec<_> = artifact
-        .facts
-        .iter()
-        .filter(|fact| fact.kind == "section" && !heading_path(fact).is_empty())
-        .collect();
-    headings.sort_by_key(|fact| fact.start_line);
-    headings.dedup_by_key(|fact| fact.start_line);
-    headings
+/// Indexed headings in document order, with the line where each slide ends.
+struct Headings<'a> {
+    facts: Vec<&'a Fact>,
+    slides: BTreeMap<usize, usize>,
 }
 
-fn section_span(headings: &[&Fact], at: usize) -> (usize, usize) {
-    let heading = headings[at];
-    let depth = heading_path(heading).len();
-    let end = headings[at + 1..]
-        .iter()
-        .find(|next| heading_path(next).len() <= depth)
-        .map_or(usize::MAX, |next| next.start_line - 1);
-    (heading.start_line, end)
-}
-
-fn section_filter(headings: &[&Fact], section: Option<&str>) -> Result<(usize, usize)> {
-    let Some(section) = section else {
-        return Ok((1, usize::MAX));
-    };
-    let mut matches = headings.iter().enumerate().filter(|(_, heading)| {
-        if section.contains(" / ") {
-            heading_path(heading).join(" / ") == section
-        } else {
-            heading.name == section
-        }
-    });
-    let Some((at, _)) = matches.next() else {
-        return Ok((1, 0));
-    };
-    if matches.next().is_some() {
-        return Err(document_error(InvalidInput).into());
+impl<'a> Headings<'a> {
+    fn new(artifact: &'a Artifact) -> Self {
+        let mut facts: Vec<_> = artifact
+            .facts
+            .iter()
+            .filter(|fact| fact.kind == "section" && !heading_path(fact).is_empty())
+            .collect();
+        facts.sort_by_key(|fact| fact.start_line);
+        facts.dedup_by_key(|fact| fact.start_line);
+        let slides = artifact
+            .chunks
+            .iter()
+            .filter_map(|chunk| match chunk.location {
+                DocumentLocation::Slide { number } => Some((number, chunk.end_line)),
+                _ => None,
+            })
+            .collect();
+        Self { facts, slides }
     }
-    Ok(section_span(headings, at))
+
+    /// The heading that governs `line`. A slide title governs its own slide only.
+    fn governing(&self, line: usize, location: &DocumentLocation) -> Option<usize> {
+        let at = self
+            .facts
+            .partition_point(|fact| fact.start_line <= line)
+            .checked_sub(1)?;
+        (!matches!(location, DocumentLocation::Slide { .. })
+            || self.facts[at].location == *location)
+            .then_some(at)
+    }
+
+    fn span(&self, at: usize) -> (usize, usize) {
+        let heading = self.facts[at];
+        let depth = heading_path(heading).len();
+        let mut end = self.facts[at + 1..]
+            .iter()
+            .find(|next| heading_path(next).len() <= depth)
+            .map_or(usize::MAX, |next| next.start_line - 1);
+        if let DocumentLocation::Slide { number } = &heading.location {
+            end = end.min(self.slides.get(number).copied().unwrap_or(end));
+        }
+        (heading.start_line, end)
+    }
+
+    fn section(&self, section: Option<&str>) -> Result<(usize, usize)> {
+        let Some(section) = section else {
+            return Ok((1, usize::MAX));
+        };
+        let mut matches = self.facts.iter().enumerate().filter(|(_, heading)| {
+            if section.contains(" / ") {
+                heading_path(heading).join(" / ") == section
+            } else {
+                heading.name == section
+            }
+        });
+        let Some((at, _)) = matches.next() else {
+            return Ok((1, 0));
+        };
+        if matches.next().is_some() {
+            return Err(document_error(InvalidInput).into());
+        }
+        Ok(self.span(at))
+    }
 }
 
 fn location_selected(location: &DocumentLocation, request: &DocumentRequest) -> bool {
-    if let Some(page) = request.page {
-        return matches!(location, DocumentLocation::Page { number } if *number == page);
+    let row_selected = |row: &usize| request.row.is_none_or(|wanted| wanted == *row);
+    if let Some(slide) = request.slide {
+        return matches!(location, DocumentLocation::Slide { number } if *number == slide);
     }
-    if let Some(sheet_name) = &request.sheet {
-        return matches!(location, DocumentLocation::WorksheetRow { sheet, .. } if sheet == sheet_name);
+    if let Some(block) = request.block {
+        return matches!(location, DocumentLocation::Block { number } if *number == block);
+    }
+    if let Some(wanted) = request.table {
+        return matches!(location, DocumentLocation::TableRow { table, row }
+            if *table == wanted && row_selected(row));
+    }
+    if let Some(wanted) = &request.sheet {
+        return matches!(location, DocumentLocation::WorksheetRow { sheet, row }
+            if sheet == wanted && row_selected(row));
     }
     true
 }
 
-fn worksheet_excerpts(
-    artifact: &Artifact,
-    request: &DocumentRequest,
-    phrase: Option<&str>,
-    deadline: Instant,
-    limited: &mut bool,
-) -> Option<Vec<DocumentExcerpt>> {
-    let range = request.range.as_deref().and_then(CellRange::parse);
-    let targets_row = |location: &DocumentLocation| {
-        location_selected(location, request)
-            && matches!(location, DocumentLocation::WorksheetRow { row, .. }
-                if range.is_none_or(|range| range.contains_row(*row)))
-    };
-    let mut cells = std::collections::BTreeMap::new();
-    let mut observed_rows = std::collections::BTreeSet::new();
-    for fact in &artifact.facts {
-        if Instant::now() >= deadline {
-            return None;
-        }
-        let individual = fact.kind == "table_cell";
-        if (!individual && fact.kind != "table_row") || !targets_row(&fact.location) {
-            continue;
-        }
-        let Some(document) = &fact.document else {
-            continue;
-        };
-        let Some(table) = &document.table else {
-            continue;
-        };
-        observed_rows.insert(fact.start_line);
-        let may_omit_cells = !individual && document.details_truncated;
-        *limited |= may_omit_cells;
-        for cell in &table.cells {
-            let Some(address) = &cell.address else {
-                continue;
-            };
-            if range.is_some_and(|range| !range.contains(address)) {
-                continue;
-            }
-            let key = (fact.start_line, cell.column);
-            let value = (fact, cell, document.details_truncated);
-            // Agent Lean retains exact cell addresses inside each table-row fact.
-            // Richer profiles also retain individual cells, including later columns.
-            if individual {
-                cells.insert(key, value);
-            } else {
-                cells.entry(key).or_insert(value);
-            }
-        }
-    }
-    *limited |= artifact
-        .chunks
-        .iter()
-        .any(|chunk| targets_row(&chunk.location) && !observed_rows.contains(&chunk.start_line));
-    let mut excerpts = Vec::new();
-    for (fact, cell, truncated) in cells.into_values() {
-        if Instant::now() >= deadline {
-            return None;
-        }
-        *limited |= truncated;
-        if phrase.is_some_and(|phrase| !cell.value.to_lowercase().contains(phrase)) {
-            continue;
-        }
-        excerpts.push(DocumentExcerpt {
-            text: cell.value.clone(),
-            start_line: fact.start_line,
-            end_line: fact.end_line,
-            location: fact.location.clone(),
-            heading_path: Vec::new(),
-            cell: cell.address.clone(),
-        });
-    }
-    Some(excerpts)
+/// An excerpt and the line that places it under a heading. Word table rows follow
+/// every paragraph in the index, so a row takes the place of its last paragraph.
+struct Placed {
+    anchor: usize,
+    excerpt: DocumentExcerpt,
+    /// The index cannot tell whether the workbook hides a cell of this row.
+    visibility_unknown: bool,
 }
 
 /// Use the retained native chunk ranges. A range never crosses a native locator.
 struct Chunks<'a> {
-    source: &'a [Chunk],
-    headings: &'a [&'a Fact],
+    artifact: &'a Artifact,
+    headings: &'a Headings<'a>,
     span: (usize, usize),
 }
 
 impl Chunks<'_> {
-    fn excerpts(
-        &self,
-        request: &DocumentRequest,
-        deadline: Instant,
-    ) -> Option<Vec<DocumentExcerpt>> {
-        let mut excerpts: Vec<DocumentExcerpt> = Vec::new();
-        for chunk in self.source {
-            if Instant::now() >= deadline {
-                return None;
+    fn excerpts(&self, request: &DocumentRequest, clock: &Clock) -> Option<Vec<Placed>> {
+        let mut paragraphs = BTreeMap::new();
+        for chunk in &self.artifact.chunks {
+            if let DocumentLocation::Block { number } = chunk.location {
+                paragraphs.insert(number, chunk.start_line);
             }
-            let start = self.span.0.max(chunk.start_line);
-            let end = self.span.1.min(chunk.end_line);
-            if start > end || !location_selected(&chunk.location, request) {
+        }
+        let row_blocks: BTreeMap<usize, [usize; 2]> = self
+            .artifact
+            .facts
+            .iter()
+            .filter(|fact| fact.kind == "table_row")
+            .filter_map(|fact| {
+                let blocks = fact.document.as_ref()?.table.as_ref()?.blocks?;
+                Some((fact.start_line, blocks))
+            })
+            .collect();
+        let visibility = worksheet::hidden_lines(self.artifact, request.sheet.as_deref(), clock)?;
+        let mut source: Vec<(usize, &Chunk)> = self
+            .artifact
+            .chunks
+            .iter()
+            .map(|chunk| {
+                let anchor = row_blocks
+                    .get(&chunk.start_line)
+                    .and_then(|[_, last]| paragraphs.range(..=last).next_back())
+                    .map_or(chunk.start_line, |(_, line)| *line);
+                (anchor, chunk)
+            })
+            .collect();
+        source.sort_by_key(|(anchor, chunk)| (*anchor, chunk.start_line));
+        let mut excerpts: Vec<Placed> = Vec::new();
+        for (anchor, chunk) in source {
+            clock.tick()?;
+            let moved = anchor != chunk.start_line;
+            let (start, end) = if moved {
+                (chunk.start_line, chunk.end_line)
+            } else {
+                (
+                    self.span.0.max(chunk.start_line),
+                    self.span.1.min(chunk.end_line),
+                )
+            };
+            if start > end
+                || (moved && !(self.span.0..=self.span.1).contains(&anchor))
+                || !location_selected(&chunk.location, request)
+                // The placeholder line of a slide that holds no text.
+                || (matches!(chunk.location, DocumentLocation::Slide { .. })
+                    && chunk.text.trim().is_empty())
+            {
                 continue;
             }
-            let heading = self
+            let anchor = if moved { anchor } else { start };
+            let heading_path = self
                 .headings
-                .partition_point(|fact| fact.start_line <= start);
-            let heading_path = heading
-                .checked_sub(1)
-                .map_or(&[][..], |at| heading_path(self.headings[at]));
-            let existing = excerpts.last_mut().filter(|row| {
+                .governing(anchor, &chunk.location)
+                .map_or(&[][..], |at| heading_path(self.headings.facts[at]));
+            let existing = excerpts.last_mut().filter(|placed| {
+                let row = &placed.excerpt;
                 row.location == chunk.location
                     && row.end_line + 1 == start
                     && row.heading_path == heading_path
@@ -427,22 +501,190 @@ impl Chunks<'_> {
                 DocumentLocation::Lines { .. } => DocumentLocation::Lines { start, end },
                 location => location.clone(),
             };
-            if let Some(row) = existing {
-                row.text.push_str(&text);
-                row.end_line = end;
+            let hidden = visibility.known.contains(&chunk.start_line);
+            let unknown = visibility.unknown.contains(&chunk.start_line);
+            if let Some(placed) = existing {
+                placed.excerpt.text.push_str(&text);
+                placed.excerpt.end_line = end;
+                placed.excerpt.hidden |= hidden;
+                placed.visibility_unknown |= unknown;
             } else {
-                excerpts.push(DocumentExcerpt {
-                    text,
-                    start_line: start,
-                    end_line: end,
-                    location: indexed_location,
-                    heading_path: heading_path.to_vec(),
-                    cell: None,
+                excerpts.push(Placed {
+                    anchor,
+                    visibility_unknown: unknown,
+                    excerpt: DocumentExcerpt {
+                        text,
+                        start_line: start,
+                        end_line: end,
+                        location: indexed_location,
+                        heading_path: heading_path.to_vec(),
+                        cell: None,
+                        header: None,
+                        formula: None,
+                        blocks: row_blocks.get(&chunk.start_line).copied(),
+                        hidden,
+                    },
                 });
             }
         }
         Some(excerpts)
     }
+}
+
+/// Keep each matching row. Without a native row, slide or paragraph selector, a
+/// match under a heading keeps its whole section.
+fn keep_matches(
+    excerpts: &mut Vec<Placed>,
+    headings: &Headings,
+    request: &DocumentRequest,
+    phrase: &str,
+    clock: &Clock,
+) -> Option<()> {
+    let exact = request.slide.is_some() || request.block.is_some() || request.table.is_some();
+    let mut sections: Vec<(usize, usize)> = Vec::new();
+    let mut rows = BTreeSet::new();
+    for (index, row) in excerpts.iter().enumerate() {
+        clock.tick()?;
+        if !row.excerpt.text.to_lowercase().contains(phrase) {
+            continue;
+        }
+        let heading = headings.governing(row.anchor, &row.excerpt.location);
+        let Some(at) = heading.filter(|_| !exact) else {
+            rows.insert(index);
+            continue;
+        };
+        let area = headings.span(at);
+        if let Some(last) = sections.last_mut().filter(|last| area.0 <= last.1) {
+            last.1 = last.1.max(area.1);
+        } else {
+            sections.push(area);
+        }
+    }
+    let mut index = 0;
+    excerpts.retain(|row| {
+        let at = sections.partition_point(|(start, _)| *start <= row.anchor);
+        let in_section = at
+            .checked_sub(1)
+            .is_some_and(|at| row.anchor <= sections[at].1);
+        index += 1;
+        in_section || rows.contains(&(index - 1))
+    });
+    Some(())
+}
+
+/// Content the deck links to but the index does not hold, within the selection.
+/// After a phrase selection only the slides it kept count. At most a quarter of the
+/// reply lists the content. A cut list is reported as limited.
+fn unavailable_content(
+    artifact: &Artifact,
+    request: &DocumentRequest,
+    headings: &Headings,
+    span: (usize, usize),
+    kept: Option<&[Placed]>,
+    max_bytes: usize,
+) -> Result<(Vec<UnavailableContent>, bool)> {
+    if artifact.language != "pptx" {
+        return Ok((Vec::new(), false));
+    }
+    let kept: Option<BTreeSet<usize>> = kept.map(|excerpts| {
+        excerpts
+            .iter()
+            .filter_map(|placed| match placed.excerpt.location {
+                DocumentLocation::Slide { number } => Some(number),
+                _ => None,
+            })
+            .collect()
+    });
+    let mut limited = false;
+    let mut slides: BTreeMap<usize, BTreeSet<UnavailableKind>> = BTreeMap::new();
+    for fact in &artifact.facts {
+        let DocumentLocation::Slide { number } = fact.location else {
+            continue;
+        };
+        if fact.kind != UnavailableKind::FACT
+            || !location_selected(&fact.location, request)
+            || kept.as_ref().is_some_and(|kept| !kept.contains(&number))
+            || (request.section.is_some()
+                && !headings
+                    .slides
+                    .get(&number)
+                    .is_some_and(|line| (span.0..=span.1).contains(line)))
+        {
+            continue;
+        }
+        match UnavailableKind::parse(&fact.name) {
+            Some(kind) => {
+                slides.entry(number).or_default().insert(kind);
+            }
+            None => limited = true,
+        }
+    }
+    let mut listed = Vec::new();
+    let mut bytes = 0;
+    for (number, content) in slides {
+        let row = UnavailableContent {
+            location: DocumentLocation::Slide { number },
+            cell: None,
+            content: content.into_iter().collect(),
+        };
+        bytes += serde_json::to_vec(&row)?.len() + 1;
+        if bytes > max_bytes / 4 {
+            limited = true;
+            break;
+        }
+        listed.push(row);
+    }
+    Ok((listed, limited))
+}
+
+/// Build candidate ranges and evidence gaps straight into the reply until it is full.
+/// The continuation names the next one by its indexed line and ordinal.
+fn choice_page(
+    reply: &mut DocumentReply,
+    choices: &worksheet::Choices,
+    position: Position,
+    binding: &str,
+    budget: usize,
+    clock: &Clock,
+) -> Result<()> {
+    let start = (position.row, position.offset);
+    if start != (0, 0) && !choices.holds(position.row, position.offset) {
+        return Err(document_error(InvalidInput).into());
+    }
+    // Gaps alone name no range, so such a reply stays incomplete.
+    let outcome = if choices.any_candidate() {
+        DocumentOutcome::Ambiguous
+    } else {
+        DocumentOutcome::Incomplete
+    };
+    let place = |(row, offset)| Position { row, offset };
+    let mut rest = choices.from(position.row, position.offset).peekable();
+    while let Some((at, choice)) = rest.next() {
+        if clock.tick().is_none() {
+            mark_cut(reply, place(at), binding, LimitReached::Time);
+            return Ok(());
+        }
+        let candidate = matches!(choice, worksheet::Choice::Candidate(_));
+        match choice {
+            worksheet::Choice::Candidate(range) => reply.candidates.push(range),
+            worksheet::Choice::Gap(gap) => reply.unavailable.push(gap),
+        }
+        reply.outcome = outcome;
+        match rest.peek() {
+            Some((next, _)) => mark_cut(reply, place(*next), binding, LimitReached::Size),
+            None => clear_cut(reply),
+        }
+        if serde_json::to_vec(&reply)?.len() > budget {
+            if candidate {
+                reply.candidates.pop();
+            } else {
+                reply.unavailable.pop();
+            }
+            mark_cut(reply, place(at), binding, LimitReached::Size);
+            return Ok(());
+        }
+    }
+    Ok(())
 }
 
 fn document_page(
@@ -451,7 +693,8 @@ fn document_page(
     revision: RevisionToken,
     position: Position,
     binding: &str,
-    deadline: Instant,
+    max_bytes: usize,
+    clock: &Clock,
 ) -> Result<DocumentReply> {
     let mut reply = DocumentReply {
         schema: DOCUMENT_SCHEMA.into(),
@@ -463,76 +706,65 @@ fn document_page(
         limit_reached: None,
         continuation: None,
         indexed_detail_limited: false,
+        candidates: Vec::new(),
+        hidden_cells_omitted: false,
+        unavailable: Vec::new(),
     };
-    if request.page.is_some() && artifact.language != "pdf"
+    if request.slide.is_some() && artifact.language != "pptx"
+        || (request.block.is_some() || request.table.is_some()) && artifact.language != "docx"
         || request.sheet.is_some() && artifact.language != "xlsx"
         || request.section.is_some() && artifact.language == "xlsx"
     {
         return Err(document_error(InvalidInput).into());
     }
-    if Instant::now() >= deadline {
+    if clock.tick().is_none() {
         mark_cut(&mut reply, position, binding, LimitReached::Time);
         return Ok(reply);
     }
     let phrase = request.phrase.as_ref().map(|value| value.to_lowercase());
-    let mut excerpts: Vec<_> = if artifact.language == "xlsx"
-        && (request.range.is_some() || phrase.is_some())
+    let mut excerpts: Vec<worksheet::CellExcerpt> = if artifact.language == "xlsx"
+        && (request.range.is_some() || request.header.is_some() || phrase.is_some())
     {
-        let Some(excerpts) = worksheet_excerpts(
-            artifact,
-            request,
-            phrase.as_deref(),
-            deadline,
-            &mut reply.indexed_detail_limited,
-        ) else {
+        let Some(selection) = worksheet::select(artifact, request, phrase.as_deref(), clock) else {
             mark_cut(&mut reply, position, binding, LimitReached::Time);
             return Ok(reply);
         };
-        excerpts
+        reply.indexed_detail_limited = selection.detail_limited;
+        reply.hidden_cells_omitted = selection.hidden_cells_omitted;
+        if let Some(choices) = &selection.choices {
+            choice_page(&mut reply, choices, position, binding, max_bytes, clock)?;
+            return Ok(reply);
+        }
+        selection.excerpts
     } else {
-        let headings = headings(artifact);
-        let span = section_filter(&headings, request.section.as_deref())?;
+        let headings = Headings::new(artifact);
+        let span = headings.section(request.section.as_deref())?;
         let chunks = Chunks {
-            source: &artifact.chunks,
+            artifact,
             headings: &headings,
             span,
         };
-        let Some(mut excerpts) = chunks.excerpts(request, deadline) else {
+        let Some(mut excerpts) = chunks.excerpts(request, clock) else {
             mark_cut(&mut reply, position, binding, LimitReached::Time);
             return Ok(reply);
         };
-        if let Some(phrase) = &phrase {
-            let mut matched_ranges: Vec<(usize, usize)> = Vec::new();
-            for row in &excerpts {
-                if Instant::now() >= deadline {
-                    mark_cut(&mut reply, position, binding, LimitReached::Time);
-                    return Ok(reply);
-                }
-                if !row.text.to_lowercase().contains(phrase) {
-                    continue;
-                }
-                let heading = headings.partition_point(|fact| fact.start_line <= row.start_line);
-                let area = if request.page.is_none()
-                    && let Some(at) = heading.checked_sub(1)
-                {
-                    section_span(&headings, at)
-                } else {
-                    (row.start_line, row.end_line)
-                };
-                if let Some(last) = matched_ranges.last_mut().filter(|last| area.0 <= last.1) {
-                    last.1 = last.1.max(area.1);
-                } else {
-                    matched_ranges.push(area);
-                }
-            }
-            excerpts.retain(|row| {
-                let index = matched_ranges.partition_point(|(start, _)| *start <= row.start_line);
-                index
-                    .checked_sub(1)
-                    .is_some_and(|index| row.start_line <= matched_ranges[index].1)
-            });
+        if let Some(phrase) = &phrase
+            && keep_matches(&mut excerpts, &headings, request, phrase, clock).is_none()
+        {
+            mark_cut(&mut reply, position, binding, LimitReached::Time);
+            return Ok(reply);
         }
+        let kept = phrase.is_some().then_some(excerpts.as_slice());
+        (reply.unavailable, reply.indexed_detail_limited) =
+            unavailable_content(artifact, request, &headings, span, kept, max_bytes)?;
+        reply.indexed_detail_limited |= excerpts.iter().any(|placed| placed.visibility_unknown);
         excerpts
+            .into_iter()
+            .map(|placed| worksheet::CellExcerpt {
+                excerpt: placed.excerpt,
+                formula_withheld: false,
+            })
+            .collect()
     };
     if position.row > excerpts.len() || (position.row == excerpts.len() && position.offset != 0) {
         return Err(document_error(InvalidInput).into());
@@ -547,7 +779,8 @@ fn document_page(
         binding,
         LimitReached::Time,
     );
-    for (row, mut excerpt) in excerpts.drain(position.row..).enumerate() {
+    for (row, cell) in excerpts.drain(position.row..).enumerate() {
+        let mut excerpt = cell.excerpt;
         let row = row + position.row;
         let offset = if row == position.row {
             position.offset
@@ -557,7 +790,7 @@ fn document_page(
         if !excerpt.text.is_char_boundary(offset) || (offset != 0 && offset == excerpt.text.len()) {
             return Err(document_error(InvalidInput).into());
         }
-        if Instant::now() >= deadline {
+        if clock.tick().is_none() {
             mark_cut(
                 &mut reply,
                 Position { row, offset },
@@ -573,6 +806,13 @@ fn document_page(
         excerpt.text.drain(..offset);
         let text = std::mem::take(&mut excerpt.text);
         reply.outcome = DocumentOutcome::Found;
+        if cell.formula_withheld {
+            reply.unavailable.push(UnavailableContent {
+                location: excerpt.location.clone(),
+                cell: excerpt.cell.clone(),
+                content: vec![UnavailableKind::Formula],
+            });
+        }
         reply.locations.push(excerpt);
         mark_cut(
             &mut reply,
@@ -586,8 +826,8 @@ fn document_page(
         if row + 1 == length {
             clear_cut(&mut reply);
         }
-        let fitting = fit_text(&mut reply, &text, request.max_bytes())?;
-        if fitting < text.len() || serde_json::to_vec(&reply)?.len() > request.max_bytes() {
+        let fitting = fit_text(&mut reply, &text, max_bytes)?;
+        if fitting < text.len() || serde_json::to_vec(&reply)?.len() > max_bytes {
             mark_cut(
                 &mut reply,
                 Position {
@@ -597,7 +837,7 @@ fn document_page(
                 binding,
                 LimitReached::Size,
             );
-            let fitting = fit_text(&mut reply, &text[..fitting], request.max_bytes())?;
+            let fitting = fit_text(&mut reply, &text[..fitting], max_bytes)?;
             mark_cut(
                 &mut reply,
                 Position {
@@ -609,6 +849,9 @@ fn document_page(
             );
             if fitting == 0 {
                 reply.locations.pop();
+                if cell.formula_withheld {
+                    reply.unavailable.pop();
+                }
             }
             if reply.locations.is_empty() {
                 reply.outcome = DocumentOutcome::Incomplete;
@@ -617,6 +860,9 @@ fn document_page(
         }
     }
     clear_cut(&mut reply);
+    if reply.locations.is_empty() {
+        reply.outcome = DocumentOutcome::NothingFound;
+    }
     Ok(reply)
 }
 

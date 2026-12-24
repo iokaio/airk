@@ -5,14 +5,13 @@
 //! Before the split, the staged installer ran fresh Genesis before the first
 //! service probe. The split setup role places files and starts the service, so
 //! the installed service owns it: an admitted start on a control root without a
-//! catalog runs the store's own `CatalogGenesis` (backup, migrate, authority-1
-//! promotion, qualification, settlement) before any supervisor, log writer or
+//! catalog runs the store's own `CatalogGenesis` (admission, the catalog rows,
+//! qualification, activation, settlement) before any supervisor, log writer or
 //! registry actor starts. Without it the catalog never exists, every catalog request
 //! fails and no HTTPS listener (and so no AIRK Admin) starts.
 //!
-//! The store keeps its rules unchanged: Genesis admits only an empty schema-11
-//! registry with no history. A control root that already ran a service without
-//! a catalog (split builds 1.8.24–1.8.31) is refused with
+//! Genesis admits only an empty registry of the current schema with no history. A
+//! control root that already ran a service without a catalog is refused with
 //! `catalog_genesis_refused`, and the start fails with that reason instead of
 //! serving without a catalog.
 use airk_core::identity::{Incarnation, Sha256Digest};
@@ -20,11 +19,14 @@ use airk_store::service::{
     ServiceLease,
     registry::{
         ServiceRegistry,
-        catalog::genesis::{
-            self, CatalogGenesis, GenesisStage,
-            activation::{
-                AuthorityV1CandidateObservation, AuthorityV1NativeQualification,
-                AuthorityV1ReadinessProducer, observe_authority_v1,
+        catalog::{
+            RegistrySchemaUnsupported,
+            genesis::{
+                self, CatalogGenesis, GenesisRefused, GenesisStage,
+                activation::{
+                    AuthorityV1CandidateObservation, AuthorityV1NativeQualification,
+                    AuthorityV1ReadinessProducer, observe_authority_v1,
+                },
             },
         },
     },
@@ -49,7 +51,7 @@ pub(super) const FAILED: &str = "catalog_genesis_failed";
 pub(super) fn ensure_catalog(lease: ServiceLease) -> Result<ServiceLease> {
     let root = lease.root().to_path_buf();
     let root = root.as_path();
-    let saved = genesis::pending(root)?;
+    let saved = genesis::pending(root).map_err(classify)?;
     if saved
         .as_ref()
         .is_some_and(|receipt| receipt.stage == GenesisStage::Settled)
@@ -76,20 +78,18 @@ pub(super) fn ensure_catalog(lease: ServiceLease) -> Result<ServiceLease> {
     run_genesis(lease, saved.map(|receipt| receipt.operation)).map_err(classify)
 }
 
-/// The leading code of a Genesis failure: only the store's "this registry
-/// was already used" refusals (and a receipt left by another build) need a
-/// reinstall; anything else is a failed attempt the next start resumes.
+/// The leading code of a Genesis failure. Only the store's typed refusals need
+/// a reinstall: this state was already used, or another build half-prepared it.
+/// A registry of another version says so itself. Anything else is a failed
+/// attempt that the next start resumes.
 fn classify(error: anyhow::Error) -> anyhow::Error {
-    let text = format!("{error:#}");
-    if text.starts_with(REFUSED) || text.starts_with(FAILED) {
-        return error;
-    }
-    if text.contains("requires the real catalog upgrade")
-        || text.contains("refuses an existing catalog or earlier registry format")
-        || text.contains("genesis belongs to another operation or installer")
-    {
+    if error.is::<RegistrySchemaUnsupported>() {
+        error
+    } else if error.is::<GenesisRefused>() {
         error.context(format!(
-            "{REFUSED}: this AIRK Service state has no index catalog and cannot be given one;              it was used or left half-prepared by another build. Uninstall AIRK Service, choose              to delete its data, and install it again"
+            "{REFUSED}: this AIRK Service state has no index catalog and cannot be given one; \
+             it was used or left half-prepared by another build. Uninstall AIRK Service, choose \
+             to delete its data, and install it again"
         ))
     } else {
         error.context(format!(
@@ -109,14 +109,21 @@ fn run_genesis(lease: ServiceLease, resumed: Option<Incarnation>) -> Result<Serv
     let mut owner = CatalogGenesis::begin(lease, installer, operation)?;
     let mut receipt = owner.receipt()?;
     if receipt.authority_v1.is_none() {
-        if matches!(
-            receipt.stage,
-            GenesisStage::Admitted | GenesisStage::BackedUp | GenesisStage::Migrating
-        ) {
-            owner.backup()?;
-            owner.migrate()?;
+        owner.initialize()?;
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        if resumed.is_none()
+            && let Some(port) = fixture_rendezvous_port()?
+        {
+            use std::io::Read as _;
+            use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+            use std::time::Duration;
+
+            let until = Duration::from_secs(10);
+            let mut signal =
+                TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), until)?;
+            signal.set_read_timeout(Some(until))?;
+            let _ = signal.read(&mut [0])?;
         }
-        owner.promote_authority_v1()?;
         receipt = owner.record_authority_v1_readiness(
             airk_kernel::service_broker::new_instance_id()?,
             &RunningService {
@@ -167,6 +174,20 @@ impl AuthorityV1ReadinessProducer for RunningService<'_> {
             candidate: observation,
             predecessor_refusals: Vec::new(),
         })
+    }
+}
+
+/// The private, admitted foreground fixture can exercise the first-start path.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub(super) fn fixture_rendezvous_port() -> Result<Option<u16>> {
+    let Some(root) = airk_process::user_folders::i4_fixture_root() else {
+        return Ok(None);
+    };
+    let marker = root.join("tmp").join("genesis-test-rendezvous");
+    match std::fs::read_to_string(marker) {
+        Ok(port) => Ok(Some(port.parse()?)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
     }
 }
 

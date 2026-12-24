@@ -18,6 +18,7 @@ use tokio::sync::{Notify, watch};
 struct Gate {
     entered: Notify,
     release: Notify,
+    expect_closed_health: bool,
 }
 impl Gate {
     async fn hold(&self) {
@@ -68,7 +69,7 @@ fn test_identity(project: ProjectBinding, generation: u64, byte: u8) -> WorkerId
 }
 fn worker_receipt(identity: WorkerIdentity) -> airk_mcp::response::StatusReceipt {
     serde_json::from_value(
-        serde_json::json!({"freshness":format!("{:064x}",identity.fencing_generation)}),
+        serde_json::json!({"schema":"airk.status.receipt/2","freshness":format!("{:064x}",identity.fencing_generation)}),
     )
     .unwrap()
 }
@@ -109,6 +110,7 @@ impl OwnedIpc {
                     // Bind the actual response before the hold, so changing the
                     // broker route cannot relabel a delayed old grant.
                     let identity = *chosen.lock().unwrap();
+                    let mut expect_closed_health = false;
                     let response = match request.method {
                         ControlMethod::Health => {
                             observed.health.fetch_add(1, Ordering::SeqCst);
@@ -119,6 +121,7 @@ impl OwnedIpc {
                                 .push(request.expected_instance);
                             let gate = observed.hold_health.lock().unwrap().take();
                             if let Some(gate) = gate {
+                                expect_closed_health = gate.expect_closed_health;
                                 gate.hold().await;
                             }
                             let override_response = observed.health_response.lock().unwrap().take();
@@ -180,7 +183,20 @@ impl OwnedIpc {
                         }
                         _ => anyhow::bail!("unexpected fixture control method"),
                     };
-                    local_ipc::write_message(&mut stream, &response, Duration::from_secs(5)).await
+                    let written =
+                        local_ipc::write_message(&mut stream, &response, Duration::from_secs(5))
+                            .await;
+                    match written {
+                        Err(error)
+                            if expect_closed_health
+                                && error.downcast_ref::<std::io::Error>().is_some_and(|io| {
+                                    io.kind() == std::io::ErrorKind::BrokenPipe
+                                }) =>
+                        {
+                            Ok(())
+                        }
+                        result => result,
+                    }
                 });
             }
             while let Some(result) = handlers.join_next().await {
@@ -222,7 +238,8 @@ impl OwnedIpc {
                         if let Some(gate)=gate { gate.hold().await; }
                         local_ipc::write_message(&mut stream,&protocol::QueryResult {
                             read_admission: None,
-                            result:airk_mcp::unified::success(serde_json::json!({"index_state":"available","publication":{"token":worker_publication(identity)}})),
+                            result:airk_mcp::unified::success(serde_json::json!({"index_state":"available","publication":{"token":worker_publication(identity)},
+                                "freshness":{"describes":"folder","state":"unknown","reason":"watch_gap","checked_unix_ms":1}})),
                             status_receipt:worker_receipt(identity),rebind:false,
                         },Duration::from_secs(5)).await?;
                     }
@@ -521,7 +538,12 @@ async fn original_source_expiry_during_health_prevents_connect() -> Result<()> {
     let identity = test_identity(scope.project, 1, 121);
     let mut ipc = OwnedIpc::new(&root, identity)?;
     let queries = ipc.add_worker(&root, identity)?;
-    let gate = Arc::new(Gate::default());
+    // The original source deadline may close this peer before the held Health
+    // reply is released. Connect and worker query counts still prove refusal.
+    let gate = Arc::new(Gate {
+        expect_closed_health: true,
+        ..Gate::default()
+    });
     *ipc.controls.hold_health.lock().unwrap() = Some(gate.clone());
     // An actual immutable std::Instant deadline, with ample room to release
     // before the transport's five-second Health read timeout. This is an expiry

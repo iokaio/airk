@@ -8,6 +8,11 @@ use airk_core::install_record::inno_handoff::{
 use airk_core::install_record::{inno_handoff::InnoHandoff, setup_recovery::InstallationImage};
 
 #[cfg(windows)]
+pub(super) mod locked_data;
+#[cfg(windows)]
+mod temporaries;
+
+#[cfg(windows)]
 use {
     airk_core::install_record::setup_recovery::active::Target,
     airk_ipc::private_record,
@@ -59,9 +64,31 @@ fn approved_removal_digest(pointer: &Path, owner: &transaction::Owner) -> Result
 /// exact original operation, under the native user's local application data.
 #[cfg(windows)]
 fn legacy_removal_inventory(pointer: &Path, operation: &SetupOperation) -> Result<Option<Vec<u8>>> {
-    use airk_core::install_record::{
-        MAX_SETUP_OPERATION_BYTES, payload_inventory::MAX_INVENTORY_BYTES,
+    let Some((_, folder)) = retained_request(pointer, operation)? else {
+        return Ok(None);
     };
+    private_record::read_private_at(
+        &folder,
+        INVENTORY_FILE,
+        airk_core::install_record::payload_inventory::MAX_INVENTORY_BYTES,
+    )
+}
+
+#[cfg(windows)]
+pub(super) fn retained_request(
+    pointer: &Path,
+    operation: &SetupOperation,
+) -> Result<Option<(PathBuf, OpenedDirectory)>> {
+    retained_request_where(pointer, operation, |_, _, _| true)
+}
+
+#[cfg(windows)]
+fn retained_request_where(
+    pointer: &Path,
+    operation: &SetupOperation,
+    accept: impl Fn(&OpenedDirectory, &OpenedDirectory, &Path) -> bool,
+) -> Result<Option<(PathBuf, OpenedDirectory)>> {
+    use airk_core::install_record::MAX_SETUP_OPERATION_BYTES;
     let local = pointer
         .ancestors()
         .nth(3)
@@ -82,24 +109,107 @@ fn legacy_removal_inventory(pointer: &Path, operation: &SetupOperation) -> Resul
         {
             continue;
         }
-        let Ok(folder) = root
-            .open_child(&name)
-            .and_then(|folder| folder.open_child(OsStr::new(&key)))
-        else {
+        let Ok(outer) = root.open_child(&name) else {
             continue;
         };
-        if private_record::read_private_at(
-            &folder,
-            "operation-request.json",
-            MAX_SETUP_OPERATION_BYTES,
-        )?
-        .as_deref()
-            == Some(expected.as_slice())
-        {
-            return private_record::read_private_at(&folder, INVENTORY_FILE, MAX_INVENTORY_BYTES);
+        let Ok(folder) = outer.open_child(OsStr::new(&key)) else {
+            continue;
+        };
+        let location = local.join(&name);
+        if !accept(&outer, &folder, &location) {
+            continue;
+        }
+        for request in ["operation-request.json", "operation.json"] {
+            if private_record::read_private_at(&folder, request, MAX_SETUP_OPERATION_BYTES)?
+                .as_deref()
+                == Some(expected.as_slice())
+            {
+                return Ok(Some((location.join(&key).join(request), folder)));
+            }
         }
     }
     Ok(None)
+}
+
+#[cfg(windows)]
+pub(super) fn retained_removal_kit(
+    pointer: &Path,
+    owner: &transaction::Owner,
+) -> Result<Option<(PathBuf, PathBuf)>> {
+    let expected = &retired_image(owner)?.record.executables.airk;
+    let operation = &owner.active.operation;
+    let found = retained_request_where(pointer, operation, |outer, folder, _| {
+        let check = || -> Result<()> {
+            airk_ipc::endpoint::require_private_directory_handle(outer.as_file())?;
+            airk_ipc::endpoint::require_private_directory_handle(folder.as_file())?;
+            verify_wrapper_digest(hold_wrapper_file(outer, "airk-setup.exe")?, expected)?;
+            let inventory = private_record::read_private_at(
+                folder,
+                INVENTORY_FILE,
+                airk_core::install_record::payload_inventory::MAX_INVENTORY_BYTES,
+            )?
+            .context("retained inventory missing")?;
+            let _inventory =
+                PayloadInventory::decode(&inventory, operation.payload_inventory_sha256)?;
+            Ok(())
+        };
+        check().is_ok()
+    })?;
+    let Some((request, _)) = found else {
+        return Ok(None);
+    };
+    let image = request
+        .parent()
+        .context("retained request parent missing")?
+        .with_file_name("airk-setup.exe");
+    Ok(Some((request, image)))
+}
+
+#[cfg(windows)]
+pub(super) fn retained_removal_command(
+    pointer: &Path,
+    owner: &transaction::Owner,
+) -> Result<Option<String>> {
+    let Some((request, recovery)) = retained_removal_kit(pointer, owner)? else {
+        return Ok(None);
+    };
+    let Some(program) = owner.pinned_root("program")? else {
+        return Ok(None);
+    };
+    let image = retired_image(owner)?;
+    let Some(raw) = retired_handoff(&program, image)? else {
+        return Ok(None);
+    };
+    let handoff = InnoHandoff::decode(&raw, image)
+        .map_err(|error| anyhow::anyhow!("invalid Inno handoff: {}", error.code()))?;
+    verify_wrapper_pair(&program, &handoff, false)?;
+    let exe = Path::new(&owner.active.operation.locations.program).join(handoff.uninstaller.path);
+    let literal = |path: &Path| -> Result<String> {
+        let path = path
+            .to_str()
+            .context("uninstall recovery path is not UTF-8")?;
+        ensure!(
+            !path.chars().any(char::is_control),
+            "invalid uninstall recovery path"
+        );
+        let mut escaped = String::with_capacity(path.len());
+        for character in path.chars() {
+            escaped.push(character);
+            if matches!(
+                character,
+                '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}'
+            ) {
+                escaped.push(character);
+            }
+        }
+        Ok(escaped)
+    };
+    Ok(Some(format!(
+        "& '{}' /VERYSILENT /SUPPRESSMSGBOXES /NORESTART '/AIRKOPERATION={}' '/AIRKRECOVERYIMAGE={}'",
+        literal(&exe)?,
+        literal(&request)?,
+        literal(&recovery)?
+    )))
 }
 
 #[cfg(windows)]
@@ -122,11 +232,17 @@ pub(super) struct RetiredProgram {
     root: OpenedDirectory,
     path: PathBuf,
     handoff: Option<Vec<u8>>,
+    wrapper_files: Vec<Executable>,
+    uninstaller: Option<String>,
     folders: Vec<(String, airk_process::directory::ObjectIdentity)>,
 }
 
 #[cfg(windows)]
 impl RetiredProgram {
+    pub(super) fn uninstaller(&self) -> Option<&str> {
+        self.uninstaller.as_deref()
+    }
+
     pub(super) fn clear(self) -> Result<()> {
         for (directory, identity) in self.folders {
             if let Err(error) =
@@ -135,6 +251,20 @@ impl RetiredProgram {
             {
                 return Err(error).with_context(|| format!("retired directory {directory}"));
             }
+        }
+        for file in self.wrapper_files {
+            let result = effects::program_files::remove(
+                &self.root,
+                &file.path,
+                file.sha256,
+                Some(file.bytes),
+            )
+            .with_context(|| format!("could not retire original uninstaller file {}", file.path))?;
+            ensure!(
+                result != effects::program_files::Removal::Changed,
+                "retired uninstaller file {} changed",
+                file.path
+            );
         }
         if let Some(raw) = self.handoff {
             remove_handoff(&self.root, &raw)?;
@@ -161,9 +291,74 @@ pub(super) fn reusable_program(
     };
     let path = PathBuf::from(&owner.active.operation.locations.program);
     let (files, folders) = files::list_program(&path)?;
-    if files.iter().any(|name| name != HANDOFF_FILE) || (files.is_empty() && folders.is_empty()) {
+    if files.is_empty() && folders.is_empty() {
         return Ok(None);
     }
+    let mut wrapper_files = Vec::new();
+    let mut uninstaller = None;
+    let handoff = if files.is_empty() {
+        None
+    } else {
+        let image = retired_image(owner)?;
+        let Ok(Some(raw)) = retired_handoff(&root, image) else {
+            return Ok(None);
+        };
+        let sealed = InnoHandoff::decode(&raw, image)
+            .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
+        let messages = messages_name(&sealed);
+        if files.iter().any(|name| {
+            name != HANDOFF_FILE
+                && name != &sealed.uninstaller.path
+                && name != &sealed.data.path
+                && name != &messages
+        }) {
+            return Ok(None);
+        }
+        let exe = path.join(&sealed.uninstaller.path);
+        let exe = exe
+            .to_str()
+            .context("retired uninstaller path is not UTF-8")?;
+        ensure!(
+            !exe.chars().any(char::is_control),
+            "invalid retired uninstaller path"
+        );
+        uninstaller = Some(exe.to_owned());
+        for expected in [sealed.uninstaller, sealed.data] {
+            if files.contains(&expected.path) {
+                verify_wrapper_digest(hold_wrapper_file(&root, &expected.path)?, &expected)?;
+                wrapper_files.push(expected);
+            }
+        }
+        if files.contains(&messages) {
+            ensure!(
+                wrapper_files.len() == 2,
+                "retired uninstaller file {messages} requires the verified EXE and DAT beside it"
+            );
+            use std::io::Read;
+            const MAX_MESSAGES_BYTES: u64 = 1024 * 1024;
+            let mut bytes = Vec::new();
+            hold_wrapper_file(&root, &messages)
+                .with_context(|| format!("could not open retired uninstaller file {messages}"))?
+                .take(MAX_MESSAGES_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .with_context(|| format!("could not read retired uninstaller file {messages}"))?;
+            ensure!(
+                bytes.len() as u64 <= MAX_MESSAGES_BYTES
+                    && bytes.starts_with(b"Inno Setup Messages ("),
+                "retired uninstaller file {messages} does not contain recognized Inno messages"
+            );
+            // A failed cleanup must leave the pair that proves the MSG is ours.
+            wrapper_files.insert(
+                0,
+                Executable {
+                    path: messages,
+                    sha256: files::digest_bytes(&bytes),
+                    bytes: bytes.len() as u64,
+                },
+            );
+        }
+        Some(raw)
+    };
     let inventory = (|| -> Result<_> {
         let digest = approved_removal_digest(pointer, owner)?;
         let raw = match owner.removal_inventory(None)? {
@@ -194,14 +389,6 @@ pub(super) fn reusable_program(
             && checked_folders.iter().all(|name| folders.contains(name)),
         "location_refused: the retired program entries changed during verification"
     );
-    let handoff = if files.is_empty() {
-        None
-    } else {
-        let Ok(Some(raw)) = retired_handoff(&root, retired_image(owner)?) else {
-            return Ok(None);
-        };
-        Some(raw)
-    };
     let identities = folders
         .into_iter()
         .zip(pinned.iter().map(OpenedDirectory::identity))
@@ -211,6 +398,8 @@ pub(super) fn reusable_program(
         root,
         path,
         handoff,
+        wrapper_files,
+        uninstaller,
         folders: identities,
     }))
 }
@@ -229,18 +418,91 @@ pub(super) fn messages_name(handoff: &InnoHandoff) -> String {
 /// Inno removes its EXE, DAT and optional messages file. Verify the remaining
 /// files before releasing the native handoff, and retain the proof for retry.
 #[cfg(windows)]
+pub(super) fn preflight_removal(
+    installed: &Installed,
+    inventory: &PayloadInventory,
+    inventory_sha256: Sha256Digest,
+) -> Result<()> {
+    let program = Path::new(&installed.record.locations.program);
+    let root = OpenedDirectory::open(program)?;
+    airk_ipc::endpoint::require_private_directory_handle(root.as_file())?;
+    let image = InstallationImage {
+        pointer: installed.pointer.clone(),
+        record: installed.record.clone(),
+    };
+    let raw = retired_handoff(&root, &image)?.context("original Inno handoff is missing")?;
+    let handoff = InnoHandoff::decode(&raw, &image)
+        .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
+    let messages = messages_name(&handoff);
+    temporaries::retire(
+        &root,
+        program,
+        inventory,
+        inventory_sha256,
+        &handoff.uninstaller,
+    )?;
+    let (present, directories, untrusted) = files::program_entries(program, true)?;
+    let target = plan::program_file(program, &installed.record.executables.airkctl.path);
+    let shortcuts = Setup::alias_home().map_or_else(
+        |_| Vec::new(),
+        |home| {
+            shortcuts::verified_removal_files(&root, &home, &target, installed.record.install_id)
+        },
+    );
+    let wrappers = [
+        INVENTORY_FILE,
+        RECORD_FILE,
+        HANDOFF_FILE,
+        plan::PATH_RECEIPT,
+        handoff.uninstaller.path.as_str(),
+        handoff.data.path.as_str(),
+        messages.as_str(),
+    ];
+    let approved = inventory_folders(inventory);
+    let mut unrecognized = present
+        .iter()
+        .filter(|name| {
+            !inventory.files.contains_key(*name)
+                && !wrappers.contains(&name.as_str())
+                && !shortcuts.contains(name)
+        })
+        .chain(directories.iter().filter(|name| !approved.contains(name)))
+        .map(|name| program.join(name))
+        .chain(untrusted)
+        .collect::<Vec<_>>();
+    unrecognized.sort();
+    ensure!(
+        unrecognized.is_empty(),
+        "removal_program_unverified: move these unrecognized entries out of the AIRK program folder before uninstalling:\n{}",
+        unrecognized
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    verify_removal_pair(
+        &root,
+        program,
+        &handoff,
+        present.contains(&messages),
+        locked_data::verify_inno,
+    )
+}
+
+#[cfg(windows)]
 fn require_wrapper_files(
     root: &OpenedDirectory,
     custody: &OpenedDirectory,
     program: &Path,
     image: &InstallationImage,
     live_handoff: Option<&[u8]>,
+    verify_locked_data: impl FnOnce(&std::fs::File, &InnoHandoff) -> Result<()>,
 ) -> Result<bool> {
     let remaining = files::list_files(program)?;
     let tracked: Vec<&str> = remaining
         .iter()
         .map(String::as_str)
-        .filter(|name| *name != HANDOFF_FILE)
+        .filter(|name| *name != HANDOFF_FILE && *name != plan::PATH_RECEIPT)
         .collect();
     if tracked.is_empty() {
         return Ok(false);
@@ -263,11 +525,7 @@ fn require_wrapper_files(
         tracked == [data, exe] || has_messages,
         "the program location contains files that do not belong to the original Inno uninstaller"
     );
-    let _messages = has_messages
-        .then(|| hold_wrapper_file(root, &messages))
-        .transpose()
-        .context("inno_custody_unverified: unsafe uninstaller messages file")?;
-    verify_wrapper_pair(root, program, &handoff)?;
+    verify_removal_pair(root, program, &handoff, has_messages, verify_locked_data)?;
     if retained.is_none() {
         private_record::write_private_at(custody, HANDOFF_FILE, raw, MAX_HANDOFF_BYTES, false)?;
         custody.sync_all()?;
@@ -276,33 +534,153 @@ fn require_wrapper_files(
 }
 
 #[cfg(windows)]
+fn verify_removal_pair(
+    root: &OpenedDirectory,
+    program: &Path,
+    handoff: &InnoHandoff,
+    has_messages: bool,
+    verify_locked_data: impl FnOnce(&std::fs::File, &InnoHandoff) -> Result<()>,
+) -> Result<()> {
+    let messages = messages_name(handoff);
+    let exe = handoff.uninstaller.path.as_str();
+    let data = handoff.data.path.as_str();
+    let _messages = has_messages
+        .then(|| hold_removable_wrapper_file(root, program, &messages))
+        .transpose()
+        .context("inno_custody_unverified: unsafe uninstaller messages file")?;
+    verify_wrapper_digest(
+        hold_removable_wrapper_file(root, program, exe)?,
+        &handoff.uninstaller,
+    )?;
+    let name = OsStr::new(data);
+    match root.open_file(name) {
+        Ok(file) => {
+            require_wrapper_file(root, name, &file)?;
+            verify_wrapper_digest(file, &handoff.data)?;
+        }
+        Err(error)
+            if error.raw_os_error()
+                == Some(windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32) =>
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+                FILE_SHARE_WRITE, READ_CONTROL,
+            };
+
+            // The pinned program root retains every ancestor. A metadata-only
+            // open can coexist with Inno's exclusive read/write data handle.
+            let metadata = std::fs::OpenOptions::new()
+                .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(program.join(name))?;
+            require_wrapper_file(root, name, &metadata)?;
+            verify_locked_data(&metadata, handoff)?;
+        }
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 fn hold_wrapper_file(root: &OpenedDirectory, name: &str) -> Result<std::fs::File> {
     let name = OsStr::new(name);
     let held = root.open_file(name)?;
-    airk_ipc::endpoint::require_private_metadata_handle(&held)?;
-    root.require_default_stream(name, &held)?;
+    require_wrapper_file(root, name, &held)?;
     Ok(held)
+}
+
+#[cfg(windows)]
+fn hold_removable_wrapper_file(
+    root: &OpenedDirectory,
+    program: &Path,
+    name: &str,
+) -> Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    };
+
+    let name = OsStr::new(name);
+    airk_process::directory::validate_child_name(name)?;
+    // Probe delete sharing while Abort is still possible. Do not mark the
+    // file for deletion: Inno owns removal after its first phase exits.
+    let held = std::fs::OpenOptions::new()
+        .access_mode(DELETE | FILE_GENERIC_READ)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(program.join(name))
+        .with_context(|| {
+            format!(
+                "could not open original wrapper file {}",
+                name.to_string_lossy()
+            )
+        })?;
+    require_wrapper_file(root, name, &held)?;
+    Ok(held)
+}
+
+#[cfg(windows)]
+fn require_wrapper_file(root: &OpenedDirectory, name: &OsStr, held: &std::fs::File) -> Result<()> {
+    airk_ipc::endpoint::require_private_metadata_handle(held)?;
+    root.require_default_stream(name, held)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn verify_wrapper_digest(held: std::fs::File, expected: &Executable) -> Result<()> {
+    ensure!(
+        files::digest_open_file(held)? == (expected.sha256, expected.bytes),
+        "inno_custody_unverified: finalized uninstaller files changed: {}",
+        expected.path
+    );
+    Ok(())
 }
 
 #[cfg(windows)]
 fn verify_wrapper_pair(
     root: &OpenedDirectory,
-    program: &Path,
     handoff: &InnoHandoff,
-) -> Result<()> {
+    repairing: bool,
+) -> Result<bool> {
+    let mut uninstaller_present = false;
     for expected in [&handoff.uninstaller, &handoff.data] {
-        let _held = hold_wrapper_file(root, &expected.path)?;
-        ensure!(
-            files::digest_file(&program.join(&expected.path))? == (expected.sha256, expected.bytes),
-            "inno_custody_unverified: finalized uninstaller files changed"
-        );
+        let held = match hold_wrapper_file(root, &expected.path) {
+            Ok(held) => held,
+            Err(error) if repairing && is_missing(&error) => continue,
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!(
+                        "inno_custody_unverified: could not verify {}",
+                        expected.path
+                    )
+                });
+            }
+        };
+        verify_wrapper_digest(held, expected)?;
+        uninstaller_present |= expected.path == handoff.uninstaller.path;
     }
-    Ok(())
+    Ok(uninstaller_present)
 }
 
 /// Complete native cleanup before Inno commits tracked removal. Inno 6.7.1
 /// releases the launching uninstaller with success before usPostUninstall.
 pub(super) fn finish_removal(request: &SetupRequest) -> Result<()> {
+    #[cfg(windows)]
+    {
+        finish_removal_with(request, locked_data::verify_inno)
+    }
+    #[cfg(not(windows))]
+    {
+        finish_removal_with(request)
+    }
+}
+
+pub(super) fn finish_removal_with(
+    request: &SetupRequest,
+    #[cfg(windows)] verify_locked_data: impl FnOnce(&std::fs::File, &InnoHandoff) -> Result<()>,
+) -> Result<()> {
     #[cfg(windows)]
     {
         let raw = files::read_operation(&request.operation)?;
@@ -371,9 +749,16 @@ pub(super) fn finish_removal(request: &SetupRequest) -> Result<()> {
                     });
                 }
             }
-            let inno_remains =
-                require_wrapper_files(&root, &custody, program, image, handoff.as_deref())?;
-            let (_, directories) = files::list_program(program)?;
+            let inno_remains = require_wrapper_files(
+                &root,
+                &custody,
+                program,
+                image,
+                handoff.as_deref(),
+                verify_locked_data,
+            )?;
+            let (remaining, directories) = files::list_program(program)?;
+            let path_receipt_remains = remaining.iter().any(|name| name == plan::PATH_RECEIPT);
             ensure!(
                 directories.is_empty(),
                 "unverified directories remain in the program location"
@@ -385,7 +770,7 @@ pub(super) fn finish_removal(request: &SetupRequest) -> Result<()> {
             drop(root);
             if let Err(error) = owner.remove_program_root(program)
                 && !is_missing(&error)
-                && !(inno_remains
+                && !((inno_remains || path_receipt_remains)
                     && error
                         .downcast_ref::<io::Error>()
                         .is_some_and(|err| err.kind() == io::ErrorKind::DirectoryNotEmpty))
@@ -410,6 +795,15 @@ pub(super) fn finish_removal(request: &SetupRequest) -> Result<()> {
                     reason: bounded(format!("{PRESERVED}{error:#}")),
                     restarts_old_service: false,
                 },
+                Path::new(&receipt_path),
+            );
+        }
+        if cleanup.is_ok()
+            && let Some(notice) = removal_copies::prune(&pointer, &operation)?
+        {
+            predecessor_roster::retain_bounded(
+                &mut receipt.leftovers,
+                notice,
                 Path::new(&receipt_path),
             );
         }
@@ -459,7 +853,9 @@ pub(super) fn seal(request: &SetupRequest) -> Result<()> {
             "inno_seal_refused: current I4 changed"
         );
         verify_existing(&pointer)?;
-        write(&operation, &image)?;
+        let uninstaller = write(&operation, &image)?;
+        // Setup is finished. What cannot be cleaned up now is named by the uninstall.
+        let _ = retire_temporaries(&operation, &uninstaller);
         println!(
             "{}",
             json!({"schema":"airk-inno-handoff-result/1","operation_id":operation.operation_id,"handoff":Path::new(&image.record.locations.program).join(HANDOFF_FILE)})
@@ -484,7 +880,7 @@ pub(super) fn seal_published(setup: &mut Setup) -> Result<()> {
             setup.owner.as_mut().context("published owner missing")?,
             &setup.operation,
             &files::pointer_path()?,
-            write,
+            |operation, image| write(operation, image).map(|_| ()),
         )
     }
     #[cfg(not(windows))]
@@ -525,16 +921,109 @@ pub(super) fn resume_seal_required(pointer_written: bool, action: Action) -> boo
     pointer_written && matches!(action, Action::RegisterLogin | Action::Start)
 }
 
+pub(super) fn project_installed_locations(program: &Path, directory: &Path) -> Result<()> {
+    #[cfg(not(windows))]
+    {
+        let _ = (program, directory);
+        bail!("inno_custody_unverified: Windows-only installer identity")
+    }
+    #[cfg(windows)]
+    {
+        project_installed_locations_with(program, directory, |root, handoff| {
+            let launcher = airk_process::client_owner::observe()?;
+            verify_original_launcher(&launcher.windows_direct_launcher_image()?, handoff)?;
+            verify_removal_pair(root, program, handoff, false, locked_data::verify_inno)?;
+            ensure!(!launcher.exited(), "the original uninstaller has exited");
+            Ok(())
+        })
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn verify_original_launcher(image: &Path, handoff: &InnoHandoff) -> Result<()> {
+    ensure!(
+        files::digest_file(image)? == (handoff.uninstaller.sha256, handoff.uninstaller.bytes),
+        "inno_custody_unverified: the direct launcher is not the original uninstaller"
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(super) fn project_installed_locations_with(
+    program: &Path,
+    directory: &Path,
+    verify_launcher: impl FnOnce(&OpenedDirectory, &InnoHandoff) -> Result<()>,
+) -> Result<()> {
+    let _lock = files::lock()?;
+    let pointer_path = files::pointer_path()?;
+    let Installed { pointer, record } =
+        files::read_installation()?.context("the managed install record is missing")?;
+    ensure!(
+        record.installed_by.installer == Installer::Inno
+            && program.canonicalize()? == Path::new(&record.locations.program).canonicalize()?,
+        "inno_custody_unverified: the requested program is not the current Inno installation"
+    );
+    verify_existing(&pointer_path)?;
+    let (image, digest) = own_image()?;
+    ensure!(
+        digest == record.executables.airk.sha256,
+        "inno_custody_unverified: the original installed setup image is required"
+    );
+    verify_signature(&record.signing, &[&image])
+        .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))?;
+    let installation = InstallationImage { pointer, record };
+    let root = OpenedDirectory::open(program)?;
+    let raw = retired_handoff(&root, &installation)?
+        .context("inno_custody_unverified: finalized Inno handoff is required")?;
+    let handoff = InnoHandoff::decode(&raw, &installation)
+        .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
+    let directory = OpenedDirectory::open(directory)?;
+    airk_ipc::endpoint::require_private_directory_handle(directory.as_file())
+        .context("installed location projection requires a private directory")?;
+    verify_launcher(&root, &handoff)?;
+    for (role, path) in plan::roles(&installation.record.locations) {
+        let value = path.to_str().context("non-UTF-8 installed location")?;
+        let name = format!("installed-location-{role}.txt");
+        let bytes = format!("{value}\n");
+        private_record::write_owner_at(
+            &directory,
+            &name,
+            bytes.as_bytes(),
+            airk_core::install_record::MAX_SETUP_OPERATION_BYTES,
+            false,
+        )?;
+    }
+    directory.sync_all()?;
+    Ok(())
+}
+
 pub(super) fn require_start_custody(image: &InstallationImage) -> Result<()> {
-    require_start_custody_with(image, |signing, paths| {
+    check_custody(image, false)
+}
+
+pub(super) fn require_repair_custody(image: &InstallationImage) -> Result<()> {
+    check_custody(image, true)
+}
+
+fn check_custody(image: &InstallationImage, repairing: bool) -> Result<()> {
+    require_custody_with(image, repairing, |signing, paths| {
         verify_signature(signing, paths)
             .map(|_| ())
             .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))
     })
 }
 
+#[cfg(all(test, windows))]
 fn require_start_custody_with(
     image: &InstallationImage,
+    signature: impl Fn(&Signing, &[&Path]) -> Result<()>,
+) -> Result<()> {
+    require_custody_with(image, false, signature)
+}
+
+fn require_custody_with(
+    image: &InstallationImage,
+    repairing: bool,
     signature: impl Fn(&Signing, &[&Path]) -> Result<()>,
 ) -> Result<()> {
     if image.record.installed_by.installer != Installer::Inno {
@@ -553,18 +1042,19 @@ fn require_start_custody_with(
         handoff
             .validate_for(image)
             .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
-        verify_wrapper_pair(&root, Path::new(&image.record.locations.program), &handoff)?;
-        signature(
-            &image.record.signing,
-            &[Path::new(&image.record.locations.program)
-                .join(&handoff.uninstaller.path)
-                .as_path()],
-        )?;
+        if verify_wrapper_pair(&root, &handoff, repairing)? {
+            signature(
+                &image.record.signing,
+                &[Path::new(&image.record.locations.program)
+                    .join(&handoff.uninstaller.path)
+                    .as_path()],
+            )?;
+        }
         Ok(())
     }
     #[cfg(not(windows))]
     {
-        let _ = signature;
+        let _ = (signature, repairing);
         bail!("inno_custody_unverified: Windows-only installer identity")
     }
 }
@@ -585,7 +1075,17 @@ fn require_placed_executables(program: &Path, record: &InstallRecord) -> Result<
 }
 
 #[cfg(windows)]
-fn write(operation: &SetupOperation, image: &InstallationImage) -> Result<()> {
+fn retire_temporaries(operation: &SetupOperation, uninstaller: &Executable) -> Result<()> {
+    let program = Path::new(&operation.locations.program);
+    let digest = operation.payload_inventory_sha256;
+    let inventory = files::read_inventory(&program.join(INVENTORY_FILE), digest)?;
+    let root = OpenedDirectory::open(program)?;
+    temporaries::retire(&root, program, &inventory, digest, uninstaller)
+}
+
+/// Seal the finished uninstaller and return its verified identity.
+#[cfg(windows)]
+fn write(operation: &SetupOperation, image: &InstallationImage) -> Result<Executable> {
     ensure!(
         image.record.installed_by.installer == Installer::Inno
             && image.record.installed_by.operation_id == operation.operation_id,
@@ -654,7 +1154,7 @@ fn write(operation: &SetupOperation, image: &InstallationImage) -> Result<()> {
         MAX_HANDOFF_BYTES,
         true,
     )?;
-    Ok(())
+    Ok(handoff.uninstaller)
 }
 
 #[cfg(all(test, windows))]

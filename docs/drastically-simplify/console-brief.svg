@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Console</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, console brief view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#101923" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1440" height="61" rx="0" fill="#223041" stroke="none" stroke-width="1"/>
+<rect x="17" y="11" width="306" height="50" rx="8" fill="#101923" stroke="none" stroke-width="1"/>
+<text x="42" y="44" font-family="Consolas, monospace" font-size="24" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve">&gt;_</text>
+<text x="92" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="600" fill="#ecf2fa" text-anchor="start" xml:space="preserve">PowerShell</text>
+<path d="M6 6l12 12M18 6 6 18" transform="translate(279 26) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M5 12h14M12 5v14" transform="translate(344 24) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M6 9l6 6 6-6" transform="translate(387 24) scale(0.8333)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1400" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">─       □       ×</text>
+<text x="60" y="126" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">PS D:\work&gt;</text>
+<text x="220" y="126" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve">rk overview --brief --in group:Payments</text>
+<text x="60" y="216" font-family="Consolas, monospace" font-size="32" font-weight="600" fill="#ecf2fa" text-anchor="start" xml:space="preserve">Payments</text>
+<text x="286" y="213" font-family="Consolas, monospace" font-size="20" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">3 indexed folders    /    Index current    /    Sources verified</text>
+<rect x="60" y="251" width="1310" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<text x="60" y="321" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve">STACK</text>
+<text x="289" y="321" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">Rust and Python. Build targets unknown.</text>
+<text x="289" y="361" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">CSV v1   /   3 columns</text>
+<text x="60" y="436" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve">START HERE</text>
+<text x="289" y="436" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">Exporter   src/csv.rs:89                             8ab71e2</text>
+<text x="289" y="476" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Specs      Payments.xlsx · Payouts!D18              73be801</text>
+<text x="60" y="551" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve">TESTS</text>
+<text x="289" y="551" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">Exporter   checks/test_csv_export.py:27             8ab71e2</text>
+<text x="289" y="591" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Importer   tests/payout.rs:31                       35c80bd</text>
+<text x="60" y="666" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#ffcb7d" text-anchor="start" xml:space="preserve">INFERRED</text>
+<text x="289" y="666" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">The importer fixture may depend on column two.</text>
+<text x="289" y="706" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">No end-to-end check found. No tests ran.</text>
+<rect x="60" y="764" width="1310" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<text x="60" y="826" font-family="Consolas, monospace" font-size="21" font-weight="400" fill="#82e5ca" text-anchor="start" xml:space="preserve">Next    rk map settlement_date --in group:Payments</text>
+<text x="60" y="904" font-family="Consolas, monospace" font-size="22" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">PS D:\work&gt;</text>
+<rect x="220" y="882" width="12" height="26" rx="0" fill="#82e5ca" stroke="none" stroke-width="1"/>
+</svg>

@@ -4,6 +4,73 @@ use airk_core::install_record::{InstallPointer, InstallRecord};
 
 const CASES: &str = include_str!("../../../../fixtures/split/i4/i4_records_2.json");
 
+#[cfg(unix)]
+#[test]
+fn unix_uninstall_reports_the_native_process_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let request = root.join("saved removal's operation.json");
+    let receipt = root.join("receipt.json");
+    let operation = operation(
+        &verified(),
+        Incarnation::from_bytes([0x21; 16]),
+        Sha256Digest::from_bytes([0x22; 32]),
+        1_800_000_000_000,
+        IndexDeletion::Purge,
+    );
+    use std::os::unix::fs::PermissionsExt;
+    let interrupted = root.join("interrupted-removal");
+    std::fs::write(&interrupted, b"#!/bin/sh\nkill -KILL $$\n").unwrap();
+    std::fs::set_permissions(&interrupted, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let wrapper = if cfg!(target_os = "macos") {
+        "'./Install AIRK.command'"
+    } else {
+        "./install.sh"
+    };
+    let command = format!(
+        "{wrapper} --resume '{}/saved removal'\\''s operation.json'",
+        root.display()
+    );
+    for (image, status) in [
+        (Path::new("/usr/bin/false"), "exit status: 1"),
+        (interrupted.as_path(), "signal: 9"),
+    ] {
+        let started = spawn_setup(image, &request).unwrap();
+        let result = started.finish(&operation, &request, &receipt).unwrap_err();
+        assert!(result.message.contains(status), "{result:?}");
+        assert!(
+            result.message.contains("matching AIRK installer"),
+            "{result:?}"
+        );
+        assert!(result.message.contains(&command), "{result:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn resume_accepts_the_retained_executable_mode_inside_private_custody() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut fixture = tempfile::Builder::new();
+    fixture.permissions(std::fs::Permissions::from_mode(0o700));
+    let temp = if let Some(home) = std::env::var_os("AIRK_TEST_PRIVATE_HOME") {
+        fixture.tempdir_in(home).unwrap()
+    } else {
+        fixture.tempdir().unwrap()
+    };
+    // The Mac test run places this private fixture beneath the console user's
+    // home directory, with its default everyone-deny-delete ancestor ACL.
+    let recovery = temp.path().canonicalize().unwrap();
+    let image = recovery.join("airksvc");
+    std::fs::write(&image, b"retained executable").unwrap();
+    std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o755)).unwrap();
+    custody::verify_retained_executable(&recovery, "airksvc").unwrap();
+    std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o775)).unwrap();
+    assert!(custody::verify_retained_executable(&recovery, "airksvc").is_err());
+    std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::hard_link(&image, recovery.join("another-link")).unwrap();
+    assert!(custody::verify_retained_executable(&recovery, "airksvc").is_err());
+}
+
 pub(super) fn verified() -> Verified {
     let cases: Value = serde_json::from_str(CASES).unwrap();
     let valid = &cases["records"][0];

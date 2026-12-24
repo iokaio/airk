@@ -27,11 +27,17 @@ fn airk() -> Command {
 
 /// An in-process `airk` run (split Phase 4) for a command `airk` serves.
 fn ctl_run(args: &[&str]) -> Result<Output> {
-    Ok(common::ctl::Ctl::new().args(args).output()?)
+    common::ctl::Ctl::new()
+        .args(args)
+        .output()
+        .with_context(|| format!("airk {}", args.join(" ")))
 }
 
 fn ctl_json_ok(args: &[&str]) -> Result<Value> {
-    let output = ctl_run(args)?;
+    decode_cli_json(args, ctl_run(args)?)
+}
+
+fn decode_cli_json(args: &[&str], output: Output) -> Result<Value> {
     ensure!(
         output.status.success(),
         "airk {} failed: {}{}",
@@ -240,7 +246,6 @@ fn same_build_cli_replacement(torn_legacy_reservation: bool) -> Result<()> {
     if torn_legacy_reservation {
         fs::write(reservations.join("r-torn-old"), b"{\"collection\":")?;
         fs::write(reservations.join("r-torn-old.lease"), [])?;
-    } else {
         fs::write(
             reservations.join("r-interrupted.pending"),
             b"{\"collection\":",
@@ -282,8 +287,8 @@ fn same_build_cli_replacement(torn_legacy_reservation: bool) -> Result<()> {
         "refused replacement changed owned state"
     );
     if !torn_legacy_reservation {
-        // Keep the live shutdown coverage separate from the torn-record case.
-        // Ordinary quota recovery on restart could remove the torn fixture.
+        // Keep the live shutdown coverage separate from the crash leftovers.
+        // Startup quota recovery can remove those files while planning reads them.
         cleanup.predecessor = Some(common::FixtureForeground::spawn(&install, &owner_path)?);
         cleanup.predecessor.as_mut().unwrap().wait_ready()?;
     }
@@ -447,221 +452,60 @@ fn standalone_uninstall_without_confirmation_preserves_the_explicit_installation
     Ok(())
 }
 
-/// Direct reads can return a typed busy/retry refusal while workers start.
-fn headless_read(root: &Path, data: &Path, args: &[&str]) -> Result<Value> {
-    let mut command = common::evidence_command(root, data, "demo");
-    command.args(args).env_remove("AIRK_USAGE_MODE");
-    let output = common::read_retry::output(&mut command)?;
-    ensure!(
-        output.status.success(),
-        "airk {} failed: {}{}",
-        args.join(" "),
-        String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&output.stdout)
-    );
-    command.decode_json(&output)
-}
-
-/// `init` acknowledges compatibility registration; it cannot create a catalog
-/// index or turn an unreviewed root into an authorized mapping.
 #[test]
-fn installed_init_acknowledges_only_existing_reviewed_mapping() -> Result<()> {
+fn agent_scope_requires_a_configured_location_and_retires_query_scope() -> Result<()> {
     use airk_core::service::{ControlMethod, ControlResponse};
-    let source = tempfile::tempdir()?;
-    let data = tempfile::tempdir()?;
-    let original = b"# Existing reviewed init source\n";
-    fs::write(source.path().join("original.md"), original)?;
-    let service = common::Service::reviewed(source.path(), data.path(), "init-existing");
-    // `init` is an airk command after the split (Phase 4); its library
-    // entry runs against the fixture's control root.
-    let airkctl::registration::Init::Registered(project) = airkctl::registration::init(
-        &service.control,
-        env!("CARGO_PKG_VERSION"),
-        source.path(),
-        data.path(),
-        "init-existing",
-        None,
-    )
-    .map_err(|line| anyhow::anyhow!("existing init failed: {}", line.message))?
-    else {
-        anyhow::bail!("existing init was not acknowledged");
-    };
-    let acknowledged = serde_json::to_value(&project)?;
-    assert_eq!(
-        acknowledged["registration"],
-        serde_json::to_value(&service.project)?
-    );
-    assert!(Path::new(&service.project.data_root).is_dir());
-    assert_eq!(fs::read(source.path().join("original.md"))?, original);
-
-    let unreviewed = tempfile::tempdir()?;
-    let absent = tempfile::tempdir()?;
-    let absent_data = absent.path().join("not-created/nested");
-    fs::write(
-        unreviewed.path().join("original.md"),
-        b"# Unreviewed source\n",
-    )?;
-    let unmapped =
-        airk_cli::service_registration::prepare(unreviewed.path(), &absent_data, "init-unmapped")?;
-    let ControlResponse::Health {
-        observation: before,
-    } = service.request(ControlMethod::Health)
-    else {
-        anyhow::bail!("missing service health before refused init");
-    };
-    let rejected = airkctl::registration::init(
-        &service.control,
-        env!("CARGO_PKG_VERSION"),
-        unreviewed.path(),
-        &absent_data,
-        "init-unmapped",
-        None,
-    );
-    ensure!(
-        !matches!(rejected, Ok(airkctl::registration::Init::Registered(_))),
-        "fresh unmapped root was registered by init"
-    );
-    assert!(!absent.path().join("not-created").exists());
-    assert_eq!(
-        fs::read(unreviewed.path().join("original.md"))?,
-        b"# Unreviewed source\n"
-    );
-    let ControlResponse::Health { observation: after } = service.request(ControlMethod::Health)
-    else {
-        anyhow::bail!("missing service health after refused init");
-    };
-    assert_eq!(after.instance, before.instance);
-    assert_eq!(after.catalog_clock, before.catalog_clock);
-    let ControlResponse::Projects { page } = service.request(ControlMethod::Projects {
-        after: None,
-        revision: None,
-        limit: 32,
-    }) else {
-        anyhow::bail!("missing native project roster after refused init");
-    };
-    assert!(page.after.is_none(), "fixture project roster was truncated");
-    assert!(
-        page.projects
-            .iter()
-            .any(|entry| entry.registration == service.project)
-    );
-    assert!(
-        page.projects
-            .iter()
-            .all(|entry| entry.registration.binding != unmapped.binding)
-    );
-    service.shutdown_reviewed()?;
-    Ok(())
-}
-
-#[test]
-fn installed_query_scope_calls_and_shell_retain_canonical_authority() -> Result<()> {
-    let diagnostic = |stage: &str, alias: &str, output: &Output| {
-        format!(
-            "{stage} {alias}: exit={:?}, stdout={:?}, stderr={:?}",
-            output.status.code(),
-            String::from_utf8_lossy(&output.stdout[..output.stdout.len().min(16384)]),
-            String::from_utf8_lossy(&output.stderr[..output.stderr.len().min(16384)])
-        )
-    };
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     fs::write(source.path().join("original.md"), b"# Reviewed scope\n")?;
     let service = common::Service::reviewed(source.path(), data.path(), "scope-cli");
-    let mut expected = None;
-    for alias in ["query_scope", "airk_query_scope"] {
-        let output = common::scoped_command(source.path(), data.path(), "scope-cli")
-            .args(["tools", "call", alias, "--args", r#"{"view":"projects"}"#])
-            .output()?;
-        ensure!(
-            output.status.success(),
-            "scope call failed: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let envelope: Value = serde_json::from_slice(&output.stdout)
-            .with_context(|| diagnostic("successful call envelope", alias, &output))?;
-        assert_ne!(envelope["isError"], true);
-        let body: Value = serde_json::from_str(
-            envelope["content"][0]["text"]
-                .as_str()
-                .context("scope text")?,
-        )
-        .with_context(|| diagnostic("successful call body", alias, &output))?;
-        assert_eq!(body["mode"], "frozen_single_index");
-        let observation = serde_json::from_value(body["scope_observation"].clone())
-            .context("canonical scope observation")?;
-        let args = serde_json::from_value(json!({"view":"projects"}))?;
+    service.index()?;
+    let configured = service.agent_result("search", json!({"query":"Reviewed scope"}))?;
+    let members = configured["status"]["members"]
+        .as_array()
+        .context("scope members")?;
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0]["index_id"], service.folder());
+    assert_eq!(
+        configured["result"]["output"]["results"][0]["path"],
+        "original.md"
+    );
+    assert!(configured.get("context").is_none());
+
+    for (name, arguments, reason) in [
+        (
+            "search",
+            json!({"query":"Reviewed scope"}),
+            "scoped_read_unavailable",
+        ),
+        ("query_scope", json!({"view":"projects"}), "unknown_tool"),
+        (
+            "airk_query_scope",
+            json!({"view":"projects"}),
+            "unknown_tool",
+        ),
+    ] {
+        let response = service.request(ControlMethod::AgentTool {
+            name: name.into(),
+            arguments: serde_json::from_value(arguments)?,
+            scope: None,
+            workspace: None,
+            usage_client: airk_core::usage::ClientFamily::Cli,
+            read_attempt: common::registry::read_attempt(Instant::now() + Duration::from_secs(60))?,
+        });
+        let ControlResponse::ToolResult { result } = response else {
+            anyhow::bail!(
+                "agent admission returned {}",
+                serde_json::to_value(response)?
+            );
+        };
+        assert_eq!(result["isError"], true, "{result}");
         assert_eq!(
-            body,
-            airk_core::combined_reads::query_scope::installed_body(&args, &observation)?
+            result["structuredContent"]["error"]["code"], reason,
+            "{result}"
         );
-        let raw = common::ctl::Ctl::new()
-            .arg("--service-runtime-dir")
-            .arg(&service.control)
-            .arg("--service-project")
-            .arg(service.project.binding.to_string())
-            .arg("--root")
-            .arg(&service.project.root)
-            .arg("--data-dir")
-            .arg(&service.project.data_root)
-            .args([
-                "--collection",
-                &service.project.collection,
-                "tools",
-                "call",
-                alias,
-                "--args",
-                r#"{"view":"projects"}"#,
-            ])
-            .output()?;
-        // A fresh reviewed grant cannot be inferred from registration alone.
-        // airk has no private-installation override: the installed route
-        // is the folder-resolved project (M1) on the installation's control root.
-        let installed = common::ctl::Ctl::new()
-            .arg("--service-runtime-dir")
-            .arg(&service.control)
-            .arg("--root")
-            .arg(source.path())
-            .arg("--data-dir")
-            .arg(data.path())
-            .args(["--collection", "scope-cli"])
-            .args(["tools", "call", alias, "--args", r#"{"view":"projects"}"#])
-            .output()?;
-        for (route, denied) in [("raw denial", raw), ("installed denial", installed)] {
-            assert!(!denied.status.success());
-            let envelope: Value = serde_json::from_slice(&denied.stdout)
-                .with_context(|| diagnostic(route, alias, &denied))?;
-            assert_eq!(envelope["isError"], true);
-            let body: Value = serde_json::from_str(
-                envelope["content"][0]["text"]
-                    .as_str()
-                    .context("refusal text")?,
-            )
-            .with_context(|| diagnostic(route, alias, &denied))?;
-            assert_eq!(body["error"]["code"], "scoped_read_unavailable");
-            assert_eq!(body["error"]["retryable"], false);
-        }
-        if let Some(expected) = &expected {
-            assert_eq!(&body, expected);
-        }
-        expected = Some(body.clone());
-        // `tools shell` has only its project form now: the reviewed scope's
-        // session (window) route serves `tools call`, not the console.
-        let invalid = common::scoped_command(source.path(), data.path(), "scope-cli")
-            .args([
-                "tools",
-                "call",
-                alias,
-                "--args",
-                r#"{"view":"projects","response_mode":"full"}"#,
-            ])
-            .output()?;
-        assert!(!invalid.status.success());
-        let refusal: Value = serde_json::from_slice(&invalid.stdout)
-            .with_context(|| diagnostic("invalid argument envelope", alias, &invalid))?;
-        assert_eq!(refusal["isError"], true);
-        assert!(String::from_utf8_lossy(&invalid.stdout).contains("INVALID_SCHEMA"));
+        assert_eq!(result["structuredContent"]["error"]["retryable"], false);
+        assert!(result["structuredContent"].get("status").is_none());
     }
     service.shutdown_reviewed()?;
     Ok(())
@@ -696,19 +540,7 @@ fn native_http_endpoint_remains_and_connection_commands_are_removed() -> Result<
         anyhow::bail!("fixture did not publish its agent endpoint");
     };
     endpoint.validate()?;
-    let output = common::ctl::Ctl::new()
-        .with_fixture_discovery(service.fixture_discovery())
-        .arg("--service-runtime-dir")
-        .arg(&service.control)
-        .args(["agents", "endpoint"])
-        .output()?;
-    ensure!(
-        output.status.success(),
-        "native HTTP endpoint read failed: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let actual: Value = serde_json::from_slice(&output.stdout)?;
+    let actual = service.ask(&["mcp", "status"])?["endpoint"].take();
     let mut expected = serde_json::to_value(endpoint)?;
     expected["manual"] = serde_json::to_value(manual)?;
     assert_eq!(actual["state"], "ready");
@@ -828,6 +660,200 @@ fn legacy_runtime_commands_require_an_existing_owned_installation() -> Result<()
     Ok(())
 }
 
+/// Hold the lock of this storage folder's space accounting. A job that writes
+/// there waits for the lock and does not fail while the wait is short.
+fn hold_storage(storage: &Path) -> Result<fs::File> {
+    let ledger = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(storage.join(".quota-1.4/ledger.lock"))?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match ledger.try_lock() {
+            Ok(()) => return Ok(ledger),
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+/// The owner of a folder that agents may not read still sees its status, and an
+/// agent's selection of it stays refused. While an exclusion is still being
+/// applied, a search tells the owner when to try again and tells an agent
+/// nothing. Afterwards it answers without the excluded file.
+#[test]
+fn a_folder_kept_from_agents_answers_its_owner_during_an_exclusion() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let place = |name: &str| -> Result<std::path::PathBuf> {
+        let path = owner.path().join(name);
+        fs::create_dir_all(&path)?;
+        Ok(path)
+    };
+    let (first, first_data) = (place("first")?, place("first-data")?);
+    fs::write(first.join("a.md"), "# First\n")?;
+    let service = common::Service::reviewed(&first, &first_data, "first");
+    let source = place("source")?;
+    fs::create_dir_all(source.join("src/deep"))?;
+    fs::write(source.join("src/csv.rs"), "fn write_payout_row() {}\n")?;
+    fs::write(source.join("src/deep/more.rs"), "fn payout_date() {}\n")?;
+    let storage = place("storage")?.join("docs");
+    let (source, storage) = (
+        source.to_str().context("source path")?,
+        storage.to_str().context("storage path")?,
+    );
+    let (_, added) = service.review(
+        &[
+            "folder",
+            "add",
+            source,
+            "--name",
+            "Docs",
+            "--storage",
+            storage,
+            "--watch",
+            "off",
+        ],
+        None,
+    )?;
+    let folder = added["receipt"]["index_id"]
+        .as_str()
+        .context("the setup receipt names its folder")?
+        .to_owned();
+    let binding: airk_core::service::ProjectBinding =
+        serde_json::from_value(added["receipt"]["request"]["registration"]["binding"].clone())?;
+    service.run(&["index", "refresh", "--in", &folder, "--wait"])?;
+    let search = ["search", "payout", "--in", &folder];
+    let paths = |found: &Value| -> Result<std::collections::BTreeSet<String>> {
+        Ok(found["results"]
+            .as_array()
+            .context("search results")?
+            .iter()
+            .filter_map(|row| row["path"].as_str().map(str::to_owned))
+            .collect())
+    };
+    let both = ["src/csv.rs", "src/deep/more.rs"].map(str::to_owned).into();
+    assert_eq!(paths(&service.ask(&search)?)?, both);
+
+    // A new index has no sample of the service yet, and a check of the folder
+    // may still run. Its status says so until both are done.
+    let until =
+        std::time::Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(60));
+    let shown = loop {
+        let shown = service.ask(&["index", "status", "--in", &folder])?;
+        let freshness = &shown["folders"][0]["index_status"]["freshness"];
+        let settled = freshness["state"] == "unknown" && freshness["reason"] == "unwatched";
+        let settled = settled && {
+            use airk_store::service::registry::{ServiceRegistry, is_read_contention};
+            // Freshness can settle before the registry's verification job.
+            // Source-policy review requires the exact backing's queue to settle too.
+            let idle = || -> Result<bool> {
+                let registry = ServiceRegistry::open_saved_before(&service.control, Some(until))?;
+                Ok(registry.pending_job_observation(binding)?.is_none()
+                    && !service.background_pending_until(binding, until)?)
+            };
+            match idle() {
+                Ok(idle) => idle,
+                Err(error) if is_read_contention(&error) => false,
+                Err(error) => return Err(error),
+            }
+        };
+        if settled {
+            break shown;
+        }
+        ensure!(
+            std::time::Instant::now() < until,
+            "the reviewed folder did not settle before exclusion: {shown}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let status = &shown["folders"][0]["index_status"];
+    assert_eq!(status["index_state"], "available", "{shown}");
+    assert_eq!(status["files"], 2, "{shown}");
+    assert_eq!(status["discovery_readiness"]["state"], "ready", "{shown}");
+    // Nothing watches the folder, so a status names the last check and claims
+    // nothing newer.
+    assert_eq!(status["freshness"]["state"], "unknown", "{shown}");
+    assert_eq!(status["freshness"]["reason"], "unwatched", "{shown}");
+    assert!(
+        status["freshness"]["last_reconciled_unix_ms"].is_u64(),
+        "{shown}"
+    );
+    let agent = || -> Result<Value> {
+        let reply = service.request(airk_core::service::ControlMethod::AgentTool {
+            name: "search".into(),
+            arguments: serde_json::from_value(json!({"query":"copper harbor"}))?,
+            scope: Some(folder.clone()),
+            workspace: None,
+            usage_client: airk_core::usage::ClientFamily::Unknown,
+            read_attempt: common::registry::read_attempt(
+                std::time::Instant::now() + airk_core::read_attempt::MAX_READ_BUDGET,
+            )?,
+        });
+        let airk_core::service::ControlResponse::ToolResult { result } = reply else {
+            anyhow::bail!("an agent's status has no tool result");
+        };
+        let refused = &result["structuredContent"]["error"];
+        assert_eq!(refused["code"], "scoped_read_unavailable", "{result}");
+        assert_eq!(refused["retryable"], false, "{result}");
+        assert!(refused.get("retry_after_ms").is_none(), "{result}");
+        assert!(
+            result["structuredContent"].get("result").is_none(),
+            "{result}"
+        );
+        Ok(refused.clone())
+    };
+    let kept_from_agents = agent()?;
+
+    // The job that applies the exclusion cannot write until the owner and an
+    // agent have both been answered.
+    let exclude = ["folder", "edit", &folder, "--exclude", "src/deep/"];
+    // A busy catalog draft reports a retry for the unchanged read. Applying
+    // the reviewed change below is still a separate, single submission.
+    let mut draft = service.cli();
+    draft.args(exclude).args(["--preview", "--json"]);
+    // Budget the whole CLI read and its retries, as for other public reads.
+    let deadline = Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(60));
+    let preview = loop {
+        let output = common::read_retry::once_until(&draft, deadline)?;
+        if let Some((code, delay)) = common::read_retry::public_retry(&output)
+            && code == "registry_busy"
+            && delay < deadline.saturating_duration_since(Instant::now())
+        {
+            std::thread::sleep(delay);
+            continue;
+        }
+        break common::ctl::data(&output).context("folder edit --exclude preview")?;
+    };
+    let request = preview["request_id"]
+        .as_str()
+        .context("the preview has no request_id")?;
+    let held = hold_storage(Path::new(storage))?;
+    let apply = ["--apply", request, "--confirm", "Docs"];
+    let applied = service.run(&[&exclude[..], &apply].concat())?;
+    assert_eq!(applied["request_id"], request, "{applied}");
+    let applying = service.cli().args(search).arg("--json").output()?;
+    let (exit, error, _) = common::ctl::error(&applying)?;
+    assert_eq!(exit, 1, "{error}");
+    assert_eq!(error["code"], "scoped_connection_unavailable", "{error}");
+    assert_eq!(error["retryable"], true, "{error}");
+    assert!(
+        error["retry_after_ms"]
+            .as_u64()
+            .is_some_and(|delay| delay > 0),
+        "{error}"
+    );
+    // An agent is refused as before the exclusion, word for word, so it learns
+    // neither of the folder nor of its policy.
+    assert_eq!(agent()?, kept_from_agents);
+    drop(held);
+    let left: std::collections::BTreeSet<_> = [String::from("src/csv.rs")].into();
+    assert_eq!(paths(&service.ask(&search)?)?, left);
+    assert!(Path::new(source).join("src/deep/more.rs").is_file());
+    service.shutdown_reviewed()
+}
+
 /// Functional coverage of the headless workflow the CLI guide documents.
 #[test]
 fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
@@ -849,91 +875,109 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         .map(|name| Ok((name, fs::read(source.join(name))?)))
         .collect::<Result<Vec<_>>>()?;
     let service = common::Service::reviewed(&source, &data, "demo");
+    let folder = service.folder();
     let control_text = service.control.to_string_lossy().into_owned();
     let binding = service.project.binding.to_string();
-    let prepared = common::call(&source, &data, "demo", &["service", "prepare-registration"])?;
-    assert_eq!(prepared["binding"], binding);
     // Compatibility registration acknowledges the existing exact mapping; the
     // fixture already created its Index through the actual reviewed setup path.
-    common::call(
-        &source,
-        &data,
-        "demo",
-        &["service", "register", "--runtime-dir", &control_text],
-    )?;
-    let projects = ctl_json_ok(&["projects", "--runtime-dir", &control_text])?;
+    let registration = |arguments: &[&str]| -> Result<Value> {
+        decode_cli_json(arguments, service.private_cli().args(arguments).output()?)
+    };
+    let prepared = registration(&["service", "prepare-registration"])?;
+    assert_eq!(prepared["binding"], binding);
+    registration(&["service", "register", "--runtime-dir", &control_text])?;
+    let listed = service.ask(&["folder", "list"])?;
     ensure!(
-        projects["projects"][0]["project"] == binding
-            && projects["projects"][0]["collection"] == "demo",
-        "projects listed {projects}"
+        listed["folders"].as_array().map(Vec::len) == Some(1)
+            && listed["folders"][0]["index"]["id"] == folder.as_str()
+            && listed["folders"][0]["index"]["backing"]["binding"] == binding
+            && listed["folders"][0]["index"]["backing"]["collection"] == "demo",
+        "folder list printed {listed}"
     );
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     // Submit one real CLI index request and observe its exact accepted job;
     // a read failure never authorizes replaying the mutation.
-    let accepted = common::call(&source, &data, "demo", &["index"])?;
-    let job = service.wait(serde_json::from_value(accepted["job"]["id"].clone())?);
-    assert_eq!(job.state, airk_core::service::JobState::Succeeded);
-    let search = headless_read(
-        &source,
-        &data,
-        &["search", "copper harbor", "--mode", "lexical"],
-    )?;
-    ensure!(
-        search.to_string().contains("notes.md"),
-        "indexed citation missing: {search}"
+    let accepted = service.run(&["index", "refresh", "--in", &folder])?;
+    let job = &accepted["folders"][0]["job"]["id"];
+    let job_id = serde_json::from_value(job.clone())
+        .with_context(|| format!("airk index refresh did not report its job ID: {accepted}"))?;
+    assert_eq!(
+        service.wait(job_id).state,
+        airk_core::service::JobState::Succeeded
     );
-    for args in [
-        &["files"][..],
-        &["read", "notes.md", "--start-line", "1", "--end-line", "2"],
-        &["info", "notes.md"],
-        &["outline", "lib.rs"],
-        &["symbol", "Ledger"],
-        &["imports"],
-        &["facts"],
-        &["refs", "record_tide"],
-        &["context", "notes.md", "3"],
-        &["code-facts"],
-        &["relationships", "record_tide"],
-        &["parse", "find copper harbor"],
-        &["tools", "list", "--output", "json"],
-        &["tools", "call", "airk_status", "--args", "{}"],
-    ] {
-        headless_read(&source, &data, args).with_context(|| format!("airk {}", args.join(" ")))?;
-    }
-    // Settings are a per-project Usage document, read through the project
-    // binding (the session route has no project to name).
-    let output = common::read_retry::output(common::command(&source, &data, "demo").args([
-        "settings",
-        "project",
-        "scan_limits",
-    ]))?;
+    let shown = service.ask(&["job", "show", job.as_str().context("job ID text")?])?;
+    assert_eq!(shown["job"]["id"], *job);
+    assert_eq!(shown["job"]["state"], "succeeded", "{shown}");
+    service.settle_reviewed_index(Instant::now() + Duration::from_secs(90))?;
+    let search = || service.ask(&["search", "copper harbor", "--in", &folder]);
+    let found = search()?;
     ensure!(
-        output.status.success(),
-        "airk settings scan_limits failed: {}{}",
-        String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&output.stdout)
+        found.to_string().contains("notes.md"),
+        "indexed citation missing: {found}"
     );
-    serde_json::from_slice::<Value>(&output.stdout).context("settings scan_limits document")?;
-    for args in [
-        &["usage", "policy"][..],
-        &["usage", "report"],
-        &["inspect"],
-        &["index", "status"],
-        &["index", "pause"],
-        &["index", "resume"],
-    ] {
-        common::call(&source, &data, "demo", args)
-            .with_context(|| format!("owner command airk {}", args.join(" ")))?;
+    // Lines select code. A document is read by its own locations.
+    let read = service.ask(&["read", "lib.rs", "--lines", "3:4", "--in", &folder])?;
+    assert_eq!(read["lines"], json!({"start":3,"end":4}), "{read}");
+    ensure!(
+        read["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("pub struct Ledger;\npub fn record_tide")),
+        "indexed lines missing: {read}"
+    );
+    let read = service.ask(&[
+        "read",
+        "notes.md",
+        "--phrase",
+        "copper harbor",
+        "--in",
+        &folder,
+    ])?;
+    ensure!(
+        read.to_string().contains("copper harbor ledger"),
+        "indexed passage missing: {read}"
+    );
+    let outline = service.ask(&["read", "lib.rs", "--outline", "--in", &folder])?;
+    let entries = outline["entries"].as_array().context("outline entries")?;
+    assert!(
+        entries.iter().any(|entry| entry["name"] == "Ledger"),
+        "{outline}"
+    );
+    assert!(
+        entries.iter().any(|entry| entry["name"] == "record_tide"),
+        "{outline}"
+    );
+    let found = service.ask(&["search", "Ledger", "--kind", "definition", "--in", &folder])?;
+    assert_eq!(found["results"][0]["path"], "lib.rs", "{found}");
+    let overview = service.ask(&["overview", "--in", &folder])?;
+    assert_eq!(overview["members"][0]["index_id"], folder, "{overview}");
+    let status = service.ask(&["index", "status", "--in", &folder])?;
+    assert_eq!(status["folders"][0]["index_id"], folder.as_str());
+    ensure!(
+        status["folders"][0]["index_status"]["schema"] == "airk.index.status/3",
+        "{status}"
+    );
+    for action in ["pause", "resume"] {
+        let changed = service.run(&["index", action, "--in", &folder])?;
+        assert_eq!(changed["folders"][0]["index_id"], folder.as_str());
+        let airk_core::service::ControlResponse::Progress { project_paused, .. } =
+            service.request(airk_core::service::ControlMethod::Progress {
+                project: service.project.binding,
+            })
+        else {
+            anyhow::bail!("progress unavailable after index {action}");
+        };
+        assert_eq!(project_paused, Some(action == "pause"));
     }
     for (mode, enabled) in [("on", true), ("off", false)] {
-        let mut watch = common::command(&source, &data, "demo");
-        watch.args(["--output", "json", "index", "watch", mode]);
+        let mut watch = service.cli();
+        watch.args(["index", "watch", mode, "--in", &folder, "--json"]);
         let output =
-            common::read_retry::once_until(&watch, Instant::now() + Duration::from_secs(60))?;
+            common::read_retry::once_until(&watch, Instant::now() + Duration::from_secs(60))
+                .with_context(|| format!("airk index watch {mode}"))?;
+        // Exit 6 is an unknown outcome, which the native observation below
+        // settles. Any other refusal is a failure.
         ensure!(
-            output.status.success() || common::registry_reply_unknown(&output).is_some(),
-            "airk index watch {mode}: {}",
-            String::from_utf8_lossy(&output.stderr)
+            output.status.success() || output.status.code() == Some(6),
+            "airk index watch {mode}: {output:?}"
         );
         // Read the original project's state after an uncertain write. Wait
         // for enabled watch reconciliation before sending the disable.
@@ -949,7 +993,9 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
                 until,
             )
             else {
-                anyhow::bail!("watch observation unavailable");
+                anyhow::bail!(
+                    "airk index watch status: observation unavailable after setting {mode}"
+                );
             };
             assert_eq!(project, service.project.binding);
             if observation.enabled == enabled
@@ -964,40 +1010,11 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
-    ctl_json_ok(&[
-        "service",
-        "logs",
-        "--runtime-dir",
-        &control_text,
-        "--limit",
-        "4",
-    ])?;
-    ctl_json_ok(&["--service-runtime-dir", &control_text, "model-catalog"])?;
-    // Usage feedback needs a recorded request ID from a real response.
-    common::call(
-        &source,
-        &data,
-        "demo",
-        &["usage", "configure", "--mode", "diagnostic_events"],
-    )?;
-    let found = headless_read(
-        &source,
-        &data,
-        &["search", "copper harbor", "--mode", "lexical"],
-    )?;
-    let request_id = found["request_id"]
-        .as_str()
-        .with_context(|| format!("recorded search omitted its request_id: {found}"))?;
-    common::call(
-        &source,
-        &data,
-        "demo",
-        &["usage", "feedback", request_id, "--usefulness", "useful"],
-    )?;
-    common::call(&source, &data, "demo", &["usage", "clear"])?;
+    service.ask(&["service", "logs", "--limit", "4"])?;
     // Durable client requests: prepare saves without submitting; list, forget and retry act on it.
     let requests = ["service", "requests", "--runtime-dir", &control_text];
     let request = |args: &[&str]| ctl_json_ok(&[&requests[..], args].concat());
+    let list = || request(&["list"]);
     let prepare = || {
         request(&[
             "prepare",
@@ -1010,33 +1027,32 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
     let saved = prepare()?;
     let nonce = saved["prepared"]
         .as_str()
-        .context("prepared nonce")?
+        .context("airk service requests prepare omitted its nonce")?
         .to_owned();
     ensure!(saved["submitted"] == false, "{saved}");
-    ensure!(request(&["list"])?.to_string().contains(&nonce));
+    ensure!(list()?.to_string().contains(&nonce));
     request(&["forget", &nonce])?;
-    ensure!(!request(&["list"])?.to_string().contains(&nonce));
+    ensure!(!list()?.to_string().contains(&nonce));
     let again = prepare()?;
-    request(&["retry", again["prepared"].as_str().context("nonce")?])?;
-    service.settle_reviewed_index(&source, &data, Instant::now() + Duration::from_secs(90))?;
-    // A legacy unregister request cannot bypass the current catalog's source
-    // review/fence. Submit it once and retain its saved CLI key on refusal.
-    let refused = common::command(&source, &data, "demo")
-        .args(["configure", "--stdin"])
-        .input(br#"{"operation":"unregister"}"#.to_vec())
-        .output()?;
+    request(&[
+        "retry",
+        again["prepared"]
+            .as_str()
+            .context("airk service requests prepare omitted the nonce for retry")?,
+    ])?;
+    service
+        .settle_reviewed_index(Instant::now() + Duration::from_secs(90))
+        .context("observing indexing after airk service requests retry")?;
+    // An unregister configuration cannot bypass the current catalog's source
+    // review and fence.
+    let refused = service
+        .try_configure(&json!({"operation":"unregister"}))
+        .expect_err("an unregister configuration bypassed the catalog review");
     ensure!(
-        !refused.status.success()
-            && String::from_utf8_lossy(&refused.stderr).contains("source_change_review_required"),
-        "legacy unregister did not preserve catalog review: {}{}",
-        String::from_utf8_lossy(&refused.stdout),
-        String::from_utf8_lossy(&refused.stderr)
+        format!("{refused:#}").contains("source_change_review_required"),
+        "unregister did not preserve catalog review: {refused:#}"
     );
-    let retained = headless_read(
-        &source,
-        &data,
-        &["search", "copper harbor", "--mode", "lexical"],
-    )?;
+    let retained = search()?;
     ensure!(
         retained.to_string().contains("notes.md"),
         "refused unregister lost publication: {retained}"
@@ -1046,30 +1062,20 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
     service
         .retire_index()
         .context("reviewed native Index retirement")?;
-    let retired = common::evidence_command(&source, &data, "demo")
-        .args(["tools", "call", "airk_status"])
+    // The old scope no longer admits a reader, and the refusal carries no
+    // evidence.
+    let output = service
+        .cli()
+        .args(["search", "copper harbor", "--in", &folder, "--json"])
         .output()?;
+    let (exit, error, partial) = common::ctl::error(&output)?;
+    assert_eq!(exit, 1, "{error}");
+    assert_eq!(error["code"], "scope_name_unknown", "{error}");
+    assert_eq!(error["retryable"], false, "{error}");
     ensure!(
-        !retired.status.success(),
-        "retired Index still admitted its old scoped reader"
+        partial.is_null(),
+        "a retired folder still returned evidence: {partial}"
     );
-    // The window read is refused before any MCP envelope exists: the
-    // retired Index no longer backs the window's scope.
-    if retired.stdout.is_empty() {
-        assert_eq!(
-            String::from_utf8_lossy(&retired.stderr).trim(),
-            "airk: scoped_read_unavailable"
-        );
-    } else {
-        let retired_reply: Value = serde_json::from_slice(&retired.stdout)?;
-        ensure!(
-            retired_reply["isError"] == true
-                && retired_reply["structuredContent"]["error"]["code"]
-                    == "scoped_connection_unavailable"
-                && retired_reply["structuredContent"]["error"]["query_submitted"] == false,
-            "retirement must refuse the old authority before a query: {retired_reply}"
-        );
-    }
     for (name, bytes) in original_sources {
         assert_eq!(
             fs::read(source.join(name))?,
@@ -1081,10 +1087,247 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
     Ok(())
 }
 
+const EXPORTER: &str = r#"use serde::Serialize;
+
+#[derive(Serialize)]
+pub struct Row {
+    /// Defined at Payments.xlsx cell Payouts!D18.
+    pub settlement_date: String,
+}
+
+pub fn export(out: &mut csv::Writer<Vec<u8>>, day: &str) {
+    let row = Row { settlement_date: day.to_string() };
+    out.serialize(row);
+}
+"#;
+const EXPORTER_TEST: &str = r#"import pathlib
+
+SOURCE = (pathlib.Path(__file__).resolve().parents[1] / "src" / "lib.rs").read_text()
+
+
+def test_the_field_is_exported():
+    assert "pub settlement_date: String" in SOURCE
+"#;
+const IMPORTER: &str = r#"import csv
+
+
+def load(path):
+    for row in csv.DictReader(open(path)):
+        yield row["settlement_date"]
+"#;
+
+/// The Payments journey as a person runs it: map a field, read what a row
+/// cites, verify it after the file changed, moved and vanished, look at an
+/// outline, and ask the same in a batch and after a refresh.
 #[test]
-fn retired_explorer_command_is_refused_by_the_parser() -> Result<()> {
-    let result = ctl_run(&["explorer", "list-templates"])?;
-    ensure!(result.status.code() == Some(5));
-    ensure!(String::from_utf8(result.stderr)?.contains("not served"));
-    Ok(())
+fn a_change_is_mapped_read_and_verified_from_the_command_line() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let source = owner.path().join("source");
+    let data = owner.path().join("data");
+    fs::create_dir_all(&data)?;
+    for (path, text) in [
+        (
+            "exporter/Cargo.toml",
+            "[package]\nname = \"exporter\"\nversion = \"1.0.0\"\n",
+        ),
+        ("exporter/src/lib.rs", EXPORTER),
+        ("exporter/tests/test_export.py", EXPORTER_TEST),
+        (
+            "importer/pyproject.toml",
+            "[project]\nname = \"importer\"\nversion = \"1.0.0\"\n",
+        ),
+        ("importer/load.py", IMPORTER),
+        ("notes.md", "# Payouts\n\ntext\n\n## Dates\n\ntext\n"),
+        ("empty.py", "# nothing is defined here\n"),
+    ] {
+        let path = source.join(path);
+        fs::create_dir_all(path.parent().context("a parent")?)?;
+        fs::write(path, text)?;
+    }
+    fs::write(
+        source.join("Payments.xlsx"),
+        include_bytes!("../../../fixtures/workbench-v2/workspace/payments/Payments.xlsx"),
+    )?;
+    let service = common::Service::reviewed(&source, &data, "payments");
+    let folder = service.folder();
+    service.run(&["index", "refresh", "--in", &folder, "--wait"])?;
+    let map = ["map", "Row.settlement_date", "--in", &folder];
+    let whole = service.ask(&[&map[..], &["--limit", "32"]].concat())?;
+    // The writer's cell, its line, the assertion and the possible reader.
+    let line = |path: &str, line: u32| json!([path, {"Lines": {"start": line, "end": line}}]);
+    let rows: Vec<Value> = (whole["relationships"].as_array().context("rows")?.iter())
+        .map(|row| {
+            let cited = &row["citations"][0];
+            json!([
+                row["role"],
+                row["support"],
+                row["basis"],
+                [cited["at"]["path"], cited["location"]]
+            ])
+        })
+        .collect();
+    let cell = json!(["Payments.xlsx", {"WorksheetRow": {"sheet": "Payouts", "row": 18}}]);
+    assert_eq!(
+        rows,
+        [
+            json!([
+                "edit_site",
+                "definition",
+                "observed",
+                line("exporter/src/lib.rs", 6)
+            ]),
+            json!(["requirement", "documented_definition", "documented", cell]),
+            json!([
+                "test",
+                "source_check",
+                "observed",
+                line("exporter/tests/test_export.py", 7)
+            ]),
+            json!([
+                "possible_consumer",
+                "shared_field",
+                "inferred",
+                line("importer/load.py", 6)
+            ]),
+            json!([
+                "edit_site",
+                "assignment",
+                "observed",
+                line("exporter/src/lib.rs", 10)
+            ]),
+            json!([
+                "compatibility",
+                "missing",
+                "unknown",
+                line("exporter/src/lib.rs", 10)
+            ]),
+        ],
+        "{whole}"
+    );
+    assert_eq!(whole["total"], json!({"kind": "exact", "count": 6}));
+    assert_eq!(whole["relationships"][1]["citations"][0]["cells"], "D18");
+    assert_eq!(
+        whole["verification"].as_array().map(Vec::len),
+        Some(4),
+        "each cited file once: {whole}"
+    );
+    ensure!(
+        (whole["verification"].as_array().into_iter().flatten())
+            .all(|file| file["check"] == "matched"),
+        "{whole}"
+    );
+
+    // A reference reopens the cited cell, and a verification finds it as it was.
+    let reference = |row: usize| -> Result<String> {
+        Ok(whole["relationships"][row]["ref"]
+            .as_str()
+            .context("a reference")?
+            .to_owned())
+    };
+    let (cell, reader) = (reference(1)?, reference(3)?);
+    let passage = service.ask(&["read", "--ref", &cell, "--in", &folder])?;
+    assert_eq!(passage["locations"][0]["cell"], "D18", "{passage}");
+    let judge = |token: &str| -> Result<Value> {
+        service.ask(&["verify", token, "--strict", "--in", &folder])
+    };
+    assert_eq!(judge(&cell)?["outcome"], "matched");
+    assert_eq!(judge(&reader)?["outcome"], "matched");
+
+    // The same question in a batch has the same answer.
+    let requests = format!(
+        "{}\n{}\n{}\n",
+        json!({"id": "map", "command": "map",
+            "args": {"target": "Row.settlement_date", "limit": 32}}),
+        json!({"id": "cell", "command": "read", "args": {"ref": cell}}),
+        json!({"id": "judge", "command": "verify", "args": {"citation": reader}}),
+    );
+    let batch = service
+        .cli()
+        .args(["batch", "--input", "-", "--in", &folder])
+        .input(requests)
+        .output()?;
+    ensure!(batch.status.success(), "{batch:?}");
+    let answers: Vec<Value> = String::from_utf8(batch.stdout)?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    // Each delivery can observe a different freshness state for the same evidence.
+    let evidence = |mut data: Value| {
+        if let Some(fields) = data.as_object_mut() {
+            fields.remove("folders");
+            fields.remove("index_freshness");
+        }
+        data
+    };
+    for (answer, single) in answers
+        .iter()
+        .zip([whole.clone(), passage.clone(), judge(&reader)?])
+    {
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert_eq!(evidence(answer["data"].clone()), evidence(single));
+    }
+    assert_eq!(answers.len(), 3);
+
+    // Outlines of a document with nested headings and of a file with none.
+    let outline = |path: &str| service.ask(&["read", path, "--outline", "--in", &folder]);
+    let notes = outline("notes.md")?;
+    let headings: Vec<_> = (notes["entries"].as_array().context("entries")?.iter())
+        .map(|entry| (entry["level"].clone(), entry["name"].clone()))
+        .collect();
+    assert_eq!(
+        headings,
+        [(json!(0), json!("Payouts")), (json!(1), json!("Dates"))],
+        "{notes}"
+    );
+    assert_eq!(outline("empty.py")?["entries"], json!([]));
+
+    // Page two of a map ends when the folder is indexed again.
+    let first = service.ask(&[&map[..], &["--limit", "2"]].concat())?;
+    let token = first["continuation"].as_str().context("a second page")?;
+    let next = [&map[..], &["--limit", "2", "--continue", token]].concat();
+    let second = service.ask(&next)?;
+    assert_eq!(second["relationships"][0], whole["relationships"][2]);
+    // The reader moves, and the refresh that the map asks for finds it.
+    fs::create_dir_all(source.join("legacy"))?;
+    fs::rename(
+        source.join("importer/load.py"),
+        source.join("legacy/load.py"),
+    )?;
+    // A read that refreshes is no plain read, so it runs once.
+    let refreshed = service.run(&[&map[..], &["--limit", "32", "--refresh"]].concat())?;
+    ensure!(
+        refreshed.to_string().contains("legacy/load.py")
+            && !refreshed.to_string().contains("importer/load.py"),
+        "{refreshed}"
+    );
+    let stale = service.cli().args(&next).arg("--json").output()?;
+    let (exit, error, _) = common::ctl::error(&stale)?;
+    assert_eq!((exit, &error["code"]), (1, &json!("stale_continuation")));
+
+    // Moved, changed, missing: each is an answer, and `--strict` fails it.
+    let outcome =
+        |token: &str| -> Result<Value> { service.ask(&["verify", token, "--in", &folder]) };
+    let moved = outcome(&reader)?;
+    assert_eq!(moved["outcome"], "moved", "{moved}");
+    assert_eq!(moved["moved_to"]["path"], "legacy/load.py");
+    fs::write(
+        source.join("importer/load.py"),
+        "def load(path):\n    pass\n",
+    )?;
+    // Another file now has the old place. Until it is indexed, nobody has
+    // decided that it may be read, so its content is not judged.
+    assert_eq!(outcome(&reader)?["outcome"], "unchecked");
+    service.run(&["index", "refresh", "--in", &folder, "--wait"])?;
+    assert_eq!(outcome(&reader)?["outcome"], "changed");
+    fs::remove_file(source.join("importer/load.py"))?;
+    fs::remove_file(source.join("legacy/load.py"))?;
+    service.run(&["index", "refresh", "--in", &folder, "--wait"])?;
+    let gone = service
+        .cli()
+        .args(["verify", &reader, "--strict", "--in", &folder, "--json"])
+        .output()?;
+    let (exit, error, data) = common::ctl::error(&gone)?;
+    assert_eq!((exit, &error["code"]), (1, &json!("strict_unmet")));
+    assert_eq!(data["outcome"], "missing", "{data}");
+    service.shutdown_reviewed()
 }

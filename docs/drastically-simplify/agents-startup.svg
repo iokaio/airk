@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Agent integration and Help</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, agents startup view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#f3f7f8" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1440" height="68" rx="0" fill="#112e3b" stroke="none" stroke-width="1"/>
+<path transform="translate(30 20) scale(1)" d="M0 28 14 0l14 28H17l-3-7-3 7Z" fill="#78e1c4"/>
+<text x="68" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start" xml:space="preserve">AIRK</text>
+<text x="174" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Folders</text>
+<text x="292" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Groups</text>
+<text x="410" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Diagnostics</text>
+<text x="564" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#91ebd4" text-anchor="start" xml:space="preserve">Agent setup</text>
+<rect x="563" y="64" width="101" height="4" rx="2" fill="#81e7cf" stroke="none" stroke-width="1"/>
+<path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2" transform="translate(1223 24) scale(0.8333)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1253" y="41" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ffffff" text-anchor="start" xml:space="preserve">Follow system</text>
+<path d="M6 9l6 6 6-6" transform="translate(1364 25) scale(0.7500)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1398 23) scale(0.9167)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="111" y="142" font-family="Segoe UI, Arial, sans-serif" font-size="31" font-weight="700" fill="#142f3c" text-anchor="start" xml:space="preserve">Keep AIRK available to your agent</text>
+<text x="111" y="174" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Choose when to run the local service. You can change this later in Diagnostics.</text>
+<rect x="111" y="213" width="555" height="586" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="144" y="267" font-family="Segoe UI, Arial, sans-serif" font-size="23" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Service startup</text>
+<circle cx="154" cy="321" r="10" fill="#006c60"/>
+<circle cx="154" cy="321" r="8" fill="#ffffff"/>
+<circle cx="154" cy="321" r="5" fill="#006c60"/>
+<text x="178" y="327" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Start AIRK when I sign in</text>
+<text x="178" y="361" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Available after sign-in on this computer.</text>
+<circle cx="154" cy="420" r="10" fill="#6b808b"/>
+<circle cx="154" cy="420" r="8" fill="#ffffff"/>
+<text x="178" y="426" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Start AIRK manually</text>
+<text x="178" y="460" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Start it from Admin or run airk service start.</text>
+<rect x="144" y="506" width="488" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="144" y="563" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Keep running for agents</text>
+<rect x="579" y="543" width="42" height="24" rx="12" fill="#006c60" stroke="none" stroke-width="1"/>
+<circle cx="609" cy="555" r="9" fill="#ffffff"/>
+<text x="144" y="603" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Keep the service available between requests.</text>
+<text x="144" y="634" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">An agent cannot wake a stopped service.</text>
+<rect x="144" y="689" width="486" height="71" rx="7" fill="#f3f7f8" stroke="none" stroke-width="1"/>
+<path d="M3 3h18v7H3ZM3 14h18v7H3ZM7 6v1m0 10v1" transform="translate(165 714) scale(0.9167)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="202" y="730" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Local only. No model or subscription needed.</text>
+<rect x="689" y="213" width="641" height="586" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="721" y="267" font-family="Segoe UI, Arial, sans-serif" font-size="23" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Test connection</text>
+<rect x="1142" y="242" width="152" height="28" rx="14" fill="#d9f4ed" stroke="none" stroke-width="1"/>
+<text x="1218.0" y="261" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#006c60" text-anchor="middle" xml:space="preserve">Verified</text>
+<text x="721" y="309" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Codex    /    Payments    /    3 indexed folders</text>
+<rect x="721" y="345" width="576" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="721" y="380" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Local service</text>
+<text x="1255" y="380" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="end" xml:space="preserve">Running</text>
+<path d="M4 12l5 5L20 6" transform="translate(1274 364) scale(0.8333)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="721" y="401" width="576" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="721" y="436" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Endpoint</text>
+<text x="1255" y="436" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="end" xml:space="preserve">Matched</text>
+<path d="M4 12l5 5L20 6" transform="translate(1274 420) scale(0.8333)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="721" y="457" width="576" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="721" y="492" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Default search location</text>
+<text x="1255" y="492" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="end" xml:space="preserve">Available</text>
+<path d="M4 12l5 5L20 6" transform="translate(1274 476) scale(0.8333)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="721" y="513" width="576" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="721" y="548" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Index</text>
+<text x="1255" y="548" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="end" xml:space="preserve">Ready</text>
+<path d="M4 12l5 5L20 6" transform="translate(1274 532) scale(0.8333)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="721" y="569" width="576" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="721" y="604" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Read a citation</text>
+<text x="1255" y="604" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="end" xml:space="preserve">csv.rs:89</text>
+<path d="M4 12l5 5L20 6" transform="translate(1274 588) scale(0.8333)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="721" y="665" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Read verified in Payments. No skill installation required.</text>
+<path d="M12 6Q6 3 2 5v14q4-2 10 1 6-3 10-1V5q-4-2-10 1ZM12 6v14" transform="translate(721 726) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="746" y="741" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">View optional skills</text>
+<rect x="1120" y="713" width="174" height="45" rx="7" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6" transform="translate(1134 726.5) scale(0.7500)" fill="none" stroke="#142f3c" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1219.0" y="741.5" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#142f3c" text-anchor="middle" xml:space="preserve">Test again</text>
+<text x="113" y="864" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Back to Agent setup</text>
+<rect x="1080" y="835" width="250" height="46" rx="7" fill="#006c60" stroke="#006c60" stroke-width="1"/>
+<text x="1205.0" y="864.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle" xml:space="preserve">Save startup settings</text>
+</svg>

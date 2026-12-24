@@ -1,6 +1,6 @@
 {
   "schema": "airk.split-fixture.agent-entry-remove/1",
-  "owner": "crates/airkctl/src/agents/config/classify.rs Entry",
+  "owner": "crates/airk-ipc/src/agent_clients/classify.rs Entry",
   "capability": "agents-entry-remove/1",
   "note": "Contract-first preparation: advertise the capability only when the selected-removal handler is served. Entry equality describes observed identity/classification, not declaration-byte equality.",
   "budgets": {"max_invoke_args": 64, "max_invoke_arg_bytes": 32768, "max_request_frame_bytes": 196608},

@@ -308,7 +308,7 @@ attempts, compare the typed owner refusal. Change one allowlisted setting
 under its expected revision and compare the settings digest and post-change
 read. Refuse an old revision without changing bytes. Confirm sign-in
 disclosure is observed only by the explicit picker action and separate it
-from connection success. [Agent configuration owner](../../../crates/airkctl/src/agents/config/CONTRACT.md)
+from connection success. [Agent configuration owner](../../../crates/airk-ipc/src/agent_clients/CONTRACT.md)
 
 ### WB-MGMT-RECORDING · Silent hooks and retained observations
 

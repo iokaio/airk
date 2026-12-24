@@ -16,8 +16,12 @@ start/status to its verified I4 CLI; it implements no second startup policy.
 - Only an uninstalled debug build in a directory named `debug` has the explicit
   raw-development sibling fallback. Release images and unverified installation
   records do not. Packaged/debug-pair directories use verified I4 setup.
-- No arguments: observe status then request the existing canonical service
-  start if needed. `airk open`, `airk workbench open` and `airk rotate`
+- No arguments: observe `airk service status --json` then request
+  `airk service start --json` if needed. The launcher reads the native
+  document from the public reply's `data` and reports a failed start using its
+  error message or the process diagnostics. On success it forwards the
+  service job advisory from stderr when Windows can still end the service
+  with its starter. `airk open`, `airk workbench open` and `airk rotate`
   pass through to the verified client with its original arguments and exit
   status. Other arguments report the service state and name the CLI. A
   resolver failure starts no process.
@@ -26,7 +30,9 @@ start/status to its verified I4 CLI; it implements no second startup policy.
 cargo nextest run --profile ci -p airk-installer --no-default-features --lib --locked --timings -E 'test(manual_start::)'
 ```
 
-The selection is eight tests, including six pair cases. Literal platform
+The selection is nine tests, including six pair cases. The
+`manual_start_commands_reach_the_public_service_handlers` test in
+`airk-cli` sends both argument vectors through the real parser. Literal platform
 layouts use the real I4 filesystem reader with an injected signature
 observation and inert image bytes. They do not execute a packaged image or
 qualify an installed no-argument start; that remains an artifact boundary.

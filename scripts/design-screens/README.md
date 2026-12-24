@@ -43,3 +43,17 @@ python -B scripts/design-screens/freeze_review.py path/to/master.md private/scan
 ```
 
 The public [privacy review](../../docs/design/screens/privacy-review.md) lists the disposition of every matching image and companion replacement. The raw OCR records stay private.
+
+## AIRK 1.10 proposal
+
+[The 1.10 gallery](../../docs/drastically-simplify/README.md) is separate from the 1.9 screenshot inventory. `trim.py` draws synthetic views of setup, migration, freshness, the Payments investigation, Payouts location selection, agent setup and the optional skill collection. The eight `usage` studies use synthetic agent totals and separate folder counts. Render them with `-Views usage-dark,usage,usage-narrow-dark,usage-empty,usage-folder,usage-error-dark,usage-unused-dark,usage-partial`. The skill studies cover all eleven proposed names, a single installation review, preservation of edits, a guide without installation and a repeat CLI request. The two `pilot-` views illustrate possible later workflows. It reads no user data. The checked Windows renderer writes the matching SVG and PNG pairs in `docs/drastically-simplify/`. Maintain [the plan](../../docs/drastically-simplify.md), its linked specifications and the [gallery index](../../docs/drastically-simplify/README.md) separately. Keep the SVG and PNG names stable for existing links. Add new views to `VIEWS` and link both files from the gallery.
+
+Use PowerShell 7, Python 3, Segoe UI and Consolas, and ImageMagick 7 with the RSVG delegate. Follow [checked Windows execution](../../CONTRIBUTING.md#checked-windows-execution) first. From the repository root with the verified human SID in `$sid`, list all names, redraw a selection, or omit `-Views` to regenerate all pairs.
+
+```powershell
+python -B scripts/design-screens/trim.py --list
+./scripts/design-screens/render-trim.ps1 -ExpectedSid $sid -Views browser-overview,workbench-overview,browser-changes,shortcut,migration,console-brief
+./scripts/design-screens/render-trim.ps1 -ExpectedSid $sid
+```
+
+The renderer replaces the named studies, audits output ownership and checks 2160 × 1440 dimensions. Review the rendered text in both themes after changes. Text placement can vary with installed fonts and the SVG renderer.

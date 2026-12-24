@@ -1,18 +1,8 @@
 # Google Antigravity MCP setup
 
-Workbench offers Antigravity CLI 1.5.21 on Windows in Full access after
-the risk acknowledgement. The tested Default mode allowed a native edit
-without approval. Read-only, Auto, Ask and Workbench child controls refuse.
-Workbench supplies a private AIRK server descriptor per turn. On Windows,
-active Stop drained the client. A discovery replay with the AIRK descriptor
-started the guarded bridge and listed tools. With the 45-second startup
-budget, the landed-base Windows follow-up received the session/new reply
-in 16.438 s. Workbench acknowledged tool progress, recorded a cited AIRK
-read and received end_turn. The copied locator failed at transport after
-turn teardown and returned no data.
-[Windows modes and limits](../../campaigns/workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status)
+In AIRK 1.10, open **Agent setup** in Admin or VS Code Management and select **Google Antigravity**. Choose a folder or group shared with agents, review the MCP entry, then save. For a terminal review, run `airk mcp connect antigravity --in <folder-or-group>`. For manual setup, use `airk mcp config antigravity --in <folder-or-group>` to get the configuration and destination. Reload Antigravity and check its tool list against AIRK's [MCP catalog](../interfaces/mcp.md).
 
-For a separate client connection, run `airk agents endpoint` to obtain the loopback HTTP endpoint and follow the [manual setup guide](agent-integration.md). The 1.9 catalog offers `find_code`, `related_code`, `read_document`, `trail_query`, `read_work` and `airk_help`. The vendor configuration below was reviewed in October and has no recorded 1.9 standalone Antigravity check.
+`airk mcp test antigravity` tests the entry against AIRK. Run the agent in Antigravity. AIRK does not run the Antigravity program. [Agent setup](agent-integration.md)
 
 ## Historical standalone configuration (October 2026)
 

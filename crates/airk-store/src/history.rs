@@ -452,7 +452,7 @@ impl OriginalManifest {
 fn parse_manifest(bytes: &[u8]) -> Result<OriginalManifest> {
     ensure!(
         crate::reset::current_manifest(bytes)?,
-        "obsolete index format; run airk index --full"
+        "obsolete index format; rebuild this index in AIRK Management"
     );
     Ok(serde_json::from_slice(bytes)?)
 }
@@ -806,48 +806,6 @@ fn root_bindings(store: &crate::FileStore) -> Result<Vec<HistoryBinding>> {
     }
     ensure!(found == expected, "committed history package missing");
     Ok(bindings)
-}
-
-pub(crate) fn lease_tokens(store: &crate::FileStore) -> Result<Vec<RevisionToken>> {
-    if !store.directory().join("index.sqlite3").exists() {
-        ensure!(
-            pending_count(store)? == 0 && !store.directory().join("history").exists(),
-            "historical state lacks root authority"
-        );
-        return Ok(vec![]);
-    }
-    let mut tokens = crate::sqlite::history_bindings(store.directory())?
-        .into_iter()
-        .map(|binding| binding.publication.token)
-        .collect::<Vec<_>>();
-    for token in intents(store)?
-        .into_iter()
-        .map(|intent| intent.publication.token)
-    {
-        if !tokens.contains(&token) {
-            tokens.push(token);
-        }
-    }
-    for intent in removal_intents(store)? {
-        let token = intent.binding.publication.token;
-        if !tokens.contains(&token) {
-            tokens.push(token);
-        }
-    }
-    if crate::sqlite::persistent_revision(store.directory())?
-        .and_then(|head| head.token)
-        .is_some()
-    {
-        for checkpoint in crate::sqlite::history_admin(store.directory())?
-            .checkpoints
-            .values()
-        {
-            if !tokens.contains(&checkpoint.publication.token) {
-                tokens.push(checkpoint.publication.token);
-            }
-        }
-    }
-    Ok(tokens)
 }
 
 impl crate::FileStore {

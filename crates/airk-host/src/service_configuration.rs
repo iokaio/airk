@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Trusted preparation reads explicit bounded input files; control receives only selectors.
-#[cfg(test)]
-use airk_core::usage::ContentKind;
 use airk_core::{
     identity::Incarnation,
     service::{ControlResponse, ProjectBinding},
@@ -10,7 +8,7 @@ use airk_core::{
 use anyhow::{Context, Result, ensure};
 use std::path::{Path, PathBuf};
 
-/// The draft `configure` reads and the `usage` commands build; owned by
+/// The draft read by `configure` and owned by
 /// `airk_core` so every client sends the same JSON (split step 3c.5a).
 pub use airk_core::service_configuration::ConfigurationDraft as Draft;
 
@@ -79,17 +77,6 @@ async fn native_input<R: ConfigurationReads + ?Sized>(
     Ok(input)
 }
 
-fn usage_import(
-    input: InputFile,
-    expected: Option<airk_core::identity::Sha256Digest>,
-) -> Result<ProjectConfiguration> {
-    input.validate()?;
-    ensure!(
-        expected.is_none_or(|expected| expected == input.sha256),
-        "measurement changed since preview"
-    );
-    Ok(ProjectConfiguration::ImportUsage { input })
-}
 /// The draft's preparation into a project configuration (CLI-side checks).
 pub trait PrepareDraft {
     fn prepare(self) -> Result<ProjectConfiguration>;
@@ -97,9 +84,7 @@ pub trait PrepareDraft {
 impl PrepareDraft for Draft {
     fn prepare(self) -> Result<ProjectConfiguration> {
         let configuration = match self {
-            Self::Vectors { enabled } => ProjectConfiguration::Vectors { enabled },
             Self::Detail { level } => ProjectConfiguration::Detail { level },
-            Self::VectorSelection { policy } => ProjectConfiguration::VectorSelection { policy },
             Self::AddRoot { alias, path } => ProjectConfiguration::AddRoot {
                 alias,
                 path: selected(&path)?
@@ -112,23 +97,10 @@ impl PrepareDraft for Draft {
             Self::ResetScanLimits => ProjectConfiguration::ResetScanLimits,
             Self::PrepareDerivedCleanup => ProjectConfiguration::PrepareDerivedCleanup,
             Self::DeleteDerived { preview } => ProjectConfiguration::DeleteDerived { preview },
-            Self::BundledModel => ProjectConfiguration::BundledModel,
-            Self::Usage { mode } => ProjectConfiguration::Usage { mode },
-            Self::ClearUsage => ProjectConfiguration::ClearUsage,
-            Self::UsageFeedback {
-                request_id,
-                usefulness,
-            } => ProjectConfiguration::UsageFeedback {
-                request_id,
-                usefulness,
-            },
             Self::RetainedProfile { .. }
-            | Self::InstallModel { .. }
-            | Self::ImportUsage { .. }
             | Self::ExtractionPolicy { .. }
             | Self::ScanLimits { .. }
-            | Self::QuotaPolicy { .. }
-            | Self::Calibrate { .. } => {
+            | Self::QuotaPolicy { .. } => {
                 anyhow::bail!("source-bearing preparation requires its native administrative owner")
             }
         };
@@ -182,29 +154,6 @@ pub async fn prepare<R: ConfigurationReads + ?Sized>(
                 review: Box::new(review),
             }
         }
-        Draft::InstallModel { directory } => {
-            // Preserve the user's original path until the native policy guard
-            // has checked both its spelling and resolved source location.
-            let manifest =
-                native_input(runtime, project, &directory.join("model.json"), 16_384).await?;
-            let directory = Path::new(&manifest.path)
-                .parent()
-                .context("native model manifest has no directory")?
-                .to_str()
-                .context("model directory must be UTF-8")?
-                .to_owned();
-            ProjectConfiguration::InstallModel {
-                directory,
-                manifest_sha256: manifest.sha256,
-            }
-        }
-        Draft::ImportUsage {
-            path,
-            expected_sha256,
-        } => {
-            let input = native_input(runtime, project, &path, 65_536).await?;
-            usage_import(input, expected_sha256)?
-        }
         Draft::ExtractionPolicy { path } => ProjectConfiguration::ExtractionPolicy {
             input: native_input(runtime, project, &path, 131_072).await?,
         },
@@ -217,21 +166,6 @@ pub async fn prepare<R: ConfigurationReads + ?Sized>(
                 .snapshot
                 .quota_policy_digest
                 .context("inspect the current storage quota policy before changing it")?,
-        },
-        Draft::Calibrate {
-            tokenizer,
-            baseline,
-            returned,
-            generation,
-            content_kind,
-            record,
-        } => ProjectConfiguration::Calibrate {
-            tokenizer: native_input(runtime, project, &tokenizer, 1_048_576).await?,
-            baseline: native_input(runtime, project, &baseline, 262_144).await?,
-            returned: native_input(runtime, project, &returned, 262_144).await?,
-            generation,
-            content_kind,
-            record,
         },
         draft => draft.prepare()?,
     };
@@ -256,18 +190,6 @@ mod tests {
         let directory = crate::test_support::tempdir()?;
         let sample = directory.path().join("never-open.json");
         for draft in [
-            Draft::Calibrate {
-                tokenizer: sample.clone(),
-                baseline: sample.clone(),
-                returned: sample.clone(),
-                generation: 1,
-                content_kind: ContentKind::PlainText,
-                record: false,
-            },
-            Draft::ImportUsage {
-                path: sample.clone(),
-                expected_sha256: None,
-            },
             Draft::ExtractionPolicy {
                 path: sample.clone(),
             },
@@ -276,9 +198,6 @@ mod tests {
             },
             Draft::QuotaPolicy {
                 path: sample.clone(),
-            },
-            Draft::InstallModel {
-                directory: directory.path().into(),
             },
         ] {
             assert!(
@@ -291,21 +210,6 @@ mod tests {
         }
         assert!(!sample.exists());
         assert!(std::fs::read_dir(directory.path())?.next().is_none());
-        Ok(())
-    }
-    #[test]
-    fn usage_import_preparation_rejects_bytes_changed_after_the_reviewed_preview() -> Result<()> {
-        let directory = crate::test_support::tempdir()?;
-        let sample = directory.path().join("measurement.json");
-        std::fs::write(&sample, b"{\"original\":true}")?;
-        let expected = input(&sample, 65_536)?.sha256;
-        let prepared = usage_import(input(&sample, 65_536)?, Some(expected))?;
-        assert!(
-            matches!(prepared, ProjectConfiguration::ImportUsage { input } if input.sha256 == expected)
-        );
-        std::fs::write(&sample, b"{\"changed\":true}")?;
-        assert!(usage_import(input(&sample, 65_536)?, Some(expected)).is_err());
-        assert_eq!(std::fs::read(&sample)?, b"{\"changed\":true}");
         Ok(())
     }
 }

@@ -1,0 +1,52 @@
+{
+  "scope": "Payout workspace",
+  "query": "settlement_date",
+  "file": "settlement.py",
+  "folders": [
+    {
+      "name": "Payout service",
+      "directory": "payout-service",
+      "share": true,
+      "files": {
+        "settlement.py": "from datetime import date, datetime, timedelta\nfrom zoneinfo import ZoneInfo\n\n\ndef settlement_date(\n    submitted_at: datetime,\n    holidays: set[date],\n    cutoff_hour: int = 17,\n) -> date:\n    \"\"\"Return the settlement date for a submitted payout.\"\"\"\n    if submitted_at.tzinfo is None:\n        raise ValueError(\"Submission time needs a time zone\")\n\n    local = submitted_at.astimezone(ZoneInfo(\"America/New_York\"))\n    candidate = local.date()\n    if local.hour >= cutoff_hour:\n        candidate += timedelta(days=1)\n\n    while candidate.weekday() >= 5 or candidate in holidays:\n        candidate += timedelta(days=1)\n\n    return candidate\n",
+        "payouts.py": "from dataclasses import dataclass\nfrom datetime import date, datetime\n\nfrom settlement import settlement_date\n\n\n@dataclass(frozen=True)\nclass Payout:\n    reference: str\n    amount_cents: int\n    currency: str\n    settlement_date: date\n\n\ndef plan_payout(reference, cents, currency, received_at, holidays):\n    if cents <= 0:\n        raise ValueError(\"A payout must be positive\")\n    if currency not in {\"USD\", \"CAD\"}:\n        raise ValueError(\"Unsupported payout currency\")\n    day = settlement_date(received_at, holidays)\n    return Payout(reference, cents, currency, day)\n",
+        "export_csv.py": "from csv import writer\nfrom io import StringIO\n\nfrom payouts import Payout\n\n\ndef export_batch(rows: list[Payout]) -> str:\n    buffer = StringIO()\n    sheet = writer(buffer)\n    sheet.writerow([\"reference\", \"amount_cents\", \"currency\", \"settlement_date\"])\n    for payout in sorted(rows, key=lambda item: item.reference):\n        sheet.writerow([payout.reference, payout.amount_cents, payout.currency,\n                        payout.settlement_date.isoformat()])\n    return buffer.getvalue()\n",
+        "reconcile.py": "from datetime import date\n\nfrom payouts import Payout\n\n\ndef due_for_reconciliation(rows: list[Payout], statement_day: date) -> list[Payout]:\n    \"\"\"Return unsettled payouts whose settlement date is due.\"\"\"\n    return [row for row in rows if row.settlement_date <= statement_day]\n",
+        "retry.py": "from datetime import datetime\n\nfrom settlement import settlement_date\n\n\ndef defer_submission(now: datetime, holidays):\n    # Retries obey the same settlement calendar as first submissions.\n    return settlement_date(now, holidays)\n",
+        "test_settlement.py": "from datetime import date, datetime\nfrom unittest import TestCase\nfrom zoneinfo import ZoneInfo\n\nfrom settlement import settlement_date\n\n\nclass SettlementTests(TestCase):\n    def test_friday_after_cutoff_rolls_past_monday_holiday(self):\n        submitted = datetime(2026, 5, 22, 18, tzinfo=ZoneInfo(\"America/New_York\"))\n        self.assertEqual(settlement_date(submitted, {date(2026, 5, 25)}),\n                         date(2026, 5, 26))\n\n    def test_early_submission_keeps_the_business_day(self):\n        submitted = datetime(2026, 5, 19, 11, tzinfo=ZoneInfo(\"America/New_York\"))\n        self.assertEqual(settlement_date(submitted, set()), date(2026, 5, 19))\n",
+        "batch_job.py": "from collections import defaultdict\n\n\ndef group_for_dispatch(rows):\n    groups = defaultdict(list)\n    for row in rows:\n        groups[row.settlement_date].append(row)\n    return sorted(groups.items())\n",
+        "gateway.py": "def to_gateway_payload(payout):\n    return {\n        \"reference\": payout.reference,\n        \"cents\": payout.amount_cents,\n        \"currency\": payout.currency,\n        \"settlement_date\": payout.settlement_date.isoformat(),\n    }\n",
+        "README.md": "# Payout service\n\nThe example service prepares payouts for a fictional clearing partner.\nPayouts are grouped by settlement date. The gateway payload uses ISO 8601 dates and integer cents.\nRun the standard library tests with `python -m unittest`.\n"
+      }
+    },
+    {
+      "name": "Payout web",
+      "directory": "payout-web",
+      "share": false,
+      "files": {
+        "payout.ts": "export type Payout = {\n    reference: string;\n    amountCents: number;\n    currency: \"USD\" | \"CAD\";\n    settlement_date: string;\n};\n\nexport function label(row: Payout): string {\n    const amount = new Intl.NumberFormat(\"en\", {\n        style: \"currency\", currency: row.currency,\n    }).format(row.amountCents / 100);\n    return `${row.reference} · ${amount} · ${row.settlement_date}`;\n}\n",
+        "calendar.ts": "import type { Payout } from \"./payout\";\n\nexport function groupByDate(rows: Payout[]): Map<string, Payout[]> {\n    const calendar = new Map<string, Payout[]>();\n    for (const row of rows) {\n        const day = row.settlement_date;\n        calendar.set(day, [...(calendar.get(day) ?? []), row]);\n    }\n    return calendar;\n}\n",
+        "api.ts": "import type { Payout } from \"./payout\";\n\nexport async function loadPayouts(): Promise<Payout[]> {\n    const response = await fetch(\"/api/payouts\");\n    if (!response.ok) throw new Error(\"Could not load payout receipts\");\n    return response.json() as Promise<Payout[]>;\n}\n",
+        "validation.ts": "export function isSettlementDate(value: string): boolean {\n    return /^\\d{4}-\\d{2}-\\d{2}$/.test(value) && !Number.isNaN(Date.parse(value));\n}\n",
+        "summary.ts": "import type { Payout } from \"./payout\";\n\nexport function centsForDay(rows: Payout[], day: string): number {\n    return rows.filter(row => row.settlement_date === day)\n        .reduce((cents, row) => cents + row.amountCents, 0);\n}\n",
+        "copy.ts": "export const labels = {\n    reference: \"Payout reference\",\n    settlement_date: \"Settlement date\",\n    pending: \"Waiting for confirmation\",\n    submitted: \"Submitted to the clearing partner\",\n};\n",
+        "README.md": "# Payout web\n\nThe example web client shows payout receipts grouped by settlement date.\nDates come from the service. The client only formats the display.\n"
+      }
+    },
+    {
+      "name": "Payout docs",
+      "directory": "payout-docs",
+      "share": false,
+      "files": {
+        "settlement-policy.md": "# Settlement calendar\n\nPayouts submitted before 17:00 Eastern use the same day's settlement date if it is a business day.\nAfter the cutoff, skip weekends and holidays to find the next business day.\n\nThe API field `settlement_date` is the clearing date. It is separate from the submission timestamp.\n",
+        "runbook.md": "# Changing a payout date\n\n1. Find the payout by its reference and compare its submitted time with the cutoff.\n2. Check the settlement calendar for the next business day.\n3. Confirm that `settlement_date` agrees with the exported batch before retrying.\n\nDo not retry a payout after the clearing partner has acknowledged its reference.\n",
+        "batch-format.md": "# Batch export\n\nThe clearing batch is a UTF-8 CSV. Its columns are reference, amount_cents, currency and settlement_date.\nDates use YYYY-MM-DD and the currency uses its ISO code.\n",
+        "reconciliation.md": "# Reconciliation\n\nMatch a payout reference to a statement row once the reported settlement date has passed.\nIf amounts differ, keep the original record and ask a reviewer to check the statement.\n",
+        "time-zones.md": "# Time zones\n\nStore payout timestamps with their offsets. The clearing cutoff is evaluated in America/New_York.\nCalendar dates sent to the clearing partner have no timestamp or offset.\n",
+        "test-checklist.md": "# Acceptance checks\n\nCover submission before and after the Eastern cutoff, a Friday before a Monday holiday,\nand an ordinary business day. Verify the displayed settlement date and the exported CSV independently.\n",
+        "incident-log.md": "# Example incident\n\nThe fictional clearing partner delayed its Friday statement. Pending payouts were left as submitted.\nOperations verified the original references before marking them reconciled.\n",
+        "glossary.md": "# Payout terms\n\n- Reference: a unique label used by the service and the clearing partner.\n- Settlement date: the business date when the partner expects to clear the payout.\n- Submission time: the timestamp at which the service received the instruction.\n"
+      }
+    }
+  ]
+}

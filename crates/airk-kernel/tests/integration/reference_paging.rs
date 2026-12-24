@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use airk_core::{
     references::{ReferenceOptions, ReferenceOrder},
-    search_filters::SearchFilters,
+    result_page::ResultFilters,
 };
 use airk_kernel::Kernel;
 use anyhow::{Context, Result, ensure};
@@ -149,7 +149,7 @@ fn reference_cursor_rejects_changed_filters_order_and_publication() -> Result<()
             .is_err()
     );
     changed = selected.clone();
-    changed.filters.language = Some("rust".into());
+    changed.filters.languages = vec!["rust".into()];
     assert!(
         kernel
             .references_page("Session", "", 1, 65536, &changed)
@@ -258,9 +258,7 @@ fn lexical_token_seam_is_not_claimed_as_exhaustive_textual_reference_coverage() 
 #[test]
 fn mapped_document_fragments_preserve_original_locations_and_explicit_partial_counts() -> Result<()>
 {
-    // The ordinary kernel test harness cannot dispatch the private PDF worker.
-    // Use the original mapped notebook fixture to exercise the same partial
-    // evidence branch without weakening subprocess ownership or adding a host.
+    // The mapped notebook exercises partial evidence with original locations.
     let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../airk-ingest/tests/fixtures/notebooks/original.ipynb");
     let notebook = fs::read_to_string(fixture)?.replace("beacon_value", "Session");
@@ -308,8 +306,8 @@ fn reference_language_filter_finds_code_after_more_than_one_candidate_page() -> 
     kernel.configure_vectors(false)?;
     kernel.index()?;
     let mut selected = ReferenceOptions {
-        filters: SearchFilters {
-            language: Some("rust".into()),
+        filters: ResultFilters {
+            languages: vec!["rust".into()],
             ..Default::default()
         },
         ..options()

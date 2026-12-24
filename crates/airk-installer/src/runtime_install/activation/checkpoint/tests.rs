@@ -3,7 +3,7 @@ use super::*;
 
 fn pending_diagnostic_observation() -> airk_core::service_checkpoint::UpgradeCheckpointObservation {
     airk_core::service_checkpoint::UpgradeCheckpointObservation {
-        schema: 1,
+        schema: 2,
         operation_id: "11111111111111111111111111111111".parse().unwrap(),
         service_instance: "22222222222222222222222222222222".parse().unwrap(),
         execution_sha256: "33".repeat(32).parse().unwrap(),
@@ -31,6 +31,8 @@ fn checkpoint_wait_failure_retains_complete_validated_pending_observation() -> R
     assert_eq!(encoded["code"], "native_checkpoint_pending");
     assert_eq!(encoded["observation"], serde_json::to_value(&observation)?);
     assert_eq!(encoded["observation"]["state"], "pending");
+    assert_eq!(encoded["observation"]["schema"], 2);
+    assert!(encoded["observation"].get("provider").is_none());
     assert!(encoded["observation"]["native_packet_sha256"].is_null());
     Ok(())
 }
@@ -53,7 +55,7 @@ fn checkpoint_stage_diagnostics_are_bounded_exclusive_and_preserve_native_identi
     assert_eq!(fs::read(path)?, before);
     assert!(checkpoint_diagnostic(directory.path(), 32, &observation).is_err());
     let mut malformed = observation;
-    malformed.schema = 2;
+    malformed.schema = 3;
     let absent = directory.path().join("invalid-observation");
     assert!(checkpoint_diagnostic(&absent, 1, &malformed).is_err());
     assert!(!absent.exists());
@@ -519,5 +521,42 @@ fn clean_break_retains_an_unfinished_predecessor_journal_as_evidence_only_for_it
     // Repeating after completion or a crash is a no-op.
     retire_for_clean_break(&root, &intent.control)?;
     assert_eq!(fs::read(&evidence)?, original);
+    Ok(())
+}
+
+#[test]
+fn a_retained_native_packet_cannot_replace_its_prepared_fence() -> Result<()> {
+    use airk_core::identity::{Incarnation, Sha256Digest};
+    use airk_host::{
+        checkpoint_fence::{FENCE, Fence, FenceOrigin},
+        checkpoint_packet,
+    };
+    let owner = airk_host::test_support::tempdir()?;
+    let control = owner.path().canonicalize()?;
+    let operation = Incarnation::from_bytes([41; 16]);
+    // The precondition is the presence of a packet. Its bytes are verified
+    // separately and are deliberately left unchanged by the admission check.
+    let name = checkpoint_packet::packet_name(operation);
+    let retained = b"retained checkpoint bytes";
+    checkpoint_packet::immutable(&control, &name, retained)?;
+    let saved = Fence {
+        schema: 1,
+        control: control.clone(),
+        operation_id: operation,
+        service_instance: Some(Incarnation::from_bytes([42; 16])),
+        origin: FenceOrigin::RunningService,
+        execution_sha256: Sha256Digest::from_bytes([43; 32]),
+        candidate_execution_sha256: Sha256Digest::from_bytes([44; 32]),
+    };
+    checkpoint_packet::immutable(&control, FENCE, &serde_json::to_vec(&saved)?)?;
+    require_fence_for_captured_packet(&control, operation)?;
+    checkpoint_packet::settle(&control, operation)?;
+    for error in [
+        require_prepared_fence(&control, operation).unwrap_err(),
+        require_fence_for_captured_packet(&control, operation).unwrap_err(),
+    ] {
+        assert!(error.to_string().starts_with("native_checkpoint_expired:"));
+    }
+    assert_eq!(fs::read(control.join(name))?, retained);
     Ok(())
 }

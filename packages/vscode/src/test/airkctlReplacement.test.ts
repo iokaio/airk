@@ -64,8 +64,8 @@ test('a window releases airkctl while a notice is in force and re-checks once it
         files.set(noticeFile, notice);
         await airkctl.poll();
         assert.equal(airkctl.state.kind, 'updating');
-        await assert.rejects(airkctl.oneShot(['service', 'status']), (error: unknown) => error instanceof AirkctlUnavailable && error.reason === 'updating');
-        await assert.rejects(airkctl.session.json(['projects']));
+        await assert.rejects(airkctl.command(['service', 'status']), (error: unknown) => error instanceof AirkctlUnavailable && error.reason === 'updating');
+        await assert.rejects(airkctl.session.control('health'));
         assert.equal(airkctl.session.launches, 0, 'no airk process starts while setup replaces it');
         assert.equal((await airkctl.check()).kind, 'updating', 'Check again keeps the window released');
         files.delete(noticeFile);

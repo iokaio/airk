@@ -21,15 +21,72 @@ use anyhow::Context;
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    time::SystemTime,
 };
+
+/// The legacy activator allows 180 seconds to prepare, then needs time to
+/// stop the verified predecessor. This bound is never extended by polling.
+const RUNNING_FENCE_LIMIT: Duration = Duration::from_secs(300);
+/// The legacy activator has separate startup, probe, drain and release
+/// timeouts. Give the recovery resident a fresh allowance on each start.
+const RECOVERY_FENCE_LIMIT: Duration = Duration::from_secs(600);
+
+fn prepared_fence_expired(control: &Path, saved: &Fence, now: SystemTime) -> Result<bool> {
+    if saved.origin != FenceOrigin::RunningService {
+        return Ok(false);
+    }
+    let written = match std::fs::metadata(control.join(FENCE)) {
+        Ok(metadata) => metadata.modified()?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(now
+        .duration_since(written)
+        .is_ok_and(|age| age >= RUNNING_FENCE_LIMIT))
+}
+
+#[derive(Debug)]
+pub(super) struct LeaseExpired;
+
+impl std::error::Error for LeaseExpired {}
+
+impl std::fmt::Display for LeaseExpired {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the legacy upgrade checkpoint expired")
+    }
+}
+
+/// A restarted original image can recover its own abandoned preparation.
+/// The installer still owns settlement for a different executable.
+pub(super) fn recover_expired_predecessor(
+    control: &Path,
+    now: SystemTime,
+    execution: impl FnOnce() -> Result<String>,
+) -> Result<()> {
+    if let Some(saved) = fence(control)?
+        && prepared_fence_expired(control, &saved, now)?
+        && saved.execution_sha256.to_string() == execution()?
+    {
+        settle(control, saved.operation_id)?;
+    }
+    Ok(())
+}
 
 pub(crate) struct Coordinator {
     control: PathBuf,
+    /// Whether the service has decided to end because nothing needs it. The
+    /// decision and every admission hold this lock, so what was admitted before
+    /// the decision prevents it, and nothing is admitted after it.
+    ended: Mutex<bool>,
     active: AtomicUsize,
+    /// Open HTTP connections.
+    connected: AtomicUsize,
     transition: Mutex<()>,
     observation: tokio::sync::Mutex<()>,
     closed: AtomicBool,
     cached_fence: Mutex<Option<Fence>>,
+    started: Instant,
+    running_deadline: Mutex<Option<Instant>>,
 }
 pub(crate) struct AdmissionGuard(Arc<Coordinator>);
 impl Drop for AdmissionGuard {
@@ -37,24 +94,104 @@ impl Drop for AdmissionGuard {
         self.0.active.fetch_sub(1, Ordering::AcqRel);
     }
 }
+/// One open HTTP connection. While it exists, the service does not end by itself.
+pub(crate) struct ConnectionGuard(Arc<Coordinator>);
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        self.0.connected.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 impl Coordinator {
-    pub(crate) fn new(control: &Path) -> Result<Self> {
+    pub(crate) fn new(control: &Path, started: Instant) -> Result<Self> {
         let control = control.canonicalize()?;
         let saved = fence(&control)?;
         Ok(Self {
             control,
+            ended: Mutex::new(false),
             active: AtomicUsize::new(0),
+            connected: AtomicUsize::new(0),
             transition: Mutex::new(()),
             observation: tokio::sync::Mutex::new(()),
             closed: AtomicBool::new(saved.is_some()),
             cached_fence: Mutex::new(saved),
+            started,
+            running_deadline: Mutex::new(None),
         })
     }
     pub(crate) fn admission_closed(&self) -> Result<bool> {
         Ok(self.closed.load(Ordering::Acquire))
     }
-    pub(crate) fn has_active_requests(&self) -> bool {
-        self.active.load(Ordering::Acquire) != 0
+    /// An expired preparer drains and starts with fresh supervisors. A
+    /// recovery resident exits and leaves the fence for the installer.
+    pub(super) fn expire_fence(
+        &self,
+        execution: &str,
+        now: Instant,
+        wall_time: SystemTime,
+    ) -> Result<Option<bool>> {
+        let _transition = self
+            .transition
+            .lock()
+            .map_err(|_| anyhow::anyhow!("checkpoint transition unavailable"))?;
+        let mut cached = self
+            .cached_fence
+            .lock()
+            .map_err(|_| anyhow::anyhow!("checkpoint admission state unavailable"))?;
+        let Some(saved) = cached.as_ref() else {
+            return Ok(None);
+        };
+        let restart = saved.origin == FenceOrigin::RunningService
+            && saved.execution_sha256.to_string() == execution;
+        let elapsed = if restart {
+            let deadline = self
+                .running_deadline
+                .lock()
+                .map_err(|_| anyhow::anyhow!("checkpoint lease unavailable"))?
+                .unwrap_or(self.started + RUNNING_FENCE_LIMIT);
+            now >= deadline || prepared_fence_expired(&self.control, saved, wall_time)?
+        } else {
+            now >= self.started + RECOVERY_FENCE_LIMIT
+        };
+        if !elapsed {
+            return Ok(None);
+        }
+        if restart {
+            settle(&self.control, saved.operation_id)?;
+            *cached = None;
+        }
+        self.end_when(|| true);
+        Ok(Some(restart))
+    }
+
+    pub(crate) fn active_requests(&self) -> usize {
+        self.active.load(Ordering::Acquire)
+    }
+    pub(crate) fn open_connections(&self) -> usize {
+        self.connected.load(Ordering::Acquire)
+    }
+    /// Admit an HTTP connection, also while an update closes the admission of
+    /// requests: it then gets the refusal of its request.
+    pub(crate) fn connect(self: &Arc<Self>) -> Result<ConnectionGuard> {
+        let _open = self.open()?;
+        self.connected.fetch_add(1, Ordering::AcqRel);
+        Ok(ConnectionGuard(self.clone()))
+    }
+    /// Decide that the service ends by itself, when `idle` still holds now.
+    /// `idle` admits nothing itself.
+    pub(super) fn end_when(&self, idle: impl FnOnce() -> bool) -> bool {
+        let Ok(mut ended) = self.ended.lock() else {
+            return false;
+        };
+        *ended = *ended || idle();
+        *ended
+    }
+    fn open(&self) -> Result<std::sync::MutexGuard<'_, bool>> {
+        let ended = self
+            .ended
+            .lock()
+            .map_err(|_| anyhow::anyhow!("service admission unavailable"))?;
+        ensure!(!*ended, "service_ending");
+        Ok(ended)
     }
     pub(super) fn recovery_probe(&self, instance: Incarnation) -> Result<bool> {
         Ok(self
@@ -90,7 +227,9 @@ impl Coordinator {
     }
     pub(crate) fn admit(self: &Arc<Self>) -> Result<AdmissionGuard> {
         ensure!(!self.admission_closed()?, "runtime_upgrade_in_progress");
+        let open = self.open()?;
         self.active.fetch_add(1, Ordering::AcqRel);
+        drop(open);
         let guard = AdmissionGuard(self.clone());
         ensure!(!self.admission_closed()?, "runtime_upgrade_in_progress");
         Ok(guard)
@@ -118,6 +257,7 @@ impl Coordinator {
             .transition
             .lock()
             .map_err(|_| anyhow::anyhow!("checkpoint transition unavailable"))?;
+        let _open = self.open()?;
         let next = Fence {
             schema: 1,
             control: self.control.clone(),
@@ -134,6 +274,11 @@ impl Coordinator {
             );
         } else {
             immutable(&self.control, FENCE, &serde_json::to_vec(&next)?)?;
+            *self
+                .running_deadline
+                .lock()
+                .map_err(|_| anyhow::anyhow!("checkpoint lease unavailable"))? =
+                Some(Instant::now() + RUNNING_FENCE_LIMIT);
         }
         *self
             .cached_fence
@@ -155,25 +300,70 @@ impl Coordinator {
         operation: Incarnation,
     ) -> Result<()> {
         let owner = self.clone();
-        tokio::task::spawn_blocking(move||->Result<()> {
-            let _transition=owner.transition.lock().map_err(|_|anyhow::anyhow!("checkpoint release unavailable"))?;
-            if let Some(saved)=owner.cached_fence.lock().map_err(|_|anyhow::anyhow!("checkpoint admission state unavailable"))?.as_ref() {
-                ensure!(saved.operation_id==operation,"another checkpoint owns admission release");
-                ensure!(saved.service_instance!=Some(state.instance),"checkpoint-prepared owner must restart before reopening sealed source and provider admission");
-            }
-            let current=std::env::current_exe()?.canonicalize()?;
-            let payload=airk_host::runtime_pair::payload_root(&current)?;
-            let identity=payload.file_name().and_then(|name|name.to_str()).context("admission release runtime identity missing")?;
-            let runtimes=payload.parent().context("admission release runtime parent missing")?;
-            ensure!(runtimes.file_name().is_some_and(|name|name=="runtimes"),"admission release is not an installed runtime");
-            let install=runtimes.parent().context("admission release install root missing")?;
-            airk_installer::runtime_install::verify_admission_release(install,&owner.control,operation,identity)?;
-            settle(&owner.control,operation)?;
-            *owner.cached_fence.lock().map_err(|_|anyhow::anyhow!("checkpoint admission state unavailable"))?=None;
-            owner.closed.store(false,Ordering::Release);
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            owner.release_verified(state.instance, operation, || {
+                let current = std::env::current_exe()?.canonicalize()?;
+                let payload = airk_host::runtime_pair::payload_root(&current)?;
+                let identity = payload
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .context("admission release runtime identity missing")?;
+                let runtimes = payload
+                    .parent()
+                    .context("admission release runtime parent missing")?;
+                ensure!(
+                    runtimes.file_name().is_some_and(|name| name == "runtimes"),
+                    "admission release is not an installed runtime"
+                );
+                let install = runtimes
+                    .parent()
+                    .context("admission release install root missing")?;
+                airk_installer::runtime_install::verify_admission_release(
+                    install,
+                    &owner.control,
+                    operation,
+                    identity,
+                )
+            })?;
             drop(state); // Retain the real native owner through durable release.
             Ok(())
-        }).await??;
+        })
+        .await??;
+        Ok(())
+    }
+
+    fn release_verified(
+        &self,
+        instance: Incarnation,
+        operation: Incarnation,
+        verify: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let _transition = self
+            .transition
+            .lock()
+            .map_err(|_| anyhow::anyhow!("checkpoint release unavailable"))?;
+        let mut cached = self
+            .cached_fence
+            .lock()
+            .map_err(|_| anyhow::anyhow!("checkpoint admission state unavailable"))?;
+        if let Some(saved) = cached.as_ref() {
+            ensure!(
+                saved.operation_id == operation,
+                "another checkpoint owns admission release"
+            );
+            ensure!(
+                saved.service_instance != Some(instance),
+                "checkpoint-prepared owner must restart before reopening sealed source and provider admission"
+            );
+        }
+        verify()?;
+        settle(&self.control, operation)?;
+        *cached = None;
+        *self
+            .running_deadline
+            .lock()
+            .map_err(|_| anyhow::anyhow!("checkpoint lease unavailable"))? = None;
+        self.closed.store(false, Ordering::Release);
         Ok(())
     }
     pub(super) fn prepared(
@@ -187,7 +377,7 @@ impl Coordinator {
             "checkpoint preparation owner changed"
         );
         Ok(UpgradeCheckpointObservation {
-            schema: 1,
+            schema: 2,
             operation_id,
             service_instance: state.instance,
             execution_sha256: saved.execution_sha256,
@@ -216,7 +406,7 @@ impl Coordinator {
             "checkpoint observation crossed its service owner"
         );
         let mut observation = UpgradeCheckpointObservation {
-            schema: 1,
+            schema: 2,
             operation_id,
             service_instance: state.instance,
             execution_sha256: saved.execution_sha256,
@@ -245,7 +435,6 @@ impl Coordinator {
             observation.state_sha256 = Some(packet.state.digest()?);
             observation.native_packet_sha256 = Some(digest);
             observation.sealed_workers = packet.workers.len();
-            observation.provider = Some(packet.provider);
             observation.validate()?;
             return Ok(observation);
         }
@@ -333,29 +522,6 @@ impl Coordinator {
             return Ok(observation);
         }
         observation.sealed_workers = workers.len();
-        let identities = workers.iter().map(|worker| worker.identity).collect();
-        let Some(provider) = state
-            .supervisor
-            .observe_inference_checkpoint(operation_id, identities)
-            .await?
-        else {
-            observation.blocked_code = Some("native_inference_completion_pending".into());
-            return Ok(observation);
-        };
-        provider.validate()?;
-        ensure!(
-            provider.captured_workers
-                == workers
-                    .iter()
-                    .map(|worker| worker.identity)
-                    .collect::<Vec<_>>(),
-            "native inference proof crossed sealed worker roster"
-        );
-        if provider.state != airk_core::inference_provider::CompletionState::Complete {
-            observation.provider = Some(provider);
-            observation.blocked_code = Some("native_inference_completion_pending".into());
-            return Ok(observation);
-        }
         let snapshot = store::snapshot(&self.control)?;
         ensure!(
             snapshot.unfinished.is_empty(),
@@ -363,7 +529,7 @@ impl Coordinator {
         );
         let state_digest = snapshot.digest()?;
         let packet = Packet {
-            schema: 1,
+            schema: 2,
             captured_unix_ms: u64::try_from(
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)?
@@ -376,14 +542,13 @@ impl Coordinator {
             state: snapshot,
             workers,
             source,
-            provider: provider.clone(),
+            provider: None,
         };
         let packet_bytes = serde_json::to_vec(&packet)?;
         immutable(&self.control, &packet_name(operation_id), &packet_bytes)?;
         observation.state = CheckpointState::Ready;
         observation.state_sha256 = Some(state_digest);
         observation.native_packet_sha256 = Some(packet_digest(&self.control, operation_id)?);
-        observation.provider = Some(provider);
         observation.validate()?;
         Ok(observation)
     }

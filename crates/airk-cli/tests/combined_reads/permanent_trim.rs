@@ -77,7 +77,7 @@ pub(super) async fn policy_rpc_cli(f: &Fixture, method: ControlMethod) -> Result
     .await?
 }
 
-async fn policy_draft(
+pub(super) async fn policy_draft(
     f: &Fixture,
     nonce: u8,
     change: SourceMutationSelection,
@@ -123,7 +123,7 @@ async fn policy_draft(
     Ok(draft)
 }
 
-async fn apply_policy(f: &Fixture, draft: &SourceMutationDraft) -> Result<()> {
+pub(super) async fn apply_policy(f: &Fixture, draft: &SourceMutationDraft) -> Result<()> {
     // Mutating IPC is submitted once. Its saved request/preview are retained for
     // exact receipt recovery; transport uncertainty does not allocate another key.
     let mut response = crate::common::registry::request(
@@ -202,45 +202,111 @@ async fn apply_policy(f: &Fixture, draft: &SourceMutationDraft) -> Result<()> {
     Ok(())
 }
 
+/// The reviewed purge of removed folder 2. Its removal alone must have kept the
+/// index files and their storage record; only the purge deletes both.
+pub(super) async fn purge_retained_index(f: &Fixture, nonce: u8) -> Result<()> {
+    use airk_core::{
+        catalog_management::{CatalogEntity, CatalogItem, CatalogRequest},
+        index_catalog::RemovedIndexData,
+    };
+    let id = f.indexes[2];
+    let mut registry = ServiceRegistry::open_saved(&f.control)?;
+    ensure!(
+        !registry.project_was_removed(f.registrations[2].binding)?,
+        "the removal deleted the index files without a purge"
+    );
+    let detail = registry.catalog_detail(&CatalogEntity::Index { id }, None)?;
+    drop(registry);
+    let Some(CatalogItem::Index(index)) = detail.item else {
+        anyhow::bail!("the removed folder lost its definition before the purge");
+    };
+    assert!(index.tombstone, "{index:?}");
+    assert_eq!(index.index_data, Some(RemovedIndexData::Retained));
+
+    let request = CatalogRequest {
+        caller: Incarnation::from_bytes([nonce; 16]),
+        key: policy_key(f, nonce).await?,
+        expected_catalog_revision: detail.revision,
+        operation: CatalogOperation::PurgeIndex {
+            id,
+            expected_definition_revision: index.definition_revision,
+        },
+    };
+    let review = crate::common::registry::request(
+        &f.control,
+        ControlMethod::CatalogPreview {
+            request: request.clone(),
+        },
+    )
+    .await?;
+    let ControlResponse::CatalogPreview {
+        preview,
+        preview_digest,
+    } = review
+    else {
+        anyhow::bail!("purge review refused: {}", serde_json::to_string(&review)?);
+    };
+    let kept: Vec<_> = preview
+        .retained_index
+        .iter()
+        .map(|kept| (&kept.data_root, &kept.collection))
+        .collect();
+    let registration = &f.registrations[2];
+    assert_eq!(kept, [(&registration.data_root, &registration.collection)]);
+    let applied = crate::common::registry::request(
+        &f.control,
+        ControlMethod::CatalogApply {
+            request,
+            preview_digest,
+        },
+    )
+    .await?;
+    ensure!(
+        matches!(applied, ControlResponse::CatalogApplied { .. }),
+        "purge refused: {}",
+        serde_json::to_string(&applied)?
+    );
+    Ok(())
+}
+
 fn policy_parity(label: &str, left: &Value, right: &Value) -> Result<()> {
     // Authenticate each actual transport body before normalizing its documented
     // request/timing identities. Source text and complete logical data stay literal.
     assert_parity(label, &body(left)?, &body(right)?)
 }
 
-/// U110: an MCP read names its indexes per call and no Project. Drop the
-/// window-session selectors so the session's named scope applies.
-fn open_arguments(args: &Value) -> Value {
-    let mut args = args.clone();
-    if let Some(fields) = args.as_object_mut() {
-        fields.remove("project_ids");
-        fields.remove("index_ids");
-    }
-    args
-}
-
-/// U110: one tokenless MCP read of the session's named scope, compared in
-/// full with the same open read through the pipe (one service path).
-async fn open_mcp_parity(
+async fn policy_agent_reply(
     f: &Fixture,
-    label: &str,
-    mcp: &mut McpSession,
+    session: &mut McpSession,
     id: u64,
     tool: &str,
-    args: &Value,
+    arguments: &Value,
 ) -> Result<Value> {
-    let args = open_arguments(args);
-    let wire = mcp.call(id, tool, args.clone())?;
+    let wire = session.call_mcp(id, tool, arguments.clone())?;
     ensure!(
         wire.get("error").is_none(),
-        "{label}: MCP RPC failed: {wire}"
+        "MCP RPC refused {tool}: {wire}"
     );
-    let piped = mcp.pipe(f, tool, &args).await?;
-    forbid_trimmed_bytes(&piped)?;
-    policy_parity(label, &piped, &wire["result"])?;
-    Ok(wire)
+    let piped = session.pipe(f, tool, arguments).await?;
+    let received = agent_parity_body(&wire["result"])?;
+    assert_eq!(agent_parity_body(&piped)?, received, "{tool}");
+    Ok(received)
 }
 
+async fn policy_index_status(f: &Fixture) -> Result<Value> {
+    let method = ControlMethod::IndexStatus {
+        project: f.registrations[2].binding,
+        read_attempt: crate::common::registry::read_attempt(
+            Instant::now() + Duration::from_secs(5),
+        )?,
+    };
+    let ControlResponse::ToolResult { result } =
+        crate::common::registry::request(&f.control, method).await?
+    else {
+        anyhow::bail!("owner status refused the policy folder");
+    };
+    common::native::body(&result)
+}
 async fn wait_policy(f: &Fixture) -> Result<airk_core::catalog_policy::PolicySnapshot> {
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
@@ -291,13 +357,6 @@ async fn wait_policy(f: &Fixture) -> Result<airk_core::catalog_policy::PolicySna
 /// Read the policy Index (Project 2, Index 2) after a policy change. Reads go
 /// through a window granted at the service's current catalog revision, so the
 /// session names only the membership atoms.
-fn select_policy_index(f: &mut Fixture) {
-    f.session = SessionScope {
-        project_ids: vec![f.projects[2]],
-        index_ids: Some(vec![f.indexes[2]]),
-    };
-}
-
 fn trim_selector() -> SourceMutationSelection {
     SourceMutationSelection::TrimPath {
         source_root_id: SourceRootId::from_identity(Incarnation::from_bytes([52; 16])),
@@ -365,6 +424,7 @@ async fn retire_policy_index(
 ) -> Result<()> {
     let draft = policy_draft(f, nonce, SourceMutationSelection::RetireIndex).await?;
     apply_policy(f, &draft).await?;
+    purge_retained_index(f, !nonce).await?;
     let registration = &f.registrations[2];
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
@@ -425,41 +485,6 @@ async fn retire_policy_index(
             .any(|item| item.binding == registration.binding)
     );
     drop(registry);
-    let resume_key = policy_key(f, nonce + 1).await?;
-    let response = crate::common::registry::request(
-        &f.control,
-        ControlMethod::CatalogPolicyResume {
-            index_id: f.indexes[2],
-            operation_id: snapshot.operation_id,
-            caller: draft.request.caller,
-            key: resume_key.clone(),
-        },
-    )
-    .await;
-    if matches!(&response, Err(error) if error.is::<crate::common::registry::OutcomeUnknown>()) {
-        let receipt = crate::common::registry::request(
-            &f.control,
-            ControlMethod::RequestReceipt {
-                caller: draft.request.caller,
-                key: resume_key,
-                project: None,
-            },
-        )
-        .await?;
-        assert!(matches!(
-            receipt,
-            ControlResponse::RequestReceipt {
-                job: None,
-                expired: false,
-                ..
-            }
-        ));
-    } else {
-        assert!(
-            matches!(response?, ControlResponse::Failure { .. }),
-            "retired index admitted fresh policy work"
-        );
-    }
     let response = crate::common::registry::request(
         &f.control,
         ControlMethod::Register {
@@ -563,9 +588,7 @@ async fn permanent_trim_rejects_actual_pre_policy_store_handlers_after_retiremen
 #[tokio::test]
 async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_results() -> Result<()>
 {
-    let mut f = Fixture::new(true)?;
-    f.session.project_ids = vec![f.projects[2]];
-    f.session.index_ids = Some(vec![f.indexes[2]]);
+    let f = Fixture::new(true)?;
     let registration = f.registrations[2].clone();
     let blocked = Path::new(&registration.root).join("private/hidden.rs");
     let allowed = Path::new(&registration.root).join("api/types.rs");
@@ -582,36 +605,27 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
     )?
     .index()?;
     let service = f.start().await?;
-    let backend = f.resolve(&f.session).await?;
-    let mut old_mcp = McpSession::start(&f)?;
-    let query = json!({"query":"hiddenneedle","mode":"lexical","limit":16,"max_bytes":8192,"verification":"off","response_mode":"full"});
-    let before = native_read(backend.as_ref(), "airk_search", &query).await?;
-    assert!(
-        serde_json::to_string(&before)?.contains("P9_BLOCKED_SENTINEL"),
-        "fixture did not expose pre-trim evidence: {before}"
+    let folder = f.indexes[2].to_string();
+    let mut old_mcp = McpSession::start_scope(&f, http::Scope::indexes([f.indexes[2]]))?;
+    let search = json!({"op":"search","input":{"query":"hiddenneedle","limit":16}});
+    let read_blocked =
+        json!({"op":"read","input":{"path":"private/hidden.rs","lines":{"start":1,"end":3}}});
+    let blocked_agent = json!({"path":"private/hidden.rs","lines":"1:3"});
+    let before =
+        common::native::owner_evidence(&f.control, &folder, read_blocked.clone(), None, None)
+            .await?
+            .map_err(|error| anyhow::anyhow!("pre-trim owner read refused: {error:?}"))?;
+    let before_value = serde_json::to_value(&before)?;
+    assert_eq!(
+        before_value["result"]["output"]["text"],
+        blocked_source.trim_end()
     );
-    let mcp_before = old_mcp.call(10, "airk_search", query.clone())?;
-    assert!(
-        serde_json::to_string(&mcp_before["result"])?.contains("P9_BLOCKED_SENTINEL"),
-        "MCP did not retain a pre-trim evidence connection: {mcp_before}"
-    );
-    let old_info = native_read(
-        backend.as_ref(),
-        "airk_file_info",
-        &json!({"path":"private/hidden.rs","verification":"off","response_mode":"full"}),
-    )
-    .await?;
-    let old_info = body(&old_info)?;
-    let old_info = member_body(&old_info, &old_info["members"][0])?;
-    let old_validator = old_info["read"]["validator"]
+    let old_reference = before_value["result"]["output"]["ref"]
         .as_str()
-        .context("pre-trim representation validator missing")?
-        .to_owned();
-    let old_revision = old_info["read"]["publication"]["token"]
-        .as_str()
-        .context("pre-trim publication missing")?
-        .to_owned();
-
+        .context("pre-trim source reference")?;
+    let mcp_before =
+        policy_agent_reply(&f, &mut old_mcp, 10, "read_source", &blocked_agent).await?;
+    assert_eq!(mcp_before["result"], before_value["result"]);
     let draft = policy_draft(&f, 81, trim_selector()).await?;
     assert!(matches!(
         draft.request.operation,
@@ -644,82 +658,57 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
         "explicit retained removal changed the user's pause setting"
     );
 
-    // native read: retained-grant rejection is a one-shot negative test.
-    if let Ok(reply) = backend
-        .call("airk_search".into(), query.as_object().unwrap().clone())
-        .await
-    {
-        assert_eq!(
-            reply["isError"], true,
-            "old grant survived policy activation: {reply}"
-        );
-        forbid_trimmed_bytes(&reply)?;
-    }
-    // U110: the open MCP session holds no grant; after the trim its next read
-    // of the same index must not deliver the trimmed pre-trim evidence.
-    if let Ok(reply) = old_mcp.call(40, "airk_search", query.clone()) {
-        forbid_trimmed_bytes(&reply)?;
-    }
-    backend.close();
-    backend.shutdown().await?;
-    drop(old_mcp);
-    // A new read takes a new window grant at the current revision (there is
-    // no retained catalog grant to renew).
-    select_policy_index(&mut f);
-    let backend = f.resolve(&f.session).await?;
-    let mut mcp = McpSession::start(&f)?;
-    let allowed_args = json!({"path":"api/types.rs","start_line":1,"end_line":2,"max_bytes":4096,"verification":"off","response_mode":"full"});
-    let native = native_read(backend.as_ref(), "airk_read_file", &allowed_args).await?;
-    ensure!(
-        native["isError"] != true,
-        "allowed retained evidence refused after trim: {native}"
-    );
-    assert!(serde_json::to_string(&native)?.contains("AllowedTrimEvidence"));
-    policy_parity(
-        "trim allowed CLI",
-        &native,
-        &f.cli("airk_read_file", &allowed_args).await?,
-    )?;
-    open_mcp_parity(
+    let stale = common::native::owner_evidence(
+        &f.control,
+        &folder,
+        read_blocked.clone(),
+        Some(&before.context),
+        None,
+    )
+    .await?
+    .err()
+    .context("old policy context answered after trim")?;
+    assert_eq!(stale.code, "read_context_changed", "{stale:?}");
+    assert!(!stale.retryable);
+    forbid_trimmed_bytes(&serde_json::to_value(&*stale)?)?;
+    let old = policy_agent_reply(
         &f,
-        "trim allowed MCP",
+        &mut old_mcp,
+        40,
+        "read_source",
+        &json!({"ref":old_reference}),
+    )
+    .await?;
+    assert_eq!(old["error"]["code"], "scoped_read_unavailable", "{old}");
+    forbid_trimmed_bytes(&old)?;
+    drop(old_mcp);
+
+    let mut mcp = McpSession::start_scope(&f, http::Scope::indexes([f.indexes[2]]))?;
+    wait_at_rest(&f, 2, "reconciliation_pending").await?;
+    let native = common::native::owner_evidence(
+        &f.control,
+        &folder,
+        json!({"op":"read","input":{"path":"api/types.rs","lines":{"start":1,"end":2}}}),
+        None,
+        None,
+    )
+    .await?
+    .map_err(|error| anyhow::anyhow!("allowed evidence refused: {error:?}"))?;
+    let shown = policy_agent_reply(
+        &f,
         &mut mcp,
         50,
-        "airk_read_file",
-        &allowed_args,
+        "read_source",
+        &json!({"path":"api/types.rs","lines":"1:2"}),
     )
     .await?;
-    let report_args = json!({"path":"api/types.rs","start_line":1,"end_line":2,"max_bytes":4096,"verification":"report","response_mode":"full"});
-    let report = native_read(backend.as_ref(), "airk_read_file", &report_args).await?;
-    let report_body = body(&report)?;
-    let verified_member =
-        airk_core::combined_reads::shared_values::materialize_combined_member_result(
-            &report_body,
-            f.indexes[2],
-        )?;
+    assert_eq!(shown["result"], serde_json::to_value(&native.result)?);
+    assert_eq!(shown["result"]["output"]["text"], allowed_source.trim_end());
+    assert_eq!(shown["result"]["output"]["verification"], "matched");
     assert_eq!(
-        verified_member["source_verification"]["status"], "verified",
-        "{verified_member}"
+        shown["result"]["output"]["at"],
+        place(&f, 2, "api/types.rs")
     );
-    assert_eq!(
-        verified_member["source_verification"]["counts"]["matched_sources"],
-        1
-    );
-    policy_parity(
-        "trim verified CLI",
-        &report,
-        &f.cli("airk_read_file", &report_args).await?,
-    )?;
-    open_mcp_parity(
-        &f,
-        "trim verified MCP",
-        &mut mcp,
-        51,
-        "airk_read_file",
-        &report_args,
-    )
-    .await?;
-
     let pin_method = |path: &Path| ControlMethod::NativeRead {
         project: registration.binding,
         request: airk_core::native_reads::NativeRead::PrepareInputFile {
@@ -760,92 +749,40 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
     forbid_trimmed_bytes(&result)?;
 
     let cases = [
-        ("airk_search", query.clone()),
         (
-            "airk_list_files",
-            json!({"prefix":"private/","limit":16,"max_bytes":8192}),
+            "search",
+            json!({"query":"hiddenneedle","kind":"definition"}),
         ),
+        ("read_source", blocked_agent.clone()),
         (
-            "airk_symbols",
-            json!({"name":"HiddenTrimEvidence","limit":16,"max_bytes":8192}),
+            "read_source",
+            json!({"path":"private/hidden.rs","outline":true}),
         ),
+        ("read_source", json!({"ref":old_reference})),
         (
-            "airk_code_facts",
-            json!({"name":"HiddenTrimEvidence","limit":16,"max_bytes":8192}),
+            "related_code",
+            json!({"target":"private/hidden.rs","focus":"dependencies"}),
         ),
-        (
-            "airk_document_facts",
-            json!({"path":"private/policy.md","limit":16,"max_bytes":8192}),
-        ),
-        (
-            "airk_references",
-            json!({"name":"hiddenneedle","limit":16,"max_bytes":8192}),
-        ),
-        ("airk_file_info", json!({"path":"private/hidden.rs"})),
-        (
-            "airk_read_file",
-            json!({"path":"private/hidden.rs","start_line":1,"end_line":3,"max_bytes":4096}),
-        ),
-        (
-            "airk_context",
-            json!({"path":"private/hidden.rs","line":2,"before":1,"after":1,"max_bytes":4096}),
-        ),
-        (
-            "airk_imports",
-            json!({"path":"private/hidden.rs","limit":16,"max_bytes":8192}),
-        ),
-        (
-            "airk_outline",
-            json!({"path":"private/hidden.rs","limit":16,"max_bytes":8192}),
-        ),
-        (
-            "airk_relationships",
-            json!({"symbol":"file:private/hidden.rs","direction":"outgoing","limit":16,"max_bytes":8192}),
-        ),
-        (
-            "airk_file_info",
-            json!({"path":"private/hidden.rs","if_evidence":old_validator}),
-        ),
-        (
-            "airk_read_file",
-            json!({"path":"private/hidden.rs","start_line":1,"end_line":3,"revision":old_revision,"max_bytes":4096}),
-        ),
-        ("airk_status", json!({})),
-        ("airk_diagnostics", json!({})),
+        ("map_change", json!({"target":"private/hidden.rs"})),
+        ("project_overview", json!({"brief":true})),
     ];
-    for (offset, (tool, mut args)) in cases.into_iter().enumerate() {
-        if !matches!(tool, "airk_status" | "airk_diagnostics") {
-            args["verification"] = json!("off");
-        }
-        args["response_mode"] = json!("full");
-        // native read: blocked exact selectors deliberately exercise refusal once.
-        let native = backend
-            .call(tool.into(), args.as_object().unwrap().clone())
-            .await?;
-        if tool == "airk_status" {
-            let status = body(&native)?;
-            let member =
-                airk_core::combined_reads::shared_values::materialize_combined_member_result(
-                    &status,
-                    f.indexes[2],
-                )?;
-            assert_eq!(
-                member["source_policy"]["control_dependencies"],
-                serde_json::to_value(airk_ingest::permanent_policy::control_dependencies())?,
-                "complete native status member: {member}; full reply: {status}"
-            );
-        }
-        forbid_trimmed_bytes(&native)?;
-        let cli = f.cli(tool, &args).await?;
-        forbid_trimmed_bytes(&cli)?;
-        let label = format!("trim {tool} open pipe/MCP");
-        let mcp =
-            open_mcp_parity(&f, &label, &mut mcp, 100 + offset as u64 * 8, tool, &args).await?;
-        forbid_trimmed_bytes(&mcp["result"])?;
-        policy_parity(&format!("trim {tool} CLI"), &native, &cli)?;
+    for (offset, (tool, args)) in cases.into_iter().enumerate() {
+        let answer = policy_agent_reply(&f, &mut mcp, 100 + offset as u64, tool, &args).await?;
+        forbid_trimmed_bytes(&answer)?;
     }
-    backend.close();
-    backend.shutdown().await?;
+    let denied = common::native::owner_evidence(&f.control, &folder, read_blocked, None, None)
+        .await?
+        .err()
+        .context("owner read a trimmed source")?;
+    assert_eq!(denied.code, "location_not_found", "{denied:?}");
+    assert!(!denied.retryable);
+    let status = policy_index_status(&f).await?;
+    assert_eq!(
+        status["source_policy"]["control_dependencies"],
+        serde_json::to_value(airk_ingest::permanent_policy::control_dependencies())?
+    );
+    forbid_trimmed_bytes(&status)?;
+    http::assert_open_read_refused(&mcp.call_mcp(190, "airk_status", json!({}))?)?;
     drop(mcp);
     drop(service);
     let kernel = airk_kernel::Kernel::open_service_collection(
@@ -864,16 +801,12 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
     );
     drop(kernel);
     let restarted = f.start().await?;
-    let backend = f.resolve(&f.session).await?;
-    let result = native_read(
-        backend.as_ref(),
-        "airk_list_files",
-        &json!({"prefix":"private/","limit":16,"max_bytes":8192,"verification":"off"}),
-    )
-    .await?;
+    let result = common::native::owner_evidence(&f.control, &folder, search.clone(), None, None)
+        .await?
+        .map_err(|error| anyhow::anyhow!("search after restart refused: {error:?}"))?;
+    let result = serde_json::to_value(&result)?;
     forbid_trimmed_bytes(&result)?;
-    backend.close();
-    backend.shutdown().await?;
+    assert_eq!(result["result"]["output"]["results"], json!([]));
     let unblock = policy_draft(
         &f,
         83,
@@ -886,44 +819,17 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
     let unblocked = wait_policy(&f).await?;
     assert!(unblocked.policy.denies.is_empty());
     assert!(unblocked.policy.epoch > snapshot.policy.epoch);
-    select_policy_index(&mut f);
-    let backend = f.resolve(&f.session).await?;
-    let before_reindex = native_read(
-        backend.as_ref(),
-        "airk_list_files",
-        &json!({"prefix":"private/","limit":16,"max_bytes":8192,"verification":"off"}),
-    )
-    .await?;
+    let before_reindex =
+        common::native::owner_evidence(&f.control, &folder, search.clone(), None, None)
+            .await?
+            .map_err(|error| anyhow::anyhow!("search after unblock refused: {error:?}"))?;
+    let before_reindex = serde_json::to_value(&before_reindex)?;
     forbid_trimmed_bytes(&before_reindex)?;
-    let status_args =
-        json!({"project_ids":[f.projects[2]],"index_ids":[f.indexes[2]],"response_mode":"full"});
-    let status = native_read(backend.as_ref(), "airk_status", &status_args).await?;
-    let status_body = body(&status)?;
-    let member = airk_core::combined_reads::shared_values::materialize_combined_member_result(
-        &status_body,
-        f.indexes[2],
-    )?;
-    assert_eq!(member["source_policy"]["blocked"], false, "{member}");
-    assert_eq!(member["source_policy"]["removal_pending"], false);
-    let cli_status = f.cli("airk_status", &status_args).await?;
-    let mut status_mcp = McpSession::start(&f)?;
-    policy_parity("unblocked status CLI", &status, &cli_status)?;
-    let mcp_status = open_mcp_parity(
-        &f,
-        "unblocked status open pipe/MCP",
-        &mut status_mcp,
-        900,
-        "airk_status",
-        &status_args,
-    )
-    .await?;
-    ensure!(
-        mcp_status["result"]["isError"] != true,
-        "unblocked MCP status failed: {mcp_status}"
-    );
-    drop(status_mcp);
-    backend.close();
-    backend.shutdown().await?;
+    assert_eq!(before_reindex["result"]["output"]["results"], json!([]));
+    let status = policy_index_status(&f).await?;
+    assert_eq!(status["source_policy"]["blocked"], false, "{status}");
+    assert_eq!(status["source_policy"]["removal_pending"], false);
+    wait_at_rest(&f, 2, "reconciliation_pending").await?;
     drop(restarted);
     let kernel = airk_kernel::Kernel::open_service_collection(
         &registration.root,
@@ -941,15 +847,20 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
     );
     drop(kernel);
     let _reopened = f.start().await?;
-    let backend = f.resolve(&f.session).await?;
-    let restored = native_read(backend.as_ref(), "airk_search", &query).await?;
+    let restored = common::native::owner_evidence(&f.control, &folder, search, None, None)
+        .await?
+        .map_err(|error| anyhow::anyhow!("search after reindex refused: {error:?}"))?;
+    let restored = serde_json::to_value(&restored)?;
+    let rows = restored["result"]["output"]["results"]
+        .as_array()
+        .context("restored results")?;
     assert!(
-        serde_json::to_string(&restored)?.contains("P9_BLOCKED_SENTINEL"),
-        "reviewed Unblock did not survive native restart: {restored}; fixture diagnostics: {}",
-        fs::read_to_string(f.owner.path().join("service.log")).unwrap_or_default()
+        rows.iter().any(|row| row["path"] == "private/hidden.rs"
+            && row["text"]
+                .as_str()
+                .is_some_and(|line| line.contains("hiddenneedle"))),
+        "{restored}"
     );
-    backend.close();
-    backend.shutdown().await?;
     let retrim = policy_draft(&f, 85, trim_selector()).await?;
     apply_policy(&f, &retrim).await?;
     let retrimmed = wait_policy(&f).await?;
@@ -961,341 +872,210 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
 }
 
 #[tokio::test]
-async fn permanent_trim_quota_failure_supports_exact_resume_or_retirement() -> Result<()> {
-    for resume in [false, true] {
-        let mut f = Fixture::new(true)?;
-        f.session.project_ids = vec![f.projects[2]];
-        f.session.index_ids = Some(vec![f.indexes[2]]);
-        let registration = &f.registrations[2];
-        let quota = airk_store::quota::Quota::open_service(Path::new(&registration.data_root))?;
-        let status = quota.status()?;
-        let original = quota.policy()?;
-        let mut limited = original.clone();
-        limited.collections.insert(
-            registration.collection.clone(),
-            status.collections[&registration.collection].used_bytes
-                + status.collections[&registration.collection].reserved_bytes
-                + 131_072,
-        );
-        quota.configure(limited)?;
-        let _service = f.start().await?;
-        let draft = policy_draft(&f, 91, trim_selector()).await?;
-        apply_policy(&f, &draft).await?;
-        let deadline = Instant::now() + Duration::from_secs(90);
-        let failed = loop {
-            let response = crate::common::registry::request(
-                &f.control,
-                ControlMethod::CatalogPolicyStatus {
-                    index_id: f.indexes[2],
-                },
-            )
-            .await?;
-            let ControlResponse::CatalogPolicyStatus {
-                snapshot: Some(snapshot),
-                job: Some(job),
-                ..
-            } = response
-            else {
-                anyhow::bail!(
-                    "failed policy status was unavailable: {}",
-                    serde_json::to_string(&response)?
-                );
-            };
-            if matches!(
-                job.state,
-                airk_core::service::JobState::Failed
-                    | airk_core::service::JobState::Canceled
-                    | airk_core::service::JobState::Succeeded
-            ) {
-                assert_eq!(
-                    job.state,
-                    airk_core::service::JobState::Failed,
-                    "quota fixture did not fail native admission: {job:?}"
-                );
-                assert!(snapshot.application.is_none());
-                break snapshot;
-            }
-            ensure!(
-                Instant::now() < deadline,
-                "quota-failed trim did not settle: {job:?}"
-            );
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        };
-        let directory = Path::new(&registration.data_root)
-            .join("collections-1.4")
-            .join(&registration.collection);
-        assert!(
-            airk_store::current::policy_capsule::PolicyCapsule::load(&directory)?.is_none(),
-            "fixture must fail before capsule write"
-        );
-        if resume {
-            // Restore the deliberately injected quota condition through its owning
-            // Store adapter, then exercise the actual saved native resume protocol.
-            quota.configure(original)?;
-            let method = ControlMethod::CatalogPolicyResume {
+async fn permanent_trim_quota_failure_preserves_evidence_during_retirement() -> Result<()> {
+    let mut f = Fixture::new(true)?;
+    f.session.project_ids = vec![f.projects[2]];
+    f.session.index_ids = Some(vec![f.indexes[2]]);
+    let registration = &f.registrations[2];
+    let quota = airk_store::quota::Quota::open_service(Path::new(&registration.data_root))?;
+    let status = quota.status()?;
+    let original = quota.policy()?;
+    let mut limited = original.clone();
+    limited.collections.insert(
+        registration.collection.clone(),
+        status.collections[&registration.collection].used_bytes
+            + status.collections[&registration.collection].reserved_bytes
+            + 131_072,
+    );
+    quota.configure(limited)?;
+    let _service = f.start().await?;
+    let draft = policy_draft(&f, 91, trim_selector()).await?;
+    apply_policy(&f, &draft).await?;
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let failed = loop {
+        let response = crate::common::registry::request(
+            &f.control,
+            ControlMethod::CatalogPolicyStatus {
                 index_id: f.indexes[2],
-                operation_id: failed.operation_id,
-                caller: draft.request.caller,
-                key: policy_key(&f, 94).await?,
-            };
-            let first = crate::common::registry::request(&f.control, method.clone()).await?;
-            let ControlResponse::CatalogPolicyResumed {
-                accepted_job_id,
-                snapshot,
-                ..
-            } = first
-            else {
-                anyhow::bail!(
-                    "native resume refused returned capacity: {}",
-                    serde_json::to_string(&first)?
-                );
-            };
-            assert_ne!(accepted_job_id, failed.job);
-            assert_eq!(snapshot.policy, failed.policy);
-            let repeated = crate::common::registry::request(&f.control, method.clone()).await?;
-            let ControlResponse::CatalogPolicyResumed {
-                accepted_job_id: replayed,
-                ..
-            } = repeated
-            else {
-                anyhow::bail!(
-                    "saved resume observation failed: {}",
-                    serde_json::to_string(&repeated)?
-                );
-            };
-            assert_eq!(replayed, accepted_job_id);
-            let applied = wait_policy(&f).await?;
-            assert_eq!(applied.operation_id, failed.operation_id);
-            assert_eq!(applied.policy, failed.policy);
-            assert_eq!(applied.job, accepted_job_id);
+            },
+        )
+        .await?;
+        let ControlResponse::CatalogPolicyStatus {
+            snapshot: Some(snapshot),
+            job: Some(job),
+            ..
+        } = response
+        else {
+            anyhow::bail!(
+                "failed policy status was unavailable: {}",
+                serde_json::to_string(&response)?
+            );
+        };
+        if matches!(
+            job.state,
+            airk_core::service::JobState::Failed
+                | airk_core::service::JobState::Canceled
+                | airk_core::service::JobState::Succeeded
+        ) {
             assert_eq!(
-                ServiceRegistry::open_saved(&f.control)?
-                    .job(failed.job)?
-                    .state,
-                airk_core::service::JobState::Failed
+                job.state,
+                airk_core::service::JobState::Failed,
+                "quota fixture did not fail native admission: {job:?}"
             );
-            select_policy_index(&mut f);
-            let backend = f.resolve(&f.session).await?;
-            let allowed=native_read(backend.as_ref(),"airk_read_file",&json!({"path":"api/policy.md","start_line":1,"end_line":2,"max_bytes":8192,"verification":"off"})).await?;
-            assert!(
-                serde_json::to_string(&allowed)?.contains("Original isolated source."),
-                "resumed policy did not deliver allowed native evidence: {allowed}"
-            );
-            forbid_trimmed_bytes(&allowed)?;
-            backend.close();
-            backend.shutdown().await?;
-            let ControlMethod::CatalogPolicyResume {
-                index_id,
-                operation_id,
-                caller,
-                key,
-            } = method
-            else {
-                unreachable!()
-            };
-            let receipt_method = ControlMethod::CatalogPolicyResumeReceipt {
-                index_id,
-                operation_id,
-                caller,
-                key,
-            };
-            let exact =
-                crate::common::registry::request(&f.control, receipt_method.clone()).await?;
-            let ControlResponse::CatalogPolicyResumeReceipt {
-                receipt: Some(receipt),
-                expired: false,
-                ..
-            } = &exact
-            else {
-                anyhow::bail!(
-                    "missing exact resume evidence: {}",
-                    serde_json::to_string(&exact)?
-                );
-            };
-            assert_eq!(receipt.job.id, accepted_job_id);
-            assert_eq!(
-                receipt.configuration.request.configuration,
-                match &draft.request.operation {
-                    CatalogOperation::ChangeIndexPolicy { configuration, .. } =>
-                        configuration.configuration.clone(),
-                    _ => unreachable!(),
-                }
-            );
-            assert!(receipt.result.is_some());
-            assert_eq!(
-                policy_rpc_cli(&f, receipt_method.clone()).await?,
-                serde_json::to_value(&exact)?
-            );
-            let unblock = policy_draft(
-                &f,
-                97,
-                SourceMutationSelection::UnblockPath {
-                    rule_id: applied.policy.denies[0].rule_id,
-                },
-            )
-            .await?;
-            apply_policy(&f, &unblock).await?;
-            let unblocked = wait_policy(&f).await?;
-            assert_ne!(unblocked.operation_id, operation_id);
-            let historical =
-                crate::common::registry::request(&f.control, receipt_method.clone()).await?;
-            assert_eq!(
-                serde_json::to_value(&historical)?,
-                serde_json::to_value(&exact)?,
-                "superseding policy cannot change accepted retry evidence"
-            );
-            assert_eq!(
-                policy_rpc_cli(&f, receipt_method).await?,
-                serde_json::to_value(&exact)?
-            );
-            retire_policy_index(&f, 96, &unblocked).await?;
-        } else {
-            retire_policy_index(&f, 92, &failed).await?;
-            let retained = airk_store::current::policy_capsule::PolicyCapsule::load(&directory)?
-                .context("failed trim lost its enforcement copy during retirement")?;
-            assert!(
-                retained.application.is_none(),
-                "retirement fabricated a native removal publication"
-            );
+            assert!(snapshot.application.is_none());
+            break snapshot;
         }
-        f.assert_sources_unchanged()?;
-    }
+        ensure!(
+            Instant::now() < deadline,
+            "quota-failed trim did not settle: {job:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+    let directory = Path::new(&registration.data_root)
+        .join("collections-1.4")
+        .join(&registration.collection);
+    assert!(
+        airk_store::current::policy_capsule::PolicyCapsule::load(&directory)?.is_none(),
+        "fixture must fail before capsule write"
+    );
+    retire_policy_index(&f, 92, &failed).await?;
+    let retained = airk_store::current::policy_capsule::PolicyCapsule::load(&directory)?
+        .context("failed trim lost its enforcement copy during retirement")?;
+    assert!(
+        retained.application.is_none(),
+        "retirement fabricated a native removal publication"
+    );
+    f.assert_sources_unchanged()?;
     Ok(())
 }
 
-#[cfg(feature = "local-inference")]
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 #[tokio::test]
-async fn permanent_trim_keeps_allowed_occurrences_of_a_shared_native_vector() -> Result<()> {
-    use airk_core::{readiness::DefaultSearchPolicy, service::JobKind};
-    let mut f = Fixture::with_inference()?;
-    f.session.project_ids = vec![f.projects[2]];
-    f.session.index_ids = Some(vec![f.indexes[2]]);
-    let registration = f.registrations[2].clone();
-    let shared = "# sharedtrimneedle\nOriginal identical allowed and blocked vector fixture.\n";
-    for path in ["api/shared.md", "private/shared.md"] {
-        fs::write(Path::new(&registration.root).join(path), shared)?;
+async fn an_agent_gets_no_evidence_when_the_applied_source_policy_is_unavailable() -> Result<()> {
+    let fixture = Fixture::new(true)?;
+    let mut service = fixture.start().await?;
+    let registration = &fixture.registrations[2];
+    let query = json!({"path":"api/policy.md"});
+    let draft = policy_draft(&fixture, 84, trim_selector()).await?;
+    apply_policy(&fixture, &draft).await?;
+    let policy = wait_policy(&fixture).await?;
+    assert!(policy.application.is_some());
+    let mut before = McpSession::start_scope(&fixture, http::Scope::indexes([fixture.indexes[2]]))?;
+    let available = policy_agent_reply(&fixture, &mut before, 31, "read_source", &query).await?;
+    drop(before);
+    assert!(
+        available["result"]["output"]["locations"][0]["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("boundaryneedle 2 api")),
+        "{available}"
+    );
+
+    let stopping = common::registry::request(&fixture.control, ControlMethod::Shutdown).await?;
+    assert!(matches!(stopping, ControlResponse::Stopping));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(status) = service.child.try_wait()? {
+            assert!(status.success(), "{status}");
+            break;
+        }
+        ensure!(Instant::now() < deadline, "policy fixture did not stop");
+        tokio::task::yield_now().await;
     }
-    let kernel = airk_kernel::Kernel::open_service_collection(
-        &registration.root,
-        Some(registration.data_root.clone().into()),
-        &registration.collection,
-    )?;
-    kernel.configure_vectors(true)?;
-    kernel.set_default_semantic_search_policy(DefaultSearchPolicy::PartialHybrid)?;
-    drop(kernel);
-    let model = f.owner.path().join("shared-vector-model");
-    fs::create_dir(&model)?;
-    fs::write(
-        model.join("vocabulary.json"),
-        br#"{"sharedtrimneedle":[1.0,0.0],"boundaryneedle":[0.0,1.0]}"#,
-    )?;
-    fs::write(
-        model.join("model.json"),
-        serde_json::to_vec(&json!({
-            "schema":1,"name":"original-p9-shared-vector-fixture","license":"Apache-2.0","dimensions":2,
-            "sha256":airk_cli::runtime_pair::digest_file(&model.join("vocabulary.json"))?
-        }))?,
-    )?;
-    let _service = f.start().await?;
-    let response = crate::common::registry::request(
-        &f.control,
-        ControlMethod::ConfigureWatch {
-            project: registration.binding,
-            enabled: false,
-        },
-    )
-    .await?;
-    ensure!(
-        matches!(response, ControlResponse::Watch { .. }),
-        "watcher disable refused: {}",
-        serde_json::to_string(&response)?
+    drop(service);
+    let directory = Path::new(&registration.data_root)
+        .join("collections-1.4")
+        .join(&registration.collection);
+    let capsule = directory.join("source-policy.json");
+    let held = fixture.owner.path().join("retained-policy-capsule.json");
+    assert!(capsule.is_file());
+    fs::rename(&capsule, &held)?;
+    let _service = fixture.start().await?;
+    let owner = policy_index_status(&fixture).await?;
+    assert_eq!(
+        owner["index_error"]["code"], "source_policy_unavailable",
+        "{owner}"
     );
-    fixture_pause(&f, 2, false).await?;
-    fixture_install_model(&f, 2, &model).await?;
-    fixture_job(&f, 2, JobKind::Index).await?;
-    fixture_job(&f, 2, JobKind::Vectors).await?;
-    let backend = f.resolve(&f.session).await?;
-    let query = json!({"query":"sharedtrimneedle","mode":"vector","project_ids":[f.projects[2]],"index_ids":[f.indexes[2]],"limit":16,"max_bytes":16384,"verification":"off","response_mode":"full","member_availability":"require"});
-    let before = native_read(backend.as_ref(), "airk_search", &query).await?;
-    ensure!(
-        before["isError"] != true,
-        "native shared vector setup failed: {before}"
+    assert!(owner["publication"].is_null(), "{owner}");
+    let mut after = McpSession::start_scope(&fixture, http::Scope::indexes([fixture.indexes[2]]))?;
+    let refused = policy_agent_reply(&fixture, &mut after, 32, "read_source", &query).await?;
+    assert_eq!(
+        refused.as_object().context("agent refusal object")?.len(),
+        1,
+        "{refused}"
     );
-    let before = body(&before).with_context(|| {
-        format!(
-            "pre-trim shared vector read; complete reply: {}",
-            save_replies("pre-trim shared vector", &before)
-                .map(|path| path.display().to_string())
-                .unwrap_or_default()
+    let error = refused["error"]
+        .as_object()
+        .context("agent refusal error")?;
+    assert_eq!(error.len(), 3, "{refused}");
+    assert_eq!(error["code"], "scoped_read_unavailable", "{refused}");
+    assert_eq!(error["retryable"], false, "{refused}");
+    assert!(error["message"].is_string());
+    assert!(held.is_file());
+    Ok(())
+}
+
+#[tokio::test]
+async fn t07_permanent_restriction_hides_whether_unsupported_inputs_exist() -> Result<()> {
+    let run = async |with_pdf: bool| -> Result<Value> {
+        let f = Fixture::new(true)?;
+        let registration = &f.registrations[2];
+        let root = Path::new(&registration.root);
+        fs::write(
+            root.join("api/t07_permitted.md"),
+            "# t07unsupportedcontrol\n",
+        )?;
+        fs::write(
+            root.join("private/t07_hidden.md"),
+            "# t07unsupportedcontrol\n",
+        )?;
+        if with_pdf {
+            fs::write(root.join("private/t07_hidden.pdf"), "%PDF-1.4\n")?;
+        }
+        airk_kernel::Kernel::open_service_collection(
+            root,
+            Some(PathBuf::from(&registration.data_root)),
+            &registration.collection,
+        )?
+        .index()?;
+        let _service = f.start().await?;
+        let draft = policy_draft(&f, 71, trim_selector()).await?;
+        apply_policy(&f, &draft).await?;
+        let settled = wait_policy(&f).await?;
+        settled.validate()?;
+        let folder = f.indexes[2].to_string();
+        let reply = read_envelope(
+            &f,
+            open_selection(&[&folder], &[]),
+            "search",
+            &json!({"query":"t07unsupportedcontrol","kind":"text"}),
         )
-    })?;
-    let member = member_body(&before, &before["members"][0])?;
-    let paths = |member: &Value| -> Result<Vec<String>> {
-        Ok(member["hits"]
+        .await?;
+        let page = &reply["structuredContent"];
+        let results = page["result"]["output"]["results"]
             .as_array()
-            .context("vector hits absent")?
+            .with_context(|| format!("restricted search did not answer: {reply}"))?;
+        assert_eq!(results.len(), 1, "{page}");
+        assert_eq!(results[0]["path"], "api/t07_permitted.md", "{page}");
+        let gaps = page["status"]["coverage_gaps"]
+            .as_array()
+            .context("missing coverage gaps")?;
+        let unsupported: Vec<_> = gaps
             .iter()
-            .filter_map(|hit| hit["citation"]["path"].as_str().map(str::to_owned))
-            .collect())
+            .filter(|gap| gap["reason"] == "unsupported_format")
+            .collect();
+        let [unsupported] = unsupported.as_slice() else {
+            anyhow::bail!(
+                "a permanently restricted agent must have one unsupported-format gap: {gaps:?}"
+            );
+        };
+        assert!(unsupported.get("files").is_none(), "{gaps:?}");
+        Ok(json!({
+            "path":results[0]["path"],
+            "total":page["result"]["output"]["total"],
+            "coverage":page["status"]["coverage"],
+            "gaps":gaps.iter().map(|gap| gap["reason"].clone()).collect::<Vec<_>>(),
+        }))
     };
-    let before_paths = paths(&member)?;
-    assert!(
-        before_paths.iter().any(|path| path == "api/shared.md"),
-        "allowed shared occurrence absent: {member}"
-    );
-    assert!(
-        before_paths.iter().any(|path| path == "private/shared.md"),
-        "blocked shared occurrence absent before trim: {member}"
-    );
-    let draft = policy_draft(&f, 91, trim_selector()).await?;
-    apply_policy(&f, &draft).await?;
-    wait_policy(&f).await?;
-    backend.close();
-    backend.shutdown().await?;
-    select_policy_index(&mut f);
-    let backend = f.resolve(&f.session).await?;
-    let after = native_read(backend.as_ref(), "airk_search", &query).await?;
-    ensure!(
-        after["isError"] != true,
-        "trim lost shared native vector: {after}"
-    );
-    let logical = body(&after).context("post-trim shared vector read")?;
-    let member = member_body(&logical, &logical["members"][0])?;
-    let after_paths = paths(&member)?;
-    assert!(
-        after_paths.iter().any(|path| path == "api/shared.md"),
-        "shared vector's allowed occurrence was removed: {member}"
-    );
-    assert!(
-        !after_paths.iter().any(|path| path.starts_with("private/")),
-        "blocked vector occurrence escaped: {member}"
-    );
-    forbid_trimmed_bytes(&after)?;
-    policy_parity(
-        "trim shared vector CLI",
-        &after,
-        &f.cli("airk_search", &query).await?,
-    )?;
-    let mut mcp = McpSession::start(&f)?;
-    let wire = open_mcp_parity(
-        &f,
-        "trim shared vector open pipe/MCP",
-        &mut mcp,
-        20,
-        "airk_search",
-        &query,
-    )
-    .await?;
-    forbid_trimmed_bytes(&wire["result"])?;
-    backend.close();
-    backend.shutdown().await?;
-    drop(mcp);
-    for path in ["api/shared.md", "private/shared.md"] {
-        assert_eq!(
-            fs::read_to_string(Path::new(&registration.root).join(path))?,
-            shared
-        );
-    }
-    f.assert_sources_unchanged()?;
+    assert_eq!(run(false).await?, run(true).await?);
     Ok(())
 }

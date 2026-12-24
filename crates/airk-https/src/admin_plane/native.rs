@@ -19,6 +19,11 @@ pub type NativeDispatch = Arc<
         + Sync,
 >;
 
+/// Request IDs remembered until their own deadline, across all native sessions.
+/// A finished entry holds no lease, timer or reply bytes, only its identity,
+/// session permit and read context. Running calls are bounded by `charged`.
+const MAX_REMEMBERED_REQUESTS: usize = 1_024;
+
 type RequestId = ([u8; 32], Incarnation);
 #[derive(Default)]
 pub(super) struct Requests {
@@ -157,11 +162,11 @@ impl AdminPlane {
 
     /// Original custody for the owner-pipe writer of this exact native reply.
     /// Lookup is not the policy cut; the caller must poll its guard around IO.
-    pub fn native_delivery_context(
+    pub fn native_delivery(
         &self,
         session: &NativeAdminSessionSecret,
         request_id: Incarnation,
-    ) -> anyhow::Result<Option<airk_mcp::read_attempt::ReadAttemptContext>> {
+    ) -> anyhow::Result<airk_mcp::read_attempt::ReadAttemptContext> {
         anyhow::ensure!(
             self.native_valid(session),
             "native Admin session invalid before delivery"
@@ -195,7 +200,7 @@ impl AdminPlane {
             !context.cancellation().is_cancelled(),
             "native Admin original read canceled"
         );
-        Ok(Some(context.clone()))
+        Ok(context.clone())
     }
 
     /// Runs the very same operation admission, confirmation, key custody and
@@ -262,7 +267,9 @@ impl AdminPlane {
             if requests.entries.contains_key(&key) {
                 return failure("admin_native_outcome_unknown");
             }
-            if requests.entries.len() >= 128 || requests.charged.load(Ordering::Acquire) >= 2 {
+            if requests.entries.len() >= MAX_REMEMBERED_REQUESTS
+                || requests.charged.load(Ordering::Acquire) >= 2
+            {
                 return failure("admin_native_busy");
             }
             requests.charged.fetch_add(1, Ordering::AcqRel);
@@ -319,25 +326,8 @@ impl AdminPlane {
             })
         });
         let admission_phase = phase.clone();
-        // Selected reads bypass the generic dispatch closure, so bind its
-        // original native parent explicitly, including the same cancellation.
-        let selection_reader = self.selection_reader.as_ref().map(|reader| {
-            let reader = reader.clone();
-            let parent = read_context.clone();
-            Arc::new(move |mut read: SelectedRead| {
-                let reader = reader.clone();
-                let parent = read.parent_context.take().map_or_else(
-                    || parent.clone(),
-                    |earlier| parent.narrowed(earlier.deadline()),
-                );
-                read.parent_context = Some(parent);
-                Box::pin(async move { reader(read).await })
-                    as Pin<Box<dyn Future<Output = ControlResponse> + Send>>
-            }) as SelectionReader
-        });
         let view = Self {
             dispatch: guarded,
-            usage_document: None,
             instance: self.instance,
             clock: self.clock.clone(),
             random: self.random.clone(),
@@ -345,13 +335,13 @@ impl AdminPlane {
             native: self.native.clone(),
             scope_check: self.scope_check.clone(),
             selection: self.selection.clone(),
-            selection_reader,
-            scoped_log_reader: self.scoped_log_reader.clone(),
-            scoped_log_catalog: None,
+            selection_reader: self.selection_reader.clone(),
             browser_access: Default::default(),
-            browser_catalog: None,
-            browser_workbench: None,
-            browser_event_source: None,
+            browser_catalog: self.browser_catalog.clone(),
+            browser_evidence: None,
+            browser_skills: None,
+            browser_agent_setup: None,
+            agent_usage: self.agent_usage.clone(),
             delivery_guard_factory: self.delivery_guard_factory.clone(),
             read_parent: Some(read_context.clone()),
             native_admission: Some(Arc::new(move || {
@@ -368,24 +358,29 @@ impl AdminPlane {
                 }
             })),
         };
-        let response = match view
-            .call(
-                &operation,
-                Some(session.cookie()),
-                http_body_util::Full::new(Bytes::copy_from_slice(body.get().as_bytes())),
-                SelectedReadCaller::NativeOwner,
-            )
-            .await
-        {
-            Ok(response) => response,
-            Err(code) => refusal(code),
-        };
-        let status = response.status().as_u16();
-        if phase.load(Ordering::Acquire) >= 2 || now().is_none_or(|now| now >= deadline_ns) {
-            self.native_finish_failed(&key);
-            return failure("admin_native_outcome_unknown");
+        let prepared = async {
+            // These reads have their own request types, so the generic call has no handler for them.
+            let reply = if operation == contract::local::INDEX_STATUS_OPERATION {
+                view.index_status(body.get().as_bytes()).await
+            } else if operation == contract::local::USAGE_READ_OPERATION {
+                view.agent_usage(body.get().as_bytes()).await
+            } else {
+                view.call(
+                    &operation,
+                    Some(session.cookie()),
+                    http_body_util::Full::new(Bytes::copy_from_slice(body.get().as_bytes())),
+                    Caller::NativeOwner,
+                )
+                .await
+            };
+            let response = reply.unwrap_or_else(refusal);
+            if phase.load(Ordering::Acquire) >= 2 || now().is_none_or(|now| now >= deadline_ns) {
+                return None;
+            }
+            Some((response.status().as_u16(), collect(response).await?))
         }
-        let Some(bytes) = collect(response).await else {
+        .await;
+        let Some((status, bytes)) = prepared else {
             self.native_finish_failed(&key);
             return failure("admin_native_outcome_unknown");
         };
@@ -415,18 +410,9 @@ impl AdminPlane {
     }
 
     async fn native_reply(&self, response: HttpResponse) -> ControlResponse {
-        let status = response.status().as_u16();
-        let Some(bytes) = collect(response).await else {
-            return failure("admin_native_outcome_unknown");
-        };
-        ControlResponse::AdminNativeChunk {
-            chunk: NativeAdminChunk {
-                http_status: status,
-                total_bytes: bytes.len() as u64,
-                offset: 0,
-                data: bytes,
-                done: true,
-            },
+        match whole(response).await {
+            Some(chunk) => ControlResponse::AdminNativeChunk { chunk },
+            None => failure("admin_native_outcome_unknown"),
         }
     }
     fn native_finish_failed(&self, key: &RequestId) {
@@ -479,7 +465,7 @@ impl AdminPlane {
             cancel_entry(entry);
             entry.body = None;
             entry.reservation = None;
-        } else if requests.entries.len() < 128 {
+        } else if requests.entries.len() < MAX_REMEMBERED_REQUESTS {
             // The I2 client deadline is at most 120 s. Cancellation can race
             // owner-pipe delivery, so keep a no-dispatch tombstone for that span.
             requests.entries.insert(
@@ -518,6 +504,18 @@ impl AdminPlane {
             });
         ControlResponse::AdminNativeClosed {}
     }
+}
+/// A short response as one complete chunk.
+async fn whole(response: HttpResponse) -> Option<NativeAdminChunk> {
+    let http_status = response.status().as_u16();
+    let data = collect(response).await?;
+    Some(NativeAdminChunk {
+        http_status,
+        total_bytes: data.len() as u64,
+        offset: 0,
+        data,
+        done: true,
+    })
 }
 async fn collect(response: HttpResponse) -> Option<Vec<u8>> {
     let mut body = response.into_body();

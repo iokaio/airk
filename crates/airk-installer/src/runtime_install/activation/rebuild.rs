@@ -123,7 +123,7 @@ impl Journal {
     }
     fn validate(&self, root: &Path) -> Result<()> {
         ensure!(
-            self.schema == 1 && self.install == root.canonicalize()?,
+            self.schema == 2 && self.install == root.canonicalize()?,
             "foreign rebuild owner"
         );
         digest(&self.candidate)?;
@@ -425,10 +425,6 @@ impl OldExclusion {
             .collect::<Result<Vec<_>>>()?;
         let embedding = EmbeddingLease::acquire(&journal.old_control)?;
         let watch = SourceWatchLease::acquire(&journal.old_control)?;
-        ensure!(
-            airk_inference::embedding_pool_process::shared::quiesce_for_maintenance(&service)?,
-            std::fs::TryLockError::WouldBlock
-        );
         Ok(Self {
             _service: service,
             _projects: projects,
@@ -574,7 +570,7 @@ pub(in crate::runtime_install) async fn activate(
         None
     };
     let journal = Journal {
-        schema: 1,
+        schema: 2,
         operation,
         install: root.canonicalize()?,
         old_control: old_control.clone(),
@@ -1052,6 +1048,8 @@ fn prepare_index_observing(
                 })
                 .collect(),
             setup_watch: false,
+            exclusions: vec![],
+            moves: None,
         };
         request.validate()?;
         journal.indexes[position].request = Some(request);
@@ -1111,12 +1109,14 @@ fn prepare_index_observing(
                 .context("rebuild catalog missing")?
                 .revision,
             expected_source_revision: prepared.source_revision,
+            exclusions: None,
         };
         registry.complete_index_setup(
             request.caller,
             &request.key,
             request.identity()?,
             &completion,
+            None,
         )?;
         observe(IndexBoundary::SetupComplete)?;
     }

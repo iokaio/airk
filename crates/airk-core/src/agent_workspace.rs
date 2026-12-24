@@ -76,23 +76,39 @@ pub fn validate_path(path: &str) -> Result<()> {
     Ok(())
 }
 
-/// The comparison key of a path: `\` as `/`, no trailing separator, and
-/// case-folded on Windows-style (drive or UNC) paths.
-fn key(path: &str) -> String {
-    let mut normal = path.replace('\\', "/");
-    while normal.len() > 1 && normal.ends_with('/') && !normal.ends_with(":/") {
-        normal.pop();
+/// Normalize separators to `/`, drop a trailing separator, and fold case when the platform's
+/// paths are case-insensitive.
+fn normalize(path: &str, case_insensitive: bool) -> String {
+    let mut text = path.replace('\\', "/");
+    // Windows' verbatim prefix (`\\?\C:\...`, `\\?\UNC\server\...`) names the same folder.
+    if let Some(rest) = text.strip_prefix("//?/UNC/") {
+        text = format!("//{rest}");
+    } else if let Some(rest) = text.strip_prefix("//?/") {
+        text = rest.to_owned();
     }
-    let windows = normal.starts_with("//") || normal.as_bytes().get(1) == Some(&b':');
-    if windows || cfg!(windows) {
-        normal.to_lowercase()
+    while text.len() > 1 && text.ends_with('/') && !text.ends_with(":/") {
+        text.pop();
+    }
+    if case_insensitive {
+        text.to_lowercase()
     } else {
-        normal
+        text
     }
 }
 
+/// The comparison key of a path: its [`normalize`]d spelling, case-folded on
+/// Windows-style (drive or UNC) paths. The spelling as given decides that,
+/// because a verbatim prefix is one of the Windows styles.
+fn key(path: &str) -> String {
+    let separator = |byte: Option<&u8>| matches!(byte, Some(b'\\' | b'/'));
+    let bytes = path.as_bytes();
+    let unc = separator(bytes.first()) && separator(bytes.get(1));
+    let windows = unc || bytes.get(1) == Some(&b':');
+    normalize(path, windows || cfg!(windows))
+}
+
 /// Whether `folder` is `path` or one of its ancestors.
-fn contains(folder: &str, path: &str) -> bool {
+pub fn covers(folder: &str, path: &str) -> bool {
     let (folder, path) = (key(folder), key(path));
     path == folder
         || path
@@ -134,7 +150,7 @@ impl WorkspaceDefaults {
     pub fn matching(&self, path: &str) -> Option<&WorkspaceDefault> {
         self.entries
             .iter()
-            .filter(|entry| contains(&entry.folder, path))
+            .filter(|entry| covers(&entry.folder, path))
             .max_by_key(|entry| key(&entry.folder).len())
     }
 

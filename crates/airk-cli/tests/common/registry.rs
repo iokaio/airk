@@ -10,6 +10,13 @@ use anyhow::{Context, Result};
 use std::{future::Future, path::Path, pin::Pin, time::Duration};
 use tokio::time::{Instant, sleep_until, timeout_at};
 
+pub fn read_attempt(
+    deadline: std::time::Instant,
+) -> Result<airk_core::read_attempt::ReadAttemptBudget> {
+    let context = airk_mcp::read_attempt::ReadAttemptContext::new(deadline, Default::default());
+    airk_host::read_attempt::encode(&context, airk_kernel::service_broker::new_instance_id()?)
+}
+
 pub const UNKNOWN: &str = "registry_response_unknown_retry_with_key";
 
 pub fn unknown(response: &Response) -> bool {
@@ -23,23 +30,21 @@ enum Settlement {
     Idempotent,
     Status,
     Unknown,
-    SessionRead,
     LoginStatus,
-    DisclosureStatus,
-    OwnerRecords,
-    ScoringStatus,
 }
 
 /// Source of the Python fixture's settlement table as well. Keep this match
 /// exhaustive. Split contracts §§2.2, 2.4 and 2.5 distinguish reads, keys,
-/// idempotent operations and receipts. A private grant, streamed Admin reply
-/// or hook receipt has no generic replay after an unknown outcome.
+/// idempotent operations and receipts. A private grant or streamed Admin reply
+/// has no generic replay after an unknown outcome.
 fn settlement(method: &Method) -> Settlement {
     match method {
         Method::ObserveUpgradeCheckpoint { .. }
         | Method::UpgradeRecoveryProbe { .. }
         | Method::HttpEndpoint
         | Method::NativeRead { .. }
+        | Method::LocationTree { .. }
+        | Method::EvidenceRead { .. }
         | Method::CatalogPage { .. }
         | Method::CatalogDetail { .. }
         | Method::CatalogContext { .. }
@@ -47,11 +52,10 @@ fn settlement(method: &Method) -> Settlement {
         | Method::CatalogLegacyBinding { .. }
         | Method::CatalogSourceMutationDraft { .. }
         | Method::CatalogSourceChangeObservation { .. }
-        | Method::CatalogPendingSourceChange { .. }
         | Method::CatalogPolicyStatus { .. }
-        | Method::CatalogPolicyResumeReceipt { .. }
         | Method::CatalogIndexRetirementEvidence { .. }
         | Method::CatalogIndexSetupDraft { .. }
+        | Method::CatalogIndexMoveDraft { .. }
         | Method::CatalogIndexSetupReceipt { .. }
         | Method::CatalogPreview { .. }
         | Method::CatalogReceipt { .. }
@@ -74,11 +78,10 @@ fn settlement(method: &Method) -> Settlement {
         | Method::InactiveConsole { .. }
         | Method::Workers { .. }
         | Method::Worker { .. }
-        | Method::EmbeddingStatus
         | Method::SourceStatus
         | Method::Resources
-        | Method::ToolsCatalog { .. }
-        | Method::ToolsCall { .. }
+        | Method::AgentTool { .. }
+        | Method::IndexStatus { .. }
         | Method::LifecycleStatus
         | Method::AgentEndpoint {}
         | Method::WorkspaceScopeDefaults {}
@@ -89,15 +92,10 @@ fn settlement(method: &Method) -> Settlement {
         | Method::ClientRequestList {}
         | Method::PlanRegistration { .. }
         | Method::PrepareConfiguration { .. }
-        | Method::UsageDocument { .. }
-        | Method::ModelCatalog {}
-        | Method::AgentHookCapabilities {}
-        | Method::AgentHookPromptContext { .. }
         | Method::AgentSettings { .. } => Settlement::Observe,
         Method::PlanCreate { .. }
         | Method::ConfigureProject { .. }
         | Method::Enqueue { .. }
-        | Method::Retry { .. }
         | Method::Lifecycle { .. }
         | Method::ClientRequestPrepare { .. }
         | Method::ClientRequestSubmit { .. } => Settlement::Keyed,
@@ -106,18 +104,13 @@ fn settlement(method: &Method) -> Settlement {
         | Method::WindowScopeRelease { .. } => Settlement::Idempotent,
         Method::PrepareUpgradeCheckpoint { .. }
         | Method::Register { .. }
-        | Method::ReserveProject { .. }
         | Method::Pause { .. }
         | Method::ConfigureWatch { .. }
         | Method::PlanExecute { .. }
-        | Method::PlanPause { .. }
         | Method::PlanCancel { .. }
         | Method::Cancel { .. }
         | Method::CancelPending { .. }
         | Method::ConfigureResources { .. }
-        | Method::StopEmbedding { .. }
-        | Method::CatalogPolicyResume { .. }
-        | Method::CatalogSourceChangeResolve { .. }
         | Method::CatalogIndexSetupApply { .. }
         | Method::CatalogApply { .. }
         | Method::AgentSettingsApply { .. }
@@ -129,27 +122,19 @@ fn settlement(method: &Method) -> Settlement {
         | Method::AdminNativeCancel { .. }
         | Method::AdminNativeClose { .. }
         | Method::ReleaseUpgradeAdmission { .. }
-        | Method::WorkbenchRegisterHelper { .. }
         | Method::Shutdown
         | Method::Connect { .. }
         | Method::RestartProject { .. }
-        | Method::StartEmbedding
         | Method::WorkspaceScopeDefault(_)
+        | Method::KeepRunning { .. }
+        | Method::StartupSettings { .. }
         | Method::StoragePurge { .. }
         | Method::RecordClientError { .. }
         | Method::ClientRequestForget { .. }
-        | Method::AgentHook { .. }
-        | Method::AgentHookReceipt { .. }
-        | Method::WorkbenchPermissionApply { .. }
         | Method::WindowOpen { .. }
         | Method::WindowRenew { .. }
-        | Method::WindowScopeGrant { .. }
-        | Method::AdminScopeGrant { .. } => Settlement::Unknown,
-        Method::AgentSessions { .. } => Settlement::SessionRead,
+        | Method::WindowScopeGrant { .. } => Settlement::Unknown,
         Method::LoginStartup { .. } => Settlement::LoginStatus,
-        Method::WorkbenchRecordDisclosure { .. } => Settlement::DisclosureStatus,
-        Method::WorkbenchRecordsOwner { .. } => Settlement::OwnerRecords,
-        Method::WorkbenchScoring { .. } => Settlement::ScoringStatus,
     }
 }
 
@@ -164,74 +149,29 @@ impl std::fmt::Display for OutcomeUnknown {
 
 impl std::error::Error for OutcomeUnknown {}
 
+#[derive(Debug)]
+pub struct CatalogReceiptRecoveryFailed;
+
+impl std::fmt::Display for CatalogReceiptRecoveryFailed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("fixture catalog receipt recovery failed")
+    }
+}
+
+impl std::error::Error for CatalogReceiptRecoveryFailed {}
+
 /// Observations retain their original revision, cursor, scope and read budget.
 pub fn observation(method: &Method) -> bool {
-    use airk_core::{
-        storage_admin::LoginStartupAction,
-        workbench_records::{
-            DispositionAction, RecipeMutation,
-            transfer::owner::{ProjectTransfer, Request as Records},
-        },
-        workbench_scoring::Request as Scoring,
-    };
+    use airk_core::storage_admin::LoginStartupAction;
 
     match settlement(method) {
         Settlement::Observe => true,
-        Settlement::SessionRead => matches!(method, Method::AgentSessions { clear: false, .. }),
         Settlement::LoginStatus => matches!(
             method,
             Method::LoginStartup {
                 action: LoginStartupAction::Status
             }
         ),
-        Settlement::DisclosureStatus => {
-            matches!(
-                method,
-                Method::WorkbenchRecordDisclosure { full_text: None }
-            )
-        }
-        Settlement::ScoringStatus => {
-            let Method::WorkbenchScoring { request } = method else {
-                unreachable!("Workbench scoring classification");
-            };
-            match request {
-                Scoring::Status => true,
-                // The scoring contract allows one native attempt.
-                Scoring::ScoreScreenContext { .. } => false,
-            }
-        }
-        Settlement::OwnerRecords => {
-            let Method::WorkbenchRecordsOwner { request } = method else {
-                unreachable!("owner records classification");
-            };
-            match request {
-                Records::ReopenImport { .. }
-                | Records::TrailSessions { .. }
-                | Records::ReopenReport { .. } => true,
-                Records::ProjectTransfer { request, .. } => matches!(
-                    request.as_ref(),
-                    ProjectTransfer::PreviewExport { .. } | ProjectTransfer::ReopenImport { .. }
-                ),
-                Records::ProjectDisposition { request, .. } => matches!(
-                    request.request,
-                    DispositionAction::Reopen
-                        | DispositionAction::ReadDetail { .. }
-                        | DispositionAction::ReopenCase
-                        | DispositionAction::ReadCaseDetail { .. }
-                        | DispositionAction::ReadCaseRun { .. }
-                ),
-                Records::Recipe { request, .. } => {
-                    matches!(request, RecipeMutation::PreviewRemoval { .. })
-                }
-                Records::Export { .. }
-                | Records::PreviewImport { .. }
-                | Records::ApplyImport { .. }
-                | Records::RemoveImport { .. }
-                | Records::PreviewTrailRemoval { .. }
-                | Records::ApplyTrailRemoval { .. }
-                | Records::SaveReport { .. } => false,
-            }
-        }
         Settlement::Keyed | Settlement::Idempotent | Settlement::Status | Settlement::Unknown => {
             false
         }
@@ -279,27 +219,62 @@ pub async fn request_until(
     .await
 }
 
+/// The operator CLI submitted this setup before exposing the draft and reply.
+pub async fn settle_index_setup_reply(
+    control: &Path,
+    draft: airk_core::catalog_setup::IndexSetupDraft,
+    original: &Response,
+    until: Instant,
+) -> Result<Response> {
+    settle_status(
+        Method::CatalogIndexSetupApply { draft },
+        until,
+        |method| airk_cli::service_runtime::request(control, method),
+        original,
+    )
+    .await?
+    .context("setup receipt recovery returned no outcome")
+}
+
 async fn send<Fut: Future<Output = Result<Response>>>(
     until: Instant,
     request: &mut impl FnMut(Method) -> Fut,
     method: Method,
 ) -> Result<Response> {
-    anyhow::ensure!(
-        Instant::now() < until,
-        "fixture registry deadline exhausted"
-    );
-    timeout_at(until, request(method))
-        .await
-        .context("fixture registry deadline exhausted")?
+    let observe = observation(&method);
+    loop {
+        anyhow::ensure!(
+            Instant::now() < until,
+            "fixture registry deadline exhausted"
+        );
+        let response = timeout_at(until, request(method.clone()))
+            .await
+            .context("fixture registry deadline exhausted")??;
+        if !observe {
+            return Ok(response);
+        }
+        let Some(delay) = busy_delay(&response) else {
+            return Ok(response);
+        };
+        if !wait_before(until, delay).await {
+            return Ok(response);
+        }
+    }
+}
+
+async fn wait_before(until: Instant, delay: Duration) -> bool {
+    let Some(next) = Instant::now()
+        .checked_add(delay)
+        .filter(|next| *next < until)
+    else {
+        return false;
+    };
+    sleep_until(next).await;
+    Instant::now() < until
 }
 
 async fn next_observation(until: Instant) -> bool {
-    let next = Instant::now() + Duration::from_millis(25);
-    if next >= until {
-        return false;
-    }
-    sleep_until(next).await;
-    Instant::now() < until
+    wait_before(until, Duration::from_millis(25)).await
 }
 
 /// Fixture-only recovery after the typed unknown reply. The transport keeps its
@@ -319,21 +294,27 @@ async fn settle_request<Fut: Future<Output = Result<Response>>>(
     until: Instant,
     mut request: impl FnMut(Method) -> Fut,
 ) -> Result<Response> {
-    let usage_report = matches!(
+    let settings_read = matches!(
         &method,
         Method::NativeRead {
-            request: airk_core::native_reads::NativeRead::UsageReport { .. },
+            request: airk_core::native_reads::NativeRead::Settings { .. },
             ..
         }
     );
     // The read can lose its worker binding around an idle exit. Open a fresh
     // connection for the same page under the original observation deadline.
     let rebind = |response: &Response| {
-        usage_report
+        settings_read
             && matches!(response, Response::Failure { code } if code == "native_administrative_connection_rebind")
     };
     let mut response = send(until, &mut request, method.clone()).await?;
-    if !unknown(&response) && !rebind(&response) {
+    let catalog_apply = matches!(
+        &method,
+        Method::CatalogApply { .. } | Method::CatalogIndexSetupApply { .. },
+    );
+    let catalog_unknown =
+        catalog_apply && matches!(&response, Response::CatalogOutcomeUnknown { .. });
+    if !unknown(&response) && !rebind(&response) && !catalog_unknown {
         return Ok(response);
     }
     let rule = settlement(&method);
@@ -344,10 +325,16 @@ async fn settle_request<Fut: Future<Output = Result<Response>>>(
                 return Ok(response);
             }
         }
-    } else if rule == Settlement::Status
-        && let Some(response) = Box::pin(settle_status(method, until, request)).await?
-    {
-        return Ok(response);
+    } else if rule == Settlement::Status {
+        let settled = Box::pin(settle_status(method, until, request, &response)).await;
+        let settled = if catalog_apply {
+            settled.context(CatalogReceiptRecoveryFailed)?
+        } else {
+            settled?
+        };
+        if let Some(response) = settled {
+            return Ok(response);
+        }
     }
     if rebind(&response) {
         return Ok(response);
@@ -359,11 +346,9 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
     method: Method,
     until: Instant,
     mut request: impl FnMut(Method) -> Fut,
+    original: &Response,
 ) -> Result<Option<Response>> {
-    if matches!(
-        method,
-        Method::Register { .. } | Method::ReserveProject { .. } | Method::Pause { .. }
-    ) {
+    if matches!(method, Method::Register { .. } | Method::Pause { .. }) {
         let mut after = None;
         let mut revision = None;
         while next_observation(until).await {
@@ -380,35 +365,13 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
             match current {
                 Response::Projects { page } => {
                     let saved = page.projects.into_iter().find(|row| match &method {
-                        Method::Register { project } | Method::ReserveProject { project, .. } => {
-                            row.registration == *project
-                        }
+                        Method::Register { project } => row.registration == *project,
                         Method::Pause { project, paused } => {
                             row.registration.binding == *project && row.paused == *paused
                         }
                         _ => unreachable!("non-registration method"),
                     });
                     if let Some(project) = saved {
-                        if let Method::ReserveProject {
-                            setup_watch: Some(setup_watch),
-                            ..
-                        } = method
-                        {
-                            let binding = project.registration.binding;
-                            let status = loop {
-                                let status =
-                                    send(until, &mut request, Method::Watch { project: binding })
-                                        .await?;
-                                if !transient_observation(&status) || !next_observation(until).await
-                                {
-                                    break status;
-                                }
-                            };
-                            if !matches!(status, Response::Watch { project, observation } if project == binding && observation.enabled == setup_watch)
-                            {
-                                break;
-                            }
-                        }
                         return Ok(Some(Response::Registered { project }));
                     }
                     after = page.after;
@@ -434,13 +397,32 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
             key: saved.key.clone(),
         };
         let digest = saved.identity()?;
+        check_catalog_unknown(original, saved.caller, &saved.key, digest)?;
+        let mut last = String::new();
         while next_observation(until).await {
-            let observed = send(until, &mut request, receipt_method.clone()).await?;
-            if transient_observation(&observed) {
-                continue;
+            let observed = match send(until, &mut request, receipt_method.clone()).await {
+                Ok(observed) => observed,
+                Err(error) => {
+                    last = format!("{error:#}");
+                    continue;
+                }
+            };
+            last = serde_json::to_string(&observed)?;
+            check_catalog_unknown(&observed, saved.caller, &saved.key, digest)?;
+            if let Response::CatalogReceiptUnprepared {
+                request,
+                request_digest,
+                ..
+            } = &observed
+            {
+                anyhow::ensure!(
+                    request == saved && *request_digest == digest,
+                    "crossed unprepared fixture catalog receipt: {last}"
+                );
+                return Ok(Some(observed));
             }
             let Response::CatalogReceipt { receipt, fence } = observed else {
-                break;
+                continue;
             };
             let Some(receipt) = receipt else {
                 continue;
@@ -455,14 +437,14 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
                     && receipt.key == saved.key
                     && receipt.request_digest == digest
                     && receipt.catalog_revision == saved.expected_catalog_revision.next()?,
-                "crossed fixture catalog receipt"
+                "crossed fixture catalog receipt: {last}"
             );
             let fenced_receipt = match fence {
                 Some(airk_core::catalog_fences::FenceObservation::Applied(fence)) => {
                     fence.validate()?;
                     anyhow::ensure!(
                         fence.request == *saved && fence.preview_digest == *preview_digest,
-                        "crossed fixture catalog fence"
+                        "crossed fixture catalog fence: {last}"
                     );
                     Some(fence)
                 }
@@ -474,7 +456,10 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
                 fenced_receipt,
             }));
         }
-        return Ok(None);
+        anyhow::bail!(
+            "fixture catalog apply did not settle: {}; last receipt read: {last}",
+            serde_json::to_string(original)?
+        );
     }
 
     if let Method::CatalogIndexSetupApply { draft } = &method {
@@ -484,102 +469,36 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
             key: saved.key.clone(),
         };
         let digest = saved.identity()?;
+        check_catalog_unknown(original, saved.caller, &saved.key, digest)?;
+        let mut last = String::new();
         while next_observation(until).await {
-            let observed = send(until, &mut request, receipt_method.clone()).await?;
-            match observed {
-                Response::CatalogIndexSetupReceipt {
-                    receipt: Some(receipt),
-                } => {
-                    receipt.validate()?;
-                    anyhow::ensure!(
-                        receipt.request == *saved && receipt.request_digest == digest,
-                        "crossed fixture setup receipt"
-                    );
-                    if receipt.stage == airk_core::catalog_setup::SetupStage::Ready {
-                        return Ok(Some(Response::CatalogIndexSetupApplied { receipt }));
-                    }
+            let observed = match send(until, &mut request, receipt_method.clone()).await {
+                Ok(observed) => observed,
+                Err(error) => {
+                    last = format!("{error:#}");
+                    continue;
                 }
-                Response::CatalogIndexSetupReceipt { receipt: None } => {}
-                ref retry if transient_observation(retry) => {}
-                _ => break,
-            }
-        }
-        return Ok(None);
-    }
-
-    if let Method::CatalogPolicyResume {
-        index_id,
-        operation_id,
-        caller,
-        key,
-    } = &method
-    {
-        let receipt_method = Method::CatalogPolicyResumeReceipt {
-            index_id: *index_id,
-            operation_id: *operation_id,
-            caller: *caller,
-            key: key.clone(),
-        };
-        while next_observation(until).await {
-            let observed = send(until, &mut request, receipt_method.clone()).await?;
-            if transient_observation(&observed) {
-                continue;
-            }
-            let Response::CatalogPolicyResumeReceipt {
-                index_id: received_index,
-                operation_id: received_operation,
-                caller: received_caller,
-                key: received_key,
-                receipt: Some(receipt),
-                expired: false,
-            } = observed
-            else {
-                break;
             };
-            anyhow::ensure!(
-                (
-                    received_index,
-                    received_operation,
-                    received_caller,
-                    &received_key
-                ) == (*index_id, *operation_id, *caller, key),
-                "crossed fixture policy resume receipt"
-            );
-            let status = send(
-                until,
-                &mut request,
-                Method::CatalogPolicyStatus {
-                    index_id: *index_id,
-                },
-            )
-            .await?;
-            if transient_observation(&status) {
-                continue;
-            }
-            if let Response::CatalogPolicyStatus {
-                index_id: current_index,
-                snapshot: Some(snapshot),
-                job: Some(job),
-            } = status
+            last = serde_json::to_string(&observed)?;
+            check_catalog_unknown(&observed, saved.caller, &saved.key, digest)?;
+            if let Response::CatalogIndexSetupReceipt {
+                receipt: Some(receipt),
+            } = observed
             {
+                receipt.validate()?;
                 anyhow::ensure!(
-                    current_index == *index_id
-                        && snapshot.operation_id == *operation_id
-                        && snapshot.policy.owner_binding == receipt.job.project
-                        && snapshot.job == job.id,
-                    "crossed fixture policy status"
+                    receipt.request == *saved && receipt.request_digest == digest,
+                    "crossed fixture setup receipt: {last}"
                 );
-                return Ok(Some(Response::CatalogPolicyResumed {
-                    index_id: *index_id,
-                    accepted_job_id: receipt.job.id,
-                    status_basis: airk_core::service::PolicyStatusBasis::CurrentPolicy,
-                    snapshot,
-                    job,
-                }));
+                if receipt.stage == airk_core::catalog_setup::SetupStage::Ready {
+                    return Ok(Some(Response::CatalogIndexSetupApplied { receipt }));
+                }
             }
-            break;
         }
-        return Ok(None);
+        anyhow::bail!(
+            "fixture index setup did not settle: {}; last receipt read: {last}",
+            serde_json::to_string(original)?
+        );
     }
 
     // The settings revision check, resource status and window roster can
@@ -596,7 +515,6 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
             operation_id: *operation_id,
         },
         Method::ConfigureResources { .. } => Method::Resources,
-        Method::StopEmbedding { .. } => Method::EmbeddingStatus,
         Method::WindowClose { window_id, lease } => {
             // An incorrect lease observes whether this window exists without renewing it.
             let byte = if lease.as_str().starts_with('0') {
@@ -672,25 +590,6 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
                     return Ok(Some(current));
                 }
             }
-            (
-                Method::StopEmbedding { worker, .. },
-                Response::EmbeddingStatus {
-                    available: false,
-                    process_id: None,
-                    worker: None,
-                    provider: None,
-                    ..
-                },
-            ) => return Ok(Some(Response::EmbeddingStopped { worker: *worker })),
-            (
-                Method::StopEmbedding { worker, .. },
-                Response::EmbeddingStatus {
-                    worker: Some(current),
-                    ..
-                },
-            ) if worker == current => {}
-            (Method::StopEmbedding { .. }, Response::Failure { code })
-                if code == "embedding_observation_busy" => {}
             (Method::WindowClose { .. }, Response::Failure { code })
                 if code == "window_unknown" =>
             {
@@ -711,12 +610,7 @@ async fn settle_existing_status<Fut: Future<Output = Result<Response>>>(
 ) -> Result<Option<Response>> {
     let status = match method {
         Method::ConfigureWatch { project, .. } => Method::Watch { project },
-        Method::CatalogSourceChangeResolve { begin_operation } => {
-            Method::CatalogSourceChangeObservation { begin_operation }
-        }
-        Method::PlanExecute { id, .. }
-        | Method::PlanPause { id, .. }
-        | Method::PlanCancel { id } => Method::Plan { id },
+        Method::PlanExecute { id, .. } | Method::PlanCancel { id } => Method::Plan { id },
         Method::Cancel { id } | Method::CancelPending { id } => Method::Job { id },
         _ => return Ok(None),
     };
@@ -738,9 +632,6 @@ async fn settle_existing_status<Fut: Future<Output = Result<Response>>>(
                     && plan.preview_digest == Some(*preview)
                     && matches!(plan.phase, PlanPhase::Running | PlanPhase::Finished)
             }
-            (Method::PlanPause { id, paused }, Response::Plan { plan }) => {
-                plan.id == *id && plan.paused == *paused
-            }
             (Method::PlanCancel { id }, Response::Plan { plan }) => {
                 plan.id == *id
                     && (plan.phase == PlanPhase::Canceling
@@ -754,18 +645,6 @@ async fn settle_existing_status<Fut: Future<Output = Result<Response>>>(
         };
         if settled {
             return Ok(Some(current));
-        }
-        if let Method::CatalogSourceChangeResolve { begin_operation } = method
-            && let Response::CatalogSourceChangeObservation { observation } = current
-        {
-            anyhow::ensure!(
-                observation.begin.metadata.operation_id == begin_operation,
-                "crossed fixture source change status"
-            );
-            if observation.completion.is_some() {
-                return Ok(Some(Response::CatalogSourceChangeResolved { observation }));
-            }
-            break;
         }
         if !matches!((&method, current), (Method::Cancel { id }, Response::Job { job }) if job.id == *id && job.state == JobState::Running)
         {
@@ -783,6 +662,28 @@ pub fn busy_delay(response: &Response) -> Option<Duration> {
         Response::Failure { code } if code == "registry_busy" => Some(Duration::from_millis(25)),
         _ => None,
     }
+}
+
+fn check_catalog_unknown(
+    response: &Response,
+    caller: Incarnation,
+    key: &airk_core::service::RequestKey,
+    digest: airk_core::identity::Sha256Digest,
+) -> Result<()> {
+    if let Response::CatalogOutcomeUnknown {
+        caller: actual_caller,
+        key: actual_key,
+        request_digest,
+        ..
+    } = response
+    {
+        anyhow::ensure!(
+            *actual_caller == caller && actual_key == key && *request_digest == digest,
+            "crossed unknown fixture catalog outcome: {}",
+            serde_json::to_string(response)?
+        );
+    }
+    Ok(())
 }
 
 fn transient_observation(response: &Response) -> bool {

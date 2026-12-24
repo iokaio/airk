@@ -55,7 +55,7 @@ Inspected live files and contracts:
   and imported-analysis restrictions; this feature does not qualify new ones.
 - [Workspace bindings](https://github.com/iokaio/airk/blob/a6caa821/packages/vscode/src/serviceWorkspace.ts) reconcile
   opened folders with native registrations and save choices by opened path.
-  [Launch assembly](../../packages/vscode/src/model.ts) builds a primary root plus
+  [Launch assembly](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/model.ts) builds a primary root plus
   additional roots from those selections, rather than an independent window set.
 - [Unified MCP](../../crates/airk-mcp/src/unified.rs) already supports 1–32
   configured projects, lists only those projects and requires a single selected

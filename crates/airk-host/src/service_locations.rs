@@ -14,6 +14,8 @@
 //! `service-login` start the service at `locations.state`). Index data roots
 //! are chosen per registration by the client, which defaults them to
 //! `locations.data`; the service derives no data or cache folder of its own.
+//! The service records all five locations in its registry, so that no source
+//! can overlap one of them.
 use airk_core::install_record::Locations;
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -27,8 +29,24 @@ mod tests;
 /// An adopted installation's locations, normalized.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installed {
+    pub(crate) program: PathBuf,
+    pub(crate) data: PathBuf,
     pub(crate) state: PathBuf,
+    pub(crate) cache: PathBuf,
     pub(crate) logs: PathBuf,
+}
+
+impl Installed {
+    /// Program, data, state, cache and logs: what a source must not overlap.
+    pub fn paths(&self) -> [&Path; 5] {
+        [
+            &self.program,
+            &self.data,
+            &self.state,
+            &self.cache,
+            &self.logs,
+        ]
+    }
 }
 
 static ADOPTED: OnceLock<Installed> = OnceLock::new();
@@ -41,10 +59,20 @@ fn normal(path: &Path) -> Result<PathBuf> {
 
 /// The record's locations, normalized.
 pub fn installed(locations: &Locations) -> Result<Installed> {
+    let location = |path: &str, context: &'static str| normal(Path::new(path)).context(context);
     Ok(Installed {
-        state: normal(Path::new(&locations.state)).context("install record state location")?,
-        logs: normal(Path::new(&locations.logs)).context("install record logs location")?,
+        program: location(&locations.program, "install record program location")?,
+        data: location(&locations.data, "install record data location")?,
+        state: location(&locations.state, "install record state location")?,
+        cache: location(&locations.cache, "install record cache location")?,
+        logs: location(&locations.logs, "install record logs location")?,
     })
+}
+
+/// The installation that this process adopted for `control`, if any.
+pub fn adopted(control: &Path) -> Result<Option<&'static Installed>> {
+    let control = normal(control)?;
+    Ok(ADOPTED.get().filter(|installed| installed.state == control))
 }
 
 /// Pure: the installation a control root belongs to, if any.

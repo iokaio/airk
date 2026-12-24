@@ -13,7 +13,7 @@ from scripts.tests import test_campaign_release as fixtures
 
 release=fixtures.release
 COMMIT=fixtures.COMMIT
-VERSION='1.8.35'
+VERSION='1.10.0'
 TREE='b'*40
 
 class RetainedPublication(unittest.TestCase):
@@ -27,7 +27,7 @@ class RetainedPublication(unittest.TestCase):
                         'portable.zip': b'original portable bytes', 'release-notes.md': b'original notes'}
             observations = []
             def downloaded(artifact, directory, *, expected_names):
-                self.assertIn("airk-1.8.35-x86_64-pc-windows-msvc-portable.zip", expected_names)
+                self.assertIn("airk-1.10.0-x86_64-pc-windows-msvc-portable.zip", expected_names)
                 self.assertEqual(artifact, signed['artifact'])
                 directory.mkdir()
                 for name, data in expected.items(): (directory / name).write_bytes(data)
@@ -133,7 +133,7 @@ class RetainedPublication(unittest.TestCase):
             GITHUB_WORKFLOW_REF="iokaio/airk/.github/workflows/github-release.yml@refs/heads/main")
         with ExitStack() as stack:
             stack.enter_context(patch.dict(os.environ, environment, clear=True))
-            stack.enter_context(patch.object(release, "context", return_value=(commit, "1.9.0", "v1.9.0")))
+            stack.enter_context(patch.object(release, "context", return_value=(commit, "1.10.0", "v1.10.0")))
             stack.enter_context(patch.object(release.producers, "api", side_effect=api))
             stack.enter_context(patch.object(release.extension.package, "source_tree", return_value=TREE))
             producer = release.producers.release_candidate("123", commit)
@@ -141,13 +141,13 @@ class RetainedPublication(unittest.TestCase):
             expected = b"original signed installer from rehearsal"
             def restore(record, sha, dest, version, channel, *, tree, full_bundle):
                 self.assertEqual((record, sha, version, channel, tree, full_bundle),
-                                 (signed, commit, "1.9.0", "stable", TREE, True))
+                                 (signed, commit, "1.10.0", "stable", TREE, True))
                 dest.mkdir()
                 (dest / "installer.exe").write_bytes(expected)
             download = stack.enter_context(patch.object(release.producers, "download_signed_release", side_effect=restore))
             stack.enter_context(patch.object(release, "verify_bundle", return_value={"producer": producer}))
             def publish(path, record, tag, sha, resume):
-                self.assertEqual((tag, sha, resume), ("v1.9.0", commit, True))
+                self.assertEqual((tag, sha, resume), ("v1.10.0", commit, True))
                 self.assertEqual((path / "installer.exe").read_bytes(), expected)
             effects = stack.enter_context(patch.object(release, "_publish_assets", side_effect=publish))
             with self.assertRaisesRegex(ValueError, "its own tested candidate"):

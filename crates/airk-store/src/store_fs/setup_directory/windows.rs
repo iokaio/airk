@@ -312,6 +312,11 @@ impl SetupDirectory {
         Ok(file)
     }
     pub(crate) fn unlink_file_if_identity(&self, name: &OsStr, owned: &File) -> Result<()> {
+        self.remove_file_if_identity(name, owned)?;
+        self.sync()
+    }
+    /// The same deletion for a batch: the caller calls [`Self::sync`] after it.
+    pub(crate) fn remove_file_if_identity(&self, name: &OsStr, owned: &File) -> Result<()> {
         let file = self.relative(
             name,
             DELETE | FILE_READ_ATTRIBUTES,
@@ -328,9 +333,7 @@ impl SetupDirectory {
             actual.0 == expected.0 && actual.1 == expected.1,
             "setup quota reservation identity changed"
         );
-        mark_for_deletion(&file)?;
-        drop(file);
-        self.sync()
+        mark_for_deletion(&file)
     }
     /// Windows deletion targets the exact opened child, never a recursive path.
     pub(crate) fn unlink_empty_dir_if_identity(&self, name: &OsStr, owned: &Self) -> Result<()> {

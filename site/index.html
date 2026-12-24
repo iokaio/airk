@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="AIRK 1.9 indexes your code and documents locally and gives you and your coding agents cited evidence. Download AIRK Workbench for Windows, macOS and Linux.">
+  <meta name="description" content="AIRK 1.10.0 searches code and documents locally and gives people and coding agents cited evidence. It runs on Windows, macOS and Linux.">
   <meta name="theme-color" content="#112e3c">
   <meta property="og:title" content="AIRK: Local Search for Coding Agents">
   <meta property="og:description" content="Index your workspace. Check agent work against cited evidence. Follow it back to the source.">
@@ -30,12 +30,12 @@
   <main id="main">
     <section class="hero wrap" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <p class="eyebrow">AIRK 1.9 · Open source · Local first</p>
+        <p class="eyebrow">AIRK 1.10.0 · Open source</p>
         <h1 id="hero-title">AIRK: Local Search for Coding Agents</h1>
         <p class="intro">Check agent work against the code and documents behind it.</p>
-        <p class="hero-detail">AIRK indexes your code and documents on your own machine. AIRK Workbench lets you search that evidence, send exactly the passages you choose to the coding agent you pick, and keep a record the next person can reopen. Indexing, search and scoring run locally. The service embeds both CPU models and keeps its registry in SQLite WAL mode.</p>
+        <p class="hero-detail">Approve a folder and search its saved code and documents on your own machine. Open cited passages in Workbench or give your coding agent read access through MCP. AIRK needs no cloud service or API key.</p>
         <div class="hero-actions">
-          <a class="button primary" href="#downloads">Download AIRK 1.9 <span aria-hidden="true">↓</span></a>
+          <a class="button primary" href="#downloads">See downloads <span aria-hidden="true">↓</span></a>
           <a class="button secondary" href="https://github.com/iokaio/airk">Explore the source <span aria-hidden="true">↗</span></a>
         </div>
         <p class="platform-note">Windows x64 · macOS Apple silicon and Intel · Linux x64</p>
@@ -59,27 +59,25 @@
     </section>
     <div class="principles">
       <div class="wrap principles-inner">
-        <p><strong>Local runtime</strong><span>Indexing and scoring run on the CPU on every platform.</span></p>
+        <p><strong>Local runtime</strong><span>Indexing and search run on your computer.</span></p>
         <p><strong>Workbench + coding agents</strong><span>One evidence base for people and agents</span></p>
-        <p><strong>Installer or copy-only</strong><span>No Docker or build tools to install</span></p>
+        <p><strong>Installer or copy-only</strong><span>Use an installer or run an extracted copy</span></p>
       </div>
     </div>
     <section class="features-section wrap section" id="whats-new" aria-labelledby="features-title">
-      <div class="section-heading"><div><p class="eyebrow">New in 1.9</p><h2 id="features-title">AIRK Workbench.</h2></div><p>Workbench is where you check an agent's work against indexed evidence, in the browser, in VS Code or in the terminal.</p></div>
+      <div class="section-heading"><div><p class="eyebrow">AIRK 1.10.0</p><h2 id="features-title">Explore your code and documents.</h2></div><p>Use Workbench in your browser or VS Code. The command line and MCP tools search the same indexes.</p></div>
       <ul class="feature-list">
-        <li><h3>Four ways in</h3><p>Start as an architect, developer, QA reviewer or writer, from a disputed contract, a selected line, a previous run or a draft sentence.</p></li>
-        <li><h3>You decide what leaves</h3><p>See the exact evidence an agent will receive, with secrets filtered out, before you click Send. AIRK never starts an agent on its own.</p></li>
-        <li><h3>Your agent, your sign-in</h3><p>Claude Code, Codex, GitHub Copilot, Grok and Antigravity run under their own signed-in profiles, at the permission level you choose.</p></li>
-        <li><h3>AIRK tools for every turn</h3><p>Each turn gets a private AIRK connection limited to the indexes you approved. The turn's trail records every AIRK tool call.</p></li>
-        <li><h3>Prompts reach you</h3><p>When an agent asks about folder trust, permissions or sign-in, Workbench shows its own message and relays only the choice you make.</p></li>
-        <li><h3>VS Code appearance</h3><p>Choose AIRK style or follow your VS Code theme with <strong>Themed</strong> in Workbench, Management and Help.</p></li>
-        <li><h3>Built-in reranking</h3><p>The bundled gte reranker runs on your CPU to order Search results and suggest context. Both settings work offline and are on by default.</p></li>
-        <li><h3>Records that travel</h3><p>Save recommendations, holds and accepted wording with citations, browse them across indexes and move them between machines.</p></li>
-        <li><h3>Keep your indexes</h3><p>Windows uninstall can keep your indexes and settings, and a later installer or copy-only setup picks them up without reindexing.</p></li>
+        <li><h3>Overview</h3><p>Get oriented in a folder or group and see what is worth reading first.</p></li>
+        <li><h3>Find</h3><p>Search for words, names or IDs, filter the results and open the cited passage.</p></li>
+        <li><h3>Map change</h3><p>Find a symbol’s edit sites, possible consumers and related tests or requirements where there is evidence.</p></li>
+        <li><h3>Search expressions (Preview)</h3><p>Combine words and filters in one line, or assemble the expression in Query builder.</p></li>
+        <li><h3>Admin and Agent setup</h3><p>Manage folders, groups, indexing and agent access. Review and test the MCP entry for your coding agent.</p></li>
+        <li><h3>Usage</h3><p>See agent tool calls and failures by program, tool and indexed folder over the last 7 or 30 UTC days.</p></li>
+        <li><h3>Appearance</h3><p>Follow your VS Code theme or choose Light or Dark. AIRK in the browser keeps its own choice.</p></li>
       </ul>
     </section>
     <section class="product-previews wrap section" id="screenshots" aria-labelledby="screenshots-title">
-      <div class="section-heading"><div><p class="eyebrow">See AIRK in action</p><h2 id="screenshots-title">One Workbench,<br>three places to use it.</h2></div><p>Captured from an installed AIRK 1.9 with a fictional fixture index. Select a screenshot to open the full image.</p></div>
+      <div class="section-heading"><div><p class="eyebrow">See AIRK in action</p><h2 id="screenshots-title">Workbench and Admin</h2></div><p>The examples use a fictional workspace. Select a screenshot to open the full image.</p></div>
       <div class="preview-grid">
         <!-- PRODUCT_SCREENSHOTS -->
       </div>
@@ -87,16 +85,16 @@
     <section class="downloads-section wrap section" id="downloads" aria-labelledby="downloads-title">
       <div class="section-heading">
         <div><p class="eyebrow">01 / Get AIRK</p><h2 id="downloads-title">Your workspace.<br>Your platform.</h2></div>
-        <p>Install AIRK Service on the machine that holds your source files, with an installer or as a copy-only portable archive. The VS Code extension is optional. Each file lists its size and SHA-256 from the release's build record.</p>
+        <p>Choose the VS Code package, the installer or the portable ZIP for the machine that holds your source files. Each file lists its size and SHA-256 from the release's build record.</p>
       </div>
       <!-- RELEASE_DOWNLOADS -->
       <div class="install-strip">
         <span class="step-label">Install AIRK</span>
-        <p>Run your platform's installer, or extract the portable archive and run its setup. Then create an index with <code>airk library setup</code> or the Index library in <code>airk open</code>, and open Workbench with <code>airk workbench</code>.</p>
+        <p>Run the installer or install the VS Code package and approve its setup. Then add a folder with <code>airk folder add</code> or in Admin, and open Workbench with <code>airk open workbench</code>. For the portable ZIP, <a href="https://github.com/iokaio/airk/blob/main/installers/guide/installation.md#use-the-portable-zip">follow the portable instructions</a> and add folders in Admin.</p>
         <a href="https://github.com/iokaio/airk/blob/main/docs/product/setup/service-installation.md">Installation guide <span aria-hidden="true">↗</span></a>
       </div>
-      <p class="download-footnote">Using SSH, WSL or a development container? Choose the package for the host holding your source files. Each installer's build and signing record states how it was signed. Linux packages are unsigned. The release workflow signs and notarizes macOS installers for Apple silicon and Intel. Verify the release checksums before installation.</p>
-      <p class="download-footnote">To install the universal VSIX manually, open <strong>Extensions → … → Install from VSIX…</strong> in VS Code and choose the downloaded file. You can also get the <a href="https://marketplace.visualstudio.com/items?itemName=iokaio.airk">AIRK extension from the Visual Studio Marketplace</a>.</p>
+      <p class="download-footnote">Using WSL? Install the Linux package in Ubuntu. AIRK does not run in a container. Each installer's build and signing record states how it was signed. Linux packages are unsigned. The release workflow signs and notarizes macOS installers for Apple silicon and Intel. Verify the release checksums before installation.</p>
+      <p class="download-footnote">You can also get the <a href="https://marketplace.visualstudio.com/items?itemName=iokaio.airk">AIRK extension from the Visual Studio Marketplace</a>.</p>
       <p class="product-help"><a href="/help/html.index/">Open AIRK Product Help</a> for the service, CLI, Workbench, agents and VS Code.</p>
     </section>
     <section class="workflow-section" id="how-it-works" aria-labelledby="workflow-title">
@@ -106,9 +104,9 @@
           <p>Keep the index on your machine, see what is covered, and give your agent a way back to the original material.</p>
         </div>
         <ol class="workflow-steps">
-          <li><span class="step-number">1</span><h3>Index your source folders</h3><p>Install AIRK, then review the folders and indexing choices in the Index library. AIRK reads saved files and never changes them. Check readiness and any extraction failures before relying on results.</p></li>
-          <li><span class="step-number">2</span><h3>Search and choose evidence</h3><p>Open Workbench with <code>airk workbench</code>, <code>airk workbench --web</code> or <strong>AIRK: Open Workbench</strong> in VS Code. Search, open citations and pick the passages that matter.</p></li>
-          <li><span class="step-number">3</span><h3>Send, review and record</h3><p>Send the previewed evidence to your chosen agent, or connect an agent over MCP with <code>airk agents connect</code>. Save the outcome with its citations so the next person can reopen it.</p></li>
+          <li><span class="step-number">1</span><h3>Index your source folders</h3><p>In Admin, add a folder and review the source, storage and exclusions before approving it. AIRK reads saved files and never changes them. Check readiness and any extraction failures before relying on results.</p></li>
+          <li><span class="step-number">2</span><h3>Search and choose evidence</h3><p>Open Workbench with <code>airk open workbench</code> or <strong>AIRK: Open Workbench</strong> in VS Code. Choose a folder or group, find a match and open its cited passage.</p></li>
+          <li><span class="step-number">3</span><h3>Connect a coding agent</h3><p>Use Agent setup or <code>airk mcp connect</code> to give your agent access to approved folders. Open the agent in its own client.</p></li>
         </ol>
         <p class="privacy-note">AIRK runs locally without a service account or API key. Your chosen agent controls whether it sends the evidence you give it to its model provider.</p>
       </div>
@@ -117,7 +115,7 @@
       <div><p class="eyebrow">03 / More than source code</p><h2 id="formats-title">The context lives<br>across your files.</h2><a class="text-link" href="https://github.com/iokaio/airk/blob/main/docs/product/indexing/formats.md">See formats and extraction limits <span aria-hidden="true">↗</span></a></div>
       <dl class="format-list">
         <div><dt>Code &amp; configuration</dt><dd>Native grammar profiles for Rust, Python, TypeScript, Go, C#, Swift and more. Structured adapters for JSON, YAML, TOML and other configuration formats.</dd></div>
-        <div><dt>Documents &amp; decisions</dt><dd>Markdown, text-layer PDFs, DOCX and PPTX. Retrieve passages with page, section or paragraph locations.</dd></div>
+        <div><dt>Documents &amp; decisions</dt><dd>Markdown, text, DOCX and PPTX. Cite the original line, section or slide.</dd></div>
         <div><dt>Tables &amp; worksheets</dt><dd>DOCX tables and XLSX stored cells preserve row and cell locations. Spreadsheet formulas retain stored results; AIRK does not recalculate them.</dd></div>
       </dl>
     </section>
@@ -130,7 +128,7 @@
     <div class="wrap footer-inner">
       <a class="wordmark" href="./"><img class="mark" src="./favicon.svg" width="36" height="36" alt="">AIRK</a>
       <p>AIRK: Local Search for Coding Agents · by <a href="https://ioka.io/">Ioka</a></p>
-      <nav aria-label="Footer navigation"><a href="https://github.com/iokaio/airk/blob/main/docs/releases/release-1.9.0.md">Release notes</a><a href="https://github.com/iokaio/airk/blob/main/SUPPORT.md">Support</a><a href="https://github.com/iokaio/airk/blob/main/LICENSE">License</a></nav>
+      <nav aria-label="Footer navigation"><a href="https://github.com/iokaio/airk/blob/main/docs/releases/release-1.10.0.md">Release notes</a><a href="https://github.com/iokaio/airk/blob/main/SUPPORT.md">Support</a><a href="https://github.com/iokaio/airk/blob/main/LICENSE">License</a></nav>
     </div>
   </footer>
 </body>

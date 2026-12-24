@@ -3,18 +3,30 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { watch } from 'node:fs';
-import { access, appendFile, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { launchWindowsBrowserJob } from './windowsBrowserJob.mjs';
-import { attachPageCdp, cdpCall, createFixtureTarget } from './browserCdp.mjs';
+import { attachPageCdp, cdpCall, createFixtureTarget, readBrowserEndpoint } from './browserCdp.mjs';
 import { logBrowserStartup } from './browserWorkerDiagnostics.mjs';
 import { createWindowsProfile, sweepWindowsProfiles } from './browserProfiles.mjs';
-export const browserPath = process.env.AIRK_BROWSER ?? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-export const browserAvailable = await access(browserPath).then(() => true, () => false);
+import browserChoice from './browserExecutable.cjs';
+const { browserIsExecutable, chromiumUnavailable, resolveBrowser } = browserChoice;
+export const browserPath = resolveBrowser();
+export const browserAvailable = browserIsExecutable(browserPath);
+export const browserSkip = browserAvailable ? false : chromiumUnavailable;
+
+/** Stop accepting requests and release active HTTP connections in an owned DOM fixture. */
+export function closeFixtureServer(server) {
+  return new Promise((resolve, reject) => {
+    server.close(error => error ? reject(error) : resolve());
+    server.closeAllConnections();
+  });
+}
+
 let startupSweep;
 export async function browserHarness(onProtocolEvent) {
+  if (browserSkip) throw new Error(browserSkip);
   let profile;
   logBrowserStartup('creating isolated browser profile');
   if (process.platform === 'win32') {
@@ -22,21 +34,27 @@ export async function browserHarness(onProtocolEvent) {
     profile = await createWindowsProfile();
   }
   const directory = profile?.directory ?? await mkdtemp(join(tmpdir(), 'airk-shared-ui-dom-'));
+  // Chromium includes the final user-data directory name in a Windows global atom.
+  const userDataDir = profile?.userDataDir ?? join(directory, 'profile');
+  if (!profile) {
+    try { await mkdir(userDataDir); }
+    catch (error) { await rmdir(directory); throw error; }
+  }
   // These tests load the Admin or editor bundle directly; a browser extension's
   // background store is unrelated to the page and can outlive Browser.close.
   const args = ['--headless', '--no-startup-window', '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-component-extensions-with-background-pages',
-    '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${directory}`];
+    '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${userDataDir}`];
   if (process.platform === 'win32' && basename(browserPath).toLowerCase() === 'msedge.exe') {
     // Edge's OneAuth account work can occupy browser workers needed by
     // synchronous system font lookups during layout in these local DOM tests.
     args.push('--disable-features=msOneAuthWAM,msForceOneAuthWAM');
   }
-  const observation = { profile: directory, executable: browserPath,
+  const observation = { profile: directory, user_data_dir: userDataDir, executable: browserPath,
     spawned_at_utc: new Date().toISOString(), browser_close_acknowledged: false,
     profile_removed: false };
   const startup = step => logBrowserStartup(step, {
-    profile: directory, marker: profile?.marker, job_id: profile?.id,
+    profile: directory, executable: browserPath, marker: profile?.marker, job_id: profile?.id,
     browser_pid: observation.pid, job_owner_pid: observation.job_owner_pid,
   });
   startup('launching browser in leased profile');
@@ -87,22 +105,10 @@ export async function browserHarness(onProtocolEvent) {
       await appendFile(join(profile.root, 'airk-dom-jobs.jsonl'), JSON.stringify(profile.id) + '\n');
     }
     startup('waiting for DevToolsActivePort');
-    const portFile = join(directory, 'DevToolsActivePort'), watcher = watch(directory);
-    try {
-      await new Promise((ready, reject) => {
-        const deadline = setTimeout(() => reject(Error('Browser endpoint deadline')), 15000);
-        const observe = async () => { if (await access(portFile).then(() => true, () => false)) { clearTimeout(deadline); ready(); } };
-        const fail = error => { clearTimeout(deadline); reject(error); };
-        watcher.on('change', observe);
-        if (job) void job.waitForExit().then(() => fail(Error('Browser job exited before its endpoint was ready')), fail);
-        else browser.once('error', fail);
-        void observe();
-      });
-    } finally { watcher.close(); }
-    startup('reading DevToolsActivePort');
-    const [port, browserEndpoint] = (await readFile(portFile, 'utf8')).trim().split(/\r?\n/);
-    assert.match(port, /^\d+$/);
-    assert.match(browserEndpoint, /^\/devtools\/browser\/[0-9a-f-]+$/i);
+    const { port, browserEndpoint } = await readBrowserEndpoint(userDataDir, fail => {
+      if (job) void job.waitForExit().then(() => fail(Error('Browser job exited before its endpoint was ready')), fail);
+      else browser.once('error', fail);
+    });
     startup('opening browser CDP socket');
     browserSocket = new WebSocket(`ws://127.0.0.1:${port}${browserEndpoint}`);
     await once(browserSocket, 'open');

@@ -33,6 +33,8 @@ struct Worker {
     reader: Option<thread::JoinHandle<()>>,
     stderr: PathBuf,
     identity: WorkerIdentity,
+    source_root: String,
+    next_lease: u64,
 }
 
 impl Worker {
@@ -81,6 +83,8 @@ impl Worker {
             input,
             replies,
             reader: Some(reader),
+            source_root: project.root.clone(),
+            next_lease: 1,
             stderr,
             identity: WorkerIdentity {
                 service,
@@ -106,8 +110,6 @@ impl Worker {
                 concurrent_queries: 1,
                 response_bytes: airk_core::service::MAX_FRAME_BYTES,
             },
-            pool: None,
-            pool_pending: false,
         })?;
         ensure!(
             matches!(worker.reply()?, Reply::Activated),
@@ -142,9 +144,108 @@ impl Worker {
     }
 
     fn query_original(&mut self, root: &Path) -> Result<Value> {
-        self.send(&Control::Grant {
-            caller: airk_cli::local_ipc::caller_identity()?,
+        use airk_core::{
+            evidence_read::{EvidenceMember, LineSpan, MemberOperation, document_binding},
+            index_catalog::{CatalogRevision, IndexId, SourceRootId},
+            location_selection::Location,
+            location_tree::TreeRoot,
+            native_reads::NativeRead,
+            read_scope::ReadAudience,
+            scoped_reads::{
+                MemberSelection, ReadArm, SelectionOwnerKind, SelectionScopeRef, SourceDescriptor,
+            },
+            service::ScopedReadRef,
+        };
+        use airk_kernel::{scoped_reads::OpenReadAuthority, service_broker::new_instance_id};
+        let index_id = IndexId::from_identity(new_instance_id()?);
+        let source_root_id = SourceRootId::from_identity(new_instance_id()?);
+        let selection = SelectionScopeRef {
+            owner: SelectionOwnerKind::Agent,
+            grant_nonce: new_instance_id()?,
+            service_instance: self.identity.service,
+            scope_identity: Sha256Digest::from_bytes([1; 32]),
+            catalog_revision: CatalogRevision::INITIAL,
+        };
+        let member = MemberSelection {
+            index_id,
+            arms: vec![ReadArm::below(Location {
+                index_id,
+                source_root_id,
+                path: String::new(),
+            })],
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+        };
+        let authority = OpenReadAuthority {
+            schema: OpenReadAuthority::SCHEMA,
+            backing: self.identity.project,
+            index_id,
+            selection,
+            member: member.clone(),
+            scope: Sha256Digest::from_bytes([2; 32]),
+            sources: vec![SourceDescriptor {
+                source_root_id,
+                original_root: self.source_root.clone(),
+            }],
+            source_revision: CatalogRevision::INITIAL,
+            policy_epoch: 0,
+            policy_digest: None,
+        };
+        let scope = ScopedReadRef {
+            schema: 1,
+            index_id,
+            selection,
+            lease_generation: self.next_lease,
+            fingerprint: authority.fingerprint()?,
+        };
+        let expires_unix_ms = u64::try_from(
+            (std::time::SystemTime::now() + Duration::from_secs(30))
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis(),
+        )?;
+        self.next_lease += 1;
+        self.send(&Control::InstallOpenScope {
+            identity: self.identity,
+            authority: Box::new(authority),
+            previous: None,
+            lease_generation: scope.lease_generation,
+            expires_unix_ms,
         })?;
+        ensure!(
+            matches!(self.reply()?, Reply::SelectionScopeInstalled { identity, lease }
+                if identity == self.identity && Some(lease) == protocol::SelectionLease::of(&scope)),
+            "production worker refused fixture scope"
+        );
+        self.send(&Control::GrantScoped {
+            identity: self.identity,
+            caller: airk_cli::local_ipc::caller_identity()?,
+            scope,
+        })?;
+        let native = NativeRead::EvidenceRead(Box::new(EvidenceMember {
+            audience: ReadAudience::Owner,
+            index_id,
+            roots: vec![TreeRoot {
+                source_root_id,
+                aliases: Vec::new(),
+            }],
+            selection: member,
+            included: Vec::new(),
+            excluded: Vec::new(),
+            repositories: Vec::new(),
+            refresh: None,
+            operation: MemberOperation::Read {
+                request: serde_json::from_value(serde_json::json!({"path":"original.html"}))?,
+                lines: Some(LineSpan { start: 1, end: 1 }),
+                binding: document_binding(&Sha256Digest::from_bytes([3; 32]), &scope.fingerprint),
+                payload_bytes: 4096,
+                cited: None,
+            },
+        }));
+        let context = airk_mcp::read_attempt::ReadAttemptContext::new(
+            Instant::now() + Duration::from_secs(5),
+            Default::default(),
+        );
+        let read_attempt = airk_host::read_attempt::encode(&context, new_instance_id()?)?;
         let Reply::Grant { grant } = self.reply()? else {
             anyhow::bail!("production worker refused query grant");
         };
@@ -154,31 +255,49 @@ impl Worker {
         );
         let identity = self.identity;
         tokio::runtime::Runtime::new()?.block_on(async {
-            let endpoint = airk_cli::local_ipc::endpoint(&root.join("control"), &protocol::role(identity.worker))?;
-            let mut stream = tokio::time::timeout(Duration::from_secs(5), airk_cli::local_ipc::connect(&endpoint)).await??;
+            let endpoint = airk_cli::local_ipc::endpoint(
+                &root.join("control"),
+                &protocol::role(identity.worker),
+            )?;
+            let mut stream = tokio::time::timeout(
+                Duration::from_secs(5),
+                airk_cli::local_ipc::connect(&endpoint),
+            )
+            .await??;
             airk_cli::local_ipc::write_message(&mut stream, &grant, Duration::from_secs(5)).await?;
-            let accepted: protocol::Accepted = airk_cli::local_ipc::read_message(&mut stream, Duration::from_secs(5)).await?.context("query acceptance EOF")?;
-            ensure!(accepted.identity == identity, "accepted query changed worker");
+            let accepted: protocol::Accepted =
+                airk_cli::local_ipc::read_message(&mut stream, Duration::from_secs(5))
+                    .await?
+                    .context("query acceptance EOF")?;
+            ensure!(
+                accepted.identity == identity,
+                "accepted query changed worker"
+            );
             // native read: exactly one first evidence request proves activation did not require a hidden warm-up or replay.
-            airk_cli::local_ipc::write_message(&mut stream, &protocol::Query {
-                read_attempt: None,
-                frontend: None,
-                tool: "airk_read_file".into(),
-                arguments: serde_json::json!({"path":"original.html","start_line":1,"end_line":1,"max_bytes":4096,"response_mode":"full"}).as_object().context("fixture arguments")?.clone(),
-                native: None,
-                status_receipt: Default::default(),
-            }, Duration::from_secs(5)).await?;
-            let reply: protocol::QueryResult = airk_cli::local_ipc::read_message(&mut stream, Duration::from_secs(20)).await?.context("evidence EOF")?;
+            airk_cli::local_ipc::write_message(
+                &mut stream,
+                &protocol::Query {
+                    read_attempt: Some(read_attempt),
+                    frontend: None,
+                    tool: String::new(),
+                    arguments: Default::default(),
+                    native: Some(native),
+                    status_receipt: Default::default(),
+                },
+                Duration::from_secs(5),
+            )
+            .await?;
+            let reply: protocol::QueryResult =
+                airk_cli::local_ipc::read_message(&mut stream, Duration::from_secs(20))
+                    .await?
+                    .context("evidence EOF")?;
             Ok::<_, anyhow::Error>(reply.result)
         })
     }
 
     fn read_original(&mut self, root: &Path) -> Result<()> {
         let reply = self.query_original(root)?;
-        ensure!(
-            reply.get("isError") != Some(&Value::Bool(true)),
-            "first evidence failed: {reply}"
-        );
+        ensure!(reply["state"] == "page", "first evidence failed: {reply}");
         let evidence = reply.to_string();
         ensure!(
             evidence.contains("copper lighthouse") && evidence.contains("original.html"),
@@ -363,6 +482,7 @@ fn worker_drain_and_reopen(positive: bool) -> Result<()> {
         worker.send(&Control::RunJob {
             identity: worker.identity,
             allowance: grant,
+            watch: None,
         })?;
         ensure!(
             matches!(worker.reply()?, Reply::WorkAccepted),
@@ -379,6 +499,10 @@ fn worker_drain_and_reopen(positive: bool) -> Result<()> {
             let Reply::WorkStatus { observation } = worker.reply()? else {
                 anyhow::bail!("work status missing");
             };
+            assert_eq!(
+                serde_json::to_value(&observation)?["schema"],
+                "airk.worker.work-observation/2"
+            );
             ensure!(
                 observation.finished != Some(grant_id),
                 "held Verify completed before physical quota admission"
@@ -531,6 +655,7 @@ fn run_accepted_verify(
     worker.send(&Control::RunJob {
         identity: worker.identity,
         allowance: grant,
+        watch: None,
     })?;
     ensure!(
         matches!(worker.reply()?, Reply::WorkAccepted),
@@ -832,7 +957,7 @@ fn native_worker_damaged_selected_source_refuses_evidence() -> Result<()> {
     // native read: one deliberate corruption request must refuse; retrying would conceal whether this worker observed the damage.
     let reply = worker.query_original(worker_root)?;
     ensure!(
-        reply.get("isError") == Some(&Value::Bool(true)),
+        reply["error"]["code"].is_string() || reply["state"] == "refused",
         "damaged retained source returned successful evidence: {reply}"
     );
     worker.send(&Control::Stop)?;
@@ -860,4 +985,524 @@ fn native_worker_damaged_selected_source_refuses_evidence() -> Result<()> {
         "corruption fixture changed original source"
     );
     Ok(())
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+mod refresh_interruption {
+    use super::*;
+    use airk_core::{
+        index_freshness::Reconciliation,
+        service::{JobOutcome, RequestKey},
+    };
+    use airk_kernel::Kernel;
+    use airk_store::service::collection::Collection;
+    use std::{io::Write, net::TcpStream};
+
+    const JOB_DEADLINE: Duration = Duration::from_secs(120);
+    const IPC_DEADLINE: Duration = Duration::from_secs(20);
+    const COLLECTION: &str = "spilling-refresh";
+
+    #[derive(Clone, Copy)]
+    enum Action {
+        Complete,
+        Pause,
+        Cancel,
+        Checkpoint,
+        InterruptBefore,
+        InterruptAfter,
+        HoldManifest,
+    }
+
+    struct Rendezvous {
+        runtime: tokio::runtime::Runtime,
+        listener: tokio::net::TcpListener,
+    }
+
+    impl Rendezvous {
+        fn new() -> Result<Self> {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let listener = runtime.block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))?;
+            Ok(Self { runtime, listener })
+        }
+
+        fn worker_command(&self) -> Result<Command> {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_airksvc"));
+            command.env(
+                "AIRK_TEST_REFRESH_RENDEZVOUS_PORT",
+                self.listener.local_addr()?.port().to_string(),
+            );
+            Ok(command)
+        }
+
+        fn at(&self, expected: u8) -> Result<TcpStream> {
+            let (socket, _) = self.runtime.block_on(async {
+                tokio::time::timeout(JOB_DEADLINE, self.listener.accept()).await?
+            })?;
+            let mut socket = socket.into_std()?;
+            socket.set_nonblocking(false)?;
+            socket.set_read_timeout(Some(IPC_DEADLINE))?;
+            let mut stage = [0];
+            socket.read_exact(&mut stage)?;
+            assert_eq!(stage, [expected], "wrong staged refresh boundary");
+            Ok(socket)
+        }
+    }
+
+    fn wal_bytes(path: &Path) -> Result<u64> {
+        match fs::metadata(path) {
+            Ok(metadata) => Ok(metadata.len()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn proof(kernel: &Kernel) -> Result<Reconciliation> {
+        kernel
+            .stored_reconciliation()?
+            .context("published reconciliation")
+    }
+
+    fn work_status(
+        worker: &mut Worker,
+        control: Option<protocol::WorkControl>,
+    ) -> Result<protocol::WorkObservation> {
+        worker.send(&Control::WorkStatus {
+            identity: worker.identity,
+            control,
+            keep_for_maintenance: false,
+            freshness: None,
+        })?;
+        match worker.reply()? {
+            Reply::WorkStatus { observation } => Ok(observation),
+            _ => anyhow::bail!("worker refused work observation"),
+        }
+    }
+
+    fn finished(worker: &mut Worker, grant: Incarnation) -> Result<()> {
+        let deadline = Instant::now() + IPC_DEADLINE;
+        loop {
+            if work_status(worker, None)?.finished == Some(grant) {
+                return Ok(());
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "worker did not settle the refresh"
+            );
+        }
+    }
+
+    fn staged_refresh(action: Action) -> Result<()> {
+        let owner = tempfile::tempdir()?;
+        let root = owner.path().canonicalize()?;
+        let source = root.join("source");
+        let data = root.join("data");
+        let control = root.join("control");
+        fs::create_dir(&source)?;
+        airk_ipc::endpoint::create_root(&data)?;
+        airk_ipc::endpoint::create_root(&control)?;
+        fs::write(
+            source.join("before.txt"),
+            "copper lighthouse before publication\n",
+        )?;
+        let service = airk_kernel::service_broker::new_instance_id()?;
+        let project = airk_kernel::service_projects::registration(&source, &data, COLLECTION)?;
+        let mut registry = ServiceRegistry::open(&control, service)?;
+        registry.register(&project)?;
+        data_scope::bind(&data, &control, service)?;
+        let kernel = Kernel::open_service_collection(&source, Some(data.clone()), COLLECTION)?;
+        kernel.configure_vectors(false)?;
+        kernel.index_service_sources()?;
+        let before = proof(&kernel)?;
+        let collection = Collection::existing(&data, &project.root, COLLECTION)?;
+        let store = collection.selected_store()?;
+        let scope = store
+            .current_scope(&project.root, COLLECTION)?
+            .context("reader scope")?;
+        let pinned = store.current_read(&scope)?;
+        assert_eq!(pinned.head().token()?.digest, before.publication.revision);
+        let wal = store.directory().join("index.sqlite3-wal");
+        let initial_wal = wal_bytes(&wal)?;
+
+        common::native::write_spill_corpus(&source)?;
+        let sync = Rendezvous::new()?;
+        let mut worker = Worker::start_command(&root, &project, service, sync.worker_command()?)?;
+        let (namespace, epoch) = registry.request_epoch()?;
+        let caller = airk_kernel::service_broker::new_instance_id()?;
+        let job = registry.enqueue(
+            project.binding,
+            caller,
+            &RequestKey {
+                namespace,
+                epoch,
+                nonce: airk_kernel::service_broker::new_instance_id()?,
+            },
+            JobKind::Index,
+        )?;
+        assert!(registry.explicitly_requested(job.id, service)?);
+        let grant = airk_kernel::service_broker::new_instance_id()?;
+        worker.send(&Control::RunJob {
+            identity: worker.identity,
+            allowance: WorkAllowance {
+                id: grant,
+                identity: worker.identity,
+                job: job.id,
+                extraction_threads: 1,
+                inference_threads: 1,
+                working_memory_bytes: 1 << 30,
+                background_io_bytes_per_second: 64 << 20,
+                ttl_ms: 180_000,
+            },
+            watch: None,
+        })?;
+        assert!(matches!(worker.reply()?, Reply::WorkAccepted));
+
+        let mut before_commit = sync.at(b'b').with_context(|| {
+            format!(
+                "pre-commit rendezvous; worker exit={:?}; job={:?}; stderr={}",
+                worker.child.try_wait(),
+                registry.job(job.id),
+                worker.stderr_tail()
+            )
+        })?;
+        let spill = wal_bytes(&wal)?;
+        eprintln!(
+            "refresh job={} initial_wal={initial_wal} uncommitted_wal={spill} before={before:?}",
+            job.id
+        );
+        assert!(
+            spill > initial_wal,
+            "refresh did not append uncommitted WAL frames"
+        );
+        assert_eq!(proof(&kernel)?, before);
+        assert!(pinned.artifact("new-00.txt")?.is_none());
+        assert_eq!(registry.job(job.id)?.state, JobState::Running);
+
+        if matches!(action, Action::InterruptBefore) {
+            worker.kill_and_reap()?;
+            assert_eq!(proof(&kernel)?, before);
+            assert!(
+                wal_bytes(&wal)? >= spill,
+                "pinned reader lost the crash WAL"
+            );
+            let mut reopened = Worker::start(&root, &project, service)?;
+            wait_for_job(&mut reopened, &registry, job.id, JobState::Pending)?;
+            assert_eq!(registry.job(job.id)?.attempts, 1);
+            assert_eq!(proof(&kernel)?, before);
+            assert!(pinned.artifact("new-00.txt")?.is_none());
+            drop(pinned);
+            stop(reopened)?;
+            return Ok(());
+        }
+
+        if matches!(action, Action::Pause | Action::Cancel) {
+            let status = work_status(
+                &mut worker,
+                Some(protocol::WorkControl {
+                    grant,
+                    paused: true,
+                    canceled: false,
+                }),
+            )?;
+            assert!(status.progress.context("paused work progress")?.paused);
+            before_commit.write_all(b"r")?;
+            let mut paused = sync.at(b'p')?;
+            assert_eq!(proof(&kernel)?, before);
+            assert_eq!(wal_bytes(&wal)?, spill);
+            assert_eq!(work_status(&mut worker, None)?.active, Some(grant));
+            let canceled = matches!(action, Action::Cancel);
+            if canceled {
+                registry.request_cancellation(job.id)?;
+            }
+            work_status(
+                &mut worker,
+                Some(protocol::WorkControl {
+                    grant,
+                    paused: false,
+                    canceled,
+                }),
+            )?;
+            paused.write_all(b"r")?;
+            if canceled {
+                finished(&mut worker, grant)?;
+                let result = registry.job(job.id)?;
+                assert_eq!(result.outcome, Some(JobOutcome::Canceled));
+                assert_eq!(proof(&kernel)?, before);
+                assert!(pinned.artifact("new-00.txt")?.is_none());
+                let rolled_back_wal = wal_bytes(&wal)?;
+                eprintln!("canceled job={} rollback_wal={rolled_back_wal}", job.id);
+                assert!(rolled_back_wal >= initial_wal && rolled_back_wal <= spill);
+                drop(pinned);
+                stop(worker)?;
+                return Ok(());
+            }
+        } else {
+            if matches!(action, Action::Checkpoint) {
+                let observed = checkpoint(&mut worker, service)?;
+                assert_eq!(observed, (false, false, Some(grant)));
+                assert_eq!(proof(&kernel)?, before);
+                assert_eq!(wal_bytes(&wal)?, spill);
+            }
+            before_commit.write_all(b"r")?;
+        }
+
+        let mut after_commit = sync.at(b'a')?;
+        let committed = proof(&kernel)?;
+        assert_ne!(committed.publication, before.publication);
+        assert_ne!(committed.completed_unix_ms, before.completed_unix_ms);
+        assert_eq!(
+            committed.refresh.context("committed refresh id")?.job_id,
+            job.id
+        );
+        let committed_wal = wal_bytes(&wal)?;
+        assert!(committed_wal >= spill);
+        assert!(pinned.artifact("new-00.txt")?.is_none());
+        assert_eq!(registry.job(job.id)?.state, JobState::Running);
+        eprintln!(
+            "refresh job={} committed_wal={committed_wal} committed={committed:?}",
+            job.id
+        );
+
+        if matches!(action, Action::InterruptAfter | Action::HoldManifest) {
+            worker.kill_and_reap()?;
+            assert_eq!(proof(&kernel)?, committed);
+            // A scan after restart would observe this deletion. Replay of the
+            // exact stored attempt must retain an index that includes the file.
+            fs::remove_file(source.join("new-00.txt"))?;
+            if matches!(action, Action::HoldManifest) {
+                supervised_replay(&control, &data, service, &project, &registry, job.id)?;
+            } else {
+                let mut reopened = Worker::start(&root, &project, service)?;
+                wait_for_job(&mut reopened, &registry, job.id, JobState::Succeeded)?;
+                stop(reopened)?;
+            }
+        } else {
+            after_commit.write_all(b"r")?;
+            finished(&mut worker, grant)?;
+            if matches!(action, Action::Checkpoint) {
+                assert_eq!(checkpoint(&mut worker, service)?, (true, true, None));
+            }
+            stop(worker)?;
+        }
+
+        let settled = registry.job(job.id)?;
+        assert_eq!(settled.attempts, 1);
+        assert_eq!(
+            settled.outcome,
+            Some(JobOutcome::Succeeded {
+                revision: Some(committed.publication)
+            })
+        );
+        assert_eq!(proof(&kernel)?, committed);
+        let reader = store.current_read(&scope)?;
+        assert!(reader.artifact("new-00.txt")?.is_some());
+        assert!(pinned.artifact("new-00.txt")?.is_none());
+        assert!(
+            wal_bytes(&wal)? >= committed_wal,
+            "older reader lost committed WAL"
+        );
+        drop(reader);
+        drop(pinned);
+        Ok(())
+    }
+
+    struct ManifestHolder(Child);
+
+    impl ManifestHolder {
+        fn start(path: &Path, sync: &Rendezvous) -> Result<Self> {
+            let child = Command::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    "refresh_interruption::hold_manifest_for_restarted_service",
+                    "--ignored",
+                ])
+                .env("AIRK_H2_TEST_MANIFEST", path)
+                .env(
+                    "AIRK_H2_TEST_MANIFEST_PORT",
+                    sync.listener.local_addr()?.port().to_string(),
+                )
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            Ok(Self(child))
+        }
+
+        fn finish(&mut self) -> Result<()> {
+            ensure!(
+                self.0.wait()?.success(),
+                "manifest fixture failed to release"
+            );
+            Ok(())
+        }
+    }
+
+    impl Drop for ManifestHolder {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[test]
+    #[ignore = "started by held_manifest_delays_replay_of_a_committed_refresh"]
+    fn hold_manifest_for_restarted_service() -> Result<()> {
+        let path = std::env::var_os("AIRK_H2_TEST_MANIFEST").context("fixture manifest")?;
+        let port = std::env::var("AIRK_H2_TEST_MANIFEST_PORT")?.parse()?;
+        let lock = fs::OpenOptions::new().read(true).write(true).open(&path)?;
+        lock.try_lock()?;
+        let mut socket = TcpStream::connect(("127.0.0.1", port))?;
+        socket.set_read_timeout(Some(Duration::from_secs(60)))?;
+        socket.write_all(b"h")?;
+        socket.read_exact(&mut [0])?;
+        lock.unlock()?;
+        Ok(())
+    }
+
+    fn supervised_replay(
+        control: &Path,
+        data: &Path,
+        service: Incarnation,
+        project: &ProjectRegistration,
+        registry: &ServiceRegistry,
+        job: Sha256Digest,
+    ) -> Result<()> {
+        use airk_kernel::service_broker::{Broker, BrokerLimits};
+        use airk_supervisor::{
+            project_supervisor::Supervisor, runtime_metadata::project_worker_hooks,
+            source_supervisor::ContinuityBoard,
+        };
+        use std::sync::{Arc, Mutex, atomic::AtomicBool};
+
+        let sync = Rendezvous::new()?;
+        let path = data
+            .join("collections-1.4")
+            .join(COLLECTION)
+            .join("manifest.lock");
+        let mut holder = ManifestHolder::start(&path, &sync)?;
+        let mut held = sync.at(b'h')?;
+        let ownership = Arc::new(airk_store::service::ServiceLease::acquire(control)?);
+        let (log, _logs) = airk_host::service_logs::Log::start(control.to_path_buf(), service);
+        let supervisor = Supervisor::start(
+            control.to_path_buf(),
+            service,
+            Arc::new(Mutex::new(Broker::new(service, BrokerLimits::service())?)),
+            Arc::new(AtomicBool::new(false)),
+            ContinuityBoard::default(),
+            log,
+            ownership,
+            project_worker_hooks(),
+        )?;
+        sync.runtime.block_on(async {
+            let observed = Instant::now();
+            let hold_for = Duration::from_secs(10);
+            let mut started = 0;
+            while observed.elapsed() < hold_for {
+                let reply = serde_json::to_value(supervisor.connect(project.binding).await)?;
+                assert_eq!(reply["code"], "project_unavailable_or_busy", "{reply}");
+                let state = registry.job(job)?;
+                assert_eq!(state.state, JobState::Running, "{state:?}");
+                assert_eq!(state.attempts, 1);
+                started += 1;
+            }
+            assert!(started > 0);
+            let engine = airk_host::runtime_pair::engine_identity()?;
+            let recovery = registry.recovery_budget(&project.binding.to_string(), engine)?;
+            assert_eq!(recovery.failures, 0, "held manifest charged a startup failure");
+            eprintln!("cross-process manifest held after restart for {:?}, connect observations={started}", observed.elapsed());
+            held.write_all(b"r")?;
+            holder.finish()?;
+            let deadline = Instant::now() + IPC_DEADLINE;
+            loop {
+                let reply = serde_json::to_value(supervisor.connect(project.binding).await)?;
+                assert_ne!(reply["code"], "worker_start_exhausted", "{reply}");
+                let state = registry.job(job)?;
+                if state.state == JobState::Succeeded {
+                    break;
+                }
+                ensure!(Instant::now() < deadline, "held reconciliation did not replay: {state:?}; {reply}");
+            }
+            Ok(())
+        })
+    }
+
+    fn checkpoint(
+        worker: &mut Worker,
+        operation_id: Incarnation,
+    ) -> Result<(bool, bool, Option<Incarnation>)> {
+        worker.send(&Control::Checkpoint {
+            identity: worker.identity,
+            operation_id,
+            seal: true,
+        })?;
+        let Reply::Checkpoint { observation } = worker.reply()? else {
+            anyhow::bail!("worker refused checkpoint");
+        };
+        assert!(observation.admission_closed);
+        assert_eq!(observation.operation_id, operation_id);
+        Ok((
+            observation.durable_boundary,
+            observation.sealed,
+            observation.active_work_grant,
+        ))
+    }
+
+    fn wait_for_job(
+        worker: &mut Worker,
+        registry: &ServiceRegistry,
+        job: Sha256Digest,
+        state: JobState,
+    ) -> Result<()> {
+        let deadline = Instant::now() + IPC_DEADLINE;
+        while registry.job(job)?.state != state {
+            work_status(worker, None)?;
+            ensure!(
+                Instant::now() < deadline,
+                "expected {state:?}, got {:?}",
+                registry.job(job)?
+            );
+        }
+        Ok(())
+    }
+
+    fn stop(mut worker: Worker) -> Result<()> {
+        worker.send(&Control::Stop)?;
+        worker.finish()
+    }
+
+    #[test]
+    fn refresh_spills_while_the_old_reader_stays_pinned() -> Result<()> {
+        staged_refresh(Action::Complete)
+    }
+
+    #[test]
+    fn paused_spilling_refresh_retains_the_old_publication() -> Result<()> {
+        staged_refresh(Action::Pause)
+    }
+
+    #[test]
+    fn canceled_spilling_refresh_retains_the_old_publication_and_date() -> Result<()> {
+        staged_refresh(Action::Cancel)
+    }
+
+    #[test]
+    fn spilling_refresh_defers_the_supervisors_worker_checkpoint() -> Result<()> {
+        staged_refresh(Action::Checkpoint)
+    }
+
+    #[test]
+    fn worker_interrupt_before_spilling_refresh_commit_retains_the_old_check() -> Result<()> {
+        staged_refresh(Action::InterruptBefore)
+    }
+
+    #[test]
+    fn worker_interrupt_after_spilling_refresh_commit_replays_the_check() -> Result<()> {
+        staged_refresh(Action::InterruptAfter)
+    }
+
+    #[test]
+    fn held_manifest_delays_replay_of_a_committed_refresh() -> Result<()> {
+        staged_refresh(Action::HoldManifest)
+    }
 }

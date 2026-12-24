@@ -2,35 +2,17 @@
 use super::*;
 use airk_core::{
     catalog_management::*,
-    identity::Sha256Digest,
     index_catalog::*,
     service::{ProjectRegistration, RequestKey},
 };
 use rusqlite::params;
 
-/// Activated schema-12 authority-1 catalog with one index and one set.
-fn fixture(authority: bool) -> Result<(tempfile::TempDir, ServiceRegistry)> {
+/// Activated catalog with one index and one set.
+fn seeded(authority: bool) -> Result<(tempfile::TempDir, ServiceRegistry)> {
     let root = tempfile::tempdir()?;
     let mut registry = ServiceRegistry::open(root.path(), Incarnation::from_bytes([1; 16]))?;
-    let legacy = schema_digest(&registry.connection)?;
+    fixture::admit(&registry.connection, true, u32::from(authority))?;
     let tx = registry.connection.transaction()?;
-    install_schema(&tx)?;
-    tx.execute(
-        "INSERT INTO index_catalog_meta VALUES(1,1,1,0,0,0,?1,?2,?3)",
-        params![
-            Incarnation::from_bytes([2; 16]).to_string(),
-            legacy.to_string(),
-            Sha256Digest::from_bytes([3; 32]).to_string()
-        ],
-    )?;
-    tx.pragma_update(None, "user_version", 12)?;
-    if authority {
-        apply_authority_v1_layout(&tx)?;
-        tx.execute(
-            "UPDATE index_catalog_meta SET authority_contract=1 WHERE id=1",
-            [],
-        )?;
-    }
     let backing = ProjectRegistration::new(
         "/fixture/source".into(),
         "/fixture/data".into(),
@@ -115,9 +97,8 @@ fn described(registry: &mut ServiceRegistry) -> Result<(IndexDefinition, QueryPr
 }
 
 #[test]
-fn previews_and_clears_never_install_the_layer() -> Result<()> {
-    let (_root, mut registry) = fixture(true)?;
-    let before = schema_objects(&registry.connection)?;
+fn a_preview_and_a_clear_keep_an_undescribed_entry_undescribed() -> Result<()> {
+    let (_root, mut registry) = seeded(true)?;
     let set = request(&registry, 7, set_index(1, Some("Docs\nand code"))?)?;
     let preview = registry.catalog_preview(&set)?;
     let [CatalogItem::Index(after)] = preview.after.as_slice() else {
@@ -125,12 +106,10 @@ fn previews_and_clears_never_install_the_layer() -> Result<()> {
     };
     assert_eq!(after.description.as_deref(), Some("Docs\nand code"));
     assert_eq!(after.definition_revision.get(), 2);
-    assert_eq!(schema_objects(&registry.connection)?, before);
-    // A clear on an untouched installation fences and bumps the revision
-    // but keeps the exact physical identity.
+    assert_eq!(described(&mut registry)?.0.description, None);
+    // A clear still fences and raises the revision.
     run(&mut registry, 8, set_index(1, None)?)?;
     run(&mut registry, 9, set_project(1, None)?)?;
-    assert_eq!(schema_objects(&registry.connection)?, before);
     let (saved_index, saved_set) = described(&mut registry)?;
     assert_eq!(
         (
@@ -149,18 +128,10 @@ fn previews_and_clears_never_install_the_layer() -> Result<()> {
 }
 
 #[test]
-fn first_write_installs_the_layer_and_null_clears() -> Result<()> {
-    let (_root, mut registry) = fixture(true)?;
-    let base = schema_objects(&registry.connection)?;
+fn descriptions_are_written_replaced_cleared_and_removed_with_their_group() -> Result<()> {
+    let (_root, mut registry) = seeded(true)?;
     let receipt = run(&mut registry, 7, set_index(1, Some("Index notes"))?)?;
     assert!(!receipt.authority_fence_required);
-    let installed = schema_objects(&registry.connection)?;
-    assert_eq!(strip(&installed)?.as_ref(), Some(&base));
-    assert_eq!(
-        validate_catalog_layout(&registry.connection)?,
-        CatalogLayout::Schema12
-    );
-    validate_existing(&registry.connection)?;
     run(&mut registry, 8, set_project(1, Some("Set notes"))?)?;
     let (saved_index, saved_set) = described(&mut registry)?;
     assert_eq!(saved_index.description.as_deref(), Some("Index notes"));
@@ -175,7 +146,7 @@ fn first_write_installs_the_layer_and_null_clears() -> Result<()> {
         max_bytes: 4096,
     })?;
     assert_eq!(page.items, vec![CatalogItem::Index(saved_index.clone())]);
-    // Replace, then clear with null; the layer stays installed.
+    // Replace, then clear with null.
     run(&mut registry, 9, set_index(2, Some("Replaced"))?)?;
     assert_eq!(
         described(&mut registry)?.0.description.as_deref(),
@@ -190,8 +161,7 @@ fn first_write_installs_the_layer_and_null_clears() -> Result<()> {
         ),
         (None, 4)
     );
-    assert_eq!(schema_objects(&registry.connection)?, installed);
-    // Deleting a set removes its description with it.
+    // Deleting a group removes its description with it.
     run(
         &mut registry,
         11,
@@ -214,9 +184,8 @@ fn first_write_installs_the_layer_and_null_clears() -> Result<()> {
 
 #[test]
 fn stale_tombstoned_and_invalid_edits_refuse_without_effect() -> Result<()> {
-    let (_root, mut registry) = fixture(true)?;
+    let (_root, mut registry) = seeded(true)?;
     run(&mut registry, 7, set_index(1, Some("First"))?)?;
-    let installed = schema_objects(&registry.connection)?;
     let before = state(&registry.connection)?;
     // The definition revision fences the edit.
     let stale = request(&registry, 8, set_index(1, Some("Stale"))?)?;
@@ -238,45 +207,20 @@ fn stale_tombstoned_and_invalid_edits_refuse_without_effect() -> Result<()> {
     let retired = request(&registry, 11, set_index(2, Some("Retired"))?)?;
     assert!(registry.catalog_preview(&retired).is_err());
     assert_eq!(state(&registry.connection)?, before);
-    assert_eq!(schema_objects(&registry.connection)?, installed);
     Ok(())
 }
 
 #[test]
-fn authority_zero_refuses_and_a_partial_layer_is_unsupported() -> Result<()> {
-    let (_root, mut registry) = fixture(false)?;
-    let before = schema_objects(&registry.connection)?;
+fn authority_zero_refuses_a_description() -> Result<()> {
+    let (_root, mut registry) = seeded(false)?;
     let set = request(&registry, 7, set_index(1, Some("Notes"))?)?;
     assert!(registry.catalog_preview(&set).is_err());
-    assert_eq!(schema_objects(&registry.connection)?, before);
-    // A layer missing any compiled object is not a recognized format; the
-    // same check makes a predecessor refuse the complete layer.
-    let (_root, registry) = fixture(true)?;
-    let tx = registry.connection.unchecked_transaction()?;
-    apply_layout(&tx)?;
-    let installed = schema_objects(&tx)?;
-    for object in layer()? {
-        let partial = installed
-            .iter()
-            .filter(|candidate| *candidate != object)
-            .cloned()
-            .collect::<Vec<_>>();
-        assert!(
-            physical_catalog_layout(&partial).is_err(),
-            "{}",
-            object.name
-        );
-    }
-    let foreign = installed
-        .iter()
-        .cloned()
-        .map(|mut object| {
-            if object.name == "catalog_descriptions" {
-                object.sql = object.sql.replace("1024", "4096");
-            }
-            object
-        })
-        .collect::<Vec<_>>();
-    assert!(physical_catalog_layout(&foreign).is_err());
+    let rows: i64 =
+        registry
+            .connection
+            .query_row("SELECT count(*) FROM catalog_descriptions", [], |row| {
+                row.get(0)
+            })?;
+    assert_eq!(rows, 0);
     Ok(())
 }

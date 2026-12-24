@@ -12,6 +12,7 @@ The published browser origin is `http://127.0.0.1:<port>`, using the retained in
 | Project-screen shell and `/admin/assets/<name>` | GET, with the same Origin rule. Shell and assets contain only the application. They neither read project data into the HTML nor apply an operation. | Same OS account. The Workbench shell also requires a retained process observation. |
 | `/admin/api/v1/call/<operation>` and `/admin/api/v1/events` | POST with one exact service Origin, JSON and `X-AIRK-Request: 1`. These paths name the explicit service space. Events keep the closed management request body. | Same OS account |
 | `/admin/api/v1/spaces/<space>/call/<operation>` and `/admin/api/v1/spaces/<space>/events` | POST with one exact service Origin, JSON and `X-AIRK-Request: 1`. This also applies to opens and reconnects of the NDJSON event stream. Only the project-scoped events path accepts Workbench subscriptions. | Same OS account. Workbench operations and subscriptions also require a retained process observation. |
+| `/admin/api/v1/session/logout` | POST with the same exact Origin, JSON content-type and `X-AIRK-Request: 1`. Requires a valid browser cookie and an empty request with no parameters. | Same OS account |
 | Removed and unknown Admin paths | 404 after Host validation. Surviving routes use the existing method and request bounds. Upgrades and OPTIONS are refused. | No operation dispatch |
 
 Origin-less GET is required for address-bar navigation, bookmarks and ordinary asset loading. A present `null`, foreign, duplicated or comma-joined Origin always fails. An API POST with an absent Origin fails even from a terminal. A non-browser client using HTTP may supply that exact Origin and still has to pass the native peer check. Native I1/I2 clients use their existing authenticated local transport. When `Sec-Fetch-Site` is present, require one `same-origin` value on Admin API POSTs. Admin GETs and MCP accept one `same-origin` or `none` value. Neither HTTP plane sends CORS headers. Keep the existing browser isolation, framing and content policies.
@@ -39,6 +40,13 @@ history. It may be used once during its 60-second lifetime. The service sends
 `Cache-Control: no-store` and `Referrer-Policy: no-referrer` on the exchange and
 omits its URL from logs. If the cookie is missing or invalid, navigation returns
 a static 401 page with the exact `airk open` command and a copy button.
+
+**Updated for 1.10.** **Sign out all browsers** ends the cookies of every
+browser of the account, and each needs `airk open` again. The service keeps its
+secret, and Bearer clients, MCP and running work continue normally. The HTTP
+contract (`crates/airk-https/src/admin_plane/CONTRACT.md`) states the replies.
+In 1.9 a sign-out expired the cookie of one browser profile only (decision
+142).
 
 The MCP and tool listener routes keep their tokenless agent session. They
 require the same-account socket peer and apply `Sec-Fetch-Site`,
@@ -129,7 +137,7 @@ confirmation, submission, recovery wrappers and generic setters.
 The service rechecks owner-channel authority at the native mutation
 boundary. A browser may display policy state and point to the owner control.
 It has no editing action for these settings.
-[Canonical record reads](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md)
+[Canonical record reads](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/READ_CONTRACT.md)
 
 ## Agent host and two tabs
 
@@ -169,7 +177,7 @@ The web confirmation returns status. Scope change, preview replacement,
 private transfer deadline and helper loss invalidate unused admission.
 Status recovery or reconnect never starts or resends work.
 
-The helper owns each agent job and drains the tree on explicit close, loss of its private service connection or exit. The service drops the exact registration on EOF and sends an owner-ended observation to subscribers it can still reach. The OS containment handles abrupt helper death. No tab timer or browser-process exit controls the job under decision 20. A service replacement ends the private connection. A replacement helper has a new generation and receives no old claim or automatic Send. If the old outcome was unconfirmed, report unknown. [Native lifecycle](../../../crates/airkctl/src/workbench/CONTRACT.md)
+The helper owns each agent job and drains the tree on explicit close, loss of its private service connection or exit. The service drops the exact registration on EOF and sends an owner-ended observation to subscribers it can still reach. The OS containment handles abrupt helper death. No tab timer or browser-process exit controls the job under decision 20. A service replacement ends the private connection. A replacement helper has a new generation and receives no old claim or automatic Send. If the old outcome was unconfirmed, report unknown. [Native lifecycle](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/workbench/CONTRACT.md)
 
 Decision 26 records confirmed browser turns through the user-started helper.
 The service retains the helper's installed-image and OS process proof from
@@ -182,7 +190,7 @@ sub-agents remain disabled. The browser receives the existing turn outcome
 and never handles recording grants or challenges. A local program that can
 already confirm a turn under decisions 24 and 25 can initiate a recorded
 turn with an active helper. The resulting trail still requires the verified
-helper, scope and hook process membership. [Private recording contract](../../../crates/airk-service/src/workbench_records/BINDING_CONTRACT.md#private-host-to-service-handoff)
+helper, scope and hook process membership. [Private recording contract](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-service/src/workbench_records/BINDING_CONTRACT.md#private-host-to-service-handoff)
 
 ## Migration and deletion evidence
 
@@ -190,7 +198,7 @@ Use contract and fixture review first. Bring up the surviving browser path and c
 
 | Retire | Current callers and replacement | Evidence required before deletion |
 | --- | --- | --- |
-| A1 issue, exchange, logout and code expiry | `ControlMethod::AdminLaunchCode` and `ControlResponse::AdminLaunchCode` in Core, service runtime dispatch, HTTPS `AdminPlane::launch_code` and `exchange`, `secrets::Codes`, endpoint exchange contract, browser startup and CLI opener. Under decision 25, use existing native `HttpEndpoint` discovery and the new Bearer-authenticated entry exchange. Retire `/admin/launch`, `/admin/api/v1/session` and `/admin/api/v1/session/logout`. | New unauthenticated-state route cases, archived A1 fixture disposition, live direct open and reload, and no caller of the retired I1 variants after scoped Clippy. Old browser paths return 404 and issue no code or cookie. |
+| A1 issue, exchange, logout and code expiry | `ControlMethod::AdminLaunchCode` and `ControlResponse::AdminLaunchCode` in Core, service runtime dispatch, HTTPS `AdminPlane::launch_code` and `exchange`, `secrets::Codes`, endpoint exchange contract, browser startup and CLI opener. Under decision 25, use existing native `HttpEndpoint` discovery and the new Bearer-authenticated entry exchange. Retired under decision 25: `/admin/launch`, `/admin/api/v1/session` and the old logout handler. Decision 142 restores the logout path for cookie expiry only. | New unauthenticated-state route cases, archived A1 fixture disposition, live direct open and reload, and no caller of the retired I1 variants after scoped Clippy. The other retired browser paths return 404 and issue no code or cookie. |
 | Browser cookie, anti-forgery token and idle or absolute expiry | `airk-endpoint::admin_contract`, HTTPS session admission, grant/stream/review state in `secrets.rs`, events, native Admin adapter and mutation paths. Remove browser session ownership after replacing it with service-instance and project scope. Preserve the private I1 Admin slot, its existing wire and deadlines, and separate it from browser admission. Keep mutation and recovery identities bounded by operation, project and service incarnation. A lost response remains observational recovery only. | No-cookie/no-CSRF live HTTP and legacy wrong-origin refusals. Project and service isolation for A2 reads, cursors, confirmations, prepared mutations and recovery. Exercise real private I2 Admin operations and prove their public shapes and outcomes match. |
 | Workbench bootstrap, credential, renewal and page lease | `airk-endpoint::admin_contract::workbench_events` types and constants, HTTPS `workbench.rs` page and lease state, launcher callback, route dispatch, Workbench stream watcher and cases. Use retained same-user observations and the private helper registration. Remove both route paths, `x-airk-workbench-page` as authority, and `airk.workbench.page-renew/1`. The uncommitted launch proposal and its vectors are superseded. | Real socket peer refusals, registered-host and no-host journeys, two tabs, stale generation, closed helper, service replacement and reconnect without resend. Retain queue, cursor and child-scope checks. |
 | Admin opener redirect file, URL warning and launcher-only assets | `airkctl/src/admin.rs` and `cli.rs`, installer shortcuts/scripts, VS Code Admin opener and documentation, Admin `session.ts`/startup/settings UI, pinned assets and self-spawn roster. Keep the CLI commands and editor action, with a clean project bookmark and the OS browser receiving a one-time entry URL. Retain a narrowly owned predecessor cleanup only if verified installed files need it. | On a matched pair confirm URL stdout, direct open, installed shortcut and browser back/reload without a redirect file. Verify generated assets, installer inventory and exact cleanup paths before removing any predecessor cleanup. |
@@ -242,7 +250,7 @@ When landing the disclosure change, revise the canonical record-read
 contract and its access projection to distinguish browser titles and the
 one-record detail operation from native owner and MCP policy. Keep the
 Core record shapes and native CLI/I2 wire as the owners of their fields.
-[Canonical record reads](../../../crates/airk-core/src/workbench_records/READ_CONTRACT.md)
+[Canonical record reads](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/READ_CONTRACT.md)
 
 Use distinct text sentinels in two records, including one outside the
 project. Verify that ordinary and selected HTTP reads, lists and record stream

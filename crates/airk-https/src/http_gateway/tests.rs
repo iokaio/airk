@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-#[cfg(windows)]
-mod boundary;
-#[cfg(windows)]
-mod browser_pair;
-mod scoped_logs;
+mod agent_usage;
+mod browser_evidence;
+mod browser_skills;
 use super::*;
 use airk_core::{
     identity::Sha256Digest,
@@ -125,7 +123,7 @@ async fn abandoned_native_validation_retains_its_bounded_blocking_capacity() -> 
     let mut callers = Vec::new();
     for expected in 1..=AUTH_TASKS {
         let gateway = f.gateway.clone();
-        let input = request(&f, "/api/v1/tools/airk_search");
+        let input = request(&f, "/api/v1/tools/search");
         callers.push(tokio::spawn(async move {
             gateway.handle(input, CancellationToken::new()).await
         }));
@@ -144,7 +142,7 @@ async fn abandoned_native_validation_retains_its_bounded_blocking_capacity() -> 
     let refused = f
         .gateway
         .handle(
-            request(&f, "/api/v1/tools/airk_search"),
+            request(&f, "/api/v1/tools/search"),
             CancellationToken::new(),
         )
         .await;
@@ -193,6 +191,14 @@ fn fixture(port: u16) -> anyhow::Result<Fixture> {
 }
 
 fn fixture_with_instance(port: u16, instance: Incarnation) -> anyhow::Result<Fixture> {
+    fixture_connecting(port, instance, Arc::new(|| Ok(Arc::new(()))))
+}
+
+fn fixture_connecting(
+    port: u16,
+    instance: Incarnation,
+    connect: AdmitRequest,
+) -> anyhow::Result<Fixture> {
     let root = airk_host::test_support::tempdir()?;
     let path = root.path().join("http");
     crate::local_ipc::prepare_root(&path)?;
@@ -240,6 +246,7 @@ fn fixture_with_instance(port: u16, instance: Incarnation) -> anyhow::Result<Fix
             closed: Arc::new(move || fence.load(Ordering::SeqCst)),
             gate: native_gate,
             admit: Arc::new(|| Ok(Arc::new(()))),
+            connect,
             settle: Arc::new(|_| Ok(())),
         },
     )?;
@@ -269,7 +276,7 @@ async fn tokenless_tool_http_refuses_foreign_peer_and_cross_site() -> anyhow::Re
     for (path, method) in [
         ("/mcp", "GET"),
         ("/api/v1/tools", "GET"),
-        ("/api/v1/tools/airk_search", "POST"),
+        ("/api/v1/tools/search", "POST"),
     ] {
         for (peer, fetch_site, refusal_code) in [
             (PeerProof::OtherUser, None, Some("peer_refused")),
@@ -332,7 +339,7 @@ async fn every_request_revalidates_native_admission_before_reusing_its_session_c
         let response = f
             .gateway
             .handle(
-                request(&f, "/api/v1/tools/airk_search"),
+                request(&f, "/api/v1/tools/search"),
                 CancellationToken::new(),
             )
             .await;
@@ -466,7 +473,7 @@ async fn real_loopback_http_gateway_serves_tokenless_canonical_json_and_drains()
         requests.spawn(async move {
             let mut socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
             let wire = format!(
-                "POST /api/v1/tools/airk_search HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{authorization}Content-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                "POST /api/v1/tools/search HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{authorization}Content-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
             );
             socket.write_all(wire.as_bytes()).await?;
             let mut bytes = Vec::new();
@@ -483,6 +490,93 @@ async fn real_loopback_http_gateway_serves_tokenless_canonical_json_and_drains()
     }
     shutdown.cancel();
     tokio::time::timeout(Duration::from_secs(5), task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn accepted_peer_refuses_a_reset_before_http_starts() -> anyhow::Result<()> {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+    let client = TcpStream::connect(listener.local_addr()?).await?;
+    let (socket, peer) = listener.accept().await?;
+    let (socket, _) = prepare_http_socket(socket, peer)
+        .await
+        .expect("an idle live peer is ready for HTTP");
+
+    client.set_zero_linger()?;
+    drop(client);
+    // No bytes were sent. Wait for the reset to make the socket readable
+    // without reading it or taking its pending error before the check.
+    tokio::time::timeout(Duration::from_secs(2), socket.readable()).await??;
+    assert!(socket.local_addr().is_ok());
+    assert!(prepare_http_socket(socket, peer).await.is_none());
+    Ok(())
+}
+
+/// The owner admits each accepted connection and knows when it is over. A
+/// connection that it does not admit gets no answer.
+#[tokio::test]
+async fn a_connection_is_admitted_once_and_held_until_it_closes() -> anyhow::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    struct Open(Arc<AtomicUsize>);
+    impl Drop for Open {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    let held = BoundEndpoint::bind(None)?;
+    let port = held.port()?;
+    let (open, ending) = (
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (count, ends) = (open.clone(), ending.clone());
+    let f = fixture_connecting(
+        port,
+        Incarnation::from_bytes([9; 16]),
+        Arc::new(move || {
+            anyhow::ensure!(!ends.load(Ordering::SeqCst), "service_ending");
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(Arc::new(Open(count.clone())))
+        }),
+    )?;
+    let shutdown = CancellationToken::new();
+    let stop = shutdown.clone();
+    let gateway = f.gateway.clone();
+    let server = tokio::spawn(async move { gateway.run(held, stop).await });
+    let until = |wanted: usize| {
+        let open = open.clone();
+        tokio::time::timeout(Duration::from_secs(5), async move {
+            while open.load(Ordering::SeqCst) != wanted {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+    };
+    let connect = || tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port));
+    let request = format!(
+        "POST /api/v1/tools/search HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+    );
+    let mut socket = connect().await?;
+    until(1).await?;
+    for _ in 0..2 {
+        socket.write_all(request.as_bytes()).await?;
+        let mut answer = [0; 12];
+        socket.read_exact(&mut answer).await?;
+        assert_eq!(&answer, b"HTTP/1.1 200");
+        // The connection stays open after its answer, and is still counted.
+        assert_eq!(open.load(Ordering::SeqCst), 1);
+        let mut rest = vec![0; 64 * 1024];
+        let _ = tokio::time::timeout(Duration::from_millis(200), socket.read(&mut rest)).await;
+    }
+    ending.store(true, Ordering::SeqCst);
+    let mut late = connect().await?;
+    let _ = late.write_all(request.as_bytes()).await;
+    let mut answer = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), late.read_to_end(&mut answer)).await?;
+    assert!(answer.is_empty(), "a connection after the end was served");
+    drop(socket);
+    until(0).await?;
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), server).await???;
     Ok(())
 }
 
@@ -531,7 +625,7 @@ async fn browser_launch_and_rotation_cross_real_loopback() -> anyhow::Result<()>
     let serve = tokio::spawn(async move { gateway.run(held, stop).await });
 
     let client = async {
-        let bookmark = airk_endpoint::admin_contract::local::PROJECT_PICKER;
+        let bookmark = "/admin/manage/folders";
         let body = serde_json::json!({"target":bookmark}).to_string();
         let headers = format!("Origin: http://127.0.0.1:{port}\r\nX-AIRK-Request: 1\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\n");
         let launched = request(port, "POST", http_access::LAUNCH_PATH, &headers, &body).await?;
@@ -554,7 +648,7 @@ async fn browser_launch_and_rotation_cross_real_loopback() -> anyhow::Result<()>
         http_access::rotate(root, &f.endpoint)?;
         let after_rotation = request(port, "GET", bookmark, &cookie, "").await?;
         anyhow::ensure!(after_rotation.starts_with("HTTP/1.1 401"), "old cookie survived rotation");
-        anyhow::ensure!(after_rotation.contains("airk open --path"), "locked page omitted its open command");
+        anyhow::ensure!(after_rotation.contains(">airk open admin<"), "locked page omitted its open command");
         println!("rotated_cookie: {}", after_rotation.lines().next().unwrap_or_default());
         Ok::<_, anyhow::Error>(())
     }.await;
@@ -565,32 +659,19 @@ async fn browser_launch_and_rotation_cross_real_loopback() -> anyhow::Result<()>
 
 #[cfg(windows)]
 #[tokio::test]
-async fn admin_local_trust_admits_project_bookmarks_on_real_loopback() -> anyhow::Result<()> {
+async fn admin_local_trust_holds_on_real_loopback() -> anyhow::Result<()> {
     use crate::admin_plane::AdminPlane;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    const PROJECT: &str = "prj_01010101010101010101010101010101";
     let held = BoundEndpoint::bind(None)?;
     let port = held.port()?;
     let f = fixture(port)?;
-    f.gateway.set_admin(Arc::new(
-        AdminPlane::new(
-            Arc::new(|_| Box::pin(async { anyhow::bail!("unexpected native dispatch") })),
-            Incarnation::from_bytes([5; 16]),
-        )
-        .with_browser_catalog(Arc::new(|| {
-            Box::pin(async {
-                Ok(airk_core::agent_scope::CatalogListing {
-                    namespace: Incarnation::from_bytes([6; 16]),
-                    revision: Some(CatalogRevision::INITIAL),
-                    indexes: vec![],
-                    projects: vec![],
-                    memberships: vec![],
-                    sources: vec![],
-                })
-            })
-        })),
-    ));
+    f.gateway.set_admin(Arc::new(AdminPlane::new(
+        Arc::new(|_| {
+            Box::pin(async { Ok(airk_core::service::ControlResponse::ClientErrorRecorded {}) })
+        }),
+        Incarnation::from_bytes([5; 16]),
+    )));
 
     let shutdown = CancellationToken::new();
     let stop = shutdown.clone();
@@ -600,17 +681,17 @@ async fn admin_local_trust_admits_project_bookmarks_on_real_loopback() -> anyhow
         let authority = format!("localhost:{port}");
         let origin = format!("Origin: http://{authority}\r\n");
         let cross_alias = format!("Origin: http://127.0.0.1:{port}\r\n");
-        let path = format!("/admin/api/v1/spaces/{PROJECT}/call/project.describe");
+        let path = "/admin/api/v1/call/service.health";
         for (method, path, host, origin, status, expected) in [
-            ("GET", "/admin/", authority.as_str(), "", "308", "/admin/spaces/service/manage/index-library"),
-            ("POST", path.as_str(), authority.as_str(), origin.as_str(), "200", "\"state\":\"not_found\""),
-            ("POST", path.as_str(), authority.as_str(), cross_alias.as_str(), "403", "admin_origin_refused"),
-            ("POST", path.as_str(), authority.as_str(), "", "403", "admin_origin_refused"),
-            ("POST", path.as_str(), "other.invalid", origin.as_str(), "403", "admin_host_refused"),
+            ("GET", "/admin/", authority.as_str(), "", "200", "/admin/assets/app."),
+            ("POST", path, authority.as_str(), origin.as_str(), "200", "\"operation\":\"service.health\""),
+            ("POST", path, authority.as_str(), cross_alias.as_str(), "403", "admin_origin_refused"),
+            ("POST", path, authority.as_str(), "", "403", "admin_origin_refused"),
+            ("POST", path, "other.invalid", origin.as_str(), "403", "admin_host_refused"),
         ] {
             let mut socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
             let (headers, body) = if method == "POST" {
-                ("Content-Type: application/json\r\nContent-Length: 2\r\n", "{}")
+                ("Content-Type: application/json\r\nContent-Length: 8\r\n", "\"health\"")
             } else {
                 ("", "")
             };
@@ -685,13 +766,13 @@ async fn request_deadline_and_cancellation_fence_actual_bytes_until_close() -> a
         // The production stack over plain TCP: Hyper writes into
         // `FlushTrackedIo`, every socket effect goes through `FencedIo`.
         let mut server = FlushTrackedIo {
-            inner: FencedIo {
-                inner: CountWrites {
+            inner: FencedIo::new(
+                CountWrites {
                     inner: server_socket,
                     bytes: bytes.clone(),
                 },
-                delivery: delivery.clone(),
-            },
+                delivery.clone(),
+            ),
             delivery: delivery.clone(),
         };
         let dropped = Arc::new(AtomicUsize::new(0));
@@ -756,7 +837,7 @@ async fn real_http_keeps_sequential_and_pipelined_requests_on_their_own_flush_bo
     for _ in 0..3 {
         let request = Request::builder()
             .method("POST")
-            .uri("/api/v1/tools/airk_search")
+            .uri("/api/v1/tools/search")
             .header("host", format!("127.0.0.1:{port}"))
             .header("authorization", format!("Bearer {}", f.token))
             .header("content-type", "application/json")
@@ -772,7 +853,7 @@ async fn real_http_keeps_sequential_and_pipelined_requests_on_their_own_flush_bo
     let mut socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     let wire = |close: bool| {
         format!(
-            "POST /api/v1/tools/airk_search HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n{}\r\n{{}}",
+            "POST /api/v1/tools/search HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n{}\r\n{{}}",
             f.token,
             if close { "Connection: close\r\n" } else { "" }
         )
@@ -817,18 +898,18 @@ async fn real_http_scope_refusal_preserves_fresh_403_and_fences_old_unsent_evide
         let (old_socket, old_peer) = tokio::io::duplex(65536);
         // The old connection's production stack over plain TCP.
         let mut old_server = FlushTrackedIo {
-            inner: FencedIo {
-                inner: CountWrites {
+            inner: FencedIo::new(
+                CountWrites {
                     inner: old_socket,
                     bytes: bytes.clone(),
                 },
-                delivery: delivery.clone(),
-            },
+                delivery.clone(),
+            ),
             delivery: delivery.clone(),
         };
         // Use the actual native gateway dispatch to bind the old validated read
         // context, then hold its real result unsent before any socket write.
-        let mut old_request = request(&f, "/api/v1/tools/airk_search");
+        let mut old_request = request(&f, "/api/v1/tools/search");
         old_request
             .extensions_mut()
             .insert(crate::admin_plane::ConnectionPeer::proven(
@@ -876,7 +957,7 @@ async fn real_http_scope_refusal_preserves_fresh_403_and_fences_old_unsent_evide
         let (mut sender, connection) =
             hyper::client::conn::http1::handshake(TokioIo::new(fresh)).await?;
         let client = tokio::spawn(connection);
-        let mut req = request(&f, "/api/v1/tools/airk_search");
+        let mut req = request(&f, "/api/v1/tools/search");
         req.headers_mut().insert(
             http::header::CONNECTION,
             http::HeaderValue::from_static("close"),
@@ -988,7 +1069,7 @@ async fn post_checkpoint_guard_survives_handler_body_and_network_clones() -> any
     let response = f
         .gateway
         .handle(
-            request(&f, "/api/v1/tools/airk_search"),
+            request(&f, "/api/v1/tools/search"),
             CancellationToken::new(),
         )
         .await;
@@ -1098,17 +1179,11 @@ async fn catalog_close_stops_actual_partial_socket_writes_and_buffered_flush() -
         let task = tokio::spawn(async move {
             if flush {
                 let buffered = tokio::io::BufWriter::with_capacity(32, writer);
-                let mut io = FencedIo {
-                    inner: buffered,
-                    delivery: fenced,
-                };
+                let mut io = FencedIo::new(buffered, fenced);
                 io.write_all(b"abcdefgh").await?;
                 io.flush().await
             } else {
-                let mut io = FencedIo {
-                    inner: writer,
-                    delivery: fenced,
-                };
+                let mut io = FencedIo::new(writer, fenced);
                 io.write_all(b"abcdefgh").await
             }
         });
@@ -1180,7 +1255,7 @@ async fn async_scope_validation_cannot_cross_the_captured_delivery_fence() -> an
     let response = f
         .gateway
         .handle(
-            request(&f, "/api/v1/tools/airk_search"),
+            request(&f, "/api/v1/tools/search"),
             CancellationToken::new(),
         )
         .await;
@@ -1202,7 +1277,7 @@ async fn a_native_fence_after_validation_cannot_be_undone_by_delayed_cache_inser
             let initial = f
                 .gateway
                 .handle(
-                    request(&f, "/api/v1/tools/airk_search"),
+                    request(&f, "/api/v1/tools/search"),
                     CancellationToken::new(),
                 )
                 .await;
@@ -1244,106 +1319,6 @@ async fn a_native_fence_after_validation_cannot_be_undone_by_delayed_cache_inser
     Ok(())
 }
 
-#[cfg(feature = "local-inference")]
-type ClockTestSender = hyper::client::conn::http1::SendRequest<Full<Bytes>>;
-
-/// A real loopback HTTP exchange against the supplied native status owner.
-/// Callers hold their inference lane separately; this helper owns only ingress.
-/// Its only caller (`inference_owner_tests`) exists with `local-inference`.
-#[cfg(feature = "local-inference")]
-pub(crate) async fn live_http_status(
-    backend: Arc<dyn RemoteTools>,
-) -> anyhow::Result<serde_json::Value> {
-    let endpoint = BoundEndpoint::bind(None)?;
-    let port = endpoint.port()?;
-    let mut f = fixture(port)?;
-    Arc::get_mut(&mut f.gateway.0).unwrap().validate = Arc::new(move |_| {
-        let backend = backend.clone();
-        Box::pin(
-            async move { Ok(Arc::new(move || Ok(backend.clone())) as AuthenticatedBackendFactory) },
-        )
-    });
-    let stop = CancellationToken::new();
-    let shutdown = stop.clone();
-    let gateway = f.gateway.clone();
-    let server = tokio::spawn(async move { gateway.run(endpoint, shutdown).await });
-    let exchange = async {
-        let (mut sender, connection) = clock_test_tcp(port).await?;
-        let response = clock_test_exchange(
-            &f,
-            &mut sender,
-            "/api/v1/tools/index_status",
-            serde_json::json!({}),
-            None,
-        )
-        .await;
-        drop(sender);
-        tokio::time::timeout(Duration::from_secs(5), connection).await???;
-        let (status, _, body) = response?;
-        assert_eq!(status, StatusCode::OK, "native status over HTTP: {body}");
-        Ok::<_, anyhow::Error>(body)
-    }
-    .await;
-    stop.cancel();
-    tokio::time::timeout(Duration::from_secs(5), server).await???;
-    exchange
-}
-
-#[cfg(feature = "local-inference")]
-async fn clock_test_tcp(
-    port: u16,
-) -> anyhow::Result<(
-    ClockTestSender,
-    tokio::task::JoinHandle<Result<(), hyper::Error>>,
-)> {
-    let socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-    let (sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
-    Ok((sender, tokio::spawn(connection)))
-}
-#[cfg(feature = "local-inference")]
-async fn clock_test_exchange(
-    f: &Fixture,
-    sender: &mut ClockTestSender,
-    path: &str,
-    body: serde_json::Value,
-    session: Option<&http::HeaderValue>,
-) -> anyhow::Result<(StatusCode, Option<http::HeaderValue>, serde_json::Value)> {
-    let mut request = Request::builder()
-        .method("POST")
-        .uri(path)
-        .header("host", &f.gateway.0.authority)
-        .header("authorization", format!("Bearer {}", f.token))
-        .header("content-type", "application/json")
-        .header("accept", "application/json, text/event-stream")
-        .header("mcp-protocol-version", "2025-11-25")
-        .header("x-airk-response-mode", "full");
-    if let Some(session) = session {
-        request = request.header("mcp-session-id", session);
-    }
-    let response = tokio::time::timeout(
-        Duration::from_secs(5),
-        sender.send_request(request.body(Full::new(Bytes::from(serde_json::to_vec(&body)?)))?),
-    )
-    .await??;
-    let status = response.status();
-    let session = response.headers().get("mcp-session-id").cloned();
-    let bytes = tokio::time::timeout(Duration::from_secs(5), response.into_body().collect())
-        .await??
-        .to_bytes();
-    let value = if bytes.is_empty() {
-        serde_json::Value::Null
-    } else if let Ok(value) = serde_json::from_slice(&bytes) {
-        value
-    } else {
-        let text = std::str::from_utf8(&bytes)?;
-        match text.lines().find_map(|line| line.strip_prefix("data:")) {
-            Some(data) => serde_json::from_str(data.trim_start())?,
-            None => serde_json::Value::String(text.to_owned()),
-        }
-    };
-    Ok((status, session, value))
-}
-
 #[tokio::test]
 async fn the_local_session_survives_a_revision_move_on_the_same_connection() -> anyhow::Result<()> {
     let f = fixture(57421)?;
@@ -1383,8 +1358,8 @@ async fn native_policy_fences_unsent_bytes_at_actual_write_poll() -> anyhow::Res
         let policy = Arc::new(Mutex::new(1u64));
         let armed = Arc::new(AtomicBool::new(false));
         let mut server = FlushTrackedIo {
-            inner: FencedIo {
-                inner: PolicyIo {
+            inner: FencedIo::new(
+                PolicyIo {
                     inner: CountWrites {
                         inner: socket,
                         bytes: bytes.clone(),
@@ -1392,8 +1367,8 @@ async fn native_policy_fences_unsent_bytes_at_actual_write_poll() -> anyhow::Res
                     policy: policy.clone(),
                     armed: armed.clone(),
                 },
-                delivery: delivery.clone(),
-            },
+                delivery.clone(),
+            ),
             delivery: delivery.clone(),
         };
         let context = ReadAttemptContext::new(
@@ -1727,12 +1702,140 @@ async fn narrowed_deadline_expiring_inside_source_gate_refuses_actual_http_cut()
     Ok(())
 }
 
-/// Exercise the tokenless gateway and the open-read adapter. The fixture
-/// supplies only the service Help reader and has no projects or sources.
+#[tokio::test]
+async fn open_mcp_caller_can_repeat_a_read_after_a_delayed_busy_reply() -> anyhow::Result<()> {
+    use crate::http_backend::agent_factory;
+    use serde_json::{Value, json};
+    use tokio::sync::Notify;
+
+    let held = BoundEndpoint::bind(None)?;
+    let port = held.port()?;
+    let mut f = fixture(port)?;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let busy = json!({"code":"evidence_unavailable","message":"AIRK is already handling other work.",
+        "retryable":true,"retry_after_ms":100});
+    let refusal = json!({"error": busy});
+    let reader: crate::http_backend::AgentReader = Arc::new({
+        let (calls, entered, release) = (calls.clone(), entered.clone(), release.clone());
+        move |read| {
+            let (calls, entered, release) = (calls.clone(), entered.clone(), release.clone());
+            let refusal = refusal.clone();
+            Box::pin(async move {
+                assert_eq!(read.tool, "search");
+                let selected = read.context.agent_selection();
+                assert_eq!(selected.scope.as_deref(), Some("Fixture index"));
+                assert!(selected.workspaces.is_empty());
+                assert_eq!(
+                    Value::Object(read.arguments),
+                    json!({"query":"fixture symbol"})
+                );
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    entered.notify_one();
+                    release.notified().await;
+                    return Ok(
+                        json!({"content":[{"type":"text","text":refusal.to_string()}],
+                        "structuredContent":refusal,"isError":true}),
+                    );
+                }
+                Ok(airk_mcp::unified::success(
+                    json!({"answer":"retained result"}),
+                ))
+            })
+        }
+    });
+    let state = Arc::get_mut(&mut f.gateway.0).context("fixture gateway already shared")?;
+    state.sse_keep_alive_off = true;
+    state.validate = Arc::new(move |_| {
+        let reader = reader.clone();
+        Box::pin(async move { Ok(agent_factory(reader)) })
+    });
+    let stop = CancellationToken::new();
+    let gateway = f.gateway.clone();
+    let shutdown = stop.clone();
+    let server = tokio::spawn(async move { gateway.run(held, shutdown).await });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let client = tokio::time::timeout_at(deadline, async {
+        let socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
+        let connection = tokio::spawn(connection);
+        let post = |body: Value, session: Option<&http::HeaderValue>| {
+            let mut request = Request::builder()
+                .method(http::Method::POST)
+                .uri("/mcp")
+                .header("host", &f.gateway.0.authority)
+                .header("content-type", "application/json")
+                .header("accept", "application/json, text/event-stream")
+                .header("x-airk-scope", "Fixture index");
+            if let Some(session) = session {
+                request = request.header("mcp-session-id", session);
+            }
+            request.body(Full::new(Bytes::from(body.to_string())))
+        };
+        let initialized = sender.send_request(post(json!({
+            "jsonrpc":"2.0","id":1,"method":"initialize","params":{
+                "protocolVersion":"2025-11-25","capabilities":{},
+                "clientInfo":{"name":"open-busy-fixture","version":"1"}
+            }
+        }), None)?).await?;
+        assert_eq!(initialized.status(), StatusCode::OK);
+        let session = initialized.headers()["mcp-session-id"].clone();
+        initialized.into_body().collect().await?;
+        let ready = sender.send_request(post(
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            Some(&session),
+        )?).await?;
+        assert!(ready.status().is_success());
+        ready.into_body().collect().await?;
+        let read = |id| post(json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":"search","arguments":{"query":"fixture symbol"}}}), Some(&session));
+        async fn result(answer: Response<Incoming>, id: u64) -> anyhow::Result<Value> {
+            assert_eq!(answer.status(), StatusCode::OK);
+            let bytes = answer.into_body().collect().await?.to_bytes();
+            let data = std::str::from_utf8(&bytes)?.lines()
+                .find_map(|line| line.strip_prefix("data:")).context("MCP event missing")?;
+            let message: Value = serde_json::from_str(data.trim())?;
+            assert_eq!(message["id"], id);
+            Ok(message["result"].clone())
+        }
+        let first = {
+            let first = sender.send_request(read(2)?);
+            tokio::pin!(first);
+            tokio::select! {
+                result = &mut first => panic!("read answered before the registry was released: {result:?}"),
+                () = entered.notified() => {}
+            }
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            release.notify_one();
+            result(first.await?, 2).await?
+        };
+        let problem = &first["structuredContent"]["error"];
+        assert_eq!(first["isError"], true);
+        assert_eq!(problem, &busy);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let eligible = tokio::time::Instant::now() + Duration::from_millis(100);
+        assert!(eligible < deadline);
+        tokio::time::sleep_until(eligible).await;
+        let second = result(sender.send_request(read(3)?).await?, 3).await?;
+        assert_eq!(second["isError"], false);
+        assert_eq!(second["structuredContent"], json!({"answer":"retained result"}));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        drop(sender);
+        connection.await??;
+        Ok::<_, anyhow::Error>(())
+    }).await;
+    release.notify_one();
+    stop.cancel();
+    tokio::time::timeout(Duration::from_secs(5), server).await???;
+    client?
+}
+
+/// Exercise the tokenless gateway and the agent adapter. The fixture supplies
+/// only the Help of the service and has no projects or sources.
 #[tokio::test]
 async fn workbench_help_resolves_a_frozen_guide_without_project_on_mcp() -> anyhow::Result<()> {
-    use crate::http_backend::{OpenHooks, open_factory};
-    use airk_core::service::ControlResponse;
+    use crate::http_backend::agent_factory;
     use serde_json::{Value, json};
 
     let expected: Value = serde_json::from_str(include_str!(
@@ -1743,22 +1846,13 @@ async fn workbench_help_resolves_a_frozen_guide_without_project_on_mcp() -> anyh
     state.sse_keep_alive_off = true;
     state.validate = Arc::new(|_| {
         Box::pin(async {
-            Ok(open_factory(OpenHooks {
-                reader: Arc::new(|read| {
-                    Box::pin(async move {
-                        assert_eq!(read.tool, "help");
-                        assert!(read.index_names.is_empty() && read.set_names.is_empty());
-                        assert!(read.configured_scope.is_none() && read.workspace.is_none());
-                        let result = airk_mcp::help::call_with_catalog(
-                            Value::Object(read.arguments),
-                            airk_mcp::open::local_catalog(),
-                        );
-                        ControlResponse::ToolResult {
-                            result: serde_json::to_value(result).unwrap(),
-                        }
-                    })
-                }),
-            }))
+            Ok(agent_factory(Arc::new(|read| {
+                Box::pin(async move {
+                    assert_eq!(read.tool, "airk_help");
+                    assert_eq!(*read.context.agent_selection(), Default::default());
+                    Ok(airk_mcp::help::agent_answer(read.arguments).result)
+                })
+            })))
         })
     });
     let post = |body: Value, session: Option<&http::HeaderValue>| {
@@ -1842,12 +1936,10 @@ async fn workbench_help_resolves_a_frozen_guide_without_project_on_mcp() -> anyh
     Ok(())
 }
 
-/// Public MCP refuses an unadvertised native tool before dispatch. A supported
-/// read accepts a progress token and returns its full result without progress
-/// notifications.
+/// A read accepts a progress token and returns its full result without
+/// progress notifications.
 #[tokio::test(start_paused = true)]
-async fn mcp_refuses_unadvertised_tool_and_completes_offered_read_with_progress_token()
--> anyhow::Result<()> {
+async fn mcp_completes_a_read_with_a_progress_token() -> anyhow::Result<()> {
     let mut f = fixture(57441)?;
     Arc::get_mut(&mut f.gateway.0)
         .context("the fixture gateway is not shared yet")?
@@ -1891,57 +1983,51 @@ async fn mcp_refuses_unadvertised_tool_and_completes_offered_read_with_progress_
         .await;
     assert!(ready.status().is_success());
     ready.into_body().collect().await?;
-    for (id, tool, refused) in [(2, "airk_symbols", true), (3, "find_code", false)] {
-        let started = tokio::time::Instant::now();
-        let response = f
-            .gateway
-            .handle(
-                post(
-                    serde_json::json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":tool,"arguments":{"hold_seconds":2},"_meta":{"progressToken":format!("gateway-{id}")}}}),
-                    Some(&session),
-                ),
-                CancellationToken::new(),
-            )
-            .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert!(
-            response.headers()[http::header::CONTENT_TYPE]
-                .to_str()?
-                .starts_with("text/event-stream")
-        );
-        let bytes = tokio::time::timeout(Duration::from_secs(60), response.into_body().collect())
-            .await?
-            .map_err(|error| anyhow::anyhow!("{error}"))?
-            .to_bytes();
-        let text = std::str::from_utf8(&bytes)?;
-        if refused {
-            assert!(text.contains("UNKNOWN_TOOL"), "{text}");
-        } else {
-            assert!(started.elapsed() >= Duration::from_secs(2));
-            let data = text
-                .lines()
-                .find_map(|line| line.strip_prefix("data:"))
-                .context("offered read SSE result")?;
-            let result: serde_json::Value = serde_json::from_str(data)?;
-            assert_eq!(
-                result,
-                serde_json::json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": {
-                        "content": [],
-                        "structuredContent": {
-                            "tool": "airk_find_code",
-                            "args": {"hold_seconds": 2, "response_mode": "terse"},
-                            "future": {"retained": true}
-                        },
-                        "isError": false
-                    }
-                })
-            );
-        }
-        assert!(!text.contains("notifications/progress"), "{text}");
-    }
+    let started = tokio::time::Instant::now();
+    let response = f
+        .gateway
+        .handle(
+            post(
+                serde_json::json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"airk_find_code","arguments":{"hold_seconds":2},"_meta":{"progressToken":"gateway-3"}}}),
+                Some(&session),
+            ),
+            CancellationToken::new(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response.headers()[http::header::CONTENT_TYPE]
+            .to_str()?
+            .starts_with("text/event-stream")
+    );
+    let bytes = tokio::time::timeout(Duration::from_secs(60), response.into_body().collect())
+        .await?
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .to_bytes();
+    let text = std::str::from_utf8(&bytes)?;
+    assert!(started.elapsed() >= Duration::from_secs(2));
+    let data = text
+        .lines()
+        .find_map(|line| line.strip_prefix("data:"))
+        .context("offered read SSE result")?;
+    let result: serde_json::Value = serde_json::from_str(data)?;
+    assert_eq!(
+        result,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "result": {
+                "content": [],
+                "structuredContent": {
+                    "tool": "airk_find_code",
+                    "args": {"hold_seconds": 2, "response_mode": "terse"},
+                    "future": {"retained": true}
+                },
+                "isError": false
+            }
+        })
+    );
+    assert!(!text.contains("notifications/progress"), "{text}");
     f.gateway.close().await;
     Ok(())
 }

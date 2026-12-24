@@ -3,17 +3,11 @@
 //! is one SQLite read transaction: a stable snapshot of one publication. The
 //! head is synthesized from the index `meta` table (index CONTRACT.md,
 //! "Mapping of the current index"); there is no Merkle map, journal or graph.
-use super::{
-    CurrentHead, CurrentScope, CurrentToken,
-    gate::Gate,
-    journal::CapturedInput,
-    map,
-    vector_map::{OccurrencePointer, PathOccurrences, VectorBinding},
-};
+use super::{CurrentHead, CurrentScope, CurrentToken, gate::Gate, journal::CapturedInput, map};
 use crate::FileStore;
 use crate::index::{Handle, HandleKind, IndexReader};
 use airk_core::graph_storage::{GraphCounts, GraphRecord, GraphRecordReader, GraphScope};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use rusqlite::Connection;
 use std::sync::{Arc, Mutex};
 
@@ -67,8 +61,6 @@ pub struct CurrentRead {
     pub(super) source_policy: std::sync::OnceLock<super::source_policy::ReadPolicy>,
     pub(super) read_scope: std::sync::OnceLock<Arc<airk_core::scoped_reads::CompiledReadScope>>,
     pub(super) read_scope_fence: std::sync::OnceLock<Arc<std::sync::atomic::AtomicBool>>,
-    pub(super) read_scope_cursor_fingerprint:
-        std::sync::OnceLock<airk_core::identity::Sha256Digest>,
     pub(super) read_scope_restricts_paths: std::sync::OnceLock<bool>,
     pub(super) scope_endpoints:
         std::sync::OnceLock<Mutex<std::collections::BTreeMap<String, bool>>>,
@@ -151,300 +143,10 @@ impl CurrentRead {
         self.deadline = self.deadline.map(|deadline| deadline - elapsed);
     }
 
-    /// Resolve a ranked vector unit against the pinned extraction.
-    pub fn occurrence_hit(
-        &self,
-        _store: &FileStore,
-        pointer: &OccurrencePointer,
-    ) -> Result<airk_core::Hit> {
-        let compact = self
-            .artifact(&pointer.path)?
-            .context("ranked vector artifact is absent from the pinned snapshot")?;
-        self.vector_unit_hit(&compact, pointer)
-    }
-
-    /// The committed matrix in this authenticated snapshot, including rows with no live unit.
-    pub fn vector_identity(&self) -> Result<Option<airk_core::readiness::VectorIdentity>> {
-        self.with_index(|index| {
-            let Some((setup, _, rows)) = index.vector_setup()? else {
-                return Ok(None);
-            };
-            if rows == 0 {
-                return Ok(None);
-            }
-            let state = self
-                .state
-                .as_ref()
-                .context("vector publication lacks collection state")?;
-            Ok(Some(airk_core::readiness::VectorIdentity {
-                engine_id: state.vector_engine(setup.pipeline)?.to_owned(),
-                pipeline_digest: setup.pipeline,
-            }))
-        })
-    }
-
-    /// Ordinary semantic work waiting in the pinned file inventory.
-    pub fn pending_vector_count(&self) -> Result<u64> {
-        self.with_index(|index| index.vector_state_count(crate::index::VectorState::Pending))
-    }
-
-    /// Rank committed vector rows from this snapshot, then resolve their
-    /// authorized units in rank, path and ordinal order.
-    pub fn ranked_vector_units(
-        &self,
-        pipeline: airk_core::identity::Sha256Digest,
-        query: &[f32],
-        paths: Option<&[String]>,
-        prefix: Option<&str>,
-        row_limit: usize,
-        unit_limit: usize,
-    ) -> Result<(Vec<OccurrencePointer>, bool)> {
-        self.ranked_vector_units_for_queries(
-            pipeline,
-            &[query],
-            paths,
-            prefix,
-            row_limit,
-            unit_limit,
-        )?
-        .pop()
-        .context("missing vector query result")
-    }
-
-    /// Rank up to four query vectors against one authenticated matrix and scope.
-    /// The original query gets half of a shared budget when auxiliary queries exist.
-    pub fn ranked_vector_units_for_queries(
-        &self,
-        pipeline: airk_core::identity::Sha256Digest,
-        queries: &[&[f32]],
-        paths: Option<&[String]>,
-        prefix: Option<&str>,
-        row_limit: usize,
-        unit_limit: usize,
-    ) -> Result<Vec<(Vec<OccurrencePointer>, bool)>> {
-        ensure!(
-            (1..=4).contains(&queries.len())
-                && row_limit / 2 >= queries.len() - 1
-                && unit_limit / 2 >= queries.len() - 1,
-            "plain vector query count exceeds its shared budget"
-        );
-        let quota = |limit: usize, position| {
-            if queries.len() == 1 {
-                limit
-            } else if position == 0 {
-                limit.div_ceil(2)
-            } else {
-                let others = queries.len() - 1;
-                let remaining = limit / 2;
-                remaining / others + usize::from(position - 1 < remaining % others)
-            }
-        };
-        ensure!(
-            (1..=1000).contains(&row_limit) && (1..=1000).contains(&unit_limit),
-            "plain vector search limit out of range"
-        );
-        let paths = paths.map(serde_json::to_string).transpose()?;
-        self.with_index(|index| {
-            let (setup, _, committed) = index
-                .vector_setup()?
-                .context("semantic retrieval not ready: vector store is unconfigured")?;
-            ensure!(
-                setup.pipeline == pipeline
-                    && queries.iter().all(|query| setup.dimensions as usize == query.len()),
-                "indexed vector pipeline differs from query model"
-            );
-            let live = index.live_rows_for_paths(paths.as_deref(), prefix, committed)?;
-            if live.is_empty() {
-                return Ok(queries.iter().map(|_| (Vec::new(), false)).collect());
-            }
-            self.live()?;
-            let matrix = index.load_vectors()?.context("indexed vectors disappeared")?;
-            self.live()?;
-            let mut results = Vec::with_capacity(queries.len());
-            for (position, query) in queries.iter().enumerate() {
-                self.live()?;
-                let row_limit = quota(row_limit, position);
-                let unit_limit = quota(unit_limit, position);
-                let ranked = matrix.search(query, row_limit, Some(&live))?;
-                #[cfg(feature = "test-support")]
-                let pointer_timing = (paths.is_none()
-                    && prefix.is_none_or(str::is_empty)
-                    && std::env::var_os("AIRK_PRIVATE_VECTOR_POINTER_TIMING").as_deref()
-                        == Some(std::ffi::OsStr::new("1")))
-                .then(|| (std::time::Instant::now(), ranked.len()));
-                let mut incomplete = ranked.len() < live.len();
-                let mut pointers = Vec::new();
-                for hit in ranked {
-                    self.live()?;
-                    let remaining = unit_limit - pointers.len();
-                    let units = index.scoped_units_for_row(
-                        hit.row,
-                        paths.as_deref(),
-                        prefix,
-                        remaining + 1,
-                    )?;
-                    incomplete |= units.len() > remaining;
-                    for unit in units.into_iter().take(remaining) {
-                        if !self.accepts_path(&unit.path) {
-                            incomplete = true;
-                            continue;
-                        }
-                        let occurrence = PathOccurrences {
-                            version: 1,
-                            path: unit.path,
-                            source_hash: unit.source_hash,
-                            count: unit.ordinal.checked_add(1).context("unit ordinal overflow")?,
-                        };
-                        let occurrence_id = occurrence.occurrence_id(&self.head.scope, unit.ordinal)?;
-                        let pointer = OccurrencePointer {
-                            version: 1,
-                            embedding_key: unit.embedding_key,
-                            occurrence_id,
-                            path: occurrence.path,
-                            path_ordinal: unit.ordinal,
-                            source_hash: unit.source_hash,
-                            payload_digest: unit.payload,
-                            object: unit.payload,
-                            members: serde_json::from_slice(&unit.members)?,
-                        };
-                        pointer.validate()?;
-                        pointers.push(pointer);
-                    }
-                    if incomplete && pointers.len() == unit_limit {
-                        break;
-                    }
-                }
-                #[cfg(feature = "test-support")]
-                if let Some((start, ranked_count)) = pointer_timing {
-                    eprintln!(
-                        "AIRK_VECTOR_POINTER_TIMING wanted={row_limit} ranked={ranked_count} pointer_count={} elapsed_ns={}",
-                        pointers.len(),
-                        start.elapsed().as_nanos()
-                    );
-                }
-                results.push((pointers, incomplete));
-            }
-            Ok(results)
-        })
-    }
-
-    /// Exact ranks for the named paths in a private, pinned vector census.
-    #[cfg(feature = "test-support")]
-    pub fn audit_vector_occurrence_ranks(
-        &self,
-        pipeline: airk_core::identity::Sha256Digest,
-        query: &[f32],
-        paths: Option<&[String]>,
-        prefix: Option<&str>,
-        targets: &std::collections::BTreeSet<String>,
-    ) -> Result<Vec<(usize, String, u32)>> {
-        const MAX_CENSUS_ROWS: u64 = 250_000;
-        const MAX_CENSUS_TARGETS: usize = 512;
-        ensure!(
-            !targets.is_empty() && targets.len() <= MAX_CENSUS_TARGETS,
-            "invalid vector census target count"
-        );
-        let paths = paths.map(serde_json::to_string).transpose()?;
-        self.with_index(|index| {
-            let (setup, _, committed) = index.vector_setup()?.context("vector setup missing")?;
-            ensure!(
-                committed <= MAX_CENSUS_ROWS && setup.pipeline == pipeline,
-                "vector census matrix exceeds the admitted cohort or pipeline"
-            );
-            let mut counts = vec![0_usize; usize::try_from(committed)?];
-            let mut matched = std::collections::BTreeMap::new();
-            index.visit_scoped_vector_occurrences(
-                paths.as_deref(),
-                prefix,
-                committed,
-                |row, path, ordinal| {
-                    if !self.accepts_path(path) {
-                        return Ok(());
-                    }
-                    let count = &mut counts[usize::try_from(row)?];
-                    if *count == 0 {
-                        self.live()?;
-                    }
-                    *count += 1;
-                    if targets.contains(path) {
-                        matched.entry(row).or_insert_with(Vec::new).push((
-                            *count,
-                            path.to_owned(),
-                            ordinal,
-                        ));
-                    }
-                    Ok(())
-                },
-            )?;
-            let live: Vec<_> = counts
-                .iter()
-                .enumerate()
-                .filter(|(_, count)| **count > 0)
-                .map(|(row, _)| u64::try_from(row))
-                .collect::<std::result::Result<_, _>>()?;
-            let matrix = index
-                .load_vectors()?
-                .context("indexed vectors disappeared")?;
-            let ranked = matrix.search(query, live.len(), Some(&live))?;
-            ensure!(
-                ranked.len() == live.len(),
-                "vector census did not rank every live row"
-            );
-            let mut preceding = 0;
-            let mut result = Vec::new();
-            for hit in ranked {
-                if let Some(positions) = matched.remove(&hit.row) {
-                    result.extend(
-                        positions
-                            .into_iter()
-                            .map(|(offset, path, ordinal)| (preceding + offset, path, ordinal)),
-                    );
-                }
-                preceding += counts[usize::try_from(hit.row)?];
-            }
-            Ok(result)
-        })
-    }
-
-    /// No path occurrence index exists in the plain index.
-    pub fn path_occurrences(&self, path: &str) -> Result<Option<PathOccurrences>> {
-        self.require_path(path)?;
-        self.live()?;
-        Ok(None)
-    }
-
     /// The plain index has no lexical manifest; FTS5 consistency is SQLite's.
     pub fn lexical_manifest(&self) -> Result<Vec<u8>> {
         anyhow::bail!("the plain index has no lexical manifest")
     }
-    /// Vector bindings are not read from the plain index yet.
-    pub fn vector_binding(
-        &self,
-        _embedding_key: airk_core::identity::Sha256Digest,
-    ) -> Result<Option<VectorBinding>> {
-        self.live()?;
-        Ok(None)
-    }
-
-    /// The plain index has no graph records.
-    pub fn vector_for_graph_id(&self, _graph_id: u32) -> Result<VectorBinding> {
-        anyhow::bail!("the plain index has no graph candidates")
-    }
-
-    /// The plain index has no graph records.
-    pub fn graph_candidate_pointers(&self, _graph_id: u32) -> Result<Vec<OccurrencePointer>> {
-        anyhow::bail!("the plain index has no graph candidates")
-    }
-
-    /// Vector occurrences are not read from the plain index yet.
-    pub fn vector_occurrence_pointers(
-        &self,
-        _embedding_key: airk_core::identity::Sha256Digest,
-    ) -> Result<Option<Vec<OccurrencePointer>>> {
-        self.live()?;
-        Ok(None)
-    }
-
     /// The compact record of a path. Load extraction or source bytes through
     /// this reader (`load_retained`, `read_retained_source`).
     pub fn artifact(&self, path: &str) -> Result<Option<airk_core::Artifact>> {
@@ -472,13 +174,6 @@ impl CurrentRead {
                 let path = std::str::from_utf8(identity)?;
                 self.require_path(path)?;
                 Ok(self.file_row(path)?.map(|row| row.record))
-            }
-            MapDomain::SourceMeasurement => {
-                let path = std::str::from_utf8(identity)?;
-                self.require_path(path)?;
-                self.with_index(|index| {
-                    index.resource(&super::plain_writer::source_measurement_key(path))
-                })
             }
             MapDomain::ArtifactHandle | MapDomain::UnitHandle => {
                 let kind = if matches!(domain, MapDomain::ArtifactHandle) {
@@ -628,15 +323,7 @@ impl FileStore {
             return Ok(None);
         };
         let index = IndexReader::open(self.directory())?;
-        Ok(Some(
-            super::plain::synthesize_head(
-                &index,
-                &scope,
-                self.directory(),
-                self.shared_model_runtime(),
-            )?
-            .0,
-        ))
+        Ok(Some(super::plain::synthesize_head(&index, &scope)?.0))
     }
 
     pub fn current_read(&self, scope: &CurrentScope) -> Result<Arc<CurrentRead>> {

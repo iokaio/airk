@@ -32,19 +32,7 @@ fn fixture_for_authority(
         "fixture".into(),
     )?;
     registry.register(&registration)?;
-    let old = super::super::schema_digest(&registry.connection)?;
-    super::super::install_schema(&registry.connection)?;
-    registry.connection.execute(
-        "INSERT INTO index_catalog_meta VALUES(1,1,1,0,0,0,?1,?2,?3)",
-        params![
-            Incarnation::from_bytes([2; 16]).to_string(),
-            old.to_string(),
-            Sha256Digest::from_bytes([3; 32]).to_string()
-        ],
-    )?;
-    registry
-        .connection
-        .pragma_update(None, "user_version", 12)?;
+    super::super::fixture::admit(&registry.connection, true, authority)?;
     let id = IndexId::from_identity(Incarnation::from_bytes([4; 16]));
     registry.connection.execute("INSERT INTO index_definitions VALUES(?1,?2,?2,?3,?4,'collections-1.4',?5,'Source fixture',1,1,0,NULL,0,'complete')",params![id.to_string(),registration.binding.to_string(),registration.root,registration.data_root,registration.collection])?;
     let owner =
@@ -111,17 +99,6 @@ fn fixture_for_authority(
         },
     };
     request.validate()?;
-    // Exact compiled selected authority format; this unit fixture does not
-    // claim held-owner activation or filesystem review qualification.
-    let tx = registry.connection.transaction()?;
-    if authority == 1 {
-        super::super::apply_authority_v1_layout(&tx)?;
-        tx.execute(
-            "UPDATE index_catalog_meta SET authority_contract=1 WHERE id=1",
-            [],
-        )?;
-    }
-    tx.commit()?;
     Ok((temp, registry, request))
 }
 fn apply(registry: &mut ServiceRegistry, request: &CatalogRequest) -> Result<FencedReceipt> {
@@ -343,7 +320,6 @@ fn authority_one_blocks_legacy_source_and_derived_side_effects_before_canonical_
 -> Result<()> {
     let (_temp, mut registry, request) = fixture()?;
     let plan = source_plan(&request);
-    super::super::validate_catalog_layout(&registry.connection)?;
     let error = require_configuration_admission(&registry.connection, &plan.configuration)
         .expect_err("legacy source changes require native catalog review");
     assert!(error.is::<SourceChangeReviewRequired>());
@@ -811,60 +787,6 @@ fn nonhistorical_tombstone_cannot_adopt_inactive_backfill_finalization() -> Resu
 }
 
 #[test]
-fn schema_eleven_configuration_claim_and_completion_never_query_catalog_tables() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let base = root.path().canonicalize()?;
-    let control = base.join("control");
-    std::fs::create_dir(&control)?;
-    std::fs::create_dir(base.join("source"))?;
-    let mut registry = ServiceRegistry::open(&control, Incarnation::from_bytes([111; 16]))?;
-    let registration = ProjectRegistration::new(
-        base.join("source").to_str().unwrap().into(),
-        base.join("data").to_str().unwrap().into(),
-        "legacy-configure".into(),
-    )?;
-    registry.register(&registration)?;
-    let tables: u32 = registry.connection.query_row(
-        "SELECT count(*) FROM sqlite_schema WHERE name='index_operation_receipts'",
-        [],
-        |row| row.get(0),
-    )?;
-    assert_eq!(
-        tables, 0,
-        "regression requires the actual legacy physical format"
-    );
-    let (namespace, epoch) = registry.request_epoch()?;
-    let request = ConfigurationRequest {
-        prepare: false,
-        incarnation: namespace,
-        settings: registration.binding,
-        configuration: ProjectConfiguration::Usage {
-            mode: airk_core::usage::RecordingMode::Disabled,
-        },
-    };
-    let job = registry.enqueue_configuration(
-        registration.binding,
-        Incarnation::from_bytes([112; 16]),
-        &RequestKey {
-            namespace,
-            epoch,
-            nonce: Incarnation::from_bytes([113; 16]),
-        },
-        &request,
-        Sha256Digest::from_bytes([114; 32]),
-    )?;
-    let mut lease = ProjectLease::acquire(&control, registration.binding)?;
-    registry.admit_worker(&mut lease)?;
-    assert!(registry.claim_job_id(&lease, job.id)?.is_some());
-    assert!(registry.catalog_source_work(&lease, job.id)?.is_none());
-    let result = serde_json::json!({"legacy_configuration_applied": true});
-    registry.record_configuration_result(&lease, job.id, &result)?;
-    registry.complete_job(&lease, job.id, JobOutcome::Succeeded { revision: None })?;
-    assert_eq!(registry.configuration_result(job.id)?, Some(result));
-    Ok(())
-}
-
-#[test]
 fn source_work_legacy_mode_requires_supported_activated_format_and_owner_admission() -> Result<()> {
     let (_root, registry, request) = fixture_for_authority(0)?;
     let plan = source_plan(&request);
@@ -874,7 +796,7 @@ fn source_work_legacy_mode_requires_supported_activated_format_and_owner_admissi
     for mutation in [
         "UPDATE index_catalog_meta SET activated=0 WHERE id=1",
         "UPDATE index_catalog_meta SET authority_contract=2 WHERE id=1",
-        "UPDATE index_catalog_meta SET policy_contract=1 WHERE id=1",
+        "UPDATE index_catalog_meta SET policy_contract=2 WHERE id=1",
         "CREATE TABLE unexpected_source_guard(value)",
         "DROP TABLE index_operation_receipts",
         "PRAGMA user_version=10",
@@ -910,7 +832,7 @@ fn retirement_reference_fixture(
 )> {
     use airk_core::index_catalog::{ContextId, QueryProjectId};
     let plan = source_plan(request);
-    let index = plan.sources[0].id;
+    let source = plan.sources[0].id;
     let id = match &request.operation {
         CatalogOperation::BeginIndexSourceChange { id, .. } => *id,
         _ => unreachable!(),
@@ -925,13 +847,15 @@ fn retirement_reference_fixture(
             "INSERT INTO query_projects VALUES(?1,'Reviewed Project',1,1,1)",
             [project.to_string()],
         )?;
-        registry.connection.execute(
-            "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
-            params![project.to_string(), id.to_string()],
-        )?;
-        registry.connection.execute(
-            "INSERT INTO project_index_scopes VALUES(?1,?2,?3,'subtree','')",
-            params![project.to_string(), id.to_string(), index.to_string()],
+        super::super::fixture::rule(
+            &registry.connection,
+            *project,
+            &airk_core::location_selection::Location {
+                index_id: id,
+                source_root_id: source,
+                path: String::new(),
+            },
+            airk_core::group_rules::RuleMode::Subtree,
         )?;
         registry.connection.execute(
             "INSERT INTO project_default_indexes VALUES(?1,?2)",
@@ -978,7 +902,12 @@ fn retirement_discloses_and_removes_current_references() -> Result<()> {
     let preview = registry.catalog_preview(&request)?;
     let expected_revision = CatalogRevision::INITIAL.next()?;
     for project in &projects {
-        assert!(preview.before.iter().any(|item| matches!(item,CatalogItem::Membership(member) if member.project_id==*project && member.index_id==id)));
+        assert!(
+            preview
+                .before
+                .iter()
+                .any(|item| matches!(item, CatalogItem::Project(value) if value.id == *project))
+        );
         let after = preview
             .after
             .iter()
@@ -1035,7 +964,7 @@ fn retirement_reference_revision_exhaustion_refuses_complete_preview_without_eff
     assert!(registry.catalog_preview(&request).is_err());
     assert_eq!(
         registry.connection.query_row(
-            "SELECT count(*) FROM project_index_memberships WHERE index_id=?1",
+            "SELECT count(*) FROM group_rules WHERE index_id=?1",
             [id.to_string()],
             |row| row.get::<_, i64>(0)
         )?,

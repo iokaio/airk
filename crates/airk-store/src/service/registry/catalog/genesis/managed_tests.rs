@@ -118,21 +118,17 @@ fn managed_origin_uses_real_genesis_and_is_bound_in_native_candidate_observation
     let receipt = owner.receipt()?;
     assert_eq!(receipt.namespace, origin.namespace);
     assert_eq!(receipt.coordinator_origin.as_ref(), Some(&origin));
-    owner.backup()?;
-    owner.migrate()?;
-    owner.promote_authority_v1()?;
+    owner.initialize()?;
     let observed = activation::observe_authority_v1(
         &origin.control,
         origin.operation,
         Incarnation::from_bytes([125; 16]),
     )?;
-    match observed.basis {
-        activation::AuthorityV1Basis::FreshGenesis {
-            coordinator_origin_digest,
-            ..
-        } => assert_eq!(coordinator_origin_digest, Some(origin.digest()?)),
-        _ => anyhow::bail!("unexpected managed candidate basis"),
-    }
+    let activation::AuthorityV1Basis::FreshGenesis {
+        coordinator_origin_digest,
+        ..
+    } = observed.basis;
+    assert_eq!(coordinator_origin_digest, Some(origin.digest()?));
     assert!(!observed.catalog.activated);
     assert!(
         owner.settle_authority_v1().is_err(),
@@ -140,7 +136,7 @@ fn managed_origin_uses_real_genesis_and_is_bound_in_native_candidate_observation
     );
     let lease = owner.into_service_lease();
     let resumed = CatalogGenesis::begin_managed(lease, &origin)?;
-    assert_eq!(resumed.receipt()?.stage, GenesisStage::Promoted);
+    assert_eq!(resumed.receipt()?.stage, GenesisStage::Initialized);
     Ok(())
 }
 
@@ -275,7 +271,6 @@ fn copied_or_changed_origin_cannot_resume_saved_managed_admission() -> Result<()
         CatalogGenesis::begin_managed(ServiceLease::acquire(&origin.control)?, &changed).is_err()
     );
     assert_eq!(fs::read(origin.control.join(INTENT))?, saved);
-    assert!(!origin.control.join("index-catalog-upgrade.json").exists());
     Ok(())
 }
 
@@ -302,7 +297,7 @@ fn wrong_existing_namespace_is_not_adopted_or_replaced() -> Result<()> {
 }
 
 #[test]
-fn absent_origin_keeps_old_receipt_and_basis_serialization() -> Result<()> {
+fn an_absent_origin_is_omitted_from_the_receipt_and_the_basis() -> Result<()> {
     let root = tempfile::tempdir()?;
     let id = Incarnation::from_bytes([128; 16]);
     let digest = Sha256Digest::from_bytes([129; 32]);
@@ -311,13 +306,13 @@ fn absent_origin_keeps_old_receipt_and_basis_serialization() -> Result<()> {
     assert!(encoded.get("coordinator_origin").is_none());
     let basis = activation::AuthorityV1Basis::FreshGenesis {
         operation: id,
-        legacy_data_digest: digest,
+        data_digest: digest,
         coordinator_origin_digest: None,
     };
     assert_eq!(
         serde_json::to_value(basis)?,
         serde_json::json!({
-        "kind":"fresh_genesis", "operation":id, "legacy_data_digest":digest })
+        "kind":"fresh_genesis", "operation":id, "data_digest":digest })
     );
     Ok(())
 }

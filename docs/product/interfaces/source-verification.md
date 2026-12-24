@@ -1,4 +1,8 @@
-# Dated saved-source verification
+# Saved-source verification
+
+In AIRK 1.10, run `airk verify <reference>` with a citation reference from an earlier result. Use `--strict` on a supported read to require adequate coverage, freshness and verification. Check `airk <command> --help` for the command's options. [CLI verify](../../cli-reference.md#airk-verify)
+
+## Earlier verification modes
 
 AIRK 1.8.8 development evidence reads default to **Report**. A bounded native
 check compares the complete saved bytes of each admitted, distinct referenced
@@ -111,8 +115,10 @@ files before edits." and a dated sentence replaced it after a match; the user
 removed both that day, deciding that what an agent receives is content and
 file references without editorial (see the
 [Core contract](../../../crates/airk-core/src/verification/CONTRACT.md#plan-warnings-user-decision-27-november-2026)).
-Collection `freshness.live_source_verified` continues to be false: checking
-returned files does not verify the entire index.Serialized receipts are not signatures or transferable source-read authority.
+[Index freshness](../../architecture/service/service-freshness.md) is a separate
+answer. Every returned file can verify while the folder has new or changed files
+that the index does not hold. A reply whose check finds a changed or missing file
+does not call that folder `current`. Serialized receipts are not signatures or transferable source-read authority.
 
 ## Work and limits
 

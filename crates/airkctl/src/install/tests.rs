@@ -79,13 +79,22 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// A complete owner-private installation built from the reviewed valid cases.
-struct Fixture {
+pub(crate) struct Fixture {
     _owner: tempfile::TempDir,
-    pointer: PathBuf,
-    program: PathBuf,
+    pub(crate) pointer: PathBuf,
+    pub(crate) program: PathBuf,
 }
 
 fn fixture(signing: Value) -> Fixture {
+    fixture_with_client(signing, "1.9.0", b"ctl image")
+}
+
+#[cfg(windows)]
+pub(crate) fn managed_windows_fixture(version: &str, client: &[u8]) -> Fixture {
+    fixture_with_client(windows_signing(), version, client)
+}
+
+fn fixture_with_client(signing: Value, version: &str, client: &[u8]) -> Fixture {
     let owner = tempfile::tempdir().unwrap();
     let root = owner.path().canonicalize().unwrap();
     // The core accepts `/…` or `X:\…` locations, not Windows verbatim paths.
@@ -120,10 +129,7 @@ fn fixture(signing: Value) -> Fixture {
             airk_ipc::endpoint::prepare_root(program.join(image).parent().unwrap()).unwrap();
         }
     }
-    for (name, content) in [
-        ("airkctl", b"ctl image".as_slice()),
-        ("airk", b"service image"),
-    ] {
+    for (name, content) in [("airkctl", client), ("airk", b"service image")] {
         let path = record["executables"][name]["path"]
             .as_str()
             .unwrap()
@@ -141,12 +147,14 @@ fn fixture(signing: Value) -> Fixture {
         record["locations"][name] = json!(root.join(leaf).to_str().unwrap());
     }
     record["locations"]["program"] = json!(program.to_str().unwrap());
+    record["version"] = json!(version);
     record["signing"] = signing;
     let record: InstallRecord = serde_json::from_value(record).unwrap();
     let record_bytes = canonical(&record);
     private(&program.join("install-record.json"), &record_bytes);
     let mut value = case("pointers", "valid pointer");
     value["program"] = json!(program.to_str().unwrap());
+    value["version"] = json!(version);
     value["record_sha256"] = json!(hex(&record_bytes));
     let value: InstallPointer = serde_json::from_value(value).unwrap();
     private(&pointer, &canonical(&value));
@@ -157,11 +165,97 @@ fn fixture(signing: Value) -> Fixture {
     }
 }
 
+pub(crate) fn portable_registration_fixture() -> Fixture {
+    #[cfg(windows)]
+    let fixture = fixture(windows_signing());
+    #[cfg(unix)]
+    let fixture = fixture(json!({"platform":"linux","signed":false,"integrity":"record-sha256"}));
+    let record_path = fixture.program.join("install-record.json");
+    let mut record: InstallRecord =
+        serde_json::from_slice(&std::fs::read(&record_path).unwrap()).unwrap();
+    record.installed_by.installer = airk_core::install_record::Installer::Portable;
+    let (service, client) = record.signing.portable_executables();
+    record.executables.airk.path = service.into();
+    record.executables.airkctl.path = client.into();
+    let record_bytes = canonical(&record);
+    private(&record_path, &record_bytes);
+
+    let mut pointer = InstallPointer::decode(&std::fs::read(&fixture.pointer).unwrap()).unwrap();
+    pointer.record_sha256 = hex(&record_bytes).parse().unwrap();
+    private(&fixture.pointer, &canonical(&pointer));
+    fixture
+}
+
+/// Save the historical removal operation with identities from the private fixture.
+pub(crate) fn write_portable_removal_journal(fixture: &Fixture, applied: bool) -> PathBuf {
+    use airk_core::install_record::setup_recovery::{
+        RootIdentity, RootObservation,
+        active::{ActiveSetup, Stage, Target},
+    };
+    use airk_process::directory::{ObjectIdentity, OpenedDirectory};
+
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/split/i4/setup_active_2.json"
+    ))
+    .unwrap();
+    let row = cases["decode_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "remove_prepared")
+        .unwrap();
+    let mut active: ActiveSetup = serde_json::from_str(row["text"].as_str().unwrap()).unwrap();
+    let installation = airk_ipc::install_reader::read_metadata(&fixture.pointer)
+        .unwrap()
+        .unwrap();
+    active.operation.requested_by = "airkctl".into();
+    active.operation.locations = installation.record.locations.clone();
+    active.operation_sha256 = hex(&canonical(&active.operation)).parse().unwrap();
+
+    let identity = |path: &Path| match OpenedDirectory::open(path).unwrap().identity().unwrap() {
+        ObjectIdentity::Unix { device, inode } => RootIdentity::Unix { device, inode },
+        ObjectIdentity::Windows {
+            volume_serial,
+            file_id,
+        } => RootIdentity::Windows {
+            volume_serial,
+            file_id: file_id.iter().map(|byte| format!("{byte:02x}")).collect(),
+        },
+    };
+    active.authority_root = identity(fixture.pointer.parent().unwrap());
+    let locations = &active.operation.locations;
+    for (binding, path) in [
+        (&mut active.selected_roots.program, &locations.program),
+        (&mut active.selected_roots.data, &locations.data),
+        (&mut active.selected_roots.state, &locations.state),
+        (&mut active.selected_roots.cache, &locations.cache),
+        (&mut active.selected_roots.logs, &locations.logs),
+    ] {
+        let path = Path::new(path);
+        airk_ipc::endpoint::prepare_root(path).unwrap();
+        binding.initial = RootObservation::Present {
+            identity: identity(path),
+        };
+    }
+    active.target = Target::Remove {
+        installation: Box::new(installation),
+    };
+    if applied {
+        active.stage = Stage::RemovalApplied;
+        active.sequence += 1;
+        std::fs::remove_file(&fixture.pointer).unwrap();
+    }
+    active.validate().unwrap();
+    let journal = fixture.pointer.with_file_name("active-setup.json");
+    private(&journal, &canonical(&active));
+    journal
+}
+
 fn windows_signing() -> Value {
     case("records", "valid record")["signing"].clone()
 }
 
-fn accept(_: &Signing, _: &[&Path]) -> Result<(), (String, String)> {
+pub(crate) fn accept(_: &Signing, _: &[&Path]) -> Result<(), (String, String)> {
     Ok(())
 }
 
@@ -194,6 +288,234 @@ fn metadata_only_repair_observation_never_marks_a_damaged_pair_verified() {
     assert_eq!(image.pointer.program, installed.program.to_string_lossy());
 }
 
+/// The metadata reader refuses everything the full reader refuses, except
+/// content of the recorded size.
+#[test]
+fn the_metadata_reader_accepts_only_changed_content_of_the_recorded_size() {
+    type Change = fn(&Fixture);
+    let cases: [(&str, Change, Option<&str>, Option<&str>); 7] = [
+        ("unchanged", |_| {}, None, None),
+        (
+            "service image, same size",
+            |installed| {
+                private(
+                    &installed.program.join("service/airksvc.exe"),
+                    b"SERVICE IMAGE",
+                );
+            },
+            None,
+            Some("installation_unverified"),
+        ),
+        (
+            "client image, same size",
+            |installed| private(&installed.program.join("bin/airk.exe"), b"CTL IMAGE"),
+            None,
+            Some("installation_unverified"),
+        ),
+        (
+            "service image, other size",
+            |installed| {
+                private(
+                    &installed.program.join("service/airksvc.exe"),
+                    b"service image 2",
+                );
+            },
+            Some("installation_unverified"),
+            Some("installation_unverified"),
+        ),
+        (
+            "missing client image",
+            |installed| std::fs::remove_file(installed.program.join("bin/airk.exe")).unwrap(),
+            Some("installation_unverified"),
+            Some("installation_unverified"),
+        ),
+        (
+            "service image replaced by a folder",
+            |installed| {
+                let path = installed.program.join("service/airksvc.exe");
+                std::fs::remove_file(&path).unwrap();
+                std::fs::create_dir(path).unwrap();
+            },
+            Some("installation_unverified"),
+            Some("installation_unverified"),
+        ),
+        (
+            "changed record",
+            |installed| {
+                let path = installed.program.join("install-record.json");
+                let mut record = std::fs::read(&path).unwrap();
+                record.push(b' ');
+                private(&path, &record);
+            },
+            Some("install_record_digest_mismatch"),
+            Some("install_record_digest_mismatch"),
+        ),
+    ];
+    for (name, change, metadata, full) in cases {
+        let installed = fixture(windows_signing());
+        change(&installed);
+        let observed = match read_recorded(&installed.pointer) {
+            RecordedDiscovery::Recorded(recorded) => {
+                assert_eq!(recorded.version(), "1.9.0", "{name}");
+                None
+            }
+            RecordedDiscovery::Unverified { code, .. } => Some(code),
+            RecordedDiscovery::NotFound => panic!("{name}: the pointer exists"),
+        };
+        assert_eq!(observed.as_deref(), metadata, "{name}: metadata");
+        let observed = match read(&installed.pointer, accept) {
+            Discovery::Verified(_) => None,
+            Discovery::Unverified { code, .. } => Some(code),
+            Discovery::NotFound => panic!("{name}: the pointer exists"),
+        };
+        assert_eq!(observed.as_deref(), full, "{name}: full");
+    }
+    let owner = tempfile::tempdir().unwrap();
+    assert!(matches!(
+        read_recorded(&owner.path().join("AIRK/install-pointer/current.json")),
+        RecordedDiscovery::NotFound
+    ));
+}
+
+/// A folder link: a Windows junction or a Unix symbolic link.
+fn link_folder(link: &Path, target: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // A junction needs no privilege, so this case can never be skipped.
+        let made = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .creation_flags(0x0800_0000)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+/// A link that leads to the recorded bytes is still refused: the images must be
+/// plain single-named files in plain folders, from the program folder down.
+#[test]
+fn both_readers_refuse_a_linked_folder_or_image() {
+    type Change = fn(&Fixture, &Path);
+    let cases: [(&str, Change, bool); 4] = [
+        (
+            "the folder moved out and back, no link",
+            |installed, elsewhere| {
+                let folder = installed.program.join("service");
+                std::fs::rename(&folder, elsewhere).unwrap();
+                std::fs::rename(elsewhere, &folder).unwrap();
+            },
+            true,
+        ),
+        (
+            "linked program folder",
+            |installed, elsewhere| {
+                std::fs::rename(&installed.program, elsewhere).unwrap();
+                link_folder(&installed.program, elsewhere);
+                assert_eq!(
+                    std::fs::read(installed.program.join("service/airksvc.exe")).unwrap(),
+                    b"service image"
+                );
+            },
+            false,
+        ),
+        (
+            "linked service folder",
+            |installed, elsewhere| {
+                let folder = installed.program.join("service");
+                std::fs::rename(&folder, elsewhere).unwrap();
+                link_folder(&folder, elsewhere);
+                assert_eq!(
+                    std::fs::read(folder.join("airksvc.exe")).unwrap(),
+                    b"service image"
+                );
+            },
+            false,
+        ),
+        (
+            "service image with a second name",
+            |installed, elsewhere| {
+                std::fs::hard_link(installed.program.join("service/airksvc.exe"), elsewhere)
+                    .unwrap();
+            },
+            false,
+        ),
+    ];
+    for (name, change, accepted) in cases {
+        let installed = fixture(windows_signing());
+        let elsewhere = installed.program.parent().unwrap().join("elsewhere");
+        change(&installed, &elsewhere);
+        let metadata = match read_recorded(&installed.pointer) {
+            RecordedDiscovery::Recorded(_) => None,
+            RecordedDiscovery::Unverified { code, .. } => Some(code),
+            RecordedDiscovery::NotFound => panic!("{name}: the pointer exists"),
+        };
+        let full = match read(&installed.pointer, accept) {
+            Discovery::Verified(_) => None,
+            Discovery::Unverified { code, .. } => Some(code),
+            Discovery::NotFound => panic!("{name}: the pointer exists"),
+        };
+        let expected = (!accepted).then_some("installation_unverified");
+        assert_eq!(metadata.as_deref(), expected, "{name}: metadata");
+        assert_eq!(full.as_deref(), expected, "{name}: full");
+    }
+}
+
+/// A home or profile folder can be a link. The pointer and the record keep
+/// naming paths through it, and both readers find the installation there.
+#[test]
+fn both_readers_accept_a_link_above_the_program_folder() {
+    let installed = fixture(windows_signing());
+    let home = installed.program.parent().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let moved = elsewhere.path().join("home");
+    std::fs::rename(home, &moved).unwrap();
+    link_folder(home, &moved);
+    assert!(
+        std::fs::symlink_metadata(home)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+
+    match read_recorded(&installed.pointer) {
+        RecordedDiscovery::Recorded(recorded) => {
+            assert_eq!(recorded.version(), "1.9.0");
+            assert_eq!(recorded.data(), home.join("data"));
+        }
+        other => panic!("expected a recorded installation, got {other:?}"),
+    }
+    match read(&installed.pointer, accept) {
+        Discovery::Verified(verified) => {
+            assert_eq!(verified.airk, installed.program.join("service/airksvc.exe"));
+            assert_eq!(verified.airkctl, installed.program.join("bin/airk.exe"));
+        }
+        other => panic!("expected a verified installation, got {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn both_readers_refuse_an_image_that_is_a_symbolic_link() {
+    let installed = fixture(windows_signing());
+    let image = installed.program.join("service/airksvc.exe");
+    let target = installed.program.join("service/target");
+    std::fs::rename(&image, &target).unwrap();
+    std::os::unix::fs::symlink(&target, &image).unwrap();
+    assert!(matches!(
+        read_recorded(&installed.pointer),
+        RecordedDiscovery::Unverified { code, .. } if code == "installation_unverified"
+    ));
+    assert_eq!(
+        code(read(&installed.pointer, accept)),
+        "installation_unverified"
+    );
+}
+
 #[test]
 fn a_complete_installation_verifies_its_pair() {
     let installed = fixture(windows_signing());
@@ -204,71 +526,6 @@ fn a_complete_installation_verifies_its_pair() {
     assert_eq!(verified.airk, installed.program.join("service/airksvc.exe"));
     assert_eq!(verified.airkctl, installed.program.join("bin/airk.exe"));
     assert_eq!(verified.record.version, "1.9.0");
-}
-
-#[cfg(windows)]
-#[test]
-fn installed_claude_registrar_writes_the_verified_absolute_adapter_path() {
-    use crate::agents::{
-        config::hooks::HookFlavor,
-        manage::{Inputs, hooks_at},
-    };
-
-    let installed = fixture(windows_signing());
-    let settings = installed.program.join("settings.json");
-    let pointer = installed.pointer.clone();
-    let inputs = Inputs {
-        control: &installed.program,
-        version: "1.9.0",
-        airkctl: Path::new("development/airk.exe"),
-        projects: Vec::new(),
-        user: true,
-    };
-    let result = with_fixture_discovery(
-        move || read(&pointer, accept),
-        || hooks_at(&inputs, "install", false, HookFlavor::Claude, &settings),
-    )
-    .unwrap();
-    assert_eq!(result["changed"], true);
-    let saved: Value = serde_json::from_slice(&std::fs::read(settings).unwrap()).unwrap();
-    let expected = installed.program.join("bin/airk.exe");
-    assert!(expected.is_absolute());
-    let command = format!(
-        "\"{}\" hook claude-code",
-        expected.to_string_lossy().replace('\\', "/")
-    );
-    for groups in saved["hooks"].as_object().unwrap().values() {
-        assert_eq!(groups[0]["hooks"][0]["command"], command);
-    }
-}
-
-#[cfg(windows)]
-#[test]
-fn receipt_route_requires_the_verified_adapter_version_and_control_root() {
-    let installed = fixture(windows_signing());
-    let Discovery::Verified(verified) = read(&installed.pointer, accept) else {
-        panic!("expected a verified installation");
-    };
-    let control = Path::new(&verified.record.locations.state);
-    airk_ipc::endpoint::prepare_root(control).unwrap();
-    let version = &verified.record.version;
-    let executable = &verified.airkctl;
-    assert_eq!(
-        hook_receipt_service(&verified, control, executable, version),
-        Some(verified.record.executables.airk.sha256)
-    );
-    assert_eq!(
-        hook_receipt_service(&verified, control, executable, "0.0.0"),
-        None
-    );
-    assert_eq!(
-        hook_receipt_service(&verified, control, &verified.airk, version),
-        None
-    );
-    assert_eq!(
-        hook_receipt_service(&verified, &installed.program, executable, version),
-        None
-    );
 }
 
 #[test]
@@ -330,6 +587,46 @@ fn the_signature_check_sees_both_verified_images() {
             installed.program.join("service/airksvc.exe"),
         ]
     );
+}
+
+/// Both images stay open while their signatures are checked. Windows then lets
+/// others read them, and refuses to write, rename, delete or replace them.
+#[cfg(windows)]
+#[test]
+fn both_images_stay_as_hashed_until_the_signature_check_ends() {
+    let installed = fixture(windows_signing());
+    let root = installed.program.parent().unwrap();
+    let (spare, moved) = (root.join("spare"), root.join("moved"));
+    std::fs::write(&spare, b"SERVICE IMAGE").unwrap();
+    let attempts = |image: &Path| {
+        [
+            std::fs::OpenOptions::new().write(true).open(image).is_ok(),
+            std::fs::rename(image, &moved).is_ok(),
+            std::fs::rename(&spare, image).is_ok(),
+            std::fs::remove_file(image).is_ok(),
+        ]
+    };
+    let checked = std::cell::Cell::new(0);
+    let outcome = read(&installed.pointer, |_: &Signing, images: &[&Path]| {
+        for image in images {
+            assert_eq!(attempts(image), [false; 4], "{}", image.display());
+            let content: &[u8] = match image.file_name().unwrap().to_str().unwrap() {
+                "airk.exe" => b"ctl image",
+                _ => b"service image",
+            };
+            assert_eq!(std::fs::read(image).unwrap(), content);
+            checked.set(checked.get() + 1);
+        }
+        Ok(())
+    });
+    assert!(matches!(outcome, Discovery::Verified(_)));
+    assert_eq!(checked.get(), 2);
+    // The check has ended, so the same steps succeed again.
+    let image = installed.program.join("service/airksvc.exe");
+    assert!(std::fs::OpenOptions::new().write(true).open(&image).is_ok());
+    std::fs::rename(&image, &moved).unwrap();
+    std::fs::rename(&spare, &image).unwrap();
+    std::fs::remove_file(&image).unwrap();
 }
 
 #[test]

@@ -1,0 +1,313 @@
+{
+  "$defs": {
+    "HitKind": {
+      "description": "What kind of hit a result is.",
+      "enum": [
+        "definition",
+        "reference",
+        "file",
+        "text"
+      ],
+      "type": "string"
+    },
+    "MatchMode": {
+      "description": "How a query's text must match.",
+      "oneOf": [
+        {
+          "enum": [
+            "terms"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "phrase",
+          "description": "Contiguous text.",
+          "type": "string"
+        },
+        {
+          "const": "exact",
+          "description": "One identifier or requirement ID.",
+          "type": "string"
+        }
+      ]
+    },
+    "ResultCategory": {
+      "description": "One category per result, declared in display order. A test is `Tests`\nwhatever its language, and an unclassified file is `Misc`.",
+      "enum": [
+        "code",
+        "tests",
+        "configuration",
+        "documents",
+        "misc"
+      ],
+      "type": "string"
+    },
+    "ResultFilters": {
+      "additionalProperties": false,
+      "description": "Values in one list combine with OR, lists combine with AND, and an excluded\nvalue wins. An empty list does not filter. Extensions are literal, lower-case\nfile-name suffixes that start with a dot, such as `.d.ts`. They are compared\nwithout regard to case.",
+      "properties": {
+        "categories": {
+          "items": {
+            "$ref": "#/$defs/ResultCategory"
+          },
+          "type": "array"
+        },
+        "exclude_categories": {
+          "items": {
+            "$ref": "#/$defs/ResultCategory"
+          },
+          "type": "array"
+        },
+        "exclude_extensions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "extensions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "languages": {
+          "description": "Exact indexed language labels.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "SearchExpressionError": {
+      "additionalProperties": false,
+      "description": "Neutral guidance. A parse range is zero-based, half-open UTF-8 bytes.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/SearchExpressionErrorCode"
+        },
+        "end": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "field": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SearchExpressionField"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "replacement": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "SearchExpressionErrorCode": {
+      "enum": [
+        "too_long",
+        "missing_target",
+        "invalid_target",
+        "too_many_terms",
+        "expected_space",
+        "invalid_word",
+        "invalid_escape",
+        "unterminated_quote",
+        "reserved_word",
+        "not_case",
+        "invalid_negation",
+        "unknown_key",
+        "missing_value",
+        "invalid_value",
+        "duplicate_value",
+        "too_many_values",
+        "unrepresentable"
+      ],
+      "type": "string"
+    },
+    "SearchExpressionField": {
+      "enum": [
+        "query",
+        "match",
+        "kind",
+        "language",
+        "type",
+        "ext",
+        "exclude_type",
+        "exclude_ext"
+      ],
+      "type": "string"
+    },
+    "SearchExpressionFields": {
+      "additionalProperties": false,
+      "description": "The part of SearchInput supplied by an expression or the query builder.",
+      "properties": {
+        "filters": {
+          "$ref": "#/$defs/ResultFilters",
+          "default": {}
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HitKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "match": {
+          "$ref": "#/$defs/MatchMode",
+          "default": "terms"
+        },
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query",
+        "match",
+        "kind",
+        "filters"
+      ],
+      "type": "object"
+    },
+    "SearchExpressionReply": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bytes": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "expr": {
+              "type": "string"
+            },
+            "fields": {
+              "$ref": "#/$defs/SearchExpressionFields"
+            }
+          },
+          "required": [
+            "expr",
+            "bytes",
+            "fields"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "error": {
+              "$ref": "#/$defs/SearchExpressionError"
+            }
+          },
+          "required": [
+            "error"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SearchExpressionRequest": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "expr": {
+              "type": "string"
+            },
+            "op": {
+              "const": "parse",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "expr"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fields": {
+              "$ref": "#/$defs/SearchExpressionFields"
+            },
+            "op": {
+              "const": "format",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "fields"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "expression_vocabulary": {
+    "keys": [
+      "match",
+      "kind",
+      "language",
+      "type",
+      "ext"
+    ],
+    "kind": [
+      "definition",
+      "reference",
+      "file",
+      "text"
+    ],
+    "match": [
+      "terms",
+      "phrase",
+      "exact"
+    ],
+    "type": [
+      "code",
+      "tests",
+      "configuration",
+      "documents",
+      "misc"
+    ]
+  },
+  "roots": [
+    "SearchExpressionRequest",
+    "SearchExpressionReply"
+  ],
+  "search_expression_contract": 1,
+  "title": "AIRK search expression contract"
+}

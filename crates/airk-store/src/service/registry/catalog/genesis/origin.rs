@@ -42,7 +42,7 @@ pub fn preflight_managed_origin(origin: &ManagedGenesisOrigin) -> Result<()> {
         nonce: origin.operation,
         installer_identity: origin.installer_identity,
         catalog: super::super::CatalogState {
-            schema: 12,
+            schema: airk_core::index_catalog::REGISTRY_SCHEMA,
             namespace: origin.namespace,
             revision: airk_core::index_catalog::CatalogRevision::INITIAL.next()?,
             activated: false,
@@ -50,40 +50,26 @@ pub fn preflight_managed_origin(origin: &ManagedGenesisOrigin) -> Result<()> {
             authority_contract: 1,
             policy_contract: 0,
             upgrade_id: origin.operation,
-            legacy_schema_digest: digest,
-            backup_digest: digest,
+            schema_digest: digest,
+            origin_digest: digest,
         },
         layout_digest: digest,
         basis: activation::AuthorityV1Basis::FreshGenesis {
             operation: origin.operation,
-            legacy_data_digest: digest,
+            data_digest: digest,
             coordinator_origin_digest: Some(origin.digest()?),
         },
     };
     let template = GenesisReceipt {
-        schema: 1,
+        schema: super::RECEIPT_SCHEMA,
         root: origin.control.clone(),
         namespace: origin.namespace,
         operation: origin.operation,
         installer_identity: origin.installer_identity,
-        legacy_schema_digest: digest,
-        legacy_data_digest: digest,
+        schema_digest: digest,
+        data_digest: digest,
         coordinator_origin: Some(origin.clone()),
         stage: GenesisStage::Activating,
-        backups: (0..super::backup::MAX_ATTEMPTS)
-            .map(|slot| super::backup::BackupAttempt {
-                slot: slot as u8,
-                file_identity: Some(super::backup::FileIdentity {
-                    platform: "windows".into(),
-                    volume: u64::MAX,
-                    file: u64::MAX,
-                }),
-                bytes: Some(u64::MAX),
-                sha256: Some(digest),
-                complete: false,
-                abandoned: false,
-            })
-            .collect(),
         authority_v1: Some(activation::AuthorityV1ActivationRecord {
             readiness: activation::AuthorityV1ReadinessEvidence {
                 candidate,

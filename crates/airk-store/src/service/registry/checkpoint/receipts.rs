@@ -11,9 +11,6 @@ pub(super) fn capture_operation_receipts(
     connection: &Connection,
     snapshot: &mut CheckpointSnapshot,
 ) -> Result<()> {
-    if !table(snapshot, "index_operation_receipts") {
-        return Ok(());
-    }
     let mut statement = connection.prepare(&format!("SELECT id,kind,stage,revision,length(payload),substr(payload,1,65537) FROM index_operation_receipts ORDER BY id LIMIT {}", MAX_ROWS + 1))?;
     let mut rows = statement.query([])?;
     let mut count = 0;

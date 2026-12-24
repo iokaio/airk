@@ -49,7 +49,7 @@ AIRK 1.2 validates current remembered evidence; it does not retain observed publ
 
 Duplicate selectors preserve ordinals. Complete serialized validation records count toward `max_bytes`; framing is additional. Too-small record budgets fail explicitly. Cursors bind the exact current head, selectors, scope and options. A changed head/filter returns `cursor_expired` with no evidence fallback. Similarity requests report unavailable suggestions.
 
-Freshness is a separate scheduler observation with requested/completed/running watermarks, timestamp and bounded errors. It never proves live files match indexed evidence; `live_source_verified` remains false.
+[Index freshness](../../architecture/service/service-freshness.md) is a separate answer about the whole indexed folder. It does not prove that a cited file still matches its indexed text.
 
 ## Conditional reads
 

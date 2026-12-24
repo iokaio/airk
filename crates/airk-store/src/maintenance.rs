@@ -1175,31 +1175,6 @@ fn intent_paths(store: &FileStore) -> Result<Vec<std::path::PathBuf>> {
     Ok(paths)
 }
 
-pub(crate) fn intent_tokens(directory: &Path) -> Result<Vec<RevisionToken>> {
-    let store = FileStore::new(directory);
-    let mut tokens = Vec::new();
-    for path in intent_paths(&store)? {
-        let intent =
-            read_json::<MaintenanceIntent>(&path)?.context("missing maintenance intent")?;
-        ensure!(
-            intent.version == 1
-                && path == intent_path(&store, &intent.token)
-                && intent.token == intent.receipt.token
-                && intent.id
-                    == framed_digest(
-                        b"retirement-intent/1",
-                        &[&serde_json::to_vec(&intent.receipt)?]
-                    ),
-            "invalid maintenance intent during lifecycle operation"
-        );
-        tokens.push(intent.token);
-    }
-    Ok(tokens)
-}
-pub(crate) fn legacy_intent_revisions(directory: &Path) -> Result<Vec<String>> {
-    legacy::revisions(&FileStore::new(directory))
-}
-
 fn preview(
     store: &FileStore,
     proposed: Option<&RetentionPolicy>,

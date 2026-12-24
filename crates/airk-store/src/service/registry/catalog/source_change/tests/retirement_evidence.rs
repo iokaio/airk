@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::super::{IndexPurgeRefused, operations::index_record, setup::IndexSetupConflict};
 use super::*;
+use airk_core::catalog_management::CatalogItem;
 
 fn retire_request(
     registry: &mut ServiceRegistry,
@@ -47,7 +49,8 @@ fn retired_index_name_is_available_before_backing_cleanup() -> Result<()> {
         .context("retired definition missing before cleanup")?;
     assert!(retired.index.tombstone);
     assert_eq!(retired.index.name, "Source fixture");
-    assert!(!registry.pending_project_removals(None, 1)?.is_empty());
+    assert_eq!(retired.index.index_data, Some(RemovedIndexData::Retained));
+    assert!(registry.pending_project_removals(None, 1)?.is_empty());
 
     let base = temp.path().canonicalize()?;
     let (namespace, epoch) = registry.request_epoch()?;
@@ -75,6 +78,8 @@ fn retired_index_name_is_available_before_backing_cleanup() -> Result<()> {
         }],
         registration,
         setup_watch: false,
+        exclusions: vec![],
+        moves: None,
     };
     registry.preflight_index_setup_name(&setup)?;
     let reservation = registry.reserve_index_setup(&setup)?;
@@ -111,10 +116,15 @@ fn full_native_retirement_evidence_preserves_pending_source_state_and_current_cl
         nonce: Incarnation::from_bytes([107; 16]),
     };
     unrelated.expected_catalog_revision = retired.metadata.catalog_revision;
-    unrelated.operation = CatalogOperation::CreateProject {
-        id: airk_core::index_catalog::QueryProjectId::from_identity(Incarnation::from_bytes(
-            [108; 16],
-        )),
+    let group =
+        airk_core::index_catalog::QueryProjectId::from_identity(Incarnation::from_bytes([108; 16]));
+    registry.connection.execute(
+        "INSERT INTO query_projects VALUES(?1,'Reviewed',1,1,1)",
+        [group.to_string()],
+    )?;
+    unrelated.operation = CatalogOperation::RenameProject {
+        id: group,
+        expected_definition_revision: CatalogRevision::INITIAL,
         name: "Current native clock".into(),
     };
     let preview = registry.catalog_preview(&unrelated)?.identity()?;
@@ -262,27 +272,7 @@ fn native_retirement_evidence_rejects_ambiguous_full_saved_lineage() -> Result<(
 
 #[test]
 fn completed_native_purge_preserves_retirement_evidence_across_new_same_root_setup() -> Result<()> {
-    completed_purge_preserves_retirement_evidence(false)
-}
-
-#[test]
-fn schema13_native_purge_preserves_retirement_evidence_across_new_same_root_setup() -> Result<()> {
-    completed_purge_preserves_retirement_evidence(true)
-}
-
-fn completed_purge_preserves_retirement_evidence(promote: bool) -> Result<()> {
     let (temp, mut registry, original) = fixture()?;
-    if promote {
-        let tx = registry.connection.unchecked_transaction()?;
-        crate::service::registry::runtime_contract::arm_in_transaction(&tx)?;
-        tx.commit()?;
-        assert_eq!(
-            registry
-                .connection
-                .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
-            crate::service::registry::runtime_contract::IN_PROCESS_SCHEMA
-        );
-    }
     let request = retire_request(&mut registry, &original)?;
     let index = id(&request);
     let retired = apply(&mut registry, &request)?;
@@ -297,6 +287,7 @@ fn completed_purge_preserves_retirement_evidence(promote: bool) -> Result<()> {
 
     // Actual owning cleanup, including its native ancestor-absence proof and
     // committed removed-project identity. No fabricated null FK or cleanup row.
+    super::super::super::fixture::purge(&mut registry, index)?;
     assert!(registry.purge_removed_project_turn(backing.binding)?);
     let pointer: Option<String> = registry.connection.query_row(
         "SELECT active_registration FROM index_definitions WHERE id=?1",
@@ -308,7 +299,14 @@ fn completed_purge_preserves_retirement_evidence(promote: bool) -> Result<()> {
     let after = registry
         .catalog_index_retirement_evidence(index)?
         .context("completed cleanup lost canonical retirement proof")?;
-    assert_eq!(before.index, after.index);
+    assert_eq!(before.index.index_data, Some(RemovedIndexData::Retained));
+    assert_eq!(
+        airk_core::index_catalog::IndexDefinition {
+            index_data: None,
+            ..before.index.clone()
+        },
+        after.index
+    );
     assert_eq!(after.retirement, retired);
     assert_eq!(after.retirement, before.retirement);
     after.validate()?;
@@ -349,6 +347,8 @@ fn completed_purge_preserves_retirement_evidence(promote: bool) -> Result<()> {
             owner: true,
         }],
         setup_watch: false,
+        exclusions: vec![],
+        moves: None,
     };
     let reserved = registry.reserve_index_setup(&setup)?;
     assert!(!registry.project_was_removed(backing.binding)?);
@@ -387,7 +387,9 @@ fn completed_purge_preserves_retirement_evidence(promote: bool) -> Result<()> {
             prepared_digest: prepared.preparation.as_ref().unwrap().digest,
             expected_catalog_revision: prepared.catalog_revision,
             expected_source_revision: prepared.source_revision,
+            exclusions: None,
         },
+        None,
     )?;
     assert_eq!(ready.stage, SetupStage::Ready);
     assert_eq!(
@@ -472,6 +474,7 @@ fn policy_retirement_cleanup_keeps_strict_retained_registration_evidence() -> Re
     registry.catalog_apply_fenced(&change, preview, intent.prepared_digest)?;
     let request = retire_request(&mut registry, &original)?;
     let retired = apply(&mut registry, &request)?;
+    super::super::super::fixture::purge(&mut registry, index)?;
     assert!(registry.purge_removed_project_turn(definition.backing.binding)?);
     let evidence = registry
         .catalog_index_retirement_evidence(index)?
@@ -504,6 +507,7 @@ fn historical_purged_registration_requires_exact_surviving_cleanup_marker() -> R
         .unwrap()
         .index
         .backing;
+    super::super::super::fixture::purge(&mut registry, index)?;
     assert!(registry.purge_removed_project_turn(backing.binding)?);
     // Model only the old implementation's final SQL deletion after actual purge;
     // the positive cleanup marker was produced by the real owning transaction.
@@ -595,6 +599,7 @@ fn acknowledged_retirement_cleanup_deletes_the_tombstone_and_frees_its_fence() -
     assert!(registry.catalog_index_retirement_evidence(index)?.is_some());
 
     // The owning cleanup commits and records the cleanup identity.
+    super::super::super::fixture::purge(&mut registry, index)?;
     assert!(registry.purge_removed_project_turn(backing.binding)?);
     assert!(registry.project_was_removed(backing.binding)?);
     prune_pass(&mut registry)?;
@@ -618,5 +623,281 @@ fn acknowledged_retirement_cleanup_deletes_the_tombstone_and_frees_its_fence() -
     assert!(super::super::super::record_pruning::prune_receipts(&tx, 0)? >= 1);
     tx.commit()?;
     assert!(!exists(&registry, receipt, &fence)?);
+    Ok(())
+}
+
+/// The refusal that a purge review gives in the present state.
+fn purge_refusal(registry: &mut ServiceRegistry, index: IndexId) -> Result<IndexPurgeRefused> {
+    let request = super::super::super::fixture::purge_request(registry, index, 92)?;
+    let error = registry
+        .catalog_preview(&request)
+        .expect_err("nothing to purge");
+    error
+        .downcast_ref::<IndexPurgeRefused>()
+        .copied()
+        .context("an untyped purge refusal")
+}
+
+#[test]
+fn a_removed_folder_keeps_its_index_until_a_reviewed_purge() -> Result<()> {
+    let (_temp, mut registry, original) = fixture()?;
+    let request = retire_request(&mut registry, &original)?;
+    let index = id(&request);
+    assert_eq!(
+        purge_refusal(&mut registry, index)?,
+        IndexPurgeRefused::NotRemoved
+    );
+    let backing = index_record(&registry.connection, index)?.backing;
+    let data = std::path::Path::new(&backing.data_root);
+    std::fs::create_dir_all(data)?;
+    crate::service::data_scope::bind(data, &registry.root, registry.incarnation()?)?;
+    drop(crate::service::collection::Collection::initialize(
+        data,
+        &backing.root,
+        &backing.collection,
+        Incarnation::from_bytes([61; 16]),
+    )?);
+    let directory = data.join("collections-1.4").join(&backing.collection);
+    let owner = directory.join("service-owner.json");
+    let source = std::path::Path::new(&backing.root).join("preserved.txt");
+    std::fs::write(&source, b"never touched")?;
+
+    apply(&mut registry, &request)?;
+    // Nothing is scheduled for deletion, however often the owner looks.
+    assert!(registry.pending_project_removals(None, 32)?.is_empty());
+    assert!(registry.purge_removed_project_turn(backing.binding)?);
+    assert!(owner.is_file());
+    assert!(!registry.project_was_removed(backing.binding)?);
+    let removed = index_record(&registry.connection, index)?;
+    assert_eq!(removed.index_data, Some(RemovedIndexData::Retained));
+
+    // The review counts exactly the files of this index.
+    let mut expected = (0, 0);
+    let mut pending = vec![directory.clone()];
+    while let Some(path) = pending.pop() {
+        for entry in std::fs::read_dir(path)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                pending.push(entry.path());
+            } else {
+                expected.0 += 1;
+                expected.1 += entry.metadata()?.len();
+            }
+        }
+    }
+    assert!(expected.0 > 0 && expected.1 > 0);
+    let purge = super::super::super::fixture::purge_request(&mut registry, index, 93)?;
+    let preview = registry.catalog_preview(&purge)?;
+    assert_eq!(
+        serde_json::to_value(&preview.retained_index)?,
+        serde_json::json!([{
+            "data_root": backing.data_root,
+            "collection": backing.collection,
+            "files": expected.0,
+            "bytes": expected.1,
+            "complete": true,
+        }])
+    );
+    assert!(preview.file_data_changes && !preview.authority_fence_required);
+    let [CatalogItem::Index(before)] = preview.before.as_slice() else {
+        anyhow::bail!("purge review before");
+    };
+    let [CatalogItem::Index(after)] = preview.after.as_slice() else {
+        anyhow::bail!("purge review after");
+    };
+    assert_eq!(before.index_data, Some(RemovedIndexData::Retained));
+    assert_eq!(after.index_data, Some(RemovedIndexData::Purging));
+    assert_eq!(before.definition_revision, after.definition_revision);
+    // A review writes nothing, and one that no longer matches is refused.
+    assert!(registry.pending_project_removals(None, 32)?.is_empty());
+    let extra = directory.join("written-after-the-review");
+    std::fs::write(&extra, b"1")?;
+    assert!(registry.catalog_apply(&purge, preview.identity()?).is_err());
+    assert!(registry.pending_project_removals(None, 32)?.is_empty());
+    std::fs::remove_file(&extra)?;
+
+    let receipt = registry.catalog_apply(&purge, preview.identity()?)?;
+    assert!(!receipt.authority_fence_required);
+    assert_eq!(
+        registry.catalog_apply(&purge, preview.identity()?)?,
+        receipt
+    );
+    assert_eq!(
+        registry.pending_project_removals(None, 32)?,
+        std::slice::from_ref(&backing)
+    );
+    assert_eq!(
+        purge_refusal(&mut registry, index)?,
+        IndexPurgeRefused::Pending
+    );
+    for _ in 0..16 {
+        if registry.purge_removed_project_turn(backing.binding)? {
+            break;
+        }
+    }
+    assert!(!owner.try_exists()?);
+    assert!(registry.project_removal_complete(backing.binding)?);
+    assert_eq!(index_record(&registry.connection, index)?.index_data, None);
+    assert_eq!(
+        purge_refusal(&mut registry, index)?,
+        IndexPurgeRefused::AlreadyPurged
+    );
+    assert_eq!(std::fs::read(&source)?, b"never touched");
+    // Later cleanup of the history may drop the definition as well.
+    prune_pass(&mut registry)?;
+    let gone = CatalogRequest {
+        expected_catalog_revision: super::super::super::state(&registry.connection)?.revision,
+        key: RequestKey {
+            nonce: Incarnation::from_bytes([94; 16]),
+            ..purge.key.clone()
+        },
+        ..purge
+    };
+    let error = registry
+        .catalog_preview(&gone)
+        .expect_err("the definition is gone");
+    assert_eq!(
+        error.downcast_ref::<IndexPurgeRefused>(),
+        Some(&IndexPurgeRefused::AlreadyPurged),
+        "{error:#}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_folder_that_is_gone_from_the_disk_is_cleaned_up_without_a_purge() -> Result<()> {
+    let (_temp, mut registry, original) = fixture()?;
+    let mut request = retire_request(&mut registry, &original)?;
+    let index = id(&request);
+    let binding = index_record(&registry.connection, index)?.backing.binding;
+    let (registration_epoch, configuration_epoch): (i64, i64) = registry.connection.query_row(
+        "SELECT p.epoch,coalesce((SELECT configuration_epoch FROM service_watch WHERE project=p.binding),0) FROM projects p WHERE p.binding=?1",
+        [binding.to_string()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let CatalogOperation::RetireIndex { reason, .. } = &mut request.operation else {
+        unreachable!()
+    };
+    *reason = IndexRetirementReason::ConfirmedMissingSource {
+        registration_epoch: u64::try_from(registration_epoch)?,
+        configuration_epoch: u64::try_from(configuration_epoch)?,
+    };
+    apply(&mut registry, &request)?;
+    assert_eq!(registry.pending_project_removals(None, 32)?.len(), 1);
+    assert_eq!(
+        purge_refusal(&mut registry, index)?,
+        IndexPurgeRefused::Pending
+    );
+    Ok(())
+}
+
+#[test]
+fn retained_storage_refuses_a_new_folder_until_it_is_purged() -> Result<()> {
+    use airk_core::catalog_setup::{IndexSetupRequest, SetupSource};
+
+    let (temp, mut registry, original) = fixture()?;
+    let retirement = retire_request(&mut registry, &original)?;
+    let index = id(&retirement);
+    apply(&mut registry, &retirement)?;
+    let backing = index_record(&registry.connection, index)?.backing;
+    let other = temp.path().canonicalize()?.join("extra");
+    // The same folder again, and another folder with the same storage.
+    for root in [backing.root.clone(), other.to_str().unwrap().to_owned()] {
+        let (namespace, epoch) = registry.request_epoch()?;
+        let setup = IndexSetupRequest {
+            caller: retirement.caller,
+            key: RequestKey {
+                namespace,
+                epoch,
+                nonce: Incarnation::from_bytes([95; 16]),
+            },
+            expected_catalog_revision: super::super::super::state(&registry.connection)?.revision,
+            name: "Again".into(),
+            registration: ProjectRegistration::new(
+                root.clone(),
+                backing.data_root.clone(),
+                backing.collection.clone(),
+            )?,
+            sources: vec![SetupSource {
+                canonical_path: root,
+                aliases: vec![],
+                owner: true,
+            }],
+            setup_watch: false,
+            exclusions: vec![],
+            moves: None,
+        };
+        for error in [
+            registry.preflight_index_setup_storage(&setup).unwrap_err(),
+            registry.reserve_index_setup(&setup).unwrap_err(),
+        ] {
+            assert_eq!(
+                error.downcast_ref::<IndexSetupConflict>(),
+                Some(&IndexSetupConflict::RetainedStorage),
+                "{error:#}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The turn proves whose files these are before it changes anything, also the
+/// share of the storage limit that the folder had.
+#[test]
+fn a_collection_of_another_owner_keeps_its_files_and_its_storage_limit() -> Result<()> {
+    let (_temp, mut registry, original) = fixture()?;
+    let request = retire_request(&mut registry, &original)?;
+    let index = id(&request);
+    let backing = index_record(&registry.connection, index)?.backing;
+    let data = std::path::Path::new(&backing.data_root);
+    std::fs::create_dir_all(data)?;
+    crate::service::data_scope::bind(data, &registry.root, registry.incarnation()?)?;
+    drop(crate::service::collection::Collection::initialize(
+        data,
+        &backing.root,
+        &backing.collection,
+        Incarnation::from_bytes([62; 16]),
+    )?);
+    let quota = crate::quota::Quota::open_service(data)?;
+    let mut limits = quota.policy()?;
+    limits
+        .collections
+        .insert(backing.collection.clone(), 64 << 20);
+    quota.configure(limits.clone())?;
+    apply(&mut registry, &request)?;
+    super::super::super::fixture::purge(&mut registry, index)?;
+
+    let owner = data
+        .join("collections-1.4")
+        .join(&backing.collection)
+        .join("service-owner.json");
+    let ours = std::fs::read(&owner)?;
+    let mut foreign: serde_json::Value = serde_json::from_slice(&ours)?;
+    foreign["collection"] = "another".into();
+    let foreign = serde_json::to_vec(&foreign)?;
+    std::fs::write(&owner, &foreign)?;
+    assert!(
+        registry
+            .purge_removed_project_turn(backing.binding)
+            .is_err()
+    );
+    assert_eq!(std::fs::read(&owner)?, foreign);
+    assert_eq!(
+        quota.policy()?.collections.get(&backing.collection),
+        limits.collections.get(&backing.collection)
+    );
+    std::fs::write(&owner, ours)?;
+    for _ in 0..16 {
+        if registry.purge_removed_project_turn(backing.binding)? {
+            break;
+        }
+    }
+    assert!(!owner.try_exists()?);
+    assert!(
+        !quota
+            .policy()?
+            .collections
+            .contains_key(&backing.collection)
+    );
     Ok(())
 }

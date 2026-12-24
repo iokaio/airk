@@ -623,7 +623,7 @@ mod tests {
     fn native_slabs_and_notebook_domains_keep_original_boundaries() -> Result<()> {
         let mut native = extract(
             "original.txt",
-            "page one\npage two\n",
+            "slide 1.\nslide 2.\n",
             IndexDetail::Detailed,
         )?;
         native.chunks = vec![
@@ -631,14 +631,14 @@ mod tests {
                 span: LocalSpan { start: 0, end: 9 },
                 start_line: 1,
                 end_line: 1,
-                location: DocumentLocation::Page { number: 1 },
+                location: DocumentLocation::Slide { number: 1 },
                 region: None,
             },
             airk_core::extraction::LocalChunk {
                 span: LocalSpan { start: 9, end: 18 },
                 start_line: 2,
                 end_line: 2,
-                location: DocumentLocation::Page { number: 2 },
+                location: DocumentLocation::Slide { number: 2 },
                 region: None,
             },
         ];

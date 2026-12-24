@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Presentation transport only. Native payloads retain the generated I3 envelope.
 import type { ParsedResponse } from '../../admin/src/envelope';
-import type { Operation } from '../../vscode/src/adminUiContract';
+import type { Operation } from '../../admin/src/operations';
 import type { MutationPreparation } from '../../contracts-gen/i3';
 
 export type ApiResult = ParsedResponse | { kind: 'no_session' };

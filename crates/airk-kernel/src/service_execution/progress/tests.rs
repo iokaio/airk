@@ -27,27 +27,6 @@ fn tracker(now: Instant) -> Result<Tracker, anyhow::Error> {
     ))
 }
 #[test]
-fn long_semantic_preparation_advances_without_claiming_committed_coverage() -> anyhow::Result<()> {
-    let start = Instant::now();
-    let mut tracker = tracker(start)?;
-    for seconds in [120, 400, 700, 1000] {
-        let now = start + Duration::from_secs(seconds);
-        tracker.semantic_prepared(now);
-        assert_eq!(tracker.watchdog(now), (false, false));
-    }
-    let snapshot = tracker.snapshot(start + Duration::from_secs(1001));
-    assert_eq!(snapshot.last_advance_age_ms, Some(1000));
-    assert_eq!(snapshot.publications, 0);
-    assert_eq!(snapshot.committed_changes, 0);
-    assert_eq!(snapshot.completed_semantic_units, None);
-    assert_eq!(
-        tracker.watchdog(start + Duration::from_secs(1600)),
-        (true, false)
-    );
-    Ok(())
-}
-
-#[test]
 fn resource_wait_and_overlapping_pause_do_not_trigger_stall_or_invent_progress()
 -> anyhow::Result<()> {
     let start = Instant::now();
@@ -159,5 +138,51 @@ fn pause_excludes_idle_time_and_only_actual_boundaries_advance_counts() -> anyho
         !later.paused,
         "a late control pulse changed a terminal work observation"
     );
+    Ok(())
+}
+
+#[test]
+fn file_reading_keeps_its_phases_and_publication_count() -> anyhow::Result<()> {
+    let now = Instant::now();
+    let mut tracker = tracker(now)?;
+    tracker.indexed(
+        &IndexProgress {
+            phase: "scan_started",
+            ..Default::default()
+        },
+        now,
+    );
+    assert_eq!(tracker.snapshot(now).phase, WorkPhase::Discovering);
+
+    tracker.capture(now);
+    tracker.extracted(now);
+    tracker.phase(WorkPhase::Preparing, now);
+    tracker.prepared(1, now);
+    assert_eq!(tracker.snapshot(now).phase, WorkPhase::Preparing);
+
+    tracker.phase(WorkPhase::Publishing, now);
+    tracker.committed(1, now);
+    let published = tracker.snapshot(now);
+    assert_eq!(published.phase, WorkPhase::Publishing);
+    assert_eq!(published.publications, 1);
+
+    tracker.indexed(
+        &IndexProgress {
+            phase: "base_coverage_complete",
+            committed_artifacts: 1,
+            total_artifacts: Some(1),
+            ..Default::default()
+        },
+        now,
+    );
+    let coverage = tracker.snapshot(now);
+    assert_eq!(coverage.phase, WorkPhase::Preparing);
+    assert_eq!(coverage.captured_files, 1);
+    assert_eq!(coverage.extracted_files, 1);
+    assert_eq!(coverage.prepared_changes, 1);
+    assert_eq!(coverage.committed_changes, 1);
+    assert_eq!(coverage.publications, 1);
+    assert_eq!(coverage.indexed_files, Some(1));
+    assert_eq!(coverage.total_files, Some(1));
     Ok(())
 }

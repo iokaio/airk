@@ -27,7 +27,7 @@ Release state and qualification evidence are in the
 | airk-core | Artifact, query, fact and citation contracts; transport-neutral service, catalog and read contracts; storage and embedding traits | None |
 | airk-process | Native owned-process containment and confirmed descendant cleanup, bounded native commands, per-user folders, detached spawn and the remove-only OS certificate-trust adapter that retires the CA an HTTPS build installed (local trust plan C), so `airk` and the service share one implementation; no indexing or service policy | None |
 | airk-ingest | Ignore-aware discovery, hashing, native grammars, document extraction and chunking | core, process |
-| airk-store | Content-addressed sources and extractions; authenticated SQLite catalogs, FTS5, postings and graph records; the service registry and index catalog; usage ledgers, durable intents, locks, quotas, relocation and current-object cleanup; Windows optional-asset deletion reuses Process opened-object mutation and default-stream proof | core, process (Windows raw cleanup only) |
+| airk-store | Content-addressed sources and extractions; authenticated SQLite catalogs, FTS5, postings and graph records; the service registry and index catalog; usage ledgers, durable intents, locks, quotas and current-object cleanup; Windows optional-asset deletion reuses Process opened-object mutation and default-stream proof | core, process (Windows raw cleanup only) |
 | airk-retrieval | Local Candle CPU and word-vector inference, the embedded qualified model catalog, mutable DiskANN algorithms and retrieval primitives; process supplies the host's usable physical-core observation for explicit execution fits | core, process |
 | airk-kernel | Collection-scoped publication, retrieval and rank fusion, response budgets, coverage, scheduling, usage and maintenance services, and the Workbench plan runner | core, ingest, store, retrieval |
 | airk-mcp | MCP schemas, the official SDK transport, canonical read handlers and result conversion | core, kernel |
@@ -75,7 +75,6 @@ The temporary processes are:
 - one window helper per VS Code window (`airk session` after the split;
   the extension moves to it in split Phase 6);
 - CLI and installer one-shots;
-- at most one isolated PDF parser child;
 - a user-opened `tools shell`.
 
 See [process ownership](process-model.md).
@@ -97,7 +96,6 @@ flowchart TD
     end
     W --> D[Independent collection storage]
     W --> R[Bounded evidence and original locations]
-    W -. one at a time .-> F[Short-lived PDF parser child]
 ~~~
 
 - **Ingress.** `airk-cli` owns the plain-HTTP loopback listener (`127.0.0.1`
@@ -151,7 +149,7 @@ reads.
   [current index runtime](current-index-runtime.md) and
   [service publication](service/service-publication.md).
 - **Scheduling.** Kernel owns admission and traversal, and the native CLI owns
-  supervision of the in-process owners and the PDF parser child. See [service source watching](service/service-source-watching.md)
+  supervision of the in-process owners. See [service source watching](service/service-source-watching.md)
   and [service maintenance](service/service-maintenance.md).
 - **Usage.** Usage reporting uses Core contracts, a bounded store ledger and
   kernel estimation. It keeps no query or source content and sends no external

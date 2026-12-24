@@ -156,13 +156,18 @@ class SplitServiceMacInstaller(unittest.TestCase):
                 files = package.split_installer_files(SPLIT_VERSION, target, *pins, 12)
                 script = files["Install AIRK.command"].decode()
                 readme = files["README.txt"].decode()
+                instructions = files["GUIDE.txt"].decode("ascii")
                 self.assertNotIn("@@", script + readme)
+                self.assertNotIn("@VERSION@", instructions)
+                self.assertIn(f"AIRK {SPLIT_VERSION}", instructions)
+                self.assertIn("If you already installed the VS Code extension", instructions)
                 for name, pin in zip(("inventory_sha256", "roster_sha256", "airk_sha256"), pins):
                     self.assertIn(f"{name}='{pin}'", script)
                 self.assertIn("file_count='12'", script)
                 self.assertIn(f'"$(/usr/bin/uname -m)" == "{architecture}"', script)
                 self.assertIn('"requested_by":"dmg"', script)
-                first_native = script.index('run_setup "$image" --plan')
+                first_native = script.index("run_placement_review ||")
+                self.assertIn('--plan --managed-placement-review', script)
                 for check in ("/usr/bin/codesign --verify --strict", "/usr/bin/shasum -a 256 -c -s payload.sha256",
                               '"$airk_sha256"', '"$inventory_sha256"', "-links +1"):
                     self.assertLess(script.index(check), first_native, check)
@@ -170,8 +175,10 @@ class SplitServiceMacInstaller(unittest.TestCase):
                 for absent in ("sudo", "python", ".vsix", ".zshrc", ".bash_profile", "runtime-source"):
                     self.assertNotIn(absent, script)
                 self.assertIn("SMAppService agent", readme)
-                self.assertIn("login_consent_required", readme)
-                self.assertIn("Headless installation skips login startup", readme)
+                self.assertIn("permission, allow AIRK in System Settings under General, then Login Items.", readme)
+                self.assertEqual(script.count("airk_finish() ("), 1)
+                self.assertIn('airk_finish "$version" "$airkctl" "$linked_cli" "$invoking_path" "$start"', script)
+                self.assertIn("A new installation starts AIRK now, and not when you sign in.", readme)
                 self.assertIn("airk service uninstall --yes --purge-indexes", readme)
         target = next(iter(package.TARGETS))
         for arguments in ((SPLIT_VERSION, "unknown", *pins, 12), ("1.8.14", target, *pins, 12),
@@ -205,7 +212,7 @@ class SplitServiceMacInstaller(unittest.TestCase):
             inventory, wrappers = package.stage_service(runtime.resolve(), contents, files, SPLIT_VERSION, target,
                                                         build["admin_assets"])
             self.assertEqual({path.name for path in contents.iterdir()},
-                             {"Install AIRK.command", "README.txt", "payload.sha256", "payload"})
+                             {"Install AIRK.command", "README.txt", "GUIDE.txt", "payload.sha256", "payload"})
             self.assertEqual((contents / "Install AIRK.command").read_bytes(), wrappers["Install AIRK.command"])
             bundle = {name for name in files if name.startswith("AIRK.app/")}
             legal = {"notices/" + name for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md")}

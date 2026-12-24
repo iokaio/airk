@@ -10,15 +10,6 @@ use anyhow::{Result, ensure};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS service_recovery_budget(
- scope TEXT PRIMARY KEY,engine TEXT NOT NULL,failures INTEGER NOT NULL CHECK(failures BETWEEN 0 AND 3),
- next_ms INTEGER NOT NULL,started_ms INTEGER NOT NULL,suppressed INTEGER NOT NULL CHECK(suppressed IN(0,1))) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS service_job_recovery(
- job TEXT PRIMARY KEY REFERENCES service_jobs(id) ON DELETE CASCADE,
- reason TEXT NOT NULL CHECK(length(reason)<=128),condition BLOB NOT NULL CHECK(length(condition)<=1024),
- waiting INTEGER NOT NULL CHECK(waiting IN(0,1)),next_ms INTEGER NOT NULL,started_ms INTEGER NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS service_semantic_review(
- project TEXT PRIMARY KEY REFERENCES projects(binding),signature TEXT NOT NULL CHECK(length(signature)<=129)) WITHOUT ROWID;";
 // Automatic audits yield to runnable foreground work. A waiting helper, paused
 // plan or removed registration cannot indefinitely suppress other projects.
 pub(super) const ELIGIBLE: &str = "NOT EXISTS(
@@ -45,11 +36,14 @@ pub(super) const ELIGIBLE: &str = "NOT EXISTS(
      OR (f.kind='repair' AND p2.phase='running' AND fm.phase IN('action_queued','running')))))
  AND NOT EXISTS(SELECT 1 FROM service_background_audit fa WHERE fa.job=f.id AND fa.manual=0))))";
 
+/// The reason of a source check that waits for its folder's startup delay.
+/// It is no recovery: status leaves it out, and the job's claim removes it.
+pub(super) const STARTUP_CHECK: &str = "startup_check";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RecoveryCondition {
     Delay,
-    Helper,
     Source,
     Capacity {
         required: u64,
@@ -99,29 +93,6 @@ mod tests {
         ))
     }
     #[test]
-    fn registry_v7_migration_preserves_registration_receipts_and_refuses_missing_v8_state()
-    -> Result<()> {
-        let (root, mut registry, lease, key) = fixture()?;
-        let job = registry.enqueue(lease.identity().0, nonce(3), &key, JobKind::Index)?;
-        registry.connection.execute_batch("DROP TABLE service_setup_pending; DROP TABLE service_recovery_budget; DROP TABLE service_job_recovery; DROP TABLE service_semantic_review; PRAGMA user_version=7;")?;
-        drop(registry);
-        let saved = ServiceRegistry::open_saved(root.path())?;
-        assert!(saved.recovery_observations(job.project)?.is_empty());
-        drop(saved);
-        let registry = ServiceRegistry::open(root.path(), nonce(9))?;
-        assert_eq!(
-            registry.request_receipt(nonce(3), &key)?.0.unwrap().id,
-            job.id
-        );
-        assert_eq!(registry.incarnation()?, key.namespace);
-        registry
-            .connection
-            .execute_batch("DROP TABLE service_job_recovery")?;
-        drop(registry);
-        assert!(ServiceRegistry::open(root.path(), nonce(9)).is_err());
-        Ok(())
-    }
-    #[test]
     fn deferred_job_keeps_receipt_survives_restart_and_waiting_does_not_consume_attempts()
     -> Result<()> {
         let (root, mut registry, lease, key) = fixture()?;
@@ -167,62 +138,47 @@ mod tests {
         );
         Ok(())
     }
+    /// While a folder waits for its startup delay, status shows its check as
+    /// pending and nothing as failed: no failed attempt, no recovery, no budget
+    /// charge. Once the check ran, no recovery is left behind either.
     #[test]
-    fn waiting_model_setup_allows_watched_text_updates_without_bypassing_pause() -> Result<()> {
+    fn status_reports_no_failure_while_a_check_waits_for_the_service_start() -> Result<()> {
+        use airk_core::index_freshness::AttemptOutcome;
         let (_root, mut registry, lease, key) = fixture()?;
         let project = lease.identity().0;
-        registry.configure_watch(project, true)?;
-        let setup = registry.enqueue(project, nonce(3), &key, JobKind::ModelSetup)?;
+        let before = registry.enqueue(project, nonce(3), &key, JobKind::Index)?;
         registry.claim_job(&lease)?.unwrap();
-        assert!(registry.defer_job_failure(
-            &lease,
-            setup.id,
-            "helper_unavailable",
-            &RecoveryCondition::Helper,
-            100
-        )?);
-        let due = registry.due_source_projects(None, 1000, 32)?;
-        assert_eq!(due.len(), 1);
-        let source =
-            registry.enqueue_source_reconcile(project, nonce(3), nonce(4), due[0].1, 1000)?;
-        assert_eq!(
-            registry.claim_job_id(&lease, source.id)?.unwrap().id,
-            source.id
-        );
-        registry.complete_job(&lease, source.id, JobOutcome::Succeeded { revision: None })?;
-        assert_eq!(registry.job(setup.id)?.state, JobState::Pending);
-        let epoch = registry.watch(project)?.configuration_epoch;
-        registry.source_changed(project, epoch)?;
-        registry.pause(project, true)?;
-        assert!(registry.due_source_projects(None, 10000, 32)?.is_empty());
-        registry.pause(project, false)?;
-        assert_eq!(registry.due_source_projects(None, 10000, 32)?.len(), 1);
+        registry.complete_job(&lease, before.id, JobOutcome::Succeeded { revision: None })?;
+        let waiting = registry.enqueue_internal(project, nonce(3), JobKind::Index, nonce(4))?;
+        registry.claim_job_id(&lease, waiting.id)?.unwrap();
+        registry.defer_startup_check(&lease, waiting.id, 50_000, 1_000)?;
+
+        let status = registry.source_freshness(project, 2_000, None)?;
+        assert!(status.pending, "the check is still to come");
+        let last = status.attempt.expect("the earlier check");
+        assert_eq!(last.job, Some(before.id));
+        assert_eq!(last.outcome, AttemptOutcome::Succeeded);
+        assert!(last.failure.is_none());
+        assert!(registry.recovery_observations(project)?.is_empty());
+        let charged: i64 = registry.connection.query_row(
+            "SELECT count(*) FROM service_recovery_budget",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(charged, 0);
+
+        registry.check_recovery(waiting.id, true, 50_000)?;
+        assert_eq!(registry.claim_job(&lease)?.unwrap().id, waiting.id);
+        registry.complete_job(&lease, waiting.id, JobOutcome::Succeeded { revision: None })?;
+        assert!(registry.recovery_observations(project)?.is_empty());
+        let rows: i64 = registry.connection.query_row(
+            "SELECT count(*) FROM service_job_recovery",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(rows, 0, "the claim removed the wait");
         Ok(())
     }
-    #[test]
-    fn semantic_setup_cancellation_is_epoch_and_project_scoped() -> Result<()> {
-        let (root, mut registry, lease, key) = fixture()?;
-        let project = lease.identity().0;
-        let signature = format!("{}:{}", digest(1), digest(2));
-        let job = registry.enqueue(project, nonce(3), &key, JobKind::Index)?;
-        assert!(!registry.semantic_setup_canceled(&lease)?);
-        registry.cancel_pending(job.id)?;
-        assert!(registry.semantic_setup_canceled(&lease)?);
-        registry.configure_watch(project, true)?;
-        assert!(!registry.reconcile_semantic_setup(&lease, &signature)?);
-
-        let other =
-            ProjectRegistration::new("/other-source".into(), "/other-data".into(), "other".into())?;
-        registry.register(&other)?;
-        let mut other_lease = ProjectLease::acquire(root.path(), other.binding)?;
-        assert!(registry.semantic_setup_canceled(&other_lease).is_err());
-        registry.admit_worker(&mut other_lease)?;
-        assert!(!registry.semantic_setup_canceled(&other_lease)?);
-        registry.configure_watch(other.binding, true)?;
-        assert!(registry.reconcile_semantic_setup(&other_lease, &signature)?);
-        Ok(())
-    }
-
     #[test]
     fn cancellation_and_cross_job_stall_budget_win_over_recovery() -> Result<()> {
         let (_root, mut registry, lease, mut key) = fixture()?;
@@ -652,7 +608,9 @@ mod tests {
             prepare: true,
             incarnation: key.namespace,
             settings: project,
-            configuration: ProjectConfiguration::Vectors { enabled: true },
+            configuration: ProjectConfiguration::Detail {
+                level: airk_core::extraction::IndexDetail::Balanced,
+            },
         };
         let job = registry.enqueue_configuration(project, nonce(3), &key, &request, digest(4))?;
         registry.claim_job(&lease)?;
@@ -788,12 +746,6 @@ impl ServiceRegistry {
     }
 
     pub fn source_failure_blocked(&self, project: ProjectBinding) -> Result<bool> {
-        let version: i64 = self
-            .connection
-            .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version < 8 {
-            return Ok(false);
-        }
         Ok(self.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM service_recovery_budget WHERE scope=?1 AND failures>=3)",
             [format!("source:{project}")],
@@ -802,62 +754,6 @@ impl ServiceRegistry {
     }
     pub fn has_recovery_waits(&self) -> Result<bool> {
         Ok(self.connection.query_row("SELECT EXISTS(SELECT 1 FROM service_job_recovery r JOIN service_jobs j ON j.id=r.job JOIN projects p ON p.binding=j.project WHERE r.waiting=1 AND j.state='pending' AND p.registered=1 AND p.paused=0)",[],|r|r.get(0))?)
-    }
-    /// A terminal cancellation vetoes automatic semantic setup for this project.
-    /// Read the retained receipt under the same admitted epoch before opening the
-    /// potentially large publication. The enqueue transaction rechecks this veto.
-    pub fn semantic_setup_canceled(
-        &mut self,
-        lease: &crate::service::ProjectLease,
-    ) -> Result<bool> {
-        let tx = self.connection.transaction()?;
-        super::jobs::worker_epoch(&tx, &self.root, lease)?;
-        Self::has_canceled_job(&tx, lease.identity().0)
-    }
-
-    fn has_canceled_job(
-        connection: &rusqlite::Connection,
-        project: ProjectBinding,
-    ) -> Result<bool> {
-        Ok(connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM service_jobs WHERE project=?1 AND state='canceled')",
-            [project.to_string()],
-            |row| row.get(0),
-        )?)
-    }
-
-    /// One reconciliation per engine/settings identity. Canceled work and manual
-    /// projects never acquire fresh work merely because a query opens a worker.
-    pub fn reconcile_semantic_setup(
-        &mut self,
-        lease: &crate::service::ProjectLease,
-        signature: &str,
-    ) -> Result<bool> {
-        ensure!(
-            signature.len() == 129
-                && signature
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() || b == b':'),
-            "invalid semantic setup identity"
-        );
-        let tx = crate::service::registry::RegistryWrite::begin(
-            &mut self.connection,
-            "reconcile_semantic_setup",
-        )?;
-        super::jobs::worker_epoch(&tx, &self.root, lease)?;
-        let project = lease.identity().0;
-        if Self::has_canceled_job(&tx, project)? {
-            return Ok(false);
-        }
-        let eligible:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM projects p JOIN service_watch w ON w.project=p.binding WHERE p.binding=?1 AND p.registered=1 AND p.paused=0 AND w.enabled=1 AND w.blocked_revision IS NULL) AND NOT EXISTS(SELECT 1 FROM service_jobs WHERE project=?1 AND state IN('pending','running')) AND NOT EXISTS(SELECT 1 FROM service_semantic_review WHERE project=?1 AND signature=?2)",params![project.to_string(),signature],|r|r.get(0))?;
-        if !eligible {
-            return Ok(false);
-        }
-        tx.execute("INSERT INTO service_semantic_review VALUES(?1,?2) ON CONFLICT(project) DO UPDATE SET signature=excluded.signature",params![project.to_string(),signature])?;
-        super::background::set(&tx, project, JobKind::ModelSetup, true)?;
-        super::background::set(&tx, project, JobKind::Index, true)?;
-        tx.commit()?;
-        Ok(true)
     }
     pub fn recovery_budget(&self, scope: &str, engine: Sha256Digest) -> Result<RecoveryBudget> {
         Self::read_recovery_budget(&self.connection, scope, engine)
@@ -931,6 +827,72 @@ impl ServiceRegistry {
         self.connection.execute("INSERT INTO service_recovery_budget VALUES('helper',?1,0,0,0,1) ON CONFLICT(scope) DO UPDATE SET suppressed=1",[engine.to_string()])?;
         Ok(())
     }
+    /// Charge one failed read of a committed scan to the folder's work budget.
+    /// Returns when to read again, or `None` once that budget is used up. These
+    /// charges have a row of their own, so settling the scan clears exactly them.
+    pub fn defer_committed_scan(
+        &mut self,
+        lease: &crate::service::ProjectLease,
+        now: u64,
+    ) -> Result<Option<u64>> {
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "defer_committed_scan",
+        )?;
+        super::jobs::worker_epoch(&tx, &self.root, lease)?;
+        let project = lease.identity().0;
+        let (work, scan) = (format!("work:{project}"), format!("scan:{project}"));
+        let failures: u32 = tx.query_row(
+            "SELECT coalesce(sum(failures),0) FROM service_recovery_budget WHERE scope IN(?1,?2)",
+            [&work, &scan],
+            |row| row.get(0),
+        )?;
+        if failures >= 2 {
+            return Ok(None);
+        }
+        tx.execute("INSERT INTO service_recovery_budget VALUES(?1,'work',1,0,?2,0) ON CONFLICT(scope) DO UPDATE SET failures=min(failures+1,3)",params![scan,i64::try_from(now)?])?;
+        tx.commit()?;
+        Ok(Some(now.saturating_add(delay(&work, failures + 1))))
+    }
+    /// Keep an automatic source check pending until `next_ms`, when its
+    /// folder's startup delay after a service start has passed. The wait is no
+    /// failure: it charges no failure budget, gives back the attempt its claim
+    /// took, and status reports no recovery for it. The supervisor's recovery
+    /// check makes the job eligible again at `next_ms`. A recovery row the job
+    /// already had keeps its reason and condition.
+    pub fn defer_startup_check(
+        &mut self,
+        lease: &crate::service::ProjectLease,
+        id: Sha256Digest,
+        next_ms: u64,
+        now: u64,
+    ) -> Result<()> {
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "defer_startup_check",
+        )?;
+        let epoch = super::jobs::worker_epoch(&tx, &self.root, lease)?;
+        let job = super::jobs::record(&tx, id)?;
+        ensure!(
+            job.project == lease.identity().0
+                && job.fencing_generation == epoch
+                && job.state == JobState::Running,
+            "stale startup check owner"
+        );
+        ensure!(
+            matches!(job.kind, JobKind::Index | JobKind::Reconcile),
+            "only a source check waits for the service start"
+        );
+        let condition = serde_json::to_vec(&RecoveryCondition::Delay)?;
+        tx.execute("INSERT INTO service_job_recovery VALUES(?1,?2,?3,1,?4,?5) ON CONFLICT(job) DO UPDATE SET waiting=1,next_ms=excluded.next_ms",
+            params![id.to_string(),STARTUP_CHECK,condition,i64::try_from(next_ms)?,i64::try_from(now)?])?;
+        tx.execute(
+            "UPDATE service_jobs SET state='pending',outcome=NULL,attempts=max(attempts-1,0) WHERE id=?1",
+            [id.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
     /// Keep the exact accepted job pending; a missing receipt is never recreated.
     pub fn defer_job_failure(
         &mut self,
@@ -943,8 +905,7 @@ impl ServiceRegistry {
         let limit = if code == "work_stalled" { 2 } else { 3 };
         let recognized = matches!(
             code,
-            "helper_unavailable"
-                | "work_stalled"
+            "work_stalled"
                 | "source_unavailable"
                 | "semantic_contention_retry_exhausted"
                 | "current_database_admission_busy"
@@ -973,11 +934,7 @@ impl ServiceRegistry {
         );
         let safe = matches!(
             job.kind,
-            JobKind::Index
-                | JobKind::Reconcile
-                | JobKind::Vectors
-                | JobKind::ModelSetup
-                | JobKind::Recover
+            JobKind::Index | JobKind::Reconcile | JobKind::Recover
         ) || job.kind == JobKind::Configure
             && super::configuration::work(&tx, id)?.is_some_and(|w| w.request.prepare);
         let canceled:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM service_job_cancellation WHERE job=?1) OR NOT EXISTS(SELECT 1 FROM projects WHERE binding=?2 AND registered=1)",params![id.to_string(),job.project.to_string()],|r|r.get(0))?;
@@ -1033,12 +990,6 @@ impl ServiceRegistry {
         &self,
         project: ProjectBinding,
     ) -> Result<Vec<RecoveryObservation>> {
-        let version: i64 = self
-            .connection
-            .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version < 8 {
-            return Ok(Vec::new());
-        }
         let mut result = Vec::new();
         let mut stmt=self.connection.prepare("SELECT scope,failures,next_ms,started_ms,suppressed,engine FROM service_recovery_budget WHERE scope IN(?1,'helper','source:'||?1) ORDER BY scope LIMIT 3")?;
         for row in stmt.query_map([project.to_string()], |r| {
@@ -1084,8 +1035,8 @@ impl ServiceRegistry {
                 job,
             });
         }
-        let mut stmt=self.connection.prepare("SELECT r.reason,r.waiting,r.next_ms,r.started_ms,j.id FROM service_job_recovery r JOIN service_jobs j ON j.id=r.job WHERE j.project=?1 AND NOT EXISTS(SELECT 1 FROM service_jobs newer WHERE newer.project=j.project AND newer.seq>j.seq AND newer.state='succeeded' AND newer.kind IN('index','reconcile','recover','rebuild','repair') AND json_type(CAST(newer.outcome AS TEXT),'$.revision')<>'null') ORDER BY j.seq DESC LIMIT 1")?;
-        for row in stmt.query_map([project.to_string()], |r| {
+        let mut stmt=self.connection.prepare("SELECT r.reason,r.waiting,r.next_ms,r.started_ms,j.id FROM service_job_recovery r JOIN service_jobs j ON j.id=r.job WHERE j.project=?1 AND r.reason<>?2 AND NOT EXISTS(SELECT 1 FROM service_jobs newer WHERE newer.project=j.project AND newer.seq>j.seq AND newer.state='succeeded' AND newer.kind IN('index','reconcile','recover','rebuild','repair') AND json_type(CAST(newer.outcome AS TEXT),'$.revision')<>'null') ORDER BY j.seq DESC LIMIT 1")?;
+        for row in stmt.query_map(params![project.to_string(), STARTUP_CHECK], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, bool>(1)?,

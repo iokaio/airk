@@ -3,7 +3,10 @@ use super::*;
 
 fn installation(base: &Path) -> Installed {
     Installed {
+        program: base.join("program"),
+        data: base.join("data"),
         state: base.join("state"),
+        cache: base.join("cache"),
         logs: base.join("logs"),
     }
 }
@@ -61,6 +64,10 @@ fn record_locations_are_normalized_like_the_control_root() {
         logs: text(&root.join("logs")),
     };
     let normalized = installed(&locations).unwrap();
+    assert_eq!(
+        normalized.paths().map(Path::to_path_buf),
+        ["program", "data", "state", "cache", "logs"].map(|name| normal(&root.join(name)).unwrap())
+    );
     // The control root as `airk service start` passes it (the record's
     // text) normalizes to the same state folder.
     let control = normal(Path::new(&locations.state)).unwrap();

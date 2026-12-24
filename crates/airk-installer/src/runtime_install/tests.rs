@@ -156,7 +156,7 @@ fn catalog_activation_checks_formats_instead_of_trusting_equal_application_versi
         index_catalog::CatalogRevision,
     };
     let mut state = airk_store::service::registry::catalog::CatalogState {
-        schema: 12,
+        schema: 15,
         namespace: Incarnation::from_bytes([1; 16]),
         revision: CatalogRevision::INITIAL,
         activated: true,
@@ -164,8 +164,8 @@ fn catalog_activation_checks_formats_instead_of_trusting_equal_application_versi
         authority_contract: 0,
         policy_contract: 0,
         upgrade_id: Incarnation::from_bytes([2; 16]),
-        legacy_schema_digest: Sha256Digest::from_bytes([3; 32]),
-        backup_digest: Sha256Digest::from_bytes([4; 32]),
+        schema_digest: Sha256Digest::from_bytes([3; 32]),
+        origin_digest: Sha256Digest::from_bytes([4; 32]),
     };
     let old = serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"self_test":"passed"});
     let missing = require_catalog_capabilities(&state, &old).unwrap_err();
@@ -213,22 +213,7 @@ fn catalog_activation_checks_formats_instead_of_trusting_equal_application_versi
     let earlier_same_version_policy =
         serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"index_catalog":policy_zero});
     assert!(require_catalog_capabilities(&state, &earlier_same_version_policy).is_err());
-    // Decision 85: index split wrote contracts 2 to 4, refused as split
-    // retired; a higher contract keeps the typed unsupported-contract refusal.
-    for policy in [2, 4] {
-        state.policy_contract = policy;
-        let error = require_catalog_capabilities(&state, &current).unwrap_err();
-        assert_eq!(
-            error.downcast_ref::<airk_store::service::registry::catalog::SplitCatalogRetired>(),
-            Some(
-                &airk_store::service::registry::catalog::SplitCatalogRetired {
-                    policy_contract: Some(i64::from(policy))
-                }
-            ),
-            "{error:#}"
-        );
-    }
-    for policy in [5, u32::MAX] {
+    for policy in [2, u32::MAX] {
         state.policy_contract = policy;
         let error = require_catalog_capabilities(&state, &current).unwrap_err();
         let unsupported = error
@@ -237,9 +222,7 @@ fn catalog_activation_checks_formats_instead_of_trusting_equal_application_versi
         assert_eq!(unsupported.required.policy_contract, policy);
     }
     state.policy_contract = 0;
-    state.schema = 13;
-    require_catalog_capabilities(&state, &current)?;
-    state.schema = 14;
+    state.schema = 16;
     assert!(require_catalog_capabilities(&state, &current).is_err());
     Ok(())
 }
@@ -260,7 +243,7 @@ fn legacy_catalog_admission_does_not_start_an_extra_payload_probe() -> Result<()
 }
 
 #[tokio::test]
-async fn stopped_upgrade_checks_v6_without_migration_and_reports_damage_immediately() -> Result<()>
+async fn a_stopped_installation_reports_another_registry_schema_or_damage_immediately() -> Result<()>
 {
     let (_owner, root, _) = unselected_fixture()?;
     let control = layout::control(&root)?;
@@ -271,13 +254,14 @@ async fn stopped_upgrade_checks_v6_without_migration_and_reports_damage_immediat
     )?);
     let path = control.join("service-1.4.sqlite3");
     let connection = rusqlite::Connection::open(&path)?;
-    connection.execute_batch("DROP TABLE service_watch_traversal; PRAGMA user_version=6;")?;
+    connection.pragma_update(None, "user_version", 13)?;
     drop(connection);
     let before = fs::read(&path)?;
-    wait_quiescent(&root).await?;
+    let started = std::time::Instant::now();
+    let refused = wait_quiescent(&root).await.err().unwrap();
+    assert!(format!("{refused:#}").contains("service_registry_schema_unsupported"));
     assert_eq!(fs::read(&path)?, before);
     fs::write(&path, b"Preserve damaged registry")?;
-    let started = std::time::Instant::now();
     let error = wait_quiescent(&root).await.err().unwrap();
     assert!(started.elapsed() < Duration::from_secs(5));
     assert!(format!("{error:#}").contains("database"));
@@ -2242,22 +2226,6 @@ async fn lifecycle_install_admission_timeout_preserves_unaccepted_state() -> Res
         "invalid lock admission changed lifecycle state"
     );
     Ok(())
-}
-
-#[test]
-fn https_catalog_services_never_idle_exit_when_started_on_demand() {
-    // Authority-1 catalogs serve agents directly over HTTPS; nothing would
-    // restart an idle-exited service for them (one-airk.md §7).
-    assert_eq!(on_demand_idle_exit(Some(1)), None);
-    assert_eq!(on_demand_idle_exit(Some(2)), None);
-    assert_eq!(on_demand_idle_exit(Some(0)), Some("180"));
-    assert_eq!(on_demand_idle_exit(None), Some("180"));
-    let owner = airk_host::test_support::tempdir().unwrap();
-    assert_eq!(
-        saved_catalog_authority(owner.path()),
-        None,
-        "no saved registry reads as unknown, never as authority 1"
-    );
 }
 
 #[test]

@@ -70,7 +70,7 @@ fn existing_lifecycle_write_keeps_saved_reads_readonly_and_namespace_fenced() ->
 }
 
 #[test]
-fn existing_lifecycle_write_refuses_unknown_schema11_shape_without_mutation() -> Result<()> {
+fn existing_lifecycle_write_refuses_an_unknown_shape_without_mutation() -> Result<()> {
     let root = tempfile::tempdir()?;
     let namespace = Incarnation::from_bytes([77; 16]);
     drop(ServiceRegistry::open(root.path(), namespace)?);
@@ -92,37 +92,26 @@ fn existing_lifecycle_write_refuses_unknown_schema11_shape_without_mutation() ->
 }
 
 #[test]
-fn existing_lifecycle_write_refuses_real_schema8_without_migration() -> Result<()> {
-    let owner = tempfile::tempdir()?;
-    let control = owner.path().join("control");
-    fs::create_dir(&control)?;
+fn existing_lifecycle_write_refuses_another_schema_without_migration() -> Result<()> {
+    let root = tempfile::tempdir()?;
     let namespace = Incarnation::from_bytes([78; 16]);
-    let registration = airk_core::service::ProjectRegistration::new(
-        owner.path().join("source").to_string_lossy().into_owned(),
-        owner.path().join("data").to_string_lossy().into_owned(),
-        "original".into(),
-    )?;
-    super::super::predecessor_schema8_tests::schema8(&control, namespace, &registration)?;
-    let database = control.join("service-1.4.sqlite3");
-    let before = fs::read(&database)?;
-    let owner_before = fs::read(control.join("service-1.4.owner.json"))?;
+    drop(ServiceRegistry::open(root.path(), namespace)?);
+    let database = root.path().join("service-1.4.sqlite3");
+    rusqlite::Connection::open(&database)?.pragma_update(None, "user_version", 13)?;
+    let owner = root.path().join("service-1.4.owner.json");
+    let before = (fs::read(&database)?, fs::read(&owner)?);
     let mut observed = false;
-    let error = ServiceRegistry::with_existing_lifecycle(&control, namespace, |_| {
+    let error = ServiceRegistry::with_existing_lifecycle(root.path(), namespace, |_| {
         observed = true;
         Ok(())
     })
     .unwrap_err();
-    assert!(format!("{error:#}").contains("unsupported_existing_registry_write"));
+    assert!(
+        error.is::<crate::service::registry::catalog::RegistrySchemaUnsupported>(),
+        "{error:#}"
+    );
     assert!(!observed);
-    assert_eq!(
-        ServiceRegistry::open_saved(&control)?.incarnation()?,
-        namespace
-    );
-    assert_eq!(fs::read(&database)?, before);
-    assert_eq!(
-        fs::read(control.join("service-1.4.owner.json"))?,
-        owner_before
-    );
+    assert_eq!((fs::read(&database)?, fs::read(&owner)?), before);
     Ok(())
 }
 
@@ -139,5 +128,44 @@ fn existing_lifecycle_write_does_not_create_a_missing_registry() -> Result<()> {
         .is_err()
     );
     assert!(!missing.exists());
+    Ok(())
+}
+
+/// A Stop that nobody can save must not look saved: neither the write nor the
+/// receipt of the request may exist after it.
+#[test]
+fn a_stop_on_a_registry_without_its_stop_policy_leaves_no_receipt() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let namespace = Incarnation::from_bytes([80; 16]);
+    let (_, epoch) = ServiceRegistry::open(root.path(), namespace)?.saved_request_epoch()?;
+    let database = root.path().join("service-1.4.sqlite3");
+    rusqlite::Connection::open(&database)?.execute("DELETE FROM service_lifecycle_state", [])?;
+    let before = fs::read(&database)?;
+    let request = LifecycleRequest {
+        caller: Incarnation::from_bytes([81; 16]),
+        key: RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([82; 16]),
+        },
+        action: LifecycleAction::Stop,
+        expected_instance: Incarnation::from_bytes([83; 16]),
+        runtime: Sha256Digest::from_bytes([84; 32]),
+        manager: false,
+    };
+    let mut ran = false;
+    let stopped = ServiceRegistry::with_existing_lifecycle(root.path(), namespace, |ledger| {
+        ran = true;
+        ledger.begin_lifecycle(&request)
+    });
+    assert!(stopped.is_err());
+    assert!(!ran);
+    assert_eq!(fs::read(&database)?, before);
+    let receipts: i64 = rusqlite::Connection::open(&database)?.query_row(
+        "SELECT count(*) FROM service_lifecycle",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(receipts, 0);
     Ok(())
 }

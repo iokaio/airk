@@ -498,8 +498,7 @@ pub fn abort(root: &Path) -> Result<()> {
 
 pub fn validate_control_root(control: &Path) -> Result<()> {
     validate_control(control)?;
-    require_managed_control_ready(control)?;
-    airk_store::service::registry::data_relocation::require_settled(control)
+    require_managed_control_ready(control)
 }
 pub fn record_control_root(lease: &airk_store::service::ServiceLease) -> Result<()> {
     record_control(lease)

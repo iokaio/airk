@@ -126,7 +126,7 @@ AIRK treats user workspaces as immutable and authoritative.
 * All string and buffer inputs across MCP and CLI enforce maximum lengths, counts, and byte budgets (e.g. 16 MiB per-file limit, 64 KiB response cap in [`validate_budget`](../../crates/airk-core/src/lib.rs#L188-L195)).
 
 ### Privacy & Telemetry
-AIRK collects zero remote telemetry. Local usage recording ([`usage.rs`](../../crates/airk-kernel/src/usage.rs)) tracks only aggregate operation counters and bytes without persisting search queries or document contents.
+AIRK collects zero remote telemetry. Local usage recording ([`usage.rs`](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-kernel/src/usage.rs)) tracks only aggregate operation counters and bytes without persisting search queries or document contents.
 
 ---
 
@@ -169,7 +169,7 @@ While the codebase is exceptionally robust, the following minor areas are surfac
 * **Recommendation**: Replace `.to_str().unwrap()` with `.to_string_lossy()` or return `.context("invalid path entry")?` to preserve the zero-panic guarantee on disk anomalies.
 
 ### 2. Lock Poisoning in Retrieval Model Cache
-* **Location**: [`model.rs`](../../crates/airk-retrieval/src/model.rs#L623-L626).
+* **Location**: [`model.rs`](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airk-retrieval/src/model.rs#L623-L626).
 * **Observation**: `self.0.lock().unwrap()` is used on the embedding model cache mutex.
 * **Detail**: In [`Kernel`](../../crates/airk-kernel/src/lib.rs#L224-L229), mutex poisoning is gracefully handled via `.map_err(|_| anyhow::anyhow!("... poisoned"))?`. In `model.rs`, a panic on another thread could leave the lock poisoned, causing subsequent calls to panic.
 * **Recommendation**: Handle poisoned locks by using `.unwrap_or_else(|poisoned| poisoned.into_inner())` or mapping the lock error to an `anyhow::Result`.

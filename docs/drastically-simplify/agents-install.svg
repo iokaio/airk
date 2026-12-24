@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Agent integration and Help</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, agents install view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#f3f7f8" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1440" height="68" rx="0" fill="#112e3b" stroke="none" stroke-width="1"/>
+<path transform="translate(30 20) scale(1)" d="M0 28 14 0l14 28H17l-3-7-3 7Z" fill="#78e1c4"/>
+<text x="68" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start" xml:space="preserve">AIRK</text>
+<text x="174" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Folders</text>
+<text x="292" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Groups</text>
+<text x="410" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Diagnostics</text>
+<text x="564" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#91ebd4" text-anchor="start" xml:space="preserve">Agent setup</text>
+<rect x="563" y="64" width="101" height="4" rx="2" fill="#81e7cf" stroke="none" stroke-width="1"/>
+<path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2" transform="translate(1223 24) scale(0.8333)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1253" y="41" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ffffff" text-anchor="start" xml:space="preserve">Follow system</text>
+<path d="M6 9l6 6 6-6" transform="translate(1364 25) scale(0.7500)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1398 23) scale(0.9167)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="108" y="124" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Agent setup    /    Codex    /    AIRK skills</text>
+<text x="108" y="182" font-family="Segoe UI, Arial, sans-serif" font-size="31" font-weight="700" fill="#142f3c" text-anchor="start" xml:space="preserve">Review skill installation</text>
+<text x="108" y="214" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Only the changes listed here will be applied to your personal folder.</text>
+<rect x="1154" y="157" width="176" height="28" rx="14" fill="#e6eef1" stroke="none" stroke-width="1"/>
+<text x="1242.0" y="176" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#4c6471" text-anchor="middle" xml:space="preserve">AIRK 1.10.0</text>
+<rect x="108" y="251" width="1224" height="112" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(139 288) scale(1.1250)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="187" y="296" font-family="Consolas, monospace" font-size="20" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">~/.agents/skills/</text>
+<text x="187" y="328" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Other clients on this computer may also discover these skills.</text>
+<path d="M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6m-6 4h6" transform="translate(1070 295) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1095" y="310" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">View package files</text>
+<rect x="108" y="386" width="776" height="388" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="139" y="438" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">11 selected</text>
+<text x="693" y="436" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Edit selection</text>
+<rect x="139" y="466" width="710" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 7 7" transform="translate(142 489) scale(0.8750)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="178" y="505" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Understand and investigate</text>
+<text x="178" y="536" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Navigate   ·   Map change   ·   Requirements   ·   Troubleshoot</text>
+<text x="848" y="505" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="end" xml:space="preserve">4 skills</text>
+<rect x="139" y="565" width="710" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<path d="M5 8v8M5 16c0-5 14 0 14-8M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" transform="translate(142 588) scale(0.8750)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="178" y="604" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Plan and verify</text>
+<text x="178" y="635" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Plan   ·   Review   ·   Test   ·   Decide</text>
+<text x="848" y="604" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="end" xml:space="preserve">4 skills</text>
+<rect x="139" y="664" width="710" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<path d="M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6m-6 4h6" transform="translate(142 687) scale(0.8750)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="178" y="703" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Document and communicate</text>
+<text x="178" y="734" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Issue   ·   PR   ·   Handoff</text>
+<text x="848" y="703" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="end" xml:space="preserve">3 skills</text>
+<rect x="906" y="386" width="426" height="388" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="938" y="438" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Changes</text>
+<rect x="938" y="468" width="362" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="938" y="498" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Install</text>
+<text x="1298" y="498" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#006c60" text-anchor="end" xml:space="preserve">11</text>
+<rect x="938" y="515" width="362" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="938" y="545" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Already current</text>
+<text x="1298" y="545" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#4c6471" text-anchor="end" xml:space="preserve">0</text>
+<rect x="938" y="562" width="362" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="938" y="592" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Keep local edits</text>
+<text x="1298" y="592" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#4c6471" text-anchor="end" xml:space="preserve">0</text>
+<rect x="930" y="626" width="377" height="123" rx="8" fill="#d9f4ed" stroke="none" stroke-width="1"/>
+<path d="M4 12l5 5L20 6" transform="translate(949 646) scale(0.8333)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="982" y="663" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Verified local package</text>
+<text x="949" y="699" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">No existing files will change.</text>
+<text x="949" y="726" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">No download required.</text>
+<rect x="108" y="817" width="1224" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="108" y="878" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">MCP access and your project files stay unchanged.</text>
+<text x="984" y="878" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Cancel</text>
+<rect x="1091" y="847" width="241" height="48" rx="7" fill="#006c60" stroke="#006c60" stroke-width="1"/>
+<path d="M4 12l5 5L20 6" transform="translate(1105 862.0) scale(0.7500)" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1223.5" y="877.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle" xml:space="preserve">Install 11</text>
+</svg>

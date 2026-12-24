@@ -12,6 +12,7 @@ const FRAME_BYTES: u64 = 4096 + 24;
 const WRITE_RESERVE: u64 = MAX_DATABASE_BYTES / 4096 * FRAME_BYTES + 32;
 const WRITE_LIMIT: u64 = MAX_LOG_BYTES - WRITE_RESERVE;
 const CHECKPOINT_PAGES: i64 = 256;
+const HEADER_BYTES: usize = 100;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -69,6 +70,8 @@ pub(super) fn sharing(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
+/// The journal mode from the file header. A registry of another AIRK format is
+/// refused here: no statement runs, so SQLite neither recovers nor writes it.
 pub(super) fn mode(path: &Path) -> Result<Mode> {
     #[cfg(windows)]
     let file = crate::managed_collection::open_owned_unaliased(path, false).map_err(sharing)?;
@@ -76,7 +79,7 @@ pub(super) fn mode(path: &Path) -> Result<Mode> {
     let metadata = file.metadata()?;
     #[cfg(unix)]
     let metadata = owned_metadata(path, false)?;
-    let mut header = [0; 20];
+    let mut header = [0; HEADER_BYTES];
     if metadata.len() < header.len() as u64 {
         return Ok(Mode::Delete);
     }
@@ -85,6 +88,7 @@ pub(super) fn mode(path: &Path) -> Result<Mode> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
     read_header(&connection, &mut header)?;
+    require_format(&header)?;
     let mode = if &header[..16] == b"SQLite format 3\0" && header[18..20].contains(&2) {
         ensure!(header[18..20] == [2, 2], "invalid registry journal format");
         #[cfg(windows)]
@@ -98,7 +102,34 @@ pub(super) fn mode(path: &Path) -> Result<Mode> {
     Ok(mode)
 }
 
-fn read_header(connection: &Connection, header: &mut [u8; 20]) -> Result<()> {
+/// SQLite's documented header offsets: user_version at 60, application_id at 68.
+fn require_format(header: &[u8; HEADER_BYTES]) -> Result<()> {
+    let field = |at: usize| {
+        i64::from(i32::from_be_bytes([
+            header[at],
+            header[at + 1],
+            header[at + 2],
+            header[at + 3],
+        ]))
+    };
+    let (found, application) = (field(60), field(68));
+    if &header[..16] != b"SQLite format 3\0" || (application == 0 && found == 0) {
+        // Damaged files and an interrupted first initialization keep the
+        // diagnosis of the open that follows.
+        return Ok(());
+    }
+    ensure!(
+        application == APPLICATION,
+        "unsupported service registry format"
+    );
+    ensure!(
+        found == i64::from(airk_core::index_catalog::REGISTRY_SCHEMA),
+        catalog::RegistrySchemaUnsupported { found }
+    );
+    Ok(())
+}
+
+fn read_header(connection: &Connection, header: &mut [u8; HEADER_BYTES]) -> Result<()> {
     use rusqlite::ffi;
     let mut file = std::ptr::null_mut::<ffi::sqlite3_file>();
     // Read via the SQLite VFS handle. Closing an unrelated POSIX file
@@ -118,8 +149,8 @@ fn read_header(connection: &Connection, header: &mut [u8; 20]) -> Result<()> {
     );
     // SAFETY: the VFS file and its methods remain live until connection close.
     let read = unsafe { (*(*file).pMethods).xRead }.context("registry SQLite read unavailable")?;
-    // SAFETY: header provides 20 writable bytes at the given pointer.
-    let status = unsafe { read(file, header.as_mut_ptr().cast(), 20, 0) };
+    // SAFETY: header provides HEADER_BYTES writable bytes at the given pointer.
+    let status = unsafe { read(file, header.as_mut_ptr().cast(), HEADER_BYTES as i32, 0) };
     ensure!(
         status == ffi::SQLITE_OK,
         "registry SQLite header read failed ({status})"

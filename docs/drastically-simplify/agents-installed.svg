@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Agent integration and Help</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, agents installed view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#f3f7f8" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1440" height="68" rx="0" fill="#112e3b" stroke="none" stroke-width="1"/>
+<path transform="translate(30 20) scale(1)" d="M0 28 14 0l14 28H17l-3-7-3 7Z" fill="#78e1c4"/>
+<text x="68" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start" xml:space="preserve">AIRK</text>
+<text x="174" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Folders</text>
+<text x="292" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Groups</text>
+<text x="410" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Diagnostics</text>
+<text x="564" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#91ebd4" text-anchor="start" xml:space="preserve">Agent setup</text>
+<rect x="563" y="64" width="101" height="4" rx="2" fill="#81e7cf" stroke="none" stroke-width="1"/>
+<path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2" transform="translate(1223 24) scale(0.8333)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1253" y="41" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ffffff" text-anchor="start" xml:space="preserve">Follow system</text>
+<path d="M6 9l6 6 6-6" transform="translate(1364 25) scale(0.7500)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1398 23) scale(0.9167)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="108" y="124" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Agent setup    /    Codex    /    AIRK skills</text>
+<rect x="108" y="170" width="1224" height="140" rx="11" fill="#d9f4ed" stroke="none" stroke-width="1"/>
+<circle cx="170" cy="238" r="30" fill="#006c60"/>
+<path d="M4 12l5 5L20 6" transform="translate(154 222) scale(1.3333)" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="228" y="228" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="700" fill="#142f3c" text-anchor="start" xml:space="preserve">11 skills installed</text>
+<text x="228" y="267" font-family="Consolas, monospace" font-size="18" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">~/.agents/skills/</text>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(1111 232) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1136" y="247" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">View files</text>
+<rect x="108" y="340" width="1224" height="433" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="144" y="397" font-family="Segoe UI, Arial, sans-serif" font-size="23" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Try Review in Codex</text>
+<text x="144" y="437" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Open a new session and check the skill list. Then try this example with the Payments group.</text>
+<rect x="144" y="467" width="1152" height="95" rx="8" fill="#f3f7f8" stroke="none" stroke-width="1"/>
+<text x="165" y="505" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Use airk-review to check my payout export change. Look for a consumer my diff missed.</text>
+<text x="165" y="537" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Cite both ends and tell me what still needs a test. Leave my files alone.</text>
+<path d="M8 8h13v13H8ZM16 5V3H3v13h2" transform="translate(1245 503) scale(0.9583)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="144" y="595" width="1152" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="145" y="628" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Package files</text>
+<text x="1294" y="628" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#006c60" text-anchor="end" xml:space="preserve">11 verified</text>
+<rect x="144" y="647" width="1152" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="145" y="680" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Client discovery</text>
+<text x="1294" y="680" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#4c6471" text-anchor="end" xml:space="preserve">Check in Codex</text>
+<rect x="144" y="699" width="1152" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="145" y="732" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">Retrieval with Review</text>
+<text x="1294" y="732" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#4c6471" text-anchor="end" xml:space="preserve">Not yet tested</text>
+<path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6" transform="translate(109 834) scale(0.7500)" fill="none" stroke="#006c60" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="134" y="849" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Check for updates</text>
+<text x="341" y="849" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Review removal</text>
+<rect x="1143" y="818" width="189" height="48" rx="7" fill="#006c60" stroke="#006c60" stroke-width="1"/>
+<text x="1237.5" y="848.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle" xml:space="preserve">Done</text>
+<text x="108" y="904" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">AIRK leaves personal skills in place when you disconnect or upgrade.</text>
+</svg>

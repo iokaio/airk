@@ -447,7 +447,7 @@ The [Store test removal audit](../../campaigns/workbench-v2/store-test-removals.
 - [Shared storage quotas and reservation limits](../../product/indexing/storage-quotas.md)
 - [Current-object cleanup and retired history controls](../../product/indexing/retention.md)
 - [Historical v2 design: content and checkpoints, not available in 1.2](../v2-history-controls.md)
-- [Transactional storage relocation and recovery](../../product/indexing/storage-relocation.md)
+- Transactional storage relocation and recovery (removed in 1.10)
 - [Additional source folders and revision-bound aliases](../../product/indexing/source-roots.md)
 - [Explicit local model assets and vector/hybrid retrieval](../../product/indexing/local-models.md)
 - [Bundled MiniLM profiles and embedding routes](https://github.com/iokaio/airk/blob/239da52e9def5407b79b49013605315c5365441a/docs/product/indexing/onnx-models.md#bundled-profiles)

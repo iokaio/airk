@@ -34,9 +34,7 @@ fn settled_format_fixture(
 ) -> Result<()> {
     use genesis::activation::*;
     let mut owner = admit(authority, policy, origin)?;
-    owner.backup()?;
-    owner.migrate()?;
-    owner.promote_authority_v1()?;
+    owner.initialize()?;
     let mut receipt = owner
         .record_authority_v1_readiness(Incarnation::from_bytes([143; 16]), &FixtureProducer)?;
     drop(owner);
@@ -339,9 +337,7 @@ fn initialized_external_callback_runs_once_before_health_without_election() -> R
     let reservation = VerifiedManagedReservation::prepare(&authority, &policy, &state)?;
     layout::initialize_managed(&root, Some(&state), RuntimeChannel::Stable, &reservation)?;
     let mut genesis = admit(&authority, &policy, reservation.origin())?;
-    genesis.backup()?;
-    genesis.migrate()?;
-    genesis.promote_authority_v1()?;
+    genesis.initialize()?;
     genesis.record_authority_v1_readiness(Incarnation::from_bytes([144; 16]), &FixtureProducer)?;
     state_contract::initialize(&root, &genesis)?;
     genesis.settle_authority_v1()?;
@@ -741,6 +737,7 @@ async fn actual_managed_first_pin_settles_before_connection_and_external_health(
                 collection: "managed-first".into(),
                 additional_roots: vec![],
                 setup_watch: false,
+                exclusions: vec![],
             };
             let draft = control_client::request_for_version(
                 &origin.control,
@@ -923,7 +920,7 @@ fn settled_managed_detach_rejects_crossed_policy_and_resumes_missing_provider() 
 }
 
 #[test]
-fn settled_managed_origin_survives_authenticated_embedded_schema_promotion() -> Result<()> {
+fn settled_managed_origin_is_unchanged_by_later_registry_opens() -> Result<()> {
     let (_owner, root, state, policy) = fixture(ManagedLifecycle::UserOnDemand)?;
     let lock = install_lock(&root)?;
     let authority = InstallerAuthority {
@@ -936,16 +933,12 @@ fn settled_managed_origin_survives_authenticated_embedded_schema_promotion() -> 
     settled_format_fixture(&authority, &policy, origin)?;
     replace_json(&root, POLICY, &policy)?;
     let before = fs::read(origin.control.join("index-catalog-genesis.json"))?;
-    airk_store::service::registry::runtime_contract::require_embedded_default_write_for_namespace(
-        &origin.control,
-        origin.namespace,
-    )?;
+    drop(ServiceRegistry::open(&origin.control, origin.namespace)?);
     let registry = ServiceRegistry::open_saved(&origin.control)?;
     let current = registry
         .catalog_state()?
-        .context("promoted catalog missing")?;
-    assert_eq!(current.schema, 13);
-    assert!(current.accepted_new_writes);
+        .context("settled catalog missing")?;
+    assert_eq!(current.schema, 15);
     drop(registry);
     genesis::require_managed_settled(&origin.control, origin)?;
     require_detach_policy(&root, &policy)?;

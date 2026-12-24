@@ -2,13 +2,8 @@
 //! Native denial stays an error; background startup must never await an OS error dialog.
 use std::process::Command;
 
-/// Moved to `airk-process` (`bounded_command`, U90); re-exported for callers
-/// (the Windows embedding pool without local inference, and tests).
-#[cfg(any(
-    all(windows, not(feature = "local-inference")),
-    test,
-    feature = "test-support"
-))]
+/// Re-exported for native process fixtures.
+#[cfg(any(test, feature = "test-support"))]
 pub use airk_process::bounded_command::attach_owned;
 pub use airk_process::bounded_command::{ContainedChild, spawn};
 

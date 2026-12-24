@@ -18,6 +18,6 @@
     "src/**/*.ts"
   ],
   "exclude": [
-    "src/editorWebview/**"
+    "src/webviews/**"
   ]
 }

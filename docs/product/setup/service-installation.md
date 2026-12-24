@@ -1,8 +1,12 @@
 # Offline service installation and lifecycle
 
-For a fresh installation, choose the service installer for your platform from [AIRK downloads](https://airk.ioka.io/). Install the VS Code extension separately if you use it. Add your source folders and create an index in Management.
+Choose one of three packages for your platform from [AIRK downloads](https://airk.ioka.io/): the VS Code package, the standalone installer or the portable ZIP. Each one works offline and is complete. The VS Code package contains the standalone installer. The two share one AIRK installation, so you can use either first. For the ZIP, follow the [portable instructions](../../../installers/guide/installation.md#use-the-portable-zip). Add your source folders in Admin.
 
-Windows Setup upgrades a current-format (`airk-install-record/2`) installation in place, including a same-build reinstall. It verifies the retained installation and preserves its identity and indexes. For a schema-1 installation (1.8.213 or earlier), uninstall the old version first and confirm the reset of verified leftovers. Setup creates an empty catalog and leaves the original sources in place. [Upgrade and compatibility](../../releases/release-1.9.0.md#upgrade-and-compatibility)
+The [installation guide](../../../installers/guide/installation.md) and the [upgrade guide](../../../installers/guide/upgrades.md) are also inside every package. When the same release is already installed and healthy, setup offers **Reuse** and changes nothing. If it finds damage, it offers **Repair** and keeps your indexes, settings and shortcut. To check an installation yourself, run `airk service repair`.
+
+Setup upgrades a compatible managed installation in place, keeping the recorded locations, indexes and settings. When replacing a managed 1.9 installation, Setup leaves the earlier storage in place and starts with an empty folder list. Approve your original source folders again to build fresh indexes. If Setup refuses an older portable registration, see [retired portable registrations](#retired-portable-registrations).
+
+For new managed storage, Setup puts each location under `trim/<installation ID>/state-3` in its chosen parent folder. The plan shows the exact folders. After setup, run `airk doctor --json` and look under `data.location`.
 
 ## Historical installer implementation
 
@@ -60,8 +64,8 @@ pre-split installer flow described in the rest of this page
   through the existing replacement code, drains the running service with
   exact-image evidence, verifies the placed pair against
   `payload-inventory.json`, writes the install record and then the install
-  pointer, registers login startup (Windows Task Scheduler, Linux systemd user
-  unit; macOS records `login_unsupported`), starts the service through the
+  pointer, registers login startup if the request asks for it (Windows Task
+  Scheduler, Linux systemd user unit, macOS login item), starts the service through the
   installed `airk`. On an upgrade from an HTTPS build its
   `legacy_trust_retired` phase, run in the user's session, removes the AIRK CA
   the old setup installed and the old TLS files
@@ -74,8 +78,10 @@ pre-split installer flow described in the rest of this page
   admitted only for the pointer's installation and the record's exact image.
 - **`airk service uninstall --yes`** keeps indexes and settings for Windows
   installer-managed and portable installations. Add `--purge-indexes` to
-  delete owned index data, service state, cache and logs. The command starts
-  the setup role and exits. The operation's receipt reports completion.
+  delete owned index data, service state, cache and logs. On Linux and macOS
+  the command waits for removal and exits with an error if it fails. On
+  Windows it starts removal in the background and gives the receipt path
+  to check for the outcome.
 - **Windows installer** `installers/windows/airk-service.iss`: per user, no
   elevation, default `%LOCALAPPDATA%\AIRK Service\program` (`bin\airk.exe`,
   `service\airksvc.exe`, `notices\`), a data-location page (index data and state;
@@ -87,8 +93,8 @@ pre-split installer flow described in the rest of this page
   replacement notice, and reconnect afterwards, so VS Code can stay open),
   the "AIRK Admin" Start-menu shortcut and `bin\` on the user `PATH` under its
   ownership receipt. Unattended: `/DIR=`, `/DATA=`, `/CACHE=`,
-  `/ACKNOWLEDGE-RESET` (required when an earlier installation will be
-  removed); silent installs need no trust consent. Locations must be
+  `/ACKNOWLEDGE-RESET` (required only when the review lists an earlier
+  installation that Setup removes); silent installs need no trust consent. Locations must be
   printable ASCII.
 - **Skip the optional CLI alias check on Windows.** Run the signed setup EXE
   with `/SKIPPATHALIASCHECK` to skip the search for a short CLI command. An
@@ -682,11 +688,11 @@ outcome; they do not submit an uncertain mutation again. The implementation is i
 [service checkpointing](../../../crates/airk-service/src/service_runtime/checkpoint.rs).
 Actual predecessor/version/OS campaign coverage remains a release gate.
 
-## Registry 13 and downgrade compatibility
+## Registry 14 and downgrade compatibility
 
-The current registry contract is **13**: it retains schema-12 physical catalog
-DDL while requiring in-process provider and embedded-default-source semantics.
-A version string, a copied SQLite file or unchanged DDL does not establish
+The current registry contract is **14**, and no other registry schema opens. An
+older or newer registry is refused with `service_registry_schema_unsupported` and
+left unchanged. A version string or a copied SQLite file does not establish
 compatibility. Required registry/authority/policy capabilities are read from
 retained state and compared with the candidate's native self-test before an
 unsupported target can take over. `runtime_state_contract_unsupported` preserves
@@ -722,10 +728,22 @@ payload policy is not bypassed by a new transport.
 
 ## Startup registration and removal
 
-Since 1.8.22, every installation, replacement and upgrade registers login
-startup through `runtime login install`. The VS Code installer and standalone
-`airk setup` share that native implementation. 1.8.20 registered it only on a
-fresh installation.
+A new installation of 1.10 starts AIRK once and does not start it at sign-in. A
+repair or an update keeps the choice of the installation it works on. Change it
+with `airk service settings --login on` or `off` on Windows and macOS. On Linux,
+`--login-startup` works on a new installation only, and the command refuses a
+change. On macOS, an update that needs new storage does not check the choice:
+look at **System Settings > General > Login Items & Extensions** after it.
+
+If you stopped AIRK with `airk service stop`, a repair or an update does not
+start it again. Setup says that AIRK stays stopped, as you chose, and that is a
+success. A new installation starts AIRK as described above.
+
+An update needs storage that the new version can read. If Setup stops with
+`service_registry_schema_unsupported`, it changed nothing. An earlier test build
+of 1.10 can have such storage. Uninstall AIRK with **Remove everything**, install
+it again and add your folders. All choices are then new. The entries below about `runtime login`
+describe 1.8.
 
 - **Opt-out.** `runtime login uninstall` writes `startup-opt-out.json` in the
   installation folder, reported as `startup_manager.user_opted_out`. An
@@ -733,9 +751,12 @@ fresh installation.
   install` clears it. The record is a new installation-folder file, not an
   `airk-state/1` format. A replacement removes the old installation folder,
   so a replaced installation is registered again.
-- **No idle exit.** The registered entry runs `runtime managed-serve`. In
-  HTTP mode no service exits while idle, whether it is managed or on demand.
-  It keeps running after the editor closes and starts at the next sign-in.
+- **Keep running.** The service stays when nothing needs it, however it was
+  started. After `airk service settings --keep-running off` it ends after 180
+  seconds without an open connection, work, a watched folder or a signed-in
+  browser. Legacy runtime activation also holds the service while its update
+  checkpoint is prepared, for up to five minutes. A
+  saved Stop is separate and always wins.
 - **One service.** A second `serve`, `managed-serve`, `foreground` or `host`
   start is refused with a `service_already_running:` message. The JSON `code`
   is still `operation_failed`.
@@ -746,8 +767,10 @@ fresh installation.
 - **Refusals.** A refused registration (OS policy, or the unqualified macOS
   shared adapter) keeps on-demand operation and is reported. It never fails
   installation. Use **AIRK: Start AIRK Service** in VS Code when a manual start is needed.
-- **Windows console.** The sign-in entry detaches from a console that no other
-  process shares, so Task Scheduler's console window does not remain open.
+- **Windows console.** The sign-in entry tries to release its console as it
+  starts. A console opened for the task can flash briefly. Once AIRK releases
+  the console, closing it no longer stops the service. A console release
+  problem does not stop AIRK from starting.
 
 Replacement removes the replaced installation's owned registration before
 moving its folders; see the next section. The CLI start through the OS manager
@@ -756,11 +779,12 @@ still needs the installed process-topology check.
 ## Workbench clean reinstall
 
 Windows Setup reports `predecessor_uninstall_required` while an earlier
-Inno installation using `airk-install-record/1` is present. Uninstall it
-through Windows Settings or its original uninstaller, then run Setup again.
-Confirm the cleanup of its remaining owned index data, state, cache and logs
-in the wizard, or pass `/ACKNOWLEDGE-RESET=1` to silent Setup. After this
-reset, add and index the desired source folders and reconnect your agent.
+Inno installation using `airk-install-record/1` (AIRK 1.8.213 or earlier) is
+present. Uninstall it through Windows Settings or its original uninstaller, then
+run Setup again. Setup then creates new storage. It does not delete the index
+data, state, cache and logs that the uninstall left. The review names their
+folders. You can delete these folders yourself when you no longer need them.
+Add and index your source folders again and reconnect your agent.
 Resume an interrupted removal with its original request.
 [Workbench installer inventory](../../campaigns/workbench-v2/install-clean-break.md)
 
@@ -769,8 +793,11 @@ Resume an interrupted removal with its original request.
 Open Windows Settings, find **AIRK Service** under **Installed apps**, and
 uninstall it. Choose **Keep my indexes and settings (recommended)** to remove
 the program, its login registration and its PATH entry while keeping local
-data. Choose **Remove everything** to delete the service's indexes, settings,
-cache and logs as well. Both choices preserve your source files.
+data. Choose **Remove everything** to delete AIRK's verified indexes,
+settings, cache and logs. It lists any unverified index files or folders
+it leaves behind. A new installation can reuse the same data folder with
+an empty catalog. Setup keeps its receipts and verified program inventory
+for recovery. Both choices preserve your source files.
 
 The signed uninstaller can stop with “file in use” (`os error 32`). With Keep, indexes and settings survive, but setup can refuse with `kept_program_cleanup_incomplete`. The [recovery instructions](../../campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use) identify the leftover program files, Start-menu shortcut and registry entry. Leave the retained data at its original locations.
 
@@ -778,19 +805,43 @@ Silent uninstall keeps data by default. To delete local data, pass both
 `/PURGE=1` and `/ACKNOWLEDGE-RESET=1`. Uninstall stops before removal if
 only one of those flags is present.
 
-Run Windows Setup or set up a portable archive under the same user account to
-reuse the kept indexes. Use the same data, state, cache and logs locations.
-For portable setup, extract the archive to a new program folder. Setup checks the kept formats and starts the service with the existing
-catalog and indexes. If a format is unreadable, Setup names it and preserves
-the files.
+Run Windows Setup under the same user account to use the kept data again.
+Setup finds the folders of the last uninstall that kept them. Leave the
+suggested locations as they are, or name the locations of the removed
+installation. Setup says in its review, before it changes anything, which of
+these outcomes you get. Silent Setup and the VS Code extension do the same.
 
-Choose separate data, state, cache and logs folders to start fresh. Setup
-leaves the kept folders in place and records their original paths in the
+| Kept data | What Setup does |
+| --- | --- |
+| This version can use everything | Uses it. Your folders, groups, settings, agent availability and indexes are back when Setup ends. |
+| An index has an older format | Uses your folders, groups, settings and agent availability, and indexes these folders again. The new index replaces the old index files. You cannot search these folders until that is finished. |
+| It comes from another AIRK version that this one cannot use, or you deleted it | Starts with new storage. Add your folders again. The old files stay where they are, and Setup names their folders. |
+| A kept folder is missing or was replaced, files are damaged, or the uninstall left a program file behind | Changes nothing and names the reason. Repair it, or choose other folders to start empty. |
+
+Data of the released 1.9 versions and of earlier releases belongs to the third row. An extracted
+portable ZIP uses its own folders.
+
+If AIRK cannot queue the new index of a folder, the end of Setup says so. Rebuild
+that index in AIRK Management.
+
+If more than one uninstall kept data, only the newest one counts, also when this
+version cannot use it. Setup names the folders of the others and leaves them in
+place. To use the data of an earlier uninstall, name the locations of that
+installation.
+
+To start empty, go back to the location page and choose other folders, or pass
+`/DATA=` and `/CACHE=` to silent Setup. Setup leaves the kept folders in place and records their original paths in the
 owner-private uninstall record under the install pointer's `setup-history`
 folder. On Windows, this is
 `%LOCALAPPDATA%\AIRK\install-pointer\setup-history`.
-Uninstall a current installer-managed or portable installation before
-switching to the other kind.
+### Retired portable registrations
+
+Setup refuses retired portable registrations and leaves the extracted folder in place. If you see the portable_registration_retired message, close any old
+AIRK installer or uninstaller. Move only the named active-setup.json or
+current.json file into a private backup outside the installation metadata
+directory and retry. If Setup names the other file next, back it up the same
+way. Keep the extracted folder and its own install record in place. Choose
+separate managed installation folders if the old locations are occupied.
 
 ## Replacing an installation through 1.9.0
 

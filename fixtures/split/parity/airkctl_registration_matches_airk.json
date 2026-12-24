@@ -1,17 +1,5 @@
 {
   "cases": {
-    "init reviewed": {
-      "code": 0,
-      "stderr": "",
-      "stdout": "{\"registration\":{\"binding\":\"<BINDING>\",\"root\":\"<SOURCE_CANONICAL:json>\",\"data_root\":\"<DATA_CANONICAL:json>\",\"collection\":\"ctl-init\"},\"fencing_generation\":1,\"paused\":false}\n",
-      "success": true
-    },
-    "init unmapped": {
-      "code": 1,
-      "stderr": "Error: native request refused: invalid_registry_request\n",
-      "stdout": "{\"status\":\"failure\",\"code\":\"invalid_registry_request\"}\n",
-      "success": false
-    },
     "prepare-registration default": {
       "code": 1,
       "stderr": "Error: registration preparation requires explicit --data-dir\n",

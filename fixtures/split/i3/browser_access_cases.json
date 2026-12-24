@@ -15,7 +15,7 @@
     [
       "launch_exchange",
       303,
-      "/admin/spaces/service/manage/index-library"
+      "/admin/manage/folders"
     ],
     [
       "valid_bearer",

@@ -93,7 +93,7 @@ fn lifecycle_mutation_uses_existing_registry_while_native_service_owner_is_live(
 }
 
 #[test]
-fn lifecycle_observation_preserves_an_older_completed_registry_without_migration() -> Result<()> {
+fn lifecycle_observation_refuses_another_registry_schema_and_changes_nothing() -> Result<()> {
     let owner = airk_host::test_support::tempdir()?;
     let root = owner.path().join("install");
     local_ipc::prepare_root(&root)?;
@@ -111,16 +111,16 @@ fn lifecycle_observation_preserves_an_older_completed_registry_without_migration
     airk_host::install_layout::record_registry(&lease, namespace)?;
     drop(registry);
     let database = control.join("service-1.4.sqlite3");
-    rusqlite::Connection::open(&database)?
-        .execute_batch("DROP TABLE service_configuration; PRAGMA user_version=2;")?;
-    let before = fs::read(&database)?;
     let observation = inspect(&root)?;
     assert_eq!(observation["explicitly_stopped"], false);
     assert_eq!(observation["namespace"], namespace.to_string());
+    rusqlite::Connection::open(&database)?.pragma_update(None, "user_version", 13)?;
+    let before = fs::read(&database)?;
+    let refused = format!("{:#}", inspect(&root).unwrap_err());
+    assert!(
+        refused.contains("service_registry_schema_unsupported"),
+        "{refused}"
+    );
     assert_eq!(fs::read(&database)?, before);
-    let version: i64 =
-        rusqlite::Connection::open(&database)?
-            .pragma_query_value(None, "user_version", |row| row.get(0))?;
-    assert_eq!(version, 2);
     Ok(())
 }

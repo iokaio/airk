@@ -4,11 +4,7 @@ use super::*;
 use crate::setup_role::CliAliasSelection;
 use airk_ipc::private_record;
 use airk_process::directory::OpenedDirectory;
-use std::{
-    collections::BTreeMap,
-    ffi::OsStr,
-    io::{self, Read},
-};
+use std::{collections::BTreeMap, ffi::OsStr, io};
 
 const INTENT: &str = "cli-alias-intent.json";
 const MAX_PATH_ENTRIES: usize = 256;
@@ -230,12 +226,47 @@ pub(in crate::setup_role) fn probe(
     Ok(if owned { "owned" } else { "available" })
 }
 
+fn installed_choice(context: &AliasContext) -> Result<Option<Option<String>>> {
+    if !context.allow_owned {
+        return Ok(None);
+    }
+    let root = match OpenedDirectory::open(&context.program) {
+        Ok(root) => root,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let previous = previous_alias(&root, &context.home, &context.target, context.install_id)?;
+    let note = read_owner(&root, airk_ipc::install_shortcut::NOTE_OWNER)?
+        .map(|bytes| {
+            airk_ipc::install_shortcut::decode_note(
+                &bytes,
+                &context.home,
+                &context.target,
+                context.install_id,
+            )
+        })
+        .transpose()?;
+    if let Some((note, _)) = note {
+        ensure!(
+            note.alias == previous,
+            "installed CLI alias receipts disagree"
+        );
+        return Ok(Some(note.alias));
+    }
+    Ok(previous.map(Some))
+}
+
 pub(in crate::setup_role) fn select(
     context: &AliasContext,
     choice: &CliAliasSelection,
     search_path: &str,
 ) -> Result<Intent> {
-    let path_extensions = if matches!(choice, CliAliasSelection::None) {
+    let retained = if matches!(choice, CliAliasSelection::Auto) {
+        installed_choice(context)?
+    } else {
+        None
+    };
+    let path_extensions = if matches!(choice, CliAliasSelection::None) || retained == Some(None) {
         Vec::new()
     } else {
         extensions()?
@@ -255,6 +286,22 @@ pub(in crate::setup_role) fn select(
                 "cli_alias_collision: selected alias is occupied"
             );
             Some(name.clone())
+        }
+        CliAliasSelection::Auto if retained.is_some() => {
+            let alias = retained.flatten();
+            if let Some(name) = &alias {
+                ensure!(
+                    probe(
+                        context,
+                        name,
+                        search_path,
+                        &path_extensions,
+                        &mut skipped_paths
+                    )? != "collision",
+                    "cli_alias_collision: previously selected alias is occupied"
+                );
+            }
+            alias
         }
         CliAliasSelection::Auto => {
             let mut chosen = None;
@@ -376,22 +423,4 @@ pub(in crate::setup_role) fn bind(
     Ok(Some(intent))
 }
 
-/// Reopen a receipt through its held protected installation parent.
-pub(super) fn read_owner(root: &OpenedDirectory, name: &str) -> Result<Option<Vec<u8>>> {
-    airk_ipc::endpoint::require_protected_parent_handle(root.as_file())?;
-    let file = match root.open_file(OsStr::new(name)) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    airk_ipc::endpoint::require_private_metadata_handle(&file)?;
-    #[cfg(windows)]
-    root.require_default_stream(OsStr::new(name), &file)?;
-    let mut bytes = Vec::new();
-    file.take(LIMIT as u64 + 1).read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() <= LIMIT,
-        "alias ownership metadata exceeds bound"
-    );
-    Ok(Some(bytes))
-}
+pub(super) use airk_ipc::install_shortcut::read_owner;

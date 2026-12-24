@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Read AIRK's local JSON API using the endpoint record the native service publishes.
 
-The endpoint is plain HTTP on 127.0.0.1 and takes no token (U110). Read tools
-need a scope per call: --index/--set or --workspace.
+The endpoint is plain HTTP on 127.0.0.1. Use --scope with the index or group
+selected for agent reads. Omit --tool to get the six-tool catalog.
 """
 import argparse
 import http.client
@@ -36,25 +36,7 @@ def private_bytes(filename, maximum):
     return data
 
 
-def scoped(arguments, indexes=(), sets=(), workspace=None):
-    """Merge per-call scope selectors into the tool arguments (U110)."""
-    if not isinstance(arguments, dict):
-        raise ValueError("Use a JSON argument object")
-    merged = dict(arguments)
-    for key, values in (("index_ids", indexes), ("index_set_ids", sets)):
-        if values:
-            existing = merged.get(key, [])
-            if not isinstance(existing, list):
-                raise ValueError(key + " must be a list")
-            merged[key] = existing + [value for value in values if value not in existing]
-    if workspace is not None:
-        if not os.path.isabs(workspace) or merged.get("workspace", workspace) != workspace:
-            raise ValueError("Use one absolute workspace folder")
-        merged["workspace"] = workspace
-    return merged
-
-
-def query(control_dir, tool=None, arguments=None):
+def query(control_dir, tool=None, arguments=None, *, scope=None):
     if not os.path.isabs(control_dir):
         raise ValueError("Expected the absolute service control directory")
     native = Path(control_dir) / "http-1"
@@ -65,7 +47,7 @@ def query(control_dir, tool=None, arguments=None):
     if not match or not 1 <= int(match[1]) <= 65535:
         raise ValueError("Invalid loopback endpoint")
     route, method, body = "/api/v1/tools", "GET", None
-    headers = {}  # U110: no Authorization header.
+    headers = {}
     if tool is not None:
         if not re.fullmatch(r"[A-Za-z0-9_]{1,64}", tool) or not isinstance(arguments, dict):
             raise ValueError("Use an advertised tool name and JSON argument object")
@@ -74,6 +56,8 @@ def query(control_dir, tool=None, arguments=None):
         if len(body) > 65536:
             raise ValueError("Request exceeds the transport budget")
         headers["Content-Type"] = "application/json"
+        if scope is not None:
+            headers["X-AIRK-Scope"] = scope.encode("utf-8")
     # Plain HTTP to the literal loopback address: no proxy, no redirects followed.
     client = http.client.HTTPConnection("127.0.0.1", int(match[1]), timeout=125)
     try:
@@ -93,16 +77,11 @@ def main():
                         help="Absolute AIRK service control directory (holds http-1/endpoint.json)")
     parser.add_argument("--tool", help="Omit to list supported tools and complete schemas")
     parser.add_argument("--arguments", default="{}", help="JSON argument object")
-    parser.add_argument("--index", action="append", default=[], help="Index id or name (repeatable); sent as index_ids")
-    parser.add_argument("--set", action="append", default=[], help="Index set id or name (repeatable); sent as index_set_ids")
-    parser.add_argument("--workspace", help="Absolute folder whose Explorer-applied default scope applies")
+    parser.add_argument("--scope", help="Index or group name or ID")
     args = parser.parse_args()
-    arguments = json.loads(args.arguments)
-    if args.tool is not None:
-        arguments = scoped(arguments, args.index, args.set, args.workspace)
-    elif args.index or args.set or args.workspace:
-        parser.error("scope options need --tool")
-    status, result = query(args.control_dir, args.tool, arguments)
+    if args.scope is not None and args.tool is None:
+        parser.error("--scope needs --tool")
+    status, result = query(args.control_dir, args.tool, json.loads(args.arguments), scope=args.scope)
     print(json.dumps(result, indent=2))
     return 0 if status == 200 and not result.get("isError", False) else 1
 

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixed authenticated loopback requests to the native Admin listener.
 use crate::contract::{ErrorLine, ExitClass};
-use airk_core::{index_catalog::QueryProjectId, service_http::EndpointDescriptor};
+use airk_core::service_http::EndpointDescriptor;
 use airk_ipc::{
-    http_access::{self, LaunchReply, LaunchRequest},
+    http_access::{self, LaunchReply, LaunchRequest, MAX_LAUNCH_BODY, Opening},
     tcp_peer,
 };
 use std::{
@@ -14,9 +14,7 @@ use std::{
 };
 
 const DEADLINE: Duration = Duration::from_secs(2);
-const PROJECT_DEADLINE: Duration = Duration::from_secs(5);
 const MAX_LAUNCH_REPLY: u64 = 4096;
-const MAX_PROJECT_REPLY: u64 = 16 * 1024 * 1024;
 
 pub(super) fn failure(error: http_access::AccessError) -> ErrorLine {
     ErrorLine::new(
@@ -31,6 +29,7 @@ pub(super) fn url(
     control: &Path,
     endpoint: &EndpointDescriptor,
     target: &str,
+    opening: Option<&Opening>,
 ) -> Result<String, ErrorLine> {
     let failure = || {
         ErrorLine::new(
@@ -42,9 +41,10 @@ pub(super) fn url(
     };
     let body = serde_json::to_vec(&LaunchRequest {
         target: target.into(),
+        opening: opening.cloned(),
     })
     .map_err(|_| failure())?;
-    if body.len() > 512 {
+    if body.len() as u64 > MAX_LAUNCH_BODY {
         return Err(failure());
     }
     let bytes = post(
@@ -61,52 +61,6 @@ pub(super) fn url(
         endpoint.url.port(),
         http_access::ENTER_PATH
     ))
-}
-
-pub(super) fn describe_project(
-    control: &Path,
-    endpoint: &EndpointDescriptor,
-    project: QueryProjectId,
-) -> Result<serde_json::Value, ErrorLine> {
-    let failure = || {
-        ErrorLine::new(
-            ExitClass::Refused,
-            "workbench_project_unavailable",
-            false,
-            "The local service could not describe this Workbench project.",
-        )
-    };
-    let path = format!("/admin/api/v1/spaces/{project}/call/project.describe");
-    let bytes = post(
-        control,
-        endpoint,
-        &path,
-        b"{}",
-        (MAX_PROJECT_REPLY, PROJECT_DEADLINE),
-        failure,
-    )?;
-    let (status, body) = response_body(&bytes, MAX_PROJECT_REPLY).ok_or_else(failure)?;
-    let value: serde_json::Value = serde_json::from_str(body).map_err(|_| failure())?;
-    if status != "HTTP/1.1 200 OK"
-        || value["ok"] != true
-        || value["operation"] != "project.describe"
-    {
-        return Err(failure());
-    }
-    let result = &value["result"];
-    if result["project_id"] != serde_json::json!(project) {
-        return Err(failure());
-    }
-    match result["state"].as_str() {
-        Some("not_found") => Err(ErrorLine::new(
-            ExitClass::Refused,
-            "workbench_project_not_found",
-            false,
-            "The requested Workbench project was not found.",
-        )),
-        Some("catalogued" | "unindexed" | "partial") => Ok(result.clone()),
-        _ => Err(failure()),
-    }
 }
 
 fn post(

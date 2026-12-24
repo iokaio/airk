@@ -22,7 +22,7 @@ const vscode = {
 };
 const modules = Module as unknown as { _load: (...args: any[]) => any }, original = modules._load;
 modules._load = function (request: string, ...args: any[]) { return request === 'vscode' ? vscode : original.call(this, request, ...args); };
-const { ExtensionUpdateLoader, installedExtensionRoot, loadUpdateModule, readUpdatePayload, isManagedExtensionContext } = require('../extensionUpdateLoader') as typeof import('../extensionUpdateLoader');
+const { ExtensionUpdateLoader, installedExtensionRoot, loadUpdateModule, readUpdatePayload } = require('../extensionUpdateLoader') as typeof import('../extensionUpdateLoader');
 modules._load = original;
 
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -46,10 +46,9 @@ async function diskFixture() {
         'package.json': JSON.stringify({ name: 'airk', publisher: 'iokaio', version: '1.8.12' }),
         'out/airkctl/index.js': 'exports.facade=true;',
         'out/serviceExtension.js': 'exports.activate=async()=>({getServerDefinitions:async()=>[],whenReady:async()=>{}});',
-        'out/management/panel.js': 'exports.controller=true;',
-        'out/workbenchHelpWebview.js': '// fictional Help bundle',
-        'out/workbench/webview.js': "exports.render = () => 'Workbench';",
-        'node_modules/jsonc-parser/lib/umd/impl/string-intern.js': 'exports.intern=value=>value;',
+        'out/adminCalls.js': 'exports.CALLS={};',
+        'out/views/assets.js': 'exports.views={};',
+        'images/airk.svg': '<svg/>',
     };
     const write = async () => {
         for (const [name, content] of Object.entries(files)) { const filename = path.join(root, ...name.split('/')); await fs.mkdir(path.dirname(filename), { recursive: true }); await fs.writeFile(filename, content); }
@@ -64,11 +63,11 @@ test('update inventory captures exact source bytes and refuses an incomplete rep
     try {
         const captured = await readUpdatePayload(f.root);
         assert.equal(captured.version, '1.8.12');
-        assert.equal(captured.files.get('out/workbenchHelpWebview.js')!.toString(), f.files['out/workbenchHelpWebview.js']);
-        await fs.writeFile(path.join(f.root, 'out/workbenchHelpWebview.js'), '// unrelated replacement');
+        assert.equal(captured.files.get('out/views/assets.js')!.toString(), f.files['out/views/assets.js']);
+        await fs.writeFile(path.join(f.root, 'out/views/assets.js'), '// unrelated replacement');
         await assert.rejects(readUpdatePayload(f.root), /incomplete or changed/);
-        assert.equal(captured.files.get('out/workbenchHelpWebview.js')!.toString(), f.files['out/workbenchHelpWebview.js'], 'captured host graph cannot become mixed with later installation bytes');
-        await f.write(); await fs.unlink(path.join(f.root, 'out/management/panel.js'));
+        assert.equal(captured.files.get('out/views/assets.js')!.toString(), f.files['out/views/assets.js'], 'captured host graph cannot become mixed with later installation bytes');
+        await f.write(); await fs.unlink(path.join(f.root, 'out/adminCalls.js'));
         await assert.rejects(readUpdatePayload(f.root), /ENOENT/);
     } finally { await f.close(); }
 });
@@ -87,52 +86,21 @@ test('the exact generated native budget module loads from its captured inventory
     } finally { await f.close(); }
 });
 
-test('saved-source verification loads its captured observation dependency', async () => {
-    const f = await diskFixture();
-    const observation = 'out/savedSourceObservation.js';
-    try {
-        for (const name of ['sourceVerification.js', 'savedSourceObservation.js', 'nativeMetadataCodec.js', 'evidenceRows.js']) {
-            f.files['out/' + name] = await fs.readFile(path.join(__dirname, '..', name), 'utf8');
-        }
-        f.files['out/serviceExtension.js'] = [
-            "const { verificationLabel } = require('./sourceVerification');",
-            "exports.activate = async () => ({ getServerDefinitions: async () => [verificationLabel(null)], whenReady: async () => {} });",
-        ].join('\n');
-        await f.write();
-        const captured = await readUpdatePayload(f.root);
-        assert.equal(captured.files.get(observation)?.toString('utf8'), f.files[observation]);
-        const api = await loadUpdateModule(captured, vscode as any).activate(context(f.root));
-        assert.deepEqual(await api.getServerDefinitions(), ['Saved-source verification unavailable.']);
-
-        delete f.files[observation];
-        await f.write();
-        const missing = await readUpdatePayload(f.root);
-        assert.throws(() => loadUpdateModule(missing, vscode as any), /not captured: \.\/savedSourceObservation$/);
-    } finally { await f.close(); }
-});
-
-test('the impact loader roster admits the exact result modules and refuses adjacent files', async () => {
-    const f = await diskFixture();
-    try {
-        const nested = ['out/management/impact/resultData.js', 'out/management/impact/resultPanel.js'];
-        for (const name of nested) f.files[name] = 'exports.result=true;';
-        await f.write();
-        const captured = await readUpdatePayload(f.root);
-        for (const name of nested) assert.equal(captured.files.get(name)!.toString(), f.files[name]);
-        f.files['out/management/impact/internal.js'] = 'exports.internal=true;';
-        await f.write();
-        await assert.rejects(readUpdatePayload(f.root), /Invalid AIRK update inventory entry/);
-    } finally { await f.close(); }
-});
-
-test('the native budget path exception never admits arbitrary generated files or aliases', async () => {
-    for (const name of ['out/generated/other.js', 'out/generated/readbudget.js', 'out/generated/readBudget.json', 'out/generated/readBudget.js/other.js', 'out/generated/../readBudget.js']) {
+test('only host modules of the package may enter the inventory', async () => {
+    for (const name of ['out/deep/other.js', 'out/setup/deep/other.js', 'out/generated/readBudget.json', 'out/generated/readBudget.js/other.js', 'out/generated/../readBudget.js',
+        'node_modules/jsonc-parser/lib/umd/main.js', 'installer/airk-installer.exe', 'images/icon.png', 'readBudget.js']) {
         const f = await diskFixture();
         try {
             f.files[name] = 'exports.unreviewed=true;'; await f.write();
             await assert.rejects(readUpdatePayload(f.root), /Invalid AIRK update inventory entry/, name);
         } finally { await f.close(); }
     }
+    const f = await diskFixture();
+    try {
+        for (const name of ['out/setup/controller.js', 'out/views/page.js', 'out/airkctl/session.js', 'out/generated/readBudget.js', 'out/legacyShim.js']) { f.files[name] = 'exports.reviewed=true;'; }
+        await f.write();
+        assert.equal((await readUpdatePayload(f.root)).files.size, 11);
+    } finally { await f.close(); }
 });
 
 test('Windows path aliases keep the sealed interface active during an in-flight action', {skip:process.platform!=='win32'}, async () => {
@@ -229,11 +197,11 @@ test('the compatibility generation reader shares bounded timestamp validation an
 
 test('an identical VSIX with a new host generation refreshes once without using asset mtimes', async () => {
     const f = await diskFixture(), events: string[] = [];
-    const generation = Symbol.for('iokaio.airk.installationGeneration'), reviewed = JSON.parse(f.files['package.json']);
+    const reviewed = JSON.parse(f.files['package.json']);
     const install = (metadata: unknown) => fs.writeFile(path.join(f.root, 'package.json'), JSON.stringify({ ...reviewed, __metadata: metadata }));
     const loader = new ExtensionUpdateLoader(context(f.root), readUpdatePayload, async () => f.root, () => ({
         activate: async managed => {
-            events.push(`activate:${Reflect.get(managed, generation)}`);
+            events.push('activate');
             assert.equal(Object.hasOwn(managed.extension.packageJSON, '__metadata'), false);
             return { getServerDefinitions: async () => [], whenReady: async () => {} };
         },
@@ -243,11 +211,11 @@ test('an identical VSIX with a new host generation refreshes once without using 
         await install({ installedTimestamp: 1794000000000 }); await loader.start();
         await loader.refresh();
         await install({ installedTimestamp: 1794000000001 }); await loader.refresh(); await loader.refresh();
-        assert.deepEqual(events, ['activate:1794000000000', 'deactivate', 'activate:1794000000001']);
+        assert.deepEqual(events, ['activate', 'deactivate', 'activate']);
         for (const metadata of [undefined, { installedTimestamp: 'invalid' }, { installedTimestamp: 1794000000001 }]) {
             await install(metadata); await loader.refresh();
         }
-        assert.deepEqual(events, ['activate:1794000000000', 'deactivate', 'activate:1794000000001'], 'missing or malformed metadata cannot invent an installation event');
+        assert.deepEqual(events, ['activate', 'deactivate', 'activate'], 'missing or malformed metadata cannot invent an installation event');
         const asset = path.join(f.root, 'out/serviceExtension.js');
         await fs.utimes(asset, new Date(1794000000002), new Date(1794000000002)); await loader.refresh();
         assert.equal(events.length, 3, 'asset mtimes do not authorize a reinstall');
@@ -274,9 +242,9 @@ test('reviewed manifest snapshot remains digest sealed and bounded even when ins
 test('update inventory rejects unlisted required files, unsafe paths and version disagreement', async () => {
     const f = await diskFixture();
     try {
-        delete f.files['out/management/panel.js']; await f.write();
-        await assert.rejects(readUpdatePayload(f.root), /missing out\/management\/panel/);
-        f.files['out/management/panel.js'] = 'exports.controller=true;';
+        delete f.files['out/adminCalls.js']; await f.write();
+        await assert.rejects(readUpdatePayload(f.root), /missing out\/adminCalls/);
+        f.files['out/adminCalls.js'] = 'exports.CALLS={};';
         f.files['out/../outside.js'] = 'exports.outside=true;'; await f.write();
         await assert.rejects(readUpdatePayload(f.root), /Invalid AIRK update inventory entry/);
         delete f.files['out/../outside.js']; f.files['native/manifest.json'] = JSON.stringify({ version: '1.8.12' }); await f.write();
@@ -309,21 +277,7 @@ test('isolated module graphs load captured CommonJS, JSON and vscode without pol
     }
 });
 
-test('captured service code can import the loader generation reader without activating another service module', async () => {
-    const f = await diskFixture();
-    try {
-        await fs.writeFile(path.join(f.root, 'package.json'), JSON.stringify({ name: 'airk', publisher: 'iokaio', version: '1.8.12', __metadata: { installedTimestamp: 1794000000000 } }));
-        const captured = payload(f.root);
-        captured.files = new Map([
-            ['out/serviceExtension.js', Buffer.from("const {readInstallationGeneration}=require('./extensionUpdateLoader');exports.activate=async(context)=>({getServerDefinitions:async()=>[await readInstallationGeneration(context.extensionPath,'1.8.12')],whenReady:async()=>{}});")],
-            ['out/extensionUpdateLoader.js', await fs.readFile(path.join(__dirname, '..', 'extensionUpdateLoader.js'))],
-        ]);
-        const api = await loadUpdateModule(captured).activate(context(f.root));
-        assert.deepEqual(await api.getServerDefinitions(), ['1794000000000']);
-    } finally { await f.close(); }
-});
-
-function sessionFixture(options: { open?: boolean; settle?: () => Promise<void>; fail?: string; failGeneration?: string; freezeContext?: boolean;
+function sessionFixture(options: { settle?: () => Promise<void>; fail?: string; failGeneration?: string; freezeContext?: boolean;
     activationGate?: { identity: string; promise: Promise<void>; entered?(): void };
     prepareGate?: { identity: string; promise: Promise<void>; entered(): void }; deactivateFailure?: string } = {}) {
     calls.length = logs.length = warnings.length = 0;
@@ -336,7 +290,7 @@ function sessionFixture(options: { open?: boolean; settle?: () => Promise<void>;
         async activate(managed: any) {
             contexts.push(managed); lifecycle.push(`activate:${next.identity}`);
             assert.equal(managed.globalState, host.globalState); assert.equal(managed.workspaceState, host.workspaceState);
-            assert.notEqual(managed.subscriptions, host.subscriptions); assert.equal(isManagedExtensionContext(managed), true);
+            assert.notEqual(managed.subscriptions, host.subscriptions);
             assert.equal(managed.extensionPath, next.root);
             assert.equal(managed.extensionUri.fsPath, path.join(host.globalStorageUri.fsPath, 'interface-cache', next.identity));
             assert.equal(managed.extension.extensionUri.fsPath, next.root);
@@ -347,7 +301,6 @@ function sessionFixture(options: { open?: boolean; settle?: () => Promise<void>;
             if (next.installationGeneration !== undefined && next.installationGeneration === options.failGeneration) { throw new Error('fictional installation generation failure'); }
             if (next.identity === options.activationGate?.identity) { options.activationGate.entered?.(); await options.activationGate.promise; }
             return { getServerDefinitions: async () => [next.identity] as any, whenReady: async () => {},
-                workbenchOpen: () => options.open ?? true,
                 prepareForUpdate: async () => {
                     if (next.identity !== options.prepareGate?.identity) { return; }
                     lifecycle.push(`prepare:${next.identity}`); options.prepareGate.entered();
@@ -366,10 +319,8 @@ test('a failed installation generation stays suppressed while a later installati
         f.next({ ...f.original, installationGeneration: '1794000000001' }); await f.loader.refresh(); await f.loader.refresh();
         assert.equal(f.lifecycle.filter(event => event === 'activate:first').length, 3, 'initial, failed candidate and restored interface only');
         assert.equal(warnings.length, 1);
-        assert.equal(Reflect.get(f.contexts.at(-1), Symbol.for('iokaio.airk.installationGeneration')), undefined);
         f.next({ ...f.original, installationGeneration: '1794000000002' }); await f.loader.refresh(); await f.loader.refresh();
         assert.equal(f.lifecycle.filter(event => event === 'activate:first').length, 4, 'later host generation has its own activation attempt');
-        assert.equal(Reflect.get(f.contexts.at(-1), Symbol.for('iokaio.airk.installationGeneration')), '1794000000002');
     } finally { await f.loader.stop(); }
 });
 
@@ -382,11 +333,10 @@ test('installation generation must remain unchanged through candidate settlement
         assert.deepEqual(f.lifecycle, ['activate:first'], 'a different installation was observed while settling');
         await f.loader.refresh(); await f.loader.refresh();
         assert.deepEqual(f.lifecycle, ['activate:first', 'deactivate:first', 'dispose:first', 'activate:first']);
-        assert.equal(Reflect.get(f.contexts[1], Symbol.for('iokaio.airk.installationGeneration')), '1794000000002');
     } finally { await f.loader.stop(); }
 });
 
-test('automatic handoff disposes only the AIRK context, reopens its Workbench and forwards the original API', async () => {
+test('automatic handoff disposes only the AIRK context, keeps the open views and forwards the original API', async () => {
     const f = sessionFixture(), api = await f.loader.start();
     try {
         assert.deepEqual(await api.getServerDefinitions(), ['first']);
@@ -394,8 +344,10 @@ test('automatic handoff disposes only the AIRK context, reopens its Workbench an
         await f.loader.refresh();
         assert.deepEqual(f.lifecycle, ['activate:first', 'deactivate:first', 'dispose:first', 'activate:second']);
         assert.deepEqual(await api.getServerDefinitions(), ['second']);
-        assert.deepEqual(calls, [{ command: 'airk.workbench2.open', args: [] }]);
-        assert.equal(calls.some(call => /reloadWindow|restartExtensionHost/.test(call.command)), false);
+        const views = f.contexts.map(managed => managed[Symbol.for('iokaio.airk.openViews')]);
+        assert.ok(views[0] instanceof Map);
+        assert.equal(views[1], views[0], 'the next interface draws in the views that are open');
+        assert.deepEqual(calls, [], 'no command opens a view or restarts the editor');
         assert.equal(f.host.subscriptions.length, 1, 'the original host owns only the stable loader');
         await f.loader.refresh();
         assert.equal(f.lifecycle.filter(event => event === 'activate:second').length, 1);
@@ -413,7 +365,7 @@ test('automatic handoff waits for local preference saves before retiring the AIR
         assert.deepEqual(calls, [], 'waiting for a local save sends no native command or editor restart');
         release(); await pending;
         assert.deepEqual(f.lifecycle, ['activate:first', 'prepare:first', 'saved:first', 'deactivate:first', 'dispose:first', 'activate:second']);
-        assert.deepEqual(await api.getServerDefinitions(), ['second']); assert.equal(calls.length, 1);
+        assert.deepEqual(await api.getServerDefinitions(), ['second']);
     } finally { release(); await f.loader.stop(); }
 });
 
@@ -422,18 +374,9 @@ test('throwing AIRK deactivation still disposes subscriptions before activating 
     try {
         f.next(payload(f.original.root, 'second')); await f.loader.refresh(); await f.loader.refresh();
         assert.deepEqual(f.lifecycle, ['activate:first', 'deactivate:first', 'dispose:first', 'activate:second']);
-        assert.deepEqual(await api.getServerDefinitions(), ['second']); assert.equal(calls.length, 1);
+        assert.deepEqual(await api.getServerDefinitions(), ['second']);
         assert.ok(logs.some(value => /AIRK deactivation.*fictional deactivation failure/.test(value)));
     } finally { await f.loader.stop(); }
-});
-
-test('a closed Workbench stays closed after a same-version update', async () => {
-    const f = sessionFixture({ open: false }); await f.loader.start();
-    try {
-        f.next(payload(f.original.root, 'rebuilt')); await f.loader.refresh();
-        assert.equal(f.lifecycle.includes('activate:rebuilt'), true);
-        assert.deepEqual(calls, []);
-    } finally { f.loader.dispose(); await flush(); }
 });
 
 test('managed activation preserves frozen VS Code context invariants and uses owned subscriptions', async () => {
@@ -444,18 +387,6 @@ test('managed activation preserves frozen VS Code context invariants and uses ow
         assert.equal(Object.isFrozen(f.host), true); assert.equal(Object.isFrozen(f.host.extension), true);
         assert.equal(f.host.extensionPath, f.original.root); assert.equal(f.host.extension.packageJSON.version, '1.8.12');
     } finally { f.loader.dispose(); await flush(); }
-});
-
-test('failure to reopen Workbench does not roll back or leak an activated successor context', async () => {
-    const f = sessionFixture(), api = await f.loader.start(), execute = vscode.commands.executeCommand;
-    vscode.commands.executeCommand = async (command, ...args) => { calls.push({ command, args }); throw new Error('fictional tab reopen failure'); };
-    try {
-        f.next(payload(f.original.root, 'second')); await f.loader.refresh();
-        assert.deepEqual(await api.getServerDefinitions(), ['second']);
-        assert.deepEqual(f.lifecycle, ['activate:first', 'deactivate:first', 'dispose:first', 'activate:second']);
-        assert.equal(warnings.length, 0); assert.ok(logs.some(value => /could not reopen/.test(value)));
-    } finally { vscode.commands.executeCommand = execute; f.loader.dispose(); await flush(); }
-    assert.deepEqual(f.lifecycle.slice(-2), ['deactivate:second', 'dispose:second']);
 });
 
 test('duplicate update events coalesce and a changing second observation cannot retire the active context', async () => {
@@ -469,7 +400,7 @@ test('duplicate update events coalesce and a changing second observation cannot 
         assert.deepEqual(f.lifecycle, ['activate:first']);
         await f.loader.refresh();
         assert.deepEqual(f.lifecycle, ['activate:first', 'deactivate:first', 'dispose:first', 'activate:third']);
-        assert.equal(calls.length, 1);
+        assert.deepEqual(calls, []);
     } finally { release(); f.loader.dispose(); await flush(); }
 });
 
@@ -538,60 +469,4 @@ test('installed root resolution uses the current profile exact AIRK entry and re
         await fs.writeFile(path.join(profile, 'extensions.json'), JSON.stringify([entry('..')]));
         await assert.rejects(installedExtensionRoot(host), /escapes its shared extension directory/);
     } finally { await fs.rm(root, { recursive: true, force: true }); }
-});
-
-test('update inventory admits only the four reviewed bootstrap modules',async()=>{
-    const f=await diskFixture();
-    try {
-        for (const name of ['controller','release','system','provenance']) {f.files[`out/airkctl/bootstrap/${name}.js`]='exports.reviewed=true;';}
-        await f.write();
-        const accepted=await readUpdatePayload(f.root);
-        for (const name of ['controller','release','system','provenance']) {assert.ok(accepted.files.has(`out/airkctl/bootstrap/${name}.js`));}
-        for (const name of ['out/airkctl/bootstrap/extra.js','out/airkctl/bootstrap/provenanceTrust.js','out/airkctl/bootstrap/system.css','out/airkctl/bootstrap/nested/system.js','out/airkctl/other/system.js']) {
-            f.files[name]='unreviewed';await f.write();
-            await assert.rejects(readUpdatePayload(f.root),/Invalid AIRK update inventory entry/);
-            delete f.files[name];
-        }
-    } finally {await f.close();}
-});
-
-test('update inventory admits reviewed Workbench modules and refuses the retired evidence renderer',async()=>{
-    const f=await diskFixture();
-    try {
-        for (const name of ['index','panel','contracts','model','webview']) f.files[`out/workbench/${name}.js`]='exports.reviewed=true;';
-        await f.write();
-        const accepted=await readUpdatePayload(f.root);
-        for (const name of ['index','panel','contracts','model','webview']) assert.ok(accepted.files.has(`out/workbench/${name}.js`));
-        for (const name of ['out/workbench/extra.js', 'out/workbench/evidenceWebview.js']) {
-            f.files[name] = 'unreviewed';
-            await f.write();
-            await assert.rejects(readUpdatePayload(f.root), /Invalid AIRK update inventory entry/, name);
-            delete f.files[name];
-        }
-    } finally {await f.close();}
-});
-
-test('update inventory admits only the exact reviewed management host modules',async()=>{
-    const f=await diskFixture();
-    try {
-        const modules = ['catalog','index','panel','contracts','native','webview','serviceWebview','serviceRequestPage'];
-        for (const name of modules) f.files[`out/management/${name}.js`]='exports.reviewed=true;';
-        await f.write();
-        const accepted=await readUpdatePayload(f.root);
-        for (const name of modules) assert.ok(accepted.files.has(`out/management/${name}.js`));
-        f.files['out/management/extra.js']='unreviewed';await f.write();
-        await assert.rejects(readUpdatePayload(f.root),/Invalid AIRK update inventory entry/);
-    } finally {await f.close();}
-});
-
-test('update inventory admits the exact bounded Help data filename',async()=>{
-    const f=await diskFixture();
-    try {
-        f.files['out/help-manifest.json']='{"schema":"fixture-only"}';await f.write();
-        assert.ok((await readUpdatePayload(f.root)).files.has('out/help-manifest.json'));
-        f.files['out/help-manifest.json']=' '.repeat(4*1024*1024+1);await f.write();
-        await assert.rejects(readUpdatePayload(f.root),/bound|large|size/i);
-        delete f.files['out/help-manifest.json'];f.files['out/other-help.json']='{}';await f.write();
-        await assert.rejects(readUpdatePayload(f.root),/Invalid AIRK update inventory entry/);
-    }finally{await f.close();}
 });

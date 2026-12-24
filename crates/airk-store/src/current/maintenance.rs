@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete ownership proof before bounded current-object reclamation.
 use super::{
-    CurrentRead, CurrentScope, CurrentToken, CurrentWriter, TransactionPhase,
-    gate::{CurrentGateContention, Gate},
-    map::MapDomain,
-    metadata::FileMetadataRef,
-    postings::Lookup,
+    CurrentRead, CurrentToken, CurrentWriter, TransactionPhase, map::MapDomain,
+    metadata::FileMetadataRef, postings::Lookup,
 };
-use crate::{FileStore, WriterLock};
-use airk_core::{identity::Sha256Digest, model_objects::ModelObjectSet};
+use crate::FileStore;
+use airk_core::identity::Sha256Digest;
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::BTreeSet,
@@ -16,28 +13,13 @@ use std::{
 };
 
 const DELETE_BATCH: usize = 4096;
-const MODEL_DIRECTORY: &str = "objects/models";
 const LEGACY_OBJECT_DIRECTORIES: &[&str] = &[
     "objects/artifacts",
     "objects/sources",
-    MODEL_DIRECTORY,
     "objects/embedding-packs",
     "current-metadata",
     "current-resources",
 ];
-
-fn local_model(model: Option<&ModelObjectSet>) -> Option<&ModelObjectSet> {
-    model.filter(|model| model.shared.is_none())
-}
-
-fn retained_models(model: Option<&ModelObjectSet>) -> impl Iterator<Item = PathBuf> + '_ {
-    local_model(model).into_iter().flat_map(|model| {
-        model
-            .assets
-            .values()
-            .map(|asset| PathBuf::from(MODEL_DIRECTORY).join(asset.sha256.to_string()))
-    })
-}
 
 pub struct ReclamationPlan {
     token: CurrentToken,
@@ -176,7 +158,6 @@ impl CurrentRead {
                     )));
             }
         }
-        retained.extend(retained_models(state.configuration.model.as_ref()));
         for key in super::resources::KEYS {
             if let Some(reference) = self.resource_reference(key)? {
                 retained.insert(
@@ -249,89 +230,7 @@ impl CurrentWriter<'_> {
     }
 }
 
-/// Holds reader exclusion while an existing local model is replaced.
-pub struct CurrentModelReplacement<'a> {
-    store: &'a FileStore,
-    writer: &'a WriterLock,
-    scope: &'a CurrentScope,
-    _gate: Gate,
-}
-
-impl CurrentModelReplacement<'_> {
-    /// After a successful publication, collect files outside its model references.
-    pub fn reclaim(self) -> Result<ReclamationReport> {
-        if self.writer.has_object_captures() {
-            return Ok(ReclamationReport {
-                pending: true,
-                ..Default::default()
-            });
-        }
-        self.store.reclaim_plain_models(self.scope, DELETE_BATCH)
-    }
-}
-
 impl FileStore {
-    /// Refuse replacement of a pinned collection-local model before vector setup.
-    pub fn begin_local_model_replacement<'a>(
-        &'a self,
-        writer: &'a WriterLock,
-        scope: &'a CurrentScope,
-        next: Option<&ModelObjectSet>,
-    ) -> Result<Option<CurrentModelReplacement<'a>>> {
-        super::gate::check_writer(self, writer)?;
-        let state = self.plain_model_state(scope)?;
-        let previous = local_model(state.configuration.model.as_ref());
-        if previous.is_none() || previous == local_model(next) {
-            return Ok(None);
-        }
-        Ok(Some(CurrentModelReplacement {
-            store: self,
-            writer,
-            scope,
-            _gate: Gate::exclusive(self, writer)?,
-        }))
-    }
-
-    fn plain_model_state(
-        &self,
-        scope: &CurrentScope,
-    ) -> Result<super::collection::CollectionState> {
-        let read = self.plain_read()?;
-        ensure!(read.scope() == scope, "foreign model reclamation scope");
-        read.collection_state()?
-            .context("model reclamation requires collection metadata")
-    }
-
-    fn reclaim_plain_models(
-        &self,
-        scope: &CurrentScope,
-        limit: usize,
-    ) -> Result<ReclamationReport> {
-        let collection = self.directory().canonicalize()?;
-        let state = self.plain_model_state(scope)?;
-        let retained = retained_models(state.configuration.model.as_ref()).collect();
-        reclaim_candidates(
-            self.directory(),
-            &collection,
-            &retained,
-            &[MODEL_DIRECTORY],
-            limit,
-        )
-    }
-
-    /// Reap generations retired by a committed configuration change.
-    /// A pinned reader defers unlinking until the normal maintenance sweep.
-    pub fn reclaim_obsolete_vector_generations(&self, writer: &WriterLock) -> Result<()> {
-        let _gate = match Gate::exclusive(self, writer) {
-            Err(error) if matches!(error.downcast_ref(), Some(CurrentGateContention::Readers)) => {
-                return Ok(());
-            }
-            result => result?,
-        };
-        crate::index::IndexWriter::reclaim_obsolete_vector_generations(self.directory())?;
-        Ok(())
-    }
-
     /// Reclaim without reserving additional database/WAL capacity. The matching
     /// writer pins the publication, and the exclusive object gate excludes all
     /// readers before any retained file is removed.
@@ -360,45 +259,10 @@ impl FileStore {
                 ..Default::default()
             });
         }
-        if super::plain_writer::is_plain_index(self.directory()) {
+        if self.plain_index_present()? {
             let read = self.plain_read()?;
             ensure!(read.scope() == scope, "foreign plain reclamation scope");
-            let vectors = read.reader().vector_sweep_pending()?;
-            drop(read);
-            let models = self.directory().join(MODEL_DIRECTORY).try_exists()?;
-            if !models && !vectors {
-                return Ok(ReclamationReport::default());
-            }
-            let _gate = match Gate::exclusive(self, writer) {
-                Err(error)
-                    if matches!(error.downcast_ref(), Some(CurrentGateContention::Readers)) =>
-                {
-                    return Ok(ReclamationReport {
-                        pending: true,
-                        ..Default::default()
-                    });
-                }
-                result => result?,
-            };
-            let mut report = if models {
-                self.reclaim_plain_models(scope, limit)?
-            } else {
-                ReclamationReport::default()
-            };
-            if vectors {
-                let retired =
-                    crate::index::IndexWriter::reclaim_vector_slots(self.directory(), |peak| {
-                        let quota = crate::quota::Quota::for_store(self)?;
-                        let owner = self.managed_path()?;
-                        let reservation = quota.reserve(owner.collection, peak)?;
-                        reservation.charge(peak)?;
-                        Ok(reservation)
-                    })?;
-                report.removed_files += retired.removed_files;
-                report.removed_bytes = report.removed_bytes.saturating_add(retired.removed_bytes);
-                report.pending |= retired.pending;
-            }
-            return Ok(report);
+            return Ok(ReclamationReport::default());
         }
         let mut read = self.current_build_read(scope, writer)?;
         if read.has_prepared_update()? {

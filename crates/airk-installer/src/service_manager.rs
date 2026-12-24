@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit per-user OS lifecycle. Inspection never installs or starts a worker.
-use airk_host::native_command::{Invocation, MAX_CONFIG, Output, execute, windows_tool};
+use airk_host::native_command::{Invocation, MAX_CONFIG, Output, windows_tool};
 use airk_host::native_process::windows_argument;
 use airk_kernel::Kernel;
 use anyhow::{Context, Result, bail, ensure};
@@ -20,13 +20,37 @@ mod direct_tests;
 #[cfg(target_os = "linux")]
 #[path = "service_manager_linux.rs"]
 mod linux;
+mod login_carry;
+pub use login_carry::{
+    CarriedLogin, forget_login_choice, holds_only_login_choice, login_choice_file,
+    login_choice_pending,
+};
 #[cfg(any(target_os = "macos", test))]
 #[path = "service_manager_macos.rs"]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod macos;
+#[cfg(all(windows, any(test, feature = "test-support")))]
+pub mod task_fixture;
 
 /// Identity prefix of a split installation's login registration (Phase 7).
 const SPLIT_LOGIN_PREFIX: &str = "airk-service-";
+
+/// How a split installation's login registration is named after the prefix.
+#[derive(Clone, Copy)]
+enum LoginName {
+    /// The installation ID, which a replacement keeps.
+    Installation,
+    /// A digest of the user and state folder, as AIRK before 1.9.202 named it.
+    StateFolder,
+}
+
+fn execute(invocation: &Invocation) -> Result<Output> {
+    #[cfg(all(windows, any(test, feature = "test-support")))]
+    if let Some(reply) = task_fixture::reply(invocation) {
+        return reply;
+    }
+    airk_host::native_command::execute(invocation)
+}
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -81,6 +105,7 @@ struct RuntimeExecution {
     executable_sha256: String,
 }
 
+#[derive(Clone)]
 pub struct ServiceManager {
     legacy_review: bool,
     platform: Platform,
@@ -217,8 +242,16 @@ impl ServiceManager {
     /// record's `airk` as `__airk_role service-login --install-id <id>`. Its
     /// Windows definition and its ownership receipt live in the installation's
     /// owner-only state folder (`<state>/login/`), so no pre-split roster or
-    /// receipt names it; the identity is derived from that state folder.
+    /// receipt names it. The installation ID names the entry, so a replacement
+    /// that moves the state folder keeps one name (`login_carry`).
     pub fn for_installation(state: &Path, airk: &Path, install_id: &str) -> Result<Self> {
+        Self::split_login(state, airk, install_id, LoginName::Installation)
+    }
+
+    fn split_login(state: &Path, airk: &Path, install_id: &str, name: LoginName) -> Result<Self> {
+        let _: airk_core::identity::Incarnation = install_id
+            .parse()
+            .context("invalid installation identity")?;
         let arguments = vec![
             "__airk_role".into(),
             "service-login".into(),
@@ -226,12 +259,14 @@ impl ServiceManager {
             install_id.into(),
         ];
         let mut manager = Self::for_command(state, airk.to_path_buf(), arguments, false)?;
-        let hash = manager
-            .id
-            .strip_prefix("airk-")
-            .context("service identity prefix")?
-            .to_owned();
-        manager.id = format!("{SPLIT_LOGIN_PREFIX}{hash}");
+        let name = match name {
+            LoginName::Installation => install_id,
+            LoginName::StateFolder => manager
+                .id
+                .strip_prefix("airk-")
+                .context("service identity prefix")?,
+        };
+        manager.id = format!("{SPLIT_LOGIN_PREFIX}{name}");
         let login = Path::new(&manager.data).join("login");
         manager.definition = match manager.platform {
             Platform::Windows => login.join(format!("{}.xml", manager.id)),
@@ -266,6 +301,8 @@ impl ServiceManager {
         } else {
             bail!("per-user service management is supported on Windows, macOS and Linux");
         };
+        #[cfg(all(windows, any(test, feature = "test-support")))]
+        let platform = task_fixture::platform().unwrap_or(platform);
         let principal = crate::local_ipc::current_user()?;
         let data = absolute_existing_ancestor(data_path)?;
         let data = data
@@ -280,6 +317,8 @@ impl ServiceManager {
         let id = id[..prefix.len() + 32].to_owned();
         let home = airk_host::user_paths::home()?;
         let config = airk_host::user_paths::configuration_base()?;
+        #[cfg(all(windows, any(test, feature = "test-support")))]
+        let config = task_fixture::configuration().unwrap_or(config);
         ensure!(
             config.is_absolute(),
             "per-user configuration directory must be absolute"
@@ -569,6 +608,10 @@ impl ServiceManager {
         if self.platform == Platform::Linux {
             return linux::verify(self).map(Some);
         }
+        #[cfg(all(windows, any(test, feature = "test-support")))]
+        if self.platform == Platform::Linux {
+            return task_fixture::verify_unit(self).map(Some);
+        }
         bail!("registered configuration inspection is unavailable on this platform")
     }
 
@@ -698,6 +741,31 @@ impl ServiceManager {
             );
             thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    /// Verify the local definition and the loaded service entry before a caller
+    /// stops the installed service. The removal path repeats these checks. What
+    /// an interrupted switch staged passes too: the removal takes it back.
+    pub fn preflight_uninstall(&self) -> Result<()> {
+        let verify = || -> Result<()> {
+            if self.holds_staged_switch()? || !self.owned_registration_exists()? {
+                return Ok(());
+            }
+            let status = self.status()?;
+            ensure!(
+                status.loaded.is_some(),
+                "service manager status is unavailable: {}",
+                status.manager_output
+            );
+            if status.loaded == Some(true) {
+                self.require_registered(&status)?;
+            }
+            Ok(())
+        };
+        verify().with_context(|| format!(
+            "sign-in entry {} ({}); restore the original definition or remove the entry in the OS sign-in settings before uninstalling AIRK",
+            self.id, self.definition.display()
+        ))
     }
 
     pub fn uninstall(&self) -> Result<ServiceStatus> {
@@ -1615,6 +1683,88 @@ pub fn check_executable_identity(program: &Path, expected: &str) -> Result<()> {
     Ok(())
 }
 
+/// Read-only launchd evidence for a cross-version removal. Submitted reports
+/// the OS representation, which cannot authorize an older bundle's mutation.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacRemovalJob {
+    Absent,
+    Placed,
+    Submitted,
+}
+
+#[cfg(target_os = "macos")]
+pub fn macos_removal_job(bundle: &Path, channel: &str) -> Result<MacRemovalJob> {
+    let (present, text) = observe_macos_i4_job(channel)?;
+    classify_macos_removal_job(bundle, channel, present, &text)
+}
+
+#[cfg(target_os = "macos")]
+fn observe_macos_i4_job(channel: &str) -> Result<(bool, String)> {
+    ensure!(
+        matches!(channel, "stable" | "preview"),
+        "invalid Mac login channel"
+    );
+    let target = format!(
+        "gui/{}/io.iokaio.airk.service.{channel}",
+        crate::local_ipc::current_user()?
+    );
+    airk_host::native_command::execute_native_observation(
+        Path::new("/bin/launchctl"),
+        &["print", &target],
+    )
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub fn classify_macos_removal_job(
+    bundle: &Path,
+    channel: &str,
+    present: bool,
+    text: &str,
+) -> Result<MacRemovalJob> {
+    ensure!(
+        matches!(channel, "stable" | "preview"),
+        "invalid Mac login channel"
+    );
+    if !present {
+        require_macos_i4_job_absent(text, channel)?;
+        return Ok(MacRemovalJob::Absent);
+    }
+    let bundle_text = bundle
+        .to_str()
+        .context("Mac bundle path is not UTF-8")?
+        .trim_end_matches('/');
+    let main = PathBuf::from(format!("{bundle_text}/Contents/MacOS/airksvc"));
+    // Recognize the Submitted description solely to report it. No observed
+    // Submitted job is used to authorize this legacy bundle to mutate it.
+    let mut submitted = false;
+    verify_split_mac_job(text, &main, bundle, channel, |_| {
+        submitted = true;
+        Ok(true)
+    })?;
+    Ok(if submitted {
+        MacRemovalJob::Submitted
+    } else {
+        MacRemovalJob::Placed
+    })
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn require_macos_i4_job_absent(text: &str, channel: &str) -> Result<()> {
+    let expected = format!(r#"Could not find service "io.iokaio.airk.service.{channel}""#);
+    ensure!(
+        text.lines().any(|line| {
+            line.trim() == expected
+                || line
+                    .trim()
+                    .strip_prefix(&expected)
+                    .is_some_and(|rest| rest.starts_with(" in domain "))
+        }),
+        "login_startup_ownership_unproven: launchd absence unverified"
+    );
+    Ok(())
+}
+
 /// Actual SMAppService state; API success does not imply approved registration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MacLoginState {
@@ -1656,79 +1806,98 @@ pub fn macos_i4_login(bundle: &Path, channel: &str, action: &str) -> Result<MacL
             ) -> i32;
         }
         let main = bundle.join("Contents/MacOS/airksvc");
-        let target = format!(
-            "gui/{}/io.iokaio.airk.service.{channel}",
-            crate::local_ipc::current_user()?
-        );
-        let observe = || -> Result<Option<String>> {
-            let (present, text) = airk_host::native_command::execute_native_observation(
-                Path::new("/bin/launchctl"),
-                &["print", &target],
-            )?;
-            if present {
-                verify_split_mac_job(&text, &main, bundle, channel)?;
-                Ok(Some(text))
-            } else {
-                ensure!(
-                    text.contains(&format!(
-                        "Could not find service \"io.iokaio.airk.service.{channel}\""
-                    )),
-                    "login_startup_ownership_unproven: launchd absence unverified"
-                );
-                Ok(None)
-            }
-        };
-        let _prior = observe()?;
         let plist = CString::new(format!("io.iokaio.airk.service.{channel}.plist"))?;
         let native_bundle = CString::new(bundle.to_str().context("non-UTF-8 Mac bundle")?)?;
-        let mut observed = -1;
-        let mut error = 0;
-        // SAFETY: live terminated inputs and exact initialized native outputs.
-        let result = unsafe {
-            airk_macos_login(
-                operation,
-                1,
-                plist.as_ptr(),
-                native_bundle.as_ptr(),
-                &mut observed,
-                &mut error,
-            )
+        let registration = |operation| {
+            let mut observed = -1;
+            let mut error = 0;
+            // SAFETY: live terminated inputs and exact initialized native outputs.
+            let result = unsafe {
+                airk_macos_login(
+                    operation,
+                    1,
+                    plist.as_ptr(),
+                    native_bundle.as_ptr(),
+                    &mut observed,
+                    &mut error,
+                )
+            };
+            match result {
+                0 => {}
+                -1 => bail!("login_startup_unsupported: macOS 13 or later required"),
+                -2 => bail!("login_startup_identity_mismatch: exact signed bundle/plist required"),
+                -5 => bail!(
+                    "login_startup_consent_required: approve AIRK in System Settings Login Items"
+                ),
+                _ => bail!(
+                    "login_startup_failed: SMAppService returned {result}, native error {error}"
+                ),
+            }
+            Ok(match observed {
+                0 => MacLoginState::NotRegistered,
+                1 => MacLoginState::Enabled,
+                2 => MacLoginState::RequiresApproval,
+                3 => MacLoginState::NotFound,
+                _ => bail!("unknown SMAppService state"),
+            })
         };
-        match result {
-            0 => {}
-            -1 => bail!("login_startup_unsupported: macOS 13 or later required"),
-            -2 => bail!("login_startup_identity_mismatch: exact signed bundle/plist required"),
-            -5 => {
-                bail!("login_startup_consent_required: approve AIRK in System Settings Login Items")
+        let observe = || -> Result<bool> {
+            let (present, text) = observe_macos_i4_job(channel)?;
+            if present {
+                verify_split_mac_job(&text, &main, bundle, channel, |pid| {
+                    if let Some(pid) = pid {
+                        let main = main.canonicalize()?;
+                        return Ok(airk_process::unix_peer::UnixPeer::open(pid).is_ok_and(
+                            |peer| peer.image_path() == main && peer.image_is_current(),
+                        ));
+                    }
+                    // The native bridge proves the calling bundle, image and plist
+                    // before reading the exact SMAppService registration.
+                    Ok(registration(0)? == MacLoginState::Enabled)
+                })?;
+            } else {
+                require_macos_i4_job_absent(&text, channel)?;
             }
-            _ => {
-                bail!("login_startup_failed: SMAppService returned {result}, native error {error}")
-            }
-        }
-        if observed == 1 {
-            ensure!(
-                observe()?.is_some(),
-                "login_startup_ownership_unproven: enabled registration has no exact launchd job"
-            );
-        }
-        if observed == 0 {
-            ensure!(
-                observe()?.is_none(),
-                "login_startup_ownership_unproven: launchd job remains after unregister"
-            );
-        }
-        Ok(match observed {
-            0 => MacLoginState::NotRegistered,
-            1 => MacLoginState::Enabled,
-            2 => MacLoginState::RequiresApproval,
-            3 => MacLoginState::NotFound,
-            _ => bail!("unknown SMAppService state"),
-        })
+            Ok(present)
+        };
+        reconcile_split_mac_registration(operation, observe, registration)
     }
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn verify_split_mac_job(text: &str, main: &Path, bundle: &Path, channel: &str) -> Result<()> {
+fn reconcile_split_mac_registration(
+    operation: i32,
+    observe: impl Fn() -> Result<bool>,
+    registration: impl Fn(i32) -> Result<MacLoginState>,
+) -> Result<MacLoginState> {
+    let present = observe()?;
+    if operation == 2 && !present {
+        let state = registration(0)?;
+        if matches!(
+            state,
+            MacLoginState::NotRegistered | MacLoginState::NotFound
+        ) && !observe()?
+        {
+            return Ok(state);
+        }
+    }
+    let state = registration(operation)?;
+    let present = observe()?;
+    ensure!(
+        state != MacLoginState::NotRegistered || !present,
+        "login_startup_ownership_unproven: launchd job remains after unregister"
+    );
+    Ok(state)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn verify_split_mac_job(
+    text: &str,
+    main: &Path,
+    bundle: &Path,
+    channel: &str,
+    witness: impl FnOnce(Option<u32>) -> Result<bool>,
+) -> Result<()> {
     ensure!(
         matches!(channel, "stable" | "preview"),
         "invalid Mac channel"
@@ -1744,11 +1913,12 @@ fn verify_split_mac_job(text: &str, main: &Path, bundle: &Path, channel: &str) -
     let plist = PathBuf::from(format!(
         "{bundle}/Contents/Library/LaunchAgents/io.iokaio.airk.service.{channel}.plist"
     ));
-    crate::runtime_install::macos_login::verify_job_scope(
+    crate::runtime_install::macos_login::verify_job_scope_with_registration(
         text,
         main,
         &plist,
         &["airksvc", "__airk_role", "service-login-current"],
+        witness,
     )
 }
 

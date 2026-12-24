@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Model-free controls for the exposure extractor and the harm sheet, on synthetic sessions only."""
 import json
+import shlex
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,10 +9,10 @@ from pathlib import Path
 import _paths  # noqa: F401
 import bearing_exposure as exposure
 import bearing_harms as harms
-from agent_cost_run import product_hook_command
 
 PRODUCT = {"airkctl": "C:/stub/airkctl.exe", "control": "C:/stub/control", "profile": "bearing-s1",
            "fixture_publication": {"settings_digest": "b" * 16, "map_enabled": True}}
+PRODUCT_COMMAND = shlex.join([PRODUCT["airkctl"], "--service-runtime-dir", PRODUCT["control"], "hook", "claude-code"])
 CLASSES = {"bearing": [{"case": "N4", "pattern": r"^Rollout compatibility"}],
            "ordinary": [{"kind": "map", "pattern": r"^Repository map"}]}
 
@@ -35,7 +36,7 @@ def tool(name, **args):
 
 def session_folder(root: Path, rows, changed=(), answer="", patch=""):
     root.mkdir(parents=True, exist_ok=True)
-    command = product_hook_command(PRODUCT)
+    command = PRODUCT_COMMAND
     settings = {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": command}]}],
                           "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": command}]}]}}
     receipt = {"command": ["claude", "--settings", json.dumps(settings)], "product_hooks": PRODUCT,

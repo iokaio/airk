@@ -9,9 +9,23 @@ reviewed Rust receipt contracts. No runtime or recovery consumer lands here.
 ## API and guarantees
 
 - `OpenedDirectory::open(absolute_path)` opens every component without
-  following a symlink/reparse point. Parent traversal, unsupported roots and
-  regular-file final objects refuse. It neither creates a directory nor
-  changes permissions. Native errors stay observable.
+  following a symlink/reparse point, except a Linux host link (below). Parent
+  traversal, unsupported roots and regular-file final objects refuse. It neither
+  creates a directory nor changes permissions. Native errors stay observable.
+- **Host links (Linux).** Some systems put the home folders behind a symbolic
+  link, such as `/home -> var/home`. `open` follows a link above the folder it
+  opens when only the system administrator can make or change it: root owns the
+  link and every folder on the way to it, the root folder included, and no group
+  and no other account may write to these folders (an access list with a writer
+  shows as group write). A link in the target is followed under the same rule,
+  eight in one walk. Every other link refuses with the error of the ordinary
+  open: a link of an ordinary account, a link in a folder of such an account or
+  in a shared folder, sticky or not, and a link that is the opened folder
+  itself. AIRK makes its folders as the account, so no link at or below one of
+  them is followed. For the root account nothing is a host link, because root
+  also owns what AIRK makes. `open_child` follows no link. `ancestor_files()`
+  gives the folders that the walk opened, so behind a host link they are those
+  of the target. Windows and macOS follow no link.
 - `open_executable` provides the held local executable handle for an OS
   image-mapping comparison. It enforces the normal regular, single-linked
   leaf checks and denies write and delete sharing on Windows.
@@ -102,6 +116,11 @@ No config archive, installation receipt writer, permission mutation or
 filesystem publication is implemented or qualified by these tests.
 
 
+`test(directory::host_link::)` selects the four Linux host link tests. They use
+the system's own `/var/run -> /run`; no unprivileged test can make a link that
+root owns, so the refusal of root's link in another account's folder is tested
+on the ownership rule alone.
+
 ## Rooted mutation foundation
 
 `publication::{publish_new,publish_new_at}` owns the existing exclusive rename
@@ -141,3 +160,13 @@ The sole shared stream observer uses bounded aligned handle-based FileStreamInfo
 A pending-state RAII owner attempts cancellation on unwinding and retries when the normal false/error cancellation itself fails. An unrecoverable OS cancellation failure remains an explicitly unknown outcome, not proof of preservation. Predicate panics do not deliberately commit deletion. The actual Windows panic regression catches unwinding, verifies the same original identity/bytes, then verifies stream mutation remains possible only after cancellation.
 
 `OpenedDirectory::publish_new_to` moves one validated component between two pinned directories on the same filesystem. The destination must be absent at publication. Linux and macOS use the original directory descriptors and an exclusive native rename. Windows verifies both directory identities against the held handles before its non-replacing move. The caller determines ownership and decides what to do on a collision.
+
+## Entries of a pinned directory
+
+`entry_names(limit)` lists the names below the pinned object, and more names than the limit refuse. `entry_kind(name)` tells a directory, a file, a redirection and any other object apart and never follows the last name. Unix asks the held descriptor for both. Windows asks by path while the ancestor handles keep every name in place. Neither is a check for a later use: the caller opens the entry and compares its identity.
+
+`remove_verified_file(name, verify)` exists on Windows only. It opens the file as `remove_file_if` does, which excludes other writers, and runs the stream check and `verify` before any deletion is pending. A program that ends during the check leaves the file. Then it takes the path of `remove_file_if`, which repeats the stream check while the deletion is pending. `directory_has_streams` reports named data streams on a directory. The system never adds one, so it is somebody's content.
+
+`remove_verified_directory(name, verify)` exists on Windows only and removes one empty directory. It runs `verify` on the handle that then deletes, so the caller compares the identity and looks for streams there. A stream that is added after `verify` returned is lost with the directory. `remove_child_if_matches` uses it with the identity check alone.
+
+`unlink_empty_directory(name)` exists on Unix only and removes one empty directory below the held descriptor. Like `unlink_file` it does not compare the identity. The caller does that directly before, and it must accept the instant in between.

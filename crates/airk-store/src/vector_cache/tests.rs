@@ -512,7 +512,11 @@ fn manifest_rejects_old_format_unowned_duplicate_and_noncanonical_references() -
     let fixture = Fixture::new()?;
     let manifest = fixture.build(2)?;
     let error = VectorCacheManifest::from_bytes(br#"{"version":1,"references":[]}"#).unwrap_err();
-    assert!(error.to_string().contains("airk index --full"));
+    assert!(
+        error
+            .to_string()
+            .contains("rebuild this index in AIRK Management")
+    );
     for kind in 0..6 {
         let mut changed = manifest.clone();
         match kind {

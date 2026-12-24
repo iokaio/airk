@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded coverage inventory using exactly the indexer's discovery and extraction policy.
+use crate::documents::is_pdf_input;
 use airk_core::{EXTRACTOR_VERSION, Snapshot};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -161,11 +162,14 @@ pub fn scan_roots_with_source_policy(
             source_root.canonicalize()? == source_root && source_root.is_dir(),
             "source root identity changed during inventory"
         );
-        for entry in super::discovery_selected_with_policy(
+        let examiner = crate::repository_discovery::Examiner::branches(&source_root);
+        for entry in super::discovery_selected_with_controls(
             &source_root,
             &data_dir,
             None,
             options.source_policy.cloned(),
+            None,
+            Some(examiner.clone()),
         ) {
             (options.checkpoint)()?;
             if candidates >= limits.candidates
@@ -247,8 +251,9 @@ pub fn scan_roots_with_source_policy(
                 continue;
             }
             let hash = format!("{:x}", Sha256::digest(&bytes));
-            let (eligibility, extracted_bytes, budget_exceeded) = if previous.extractor_version
-                == EXTRACTOR_VERSION
+            let (eligibility, extracted_bytes, budget_exceeded) = if is_pdf_input(&path) {
+                (Eligibility::Unsupported, 0, false)
+            } else if previous.extractor_version == EXTRACTOR_VERSION
                 && previous
                     .artifacts
                     .get(&path)
@@ -273,7 +278,7 @@ pub fn scan_roots_with_source_policy(
                     .extension()
                     .and_then(|ext| ext.to_str())
                     .is_some_and(|ext| {
-                        ["pdf", "docx", "pptx", "xlsx"]
+                        ["docx", "pptx", "xlsx"]
                             .iter()
                             .any(|supported| ext.eq_ignore_ascii_case(supported))
                     });
@@ -288,11 +293,6 @@ pub fn scan_roots_with_source_policy(
                             extracted.chunks.iter().map(|chunk| chunk.text.len()).sum(),
                             false,
                         ),
-                        // A busy or interrupted parser slot says nothing about
-                        // this content, so it is never cached as a failure.
-                        Err(error) if crate::pdf_slot::slot_outcome(&error).is_some() => {
-                            return Err(error);
-                        }
                         Err(error) => (
                             Eligibility::ExtractionFailed,
                             0,
@@ -312,6 +312,10 @@ pub fn scan_roots_with_source_policy(
                 },
             );
         }
+        // A withheld branch is left out by rule, like an oversized file. It does
+        // not make the rest of the measurement unreadable or incomplete.
+        let (withheld, unnamed) = crate::repository_discovery::lock(&examiner).take_withheld();
+        result.excluded += withheld.len() + unnamed;
     }
     (options.checkpoint)()?;
     Ok(result)

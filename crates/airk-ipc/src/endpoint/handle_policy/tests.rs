@@ -188,3 +188,21 @@ fn private_handle_policy_rejects_aliased_metadata_files() -> Result<()> {
     assert!(require_private_metadata_handle(file.as_file()).is_err());
     Ok(())
 }
+
+/// The rule of `require_unshared_handle` for Unix modes, on every platform.
+#[test]
+fn only_a_private_group_may_write_an_unshared_object() {
+    let rule = |owner, mode, private: bool| {
+        require_unshared_mode(owner, 1000, mode, || Ok(private)).is_ok()
+    };
+    for mode in [0o700, 0o755, 0o644] {
+        assert!(rule(1000, mode, false));
+        assert!(rule(0, mode, false));
+        assert!(!rule(1001, mode, false));
+    }
+    assert!(rule(1000, 0o775, true));
+    assert!(!rule(1000, 0o775, false));
+    for mode in [0o777, 0o757, 0o1777, 0o666] {
+        assert!(!rule(1000, mode, true));
+    }
+}

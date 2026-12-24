@@ -1,0 +1,8 @@
+{
+  "enabled": true,
+  "native_roots": 0,
+  "backend": "disabled",
+  "failure": "backend_unavailable",
+  "observed_unix_ms": 1797724800000,
+  "last_reconciled_unix_ms": 1797724500000
+}

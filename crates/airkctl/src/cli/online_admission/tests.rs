@@ -81,7 +81,7 @@ impl Drop for Reset {
         PROBE.with_borrow_mut(|probe| *probe = None);
     }
 }
-fn invoke(arguments: &[String]) -> (u8, String) {
+fn invoke(arguments: &[String]) -> (u8, String, String) {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut stdin = std::io::empty();
@@ -91,7 +91,7 @@ fn invoke(arguments: &[String]) -> (u8, String) {
         stdout: &mut stdout,
         stderr: &mut stderr,
         full_responses: false,
-        window: None,
+        window_scope: false,
     };
     let line = std::iter::once(OsString::from("airk"))
         .chain(arguments.iter().map(OsString::from))
@@ -100,7 +100,11 @@ fn invoke(arguments: &[String]) -> (u8, String) {
         || crate::install::Discovery::NotFound,
         || super::super::run(line, &mut io),
     );
-    (code, String::from_utf8(stderr).unwrap())
+    (
+        code,
+        String::from_utf8(stdout).unwrap(),
+        String::from_utf8(stderr).unwrap(),
+    )
 }
 
 fn parsed(arguments: &[String], allow_help: bool) {
@@ -123,115 +127,19 @@ fn parsed(arguments: &[String], allow_help: bool) {
 fn online_command_families_enter_admission_while_observation_roster_does_not() {
     let temporary = tempfile::tempdir().unwrap();
     let control = temporary.path().join("absent-control");
-    let data = temporary.path().join("data");
-    let alternate = temporary.path().join("alternate-control");
+    let folder = temporary.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    let batch = temporary.path().join("reads.jsonl");
+    std::fs::write(
+        &batch,
+        "{\"id\":\"1\",\"command\":\"search\",\"args\":{\"query\":\"x\"}}\n",
+    )
+    .unwrap();
     let control_text = control.to_str().unwrap();
-    let data_text = data.to_str().unwrap();
-    let alternate_text = alternate.to_str().unwrap();
-    let binding = "4b".repeat(32);
+    let folder_text = folder.to_str().unwrap();
+    let batch_text = batch.to_str().unwrap();
     // Independent actual argv roster. Do not derive this set from command catalogs.
-    for argv in [
-        vec!["tools", "list"],
-        vec!["tools", "help", "search"],
-        vec!["tools", "call", "airk_help", "--args", "{}"],
-        vec!["tools", "call", "list_scopes", "--args", "{}"],
-        vec![
-            "tools",
-            "call",
-            "search",
-            "--index",
-            "idx_01010101010101010101010101010101",
-            "--args",
-            r#"{"query":"scope"}"#,
-        ],
-        vec!["library", "list"],
-        vec![
-            "library",
-            "show",
-            "--index",
-            "idx_01010101010101010101010101010101",
-        ],
-        vec![
-            "library",
-            "setup",
-            "--name",
-            "Fixture",
-            "--data-dir",
-            data_text,
-        ],
-        vec!["service", "inventory"],
-        vec!["service", "purge-plan", "--kind", "cache"],
-        vec!["folders"],
-        vec!["projects"],
-        vec![
-            "index",
-            "status",
-            "--index",
-            "idx_01010101010101010101010101010101",
-        ],
-        vec!["usage", "report", "--service-project", binding.as_str()],
-        vec!["index", "pause", "--service-project", binding.as_str()],
-        vec!["jobs", "get", binding.as_str()],
-    ]
-    .into_iter()
-    .map(|argv| (argv, control.clone()))
-    .chain([
-        (
-            vec!["library", "list", "--runtime-dir", alternate_text],
-            alternate.clone(),
-        ),
-        (
-            vec!["folders", "--runtime-dir", alternate_text],
-            alternate.clone(),
-        ),
-        (
-            vec!["projects", "--runtime-dir", alternate_text],
-            alternate.clone(),
-        ),
-        (
-            vec!["service", "inventory", "--runtime-dir", alternate_text],
-            alternate.clone(),
-        ),
-    ]) {
-        let (argv, expected_control) = argv;
-        let observed = Rc::new(RefCell::new(Vec::new()));
-        let log = observed.clone();
-        PROBE.with_borrow_mut(|probe| {
-            *probe = Some(Box::new(move |path| {
-                log.borrow_mut().push(path.to_owned());
-                Err(failure(ExitClass::Refused, "admission_probe"))
-            }))
-        });
-        let _reset = Reset;
-        let arguments = ["--service-runtime-dir", control_text, "--output", "json"]
-            .into_iter()
-            .chain(argv.iter().copied())
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        parsed(&arguments, false);
-        let (code, stderr) = invoke(&arguments);
-        assert_eq!(
-            *observed.borrow(),
-            vec![expected_control],
-            "{argv:?}: {stderr}"
-        );
-        assert_eq!(code, 1, "{argv:?}: {stderr}");
-        assert!(stderr.contains("admission_probe"), "{argv:?}: {stderr}");
-    }
-    for argv in [
-        vec!["version"],
-        vec!["--help"],
-        vec!["service", "status"],
-        vec!["service", "health"],
-        vec!["service", "shutdown"],
-        vec!["service", "stop"],
-        vec!["service", "restart"],
-        vec!["service", "logs", "--all"],
-        vec!["service", "login", "status"],
-        vec!["service", "setup-receipt"],
-        vec!["service", "setup", "--portable", "--program", control_text],
-        vec!["service", "setup", "--resume", control_text],
-    ] {
+    let observe = |argv: &[&str], allow_help: bool| {
         let observed = Rc::new(RefCell::new(Vec::<PathBuf>::new()));
         let log = observed.clone();
         PROBE.with_borrow_mut(|probe| {
@@ -241,97 +149,88 @@ fn online_command_families_enter_admission_while_observation_roster_does_not() {
             }))
         });
         let _reset = Reset;
-        let arguments = ["--service-runtime-dir", control_text, "--output", "json"]
+        let arguments = ["--service-runtime-dir", control_text]
             .into_iter()
             .chain(argv.iter().copied())
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        parsed(&arguments, true);
-        let _ = invoke(&arguments);
-        assert!(
-            observed.borrow().is_empty(),
-            "nonstarting observation/lifecycle {argv:?} entered automatic admission"
-        );
+        parsed(&arguments, allow_help);
+        let (code, stdout, stderr) = invoke(&arguments);
+        let observed = observed.borrow().clone();
+        (observed, code, stdout + &stderr)
+    };
+    for argv in [
+        vec!["search", "PAY-1047", "--in", "Payments"],
+        vec!["read", "docs/a.md", "--in", "Payments"],
+        vec!["batch", "--in", "Payments", "--input", batch_text],
+        vec![
+            "folder",
+            "add",
+            folder_text,
+            "--name",
+            "New",
+            "--storage",
+            folder_text,
+            "--preview",
+        ],
+        vec!["folder", "list"],
+        vec!["folder", "show", "Payments"],
+        vec!["folder", "tree", "--in", "Payments"],
+        vec!["folder", "edit", "Payments", "--rename", "Pay", "--preview"],
+        vec!["folder", "remove", "Payments", "--preview"],
+        vec!["group", "list"],
+        vec!["group", "show", "Both"],
+        vec![
+            "group",
+            "create",
+            "Both",
+            "--member",
+            "Payments",
+            "--preview",
+        ],
+        vec!["group", "edit", "Both", "--rename", "All", "--preview"],
+        vec!["group", "remove", "Both", "--preview"],
+        vec!["index", "status", "--in", "Payments"],
+        vec!["index", "refresh", "--in", "Payments"],
+        vec!["index", "rebuild", "--in", "Payments"],
+        vec!["index", "pause", "--in", "Payments"],
+        vec!["index", "resume", "--in", "Payments"],
+        vec!["index", "watch", "off", "--in", "Payments"],
+        vec!["job", "list"],
+        vec!["open"],
+        vec!["open", "workbench"],
+        vec!["help", "search", "--web"],
+    ] {
+        let (observed, code, output) = observe(&argv, false);
+        assert_eq!(observed, vec![control.clone()], "{argv:?}: {output}");
+        assert_eq!(code, 1, "{argv:?}: {output}");
+        assert!(output.contains("admission_probe"), "{argv:?}: {output}");
     }
-}
-
-#[test]
-fn online_window_admission_preserves_original_bound_selection() {
-    use super::super::*;
-    use airk_core::{identity::Incarnation, service::WindowLease};
-    for permitted in [true, false] {
-        let control = PathBuf::from("window-control-fixture");
-        let observed = Rc::new(RefCell::new(Vec::new()));
-        let log = observed.clone();
-        PROBE.with_borrow_mut(|probe| {
-            *probe = Some(Box::new(move |path| {
-                log.borrow_mut().push(path.to_owned());
-                if permitted {
-                    Ok(())
-                } else {
-                    Err(failure(ExitClass::Refused, "service_explicitly_stopped"))
-                }
-            }))
-        });
-        let _reset = Reset;
-        let id = Incarnation::from_bytes([3; 16]);
-        let lease = WindowLease::from_bytes([4; 32]);
-        let instance = Incarnation::from_bytes([5; 16]);
-        let mut route = WindowRoute {
-            window_id: id,
-            lease: lease.clone(),
-            instance,
-            selection: None,
-            grant_anchor: None,
-            refused: None,
-        };
-        let mut stdin = std::io::empty();
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let mut io = Io {
-            read_attempt: None,
-            stdin: &mut stdin,
-            stdout: &mut stdout,
-            stderr: &mut stderr,
-            full_responses: false,
-            window: Some(&mut route),
-        };
-        let mut cx = Context {
-            output: Output::Json,
-            io: &mut io,
-        };
-        let selection = Selection {
-            control: Some(control.clone()),
-            catalog_project: None,
-            project: None,
-            root: PathBuf::from("."),
-            root_explicit: false,
-            data_dir: None,
-            collection: "fixture".into(),
-            collection_explicit: true,
-        };
-        let resolved = resolve_call(&mut cx, &selection, "search");
-        if permitted {
-            let (target, selected) = resolved.unwrap();
-            assert_eq!(target, control);
-            let ToolSelection::Window {
-                window_id,
-                lease: selected_lease,
-            } = selected
-            else {
-                panic!("window must preserve its original authority")
-            };
-            assert_eq!(window_id, id);
-            assert!(selected_lease == lease);
-        } else {
-            assert!(resolved.is_err());
-        }
-        assert_eq!(*observed.borrow(), vec![control]);
-        assert_eq!(route.window_id, id);
-        assert_eq!(route.instance, instance);
-        assert!(route.lease == lease);
-        assert!(route.refused.is_none());
-        assert!(!String::from_utf8(stderr).unwrap().contains(lease.as_str()));
-        assert!(stdout.is_empty());
+    for argv in [
+        vec!["version"],
+        vec!["--help"],
+        vec!["help", "search"],
+        vec!["completion", "bash"],
+        vec!["doctor"],
+        vec!["skills", "list"],
+        vec!["service", "status"],
+        vec!["service", "health"],
+        vec!["service", "shutdown"],
+        vec!["service", "stop"],
+        vec!["service", "restart"],
+        vec!["service", "logs"],
+        vec!["service", "setup-receipt"],
+        vec!["service", "settings"],
+        vec!["open", "admin", "--url"],
+        // Refused from the line itself, before any service contact.
+        vec!["search", ""],
+        vec!["folder", "edit", "Payments"],
+        vec!["index", "rebuild", "--in", "folder:"],
+    ] {
+        let (observed, _, output) = observe(&argv, true);
+        assert!(
+            observed.is_empty(),
+            "nonstarting observation/lifecycle {argv:?} entered automatic admission: {output}"
+        );
     }
 }

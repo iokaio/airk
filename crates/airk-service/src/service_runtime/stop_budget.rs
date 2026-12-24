@@ -6,6 +6,8 @@ use std::time::Duration;
 
 /// Open connection handlers, after ingress stops.
 pub(super) const CONNECTION_DRAIN: Duration = Duration::from_secs(10);
+/// The last save of the counts of agent calls. A crash loses the same calls.
+pub(super) const USAGE_SAVE: Duration = Duration::from_secs(3);
 /// Revoking the ended window and agent grants in the selection owner.
 pub(super) const SELECTION_REVOKE: Duration = Duration::from_secs(5);
 
@@ -47,6 +49,7 @@ mod tests {
     fn worst_case_stop() -> Duration {
         let mut clock = Clock(Duration::ZERO);
         clock.wait(CONNECTION_DRAIN);
+        clock.wait(USAGE_SAVE);
         clock.wait(SELECTION_REVOKE);
         // Dropping the state drops the supervisor: its actor notices on its
         // next turn and asks every in-process owner to stop at once.
@@ -59,7 +62,7 @@ mod tests {
     #[test]
     fn service_stop_wait_covers_the_native_drain_and_owner_join() {
         let worst = worst_case_stop();
-        assert_eq!(worst, Duration::from_millis(45_250));
+        assert_eq!(worst, Duration::from_millis(48_250));
         // Both waiters now wait for the stop's bound with margin.
         let margin = Duration::from_secs(20);
         assert!(crate::setup_role::effects::EXIT >= worst + margin);

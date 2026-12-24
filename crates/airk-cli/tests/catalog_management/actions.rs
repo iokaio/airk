@@ -18,47 +18,13 @@ fn assert_index_name_refusal(status: u16, envelope: &Value, native: &Value) {
     assert_eq!(&envelope["error"]["native"], native, "{envelope}");
 }
 
-// I3 public projection removes only the original native request keys and their
-// adjacent callers. Keep every other field, including opaque job extensions.
-fn source_public(mut raw: Value) -> Result<Value> {
-    let mut keys = Vec::new();
-    for path in [
-        "/observation/begin/request/key",
-        "/observation/begin/metadata/key",
-        "/observation/completion/key",
-    ] {
-        if let Some(key) = raw.pointer(path) {
-            serde_json::from_value::<airk_core::service::RequestKey>(key.clone())?;
-            keys.push(key.clone());
-        }
-    }
-    fn remove_private(value: &mut Value, keys: &[Value]) {
-        match value {
-            Value::Object(row) => {
-                let mut matched = false;
-                for field in ["key", "request_key"] {
-                    if row.get(field).is_some_and(|value| keys.contains(value)) {
-                        row.remove(field);
-                        matched = true;
-                    }
-                }
-                if matched {
-                    row.remove("caller");
-                }
-                for child in row.values_mut() {
-                    remove_private(child, keys);
-                }
-            }
-            Value::Array(items) => {
-                for item in items {
-                    remove_private(item, keys);
-                }
-            }
-            _ => {}
-        }
-    }
-    remove_private(&mut raw, &keys);
-    Ok(raw)
+fn assert_index_name_refused_by_cli(output: &std::process::Output, native: &Value) -> Result<()> {
+    let (exit, error, data) = common::ctl::error(output)?;
+    assert_eq!(exit, 1, "{error}");
+    assert_eq!(error["code"], "index_name_conflict", "{error}");
+    assert_eq!(error["retryable"], false, "{error}");
+    assert_eq!(&data, native, "the refusal lost its native document");
+    Ok(())
 }
 
 // Catalog source movement invalidates the previous evidence scope. Management
@@ -136,28 +102,27 @@ impl Catalog<'_> {
     fn compare_read(&mut self, op: &str, input: Value) -> Result<Value> {
         let (status, envelope) = self.both(op, &input)?;
         ensure!(status == 200, "{op} refused: {envelope}");
-        let (code, rpc) = self.cli(&["service", "rpc", "--stdin"], &input)?;
+        let native = self.native_read(op, input.clone())?;
         ensure!(
-            code == 0 && rpc.len() == 1,
-            "expected one native CLI response for {op}"
-        );
-        let raw = rpc.into_iter().next().context("missing CLI result")?;
-        let public = if op == "catalog.source_observation" {
-            source_public(raw)?
-        } else {
-            raw
-        };
-        ensure!(
-            public == envelope["result"],
+            native == envelope["result"],
             "native CLI {op} public response differs for {input}"
         );
-        Ok(envelope["result"].clone())
+        Ok(native)
+    }
+
+    pub(super) fn native_read(&self, op: &str, input: Value) -> Result<Value> {
+        let (code, replies) = self.cli(&["service", "rpc", "--stdin"], &input)?;
+        ensure!(
+            code == 0 && replies.len() == 1,
+            "expected one native CLI response for {op}"
+        );
+        replies.into_iter().next().context("missing CLI result")
     }
 
     pub(super) fn before_setup(&mut self, root: &Path) -> Result<()> {
         let path = root.to_str().context("fixture path")?;
-        // Use the named owner command for folder browsing. The generic metadata
-        // relay deliberately refuses this filesystem capability.
+        // Only Admin and the editor browse the disk. The generic metadata relay
+        // deliberately refuses this filesystem capability.
         for index in 0..=airk_core::folder_browse::MAX_FOLDER_ENTRIES {
             std::fs::create_dir(root.join(format!("page-{index:03}")))?;
         }
@@ -166,17 +131,11 @@ impl Catalog<'_> {
         let mut pages = 0;
         loop {
             let mut input = json!({"folder_browse":{"path":path}});
-            let mut args = vec!["folders", path];
             if let Some(cursor) = &after {
                 input["folder_browse"]["after"] = json!(cursor);
-                args.extend(["--after", cursor]);
             }
             let (status, envelope) = self.both("files.browse", &input)?;
-            let (code, named) = self.cli(&args, &Value::Null)?;
-            ensure!(
-                status == 200 && code == 0 && named == [envelope["result"].clone()],
-                "folder CLI and Admin listings differ"
-            );
+            ensure!(status == 200, "folder listing: {envelope}");
             let listing: airk_core::folder_browse::FolderListing =
                 serde_json::from_value(envelope["result"]["listing"].clone())?;
             for entry in listing.entries {
@@ -192,14 +151,6 @@ impl Catalog<'_> {
             }
         }
         ensure!(pages >= 2 && names.len() == airk_core::folder_browse::MAX_FOLDER_ENTRIES + 1);
-        let (status, envelope) = self.both("models.catalog", &json!({"model_catalog":{}}))?;
-        ensure!(status == 200);
-        let model = &envelope["result"];
-        let (code, named) = self.cli(&["model-catalog"], &Value::Null)?;
-        ensure!(
-            code == 0 && named == [model["document"].clone()],
-            "model catalog CLI differs"
-        );
         Ok(())
     }
 
@@ -223,130 +174,126 @@ impl Catalog<'_> {
         )?;
         let token = review["review"].as_str().context("setup review token")?;
         let (status, apply) = self.browser("catalog.index_setup_apply",&json!({"review":token,"method":{"catalog_index_setup_apply":{"draft":review["result"]["draft"]}}}))?;
+        use common::catalog_receipts::{Review, poll, replies};
         let accepted = &apply["result"]["receipt"];
-        let unknown = super::registry_unknown(&apply);
+        let setup = Review::setup(&review["result"]);
+        let unknown = setup.recover(&apply)?;
         ensure!(
             (status == 200 && accepted["operation_id"].is_string()) || unknown,
             "setup apply: {apply}"
         );
         let until = Instant::now() + Duration::from_secs(30);
-        loop {
-            let receipt = self.http_ok(
-                "catalog.index_setup_receipt",
-                json!({"review":token,"method":{"catalog_index_setup_receipt":{}}}),
-            )?;
-            let current = &receipt["result"]["receipt"];
-            if !current.is_null() {
-                ensure!(
-                    current["request"] == review["result"]["draft"]["request"]
-                        && current["request_digest"] == review["result"]["request_digest"]
-                        && (unknown || current["operation_id"] == accepted["operation_id"]),
-                    "crossed setup receipt"
-                );
-            }
-            if current["stage"] == "ready" {
-                let id = current["index_id"].as_str().context("created index id")?;
-                let result = self.compare_read("catalog.detail",json!({"catalog_detail":{"entity":{"kind":"index","id":id},"expected_catalog_revision":null}}))?;
-                let (code, show) = self.cli(&["library", "show", "--index", id], &Value::Null)?;
-                ensure!(
-                    code == 0
-                        && show == [result]
-                        && show[0]["detail"]["item"]["value"]["name"] == selection["name"]
-                );
-                let revision = self.revision()?;
-                let expected = json!({"status":"catalog_index_name_conflict",
+        let body = json!({"review":token,"method":{"catalog_index_setup_receipt":{}}});
+        let receipt = poll(
+            setup,
+            &apply,
+            replies(until, || {
+                self.browser_once_before("catalog.index_setup_receipt", &body, until)
+            }),
+        )?
+        .context("setup was not prepared")?;
+        let current = &receipt["result"]["receipt"];
+        ensure!(
+            unknown || current["operation_id"] == accepted["operation_id"],
+            "crossed setup receipt: {receipt}"
+        );
+        let id = current["index_id"].as_str().context("created index id")?;
+        let result = self.native_read("catalog.detail",json!({"catalog_detail":{"entity":{"kind":"index","id":id},"expected_catalog_revision":null}}))?;
+        let created = &result["detail"]["item"]["value"];
+        let shown = self.service.ask(&["folder", "show", id])?;
+        ensure!(
+            shown["folder"]["index"] == *created && created["name"] == selection["name"],
+            "folder show and the catalog differ: {shown} {created}"
+        );
+        let revision = self.revision()?;
+        let expected = json!({"status":"catalog_index_name_conflict",
                     "code":"index_name_conflict","index_id":id});
-                let (status, refusal) = self.browser(
-                    "catalog.index_setup_apply",
-                    &json!({"review":stale["review"],"method":{"catalog_index_setup_apply":{
+        let (status, refusal) = self.browser(
+            "catalog.index_setup_apply",
+            &json!({"review":stale["review"],"method":{"catalog_index_setup_apply":{
                         "draft":stale["result"]["draft"]}}}),
-                )?;
-                assert_index_name_refusal(status, &refusal, &expected);
+        )?;
+        assert_index_name_refusal(status, &refusal, &expected);
 
-                duplicate["expected_catalog_revision"] = json!(revision);
-                for name in ["New management index", "NEW MANAGEMENT INDEX"] {
-                    duplicate["name"] = json!(name);
-                    let (status, refusal) = self.both(
-                        "catalog.index_setup_draft",
-                        &json!({"catalog_index_setup_draft":{"selection":duplicate}}),
-                    )?;
-                    assert_index_name_refusal(status, &refusal, &expected);
-                    let (code, responses) = self.cli(
-                        &[
-                            "--root",
-                            duplicate_root.path().to_str().unwrap(),
-                            "--data-dir",
-                            duplicate_data.to_str().unwrap(),
-                            "library",
-                            "setup",
-                            "--name",
-                            name,
-                            "--apply",
-                        ],
-                        &Value::Null,
-                    )?;
-                    assert_eq!(code, airkctl::contract::ExitClass::Refused.code());
-                    assert_eq!(responses.as_slice(), std::slice::from_ref(&expected));
-                }
-                let indexes = self.http_ok(
-                    "catalog.page",
-                    json!({"catalog_page":{"request":{
+        duplicate["expected_catalog_revision"] = json!(revision);
+        for name in ["New management index", "NEW MANAGEMENT INDEX"] {
+            duplicate["name"] = json!(name);
+            let (status, refusal) = self.both(
+                "catalog.index_setup_draft",
+                &json!({"catalog_index_setup_draft":{"selection":duplicate}}),
+            )?;
+            assert_index_name_refusal(status, &refusal, &expected);
+            let output = self
+                .service
+                .cli()
+                .args(["folder", "add"])
+                .arg(duplicate_root.path())
+                .arg("--storage")
+                .arg(&duplicate_data)
+                .args(["--name", name, "--watch", "off", "--preview", "--json"])
+                .output()?;
+            assert_index_name_refused_by_cli(&output, &expected)?;
+        }
+        let indexes = self.http_ok(
+            "catalog.page",
+            json!({"catalog_page":{"request":{
                     "kind":"indexes","index_id":null,"project_id":null,"after":null,
                     "expected_catalog_revision":revision,"limit":32,"max_bytes":49152}}}),
-                )?;
-                let other = indexes["result"]["page"]["items"]
-                    .as_array()
-                    .context("catalog index page")?
-                    .iter()
-                    .map(|item| &item["value"])
-                    .find(|value| value["id"].is_string() && value["id"] != id)
-                    .context("rename target distinct from the newly created index")?;
-                let other_id = other["id"].as_str().context("rename target ID")?;
-                let rename = json!({"catalog_preview":{"request":{"expected_catalog_revision":revision,
+        )?;
+        let other = indexes["result"]["page"]["items"]
+            .as_array()
+            .context("catalog index page")?
+            .iter()
+            .map(|item| &item["value"])
+            .find(|value| value["id"].is_string() && value["id"] != id)
+            .context("rename target distinct from the newly created index")?;
+        let other_id = other["id"].as_str().context("rename target ID")?;
+        let rename = json!({"catalog_preview":{"request":{"expected_catalog_revision":revision,
                     "operation":{"operation":"rename_index","id":other_id,
                         "expected_definition_revision":other["definition_revision"],"name":"NEW MANAGEMENT INDEX"}}}});
-                let (status, refusal) = self.both("catalog.preview", &rename)?;
-                assert_index_name_refusal(status, &refusal, &expected);
-                let (code, responses) = self.cli(
-                    &[
-                        "library",
-                        "rename",
-                        "--index",
-                        other_id,
-                        "--name",
-                        "NEW MANAGEMENT INDEX",
-                    ],
-                    &Value::Null,
-                )?;
-                assert_eq!(code, airkctl::contract::ExitClass::Refused.code());
-                assert_eq!(responses, [expected]);
+        let (status, refusal) = self.both("catalog.preview", &rename)?;
+        assert_index_name_refusal(status, &refusal, &expected);
+        let output = self
+            .service
+            .cli()
+            .args(["folder", "edit", other_id])
+            .args(["--rename", "NEW MANAGEMENT INDEX", "--preview", "--json"])
+            .output()?;
+        assert_index_name_refused_by_cli(&output, &expected)?;
 
-                assert_eq!(self.revision()?, revision);
-                assert!(!duplicate_data.exists());
-                return Ok(());
-            }
-            ensure!(
-                Instant::now() < until,
-                "setup never reported ready: {receipt}"
-            );
-        }
+        assert_eq!(self.revision()?, revision);
+        assert!(!duplicate_data.exists());
+        Ok(())
     }
 
-    fn source_step(&mut self, op: &str, input: Value, index: Value) -> Result<Option<Value>> {
+    fn source_step(
+        &mut self,
+        op: &str,
+        input: Value,
+        index: Value,
+        review: Option<common::catalog_receipts::Review<'_>>,
+        until: Instant,
+    ) -> Result<Option<Value>> {
         let (status, result) = self.editor.call(op, &input)?;
         if status == 200 && result["ok"] == true {
             return Ok(Some(result));
         }
-        if op == "catalog.apply" && super::registry_unknown(&result) {
-            let receipt = self.editor_ok(
-                "catalog.receipt",
-                json!({"review":input["review"],"method":{"catalog_receipt":{}}}),
-            )?;
-            ensure!(
-                receipt["result"]["receipt"]["operation_id"].is_string(),
-                "source apply receipt: {receipt}"
+        if let Some(review) = review
+            && review.recover(&result)?
+        {
+            eprintln!(
+                "source apply receipt recovery: {}",
+                result["error"]["native"]
             );
-            return Ok(Some(receipt));
+            let body = json!({"review":input["review"],"method":{"catalog_receipt":{}}});
+            return common::catalog_receipts::poll(
+                review,
+                &result,
+                common::catalog_receipts::replies(until, || {
+                    self.editor
+                        .call_once_before("catalog.receipt", &body, until)
+                }),
+            );
         }
         let native = &result["error"]["native"];
         let busy = &native["busy"];
@@ -356,8 +303,7 @@ impl Catalog<'_> {
                 && busy["index_id"] == index
                 && (busy["pending_jobs"].as_u64().is_some_and(|n| n > 0)
                     || busy["running_jobs"].as_u64().is_some_and(|n| n > 0)),
-            "{op} failed without a native busy observation: {}",
-            result["error"]["code"]
+            "{op} failed without a native busy observation: {result}"
         );
         Ok(None)
     }
@@ -366,18 +312,11 @@ impl Catalog<'_> {
         let id = service.reviewed_scope().index_id;
         // Prevent a scheduled folder watch from starting background indexing
         // between the source review and apply. The manual source jobs still run.
-        let binding = service.project.binding.to_string();
-        let (code, watch) = self.cli(
-            &["--service-project", &binding, "index", "watch", "off"],
-            &Value::Null,
-        )?;
+        service.watch_off()?;
+        let detail = self.native_read("catalog.detail",json!({"catalog_detail":{"entity":{"kind":"index","id":id},"expected_catalog_revision":null}}))?;
         ensure!(
-            code == 0 && watch.len() == 1 && watch[0]["status"] != "failure",
-            "disable fixture watch before changing source roots: exit={code}, {watch:?}"
-        );
-        let detail = self.compare_read("catalog.detail",json!({"catalog_detail":{"entity":{"kind":"index","id":id},"expected_catalog_revision":null}}))?;
-        ensure!(
-            detail["detail"]["item"]["value"]["backing"]["binding"] == binding,
+            detail["detail"]["item"]["value"]["backing"]["binding"]
+                == service.project.binding.to_string(),
             "catalog source target differs from native project"
         );
         let name = &detail["detail"]["item"]["value"]["name"];
@@ -397,7 +336,8 @@ impl Catalog<'_> {
                 let revision = self.revision()?;
                 let input = json!({"catalog_source_mutation_draft":{"selection":{
                     "expected_catalog_revision":revision,"index_id":id,"change":change}}});
-                let Some(draft) = self.source_step("catalog.source_draft", input, json!(id))?
+                let Some(draft) =
+                    self.source_step("catalog.source_draft", input, json!(id), None, until)?
                 else {
                     continue;
                 };
@@ -405,24 +345,38 @@ impl Catalog<'_> {
                 let reviewed = &draft["result"]["draft"];
                 let input = json!({"review":token,"confirm_text":name,"method":{"catalog_apply":{
                     "request":reviewed["request"],"preview_digest":reviewed["preview_digest"]}}});
-                if let Some(applied) = self.source_step("catalog.apply", input, json!(id))? {
+                let review = common::catalog_receipts::Review::catalog(
+                    &reviewed["preview"],
+                    &reviewed["request"],
+                    &reviewed["preview_digest"],
+                );
+                if let Some(applied) =
+                    self.source_step("catalog.apply", input, json!(id), Some(review), until)?
+                {
                     break (token.to_owned(), applied);
                 }
             };
-            let receipt = self.editor_ok(
-                "catalog.receipt",
-                json!({"review":token,"method":{"catalog_receipt":{}}}),
-            )?;
-            ensure!(
-                applied["result"]["receipt"] == receipt["result"]["receipt"]
-                    && receipt["result"]["receipt"]["operation_id"].is_string()
-            );
+            let receipt = if applied["result"]["status"] == "catalog_receipt" {
+                applied
+            } else {
+                let receipt = self.editor_ok(
+                    "catalog.receipt",
+                    json!({"review":token,"method":{"catalog_receipt":{}}}),
+                )?;
+                ensure!(
+                    applied["result"]["receipt"] == receipt["result"]["receipt"]
+                        && receipt["result"]["receipt"]["operation_id"].is_string(),
+                    "original source receipt changed: {applied} / {receipt}"
+                );
+                receipt
+            };
             let begin = &receipt["result"]["receipt"]["operation_id"];
             let observe = json!({"catalog_source_change_observation":{"begin_operation":begin}});
             let until = Instant::now() + Duration::from_secs(60);
             loop {
-                let observation = self.http_ok("catalog.source_observation", observe.clone())?;
-                let saved = &observation["result"]["observation"];
+                let observation =
+                    self.native_read("catalog.source_observation", observe.clone())?;
+                let saved = &observation["observation"];
                 ensure!(
                     saved["begin"]["metadata"]["operation_id"] == *begin,
                     "source change observation differs from the accepted begin: {observation}"
@@ -439,7 +393,6 @@ impl Catalog<'_> {
                     "source change did not complete: {observation}"
                 );
             }
-            self.compare_read("catalog.source_observation", observe)?;
             let page_input = json!({"catalog_page":{"request":{"kind":"sources","index_id":id,"project_id":null,
                 "after":null,"expected_catalog_revision":self.revision()?,"limit":32,"max_bytes":49152}}});
             let page = self.compare_read("catalog.page", page_input.clone())?;

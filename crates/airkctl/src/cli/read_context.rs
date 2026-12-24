@@ -18,7 +18,7 @@ pub struct InvocationReadContext {
     cancelled: Arc<AtomicBool>,
     clock: Arc<dyn super::session::Clock>,
 }
-fn native_clock() -> ReadClock {
+pub(super) fn native_clock() -> ReadClock {
     if cfg!(windows) {
         ReadClock::WindowsPerformanceCounter
     } else {

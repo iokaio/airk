@@ -2,11 +2,11 @@
 
 You are an AI agent that has been pointed at this repository. Read this page first. It orients you in five short documents, then sends you to the authoritative sources. These pages summarize and link; they do not replace the contracts, plans and code they cite. Where a page here disagrees with a linked owner, the owner is right.
 
-**Snapshot.** AIRK 1.9.0 shipped on 13 December 2026 from tag `v1.9.0`. See the [publication and artifact checks](../releases/release-1.9.0.md#publication-2026-12-13) and the [current assignment](../campaigns/agent-current-work.md).
+**Snapshot.** These pages describe AIRK 1.10.0 Trim in this checkout. See the [1.10.0 release notes](../releases/release-1.10.0.md) and the [current assignment](../campaigns/agent-current-work.md).
 
 ## What AIRK is, in one paragraph
 
-AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes a user's code and documents on their own machine and returns bounded, cited evidence to people and to coding agents. Agents reach it over MCP on loopback HTTP; people use a command line (`airk`, shortcut `rk`), a browser Admin and Workbench, and a VS Code extension. Source files are read-only inputs; indexes are derived and can be rebuilt. AIRK runs no planning loop, starts no agent on its own and routes no model.
+AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes a user's code and documents on their own machine and returns bounded, cited evidence to people and to coding agents. Agents reach it over MCP on loopback HTTP; people use a command line (`airk`, shortcut `rk`), a browser Admin and Workbench, and a VS Code extension. Source files are read-only inputs; indexes are derived and can be rebuilt. AIRK runs no planning loop and starts, contacts and searches for no agent program.
 
 ## Reading order
 
@@ -22,7 +22,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes a 
 
 Every claim in these pages carries one of three labels:
 
-- **[current]** describes behavior implemented in the published source, according to the cited contract, decision or code. Release records and ledgers identify which builds and platforms were tested.
+- **[current]** describes behavior implemented in this checkout, according to the cited contract, decision or code. Release records and ledgers identify which builds and platforms were tested.
 - **[plan]**: decided or planned and not established as implemented by the cited source.
 - **[historical]**: true of an earlier version or a closed campaign, and not current behavior.
 
@@ -35,7 +35,7 @@ If your task is to edit code or documents here, you are a contributor. Read [AGE
 | Question | Owner |
 | --- | --- |
 | What does a command do? | [CLI reference](../cli-reference.md), generated from the parser |
-| What does an agent tool accept and return? | [Agent tool contract](../../crates/airk-core/src/agent_assist/CONTRACT.md) |
+| What does an agent tool accept and return? | [MCP tools](../product/interfaces/mcp.md) and [agent tool schemas](../../crates/airk-core/src/agent_tools.rs) |
 | Which crate owns a behavior, and under which contract? | [Component contract map](../architecture/airk-architecture.md#component-contract-map) |
 | What was decided for the current product? | [Workbench decisions](../campaigns/workbench-v2/decisions.md) |
 | What was actually built, run and observed? | [Workbench ledger](../campaigns/workbench-v2/ledger.md) |

@@ -9,8 +9,7 @@ use serde::{Deserialize, Serialize};
 
 /// An automatic worker restart budget that requires an operator restart.
 pub const WORKER_START_EXHAUSTED: &str = "worker_start_exhausted";
-pub const WORKER_START_EXHAUSTED_MESSAGE: &str =
-    "Review the project worker startup log, then use Restart project to retry.";
+pub const WORKER_START_EXHAUSTED_MESSAGE: &str = "Restore access to the folder and its index storage, then use Restart project to retry. If the worker still fails to start, review its startup log.";
 pub const MEMORY_BUDGET_WAIT_MESSAGE: &str = "Waiting for memory";
 
 pub const DEFAULT_QUERY_CONCURRENCY: usize = 16;
@@ -58,7 +57,6 @@ pub enum WaitReason {
     BackgroundIoCapacity,
     Scheduler,
     ResourcePolicy,
-    ProviderDrain,
     EmbeddingRecovery,
     IndexCapacity,
     ReaderLease,
@@ -159,16 +157,22 @@ impl WorkAllowance {
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub enum ResourceSnapshotSchema {
+    #[serde(rename = "airk.service.resources/3")]
+    V3,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResourceSnapshot {
+    pub schema: ResourceSnapshotSchema,
     pub configuration: ResourceConfiguration,
     pub logical_cpus: usize,
     pub detected_memory_bytes: Option<u64>,
     pub resident_limit: usize,
     pub resident_workers: usize,
     pub extraction_threads_limit: u16,
-    pub inference_threads_limit: u16,
     pub extraction_threads_reserved: u16,
     pub memory_limit_bytes: u64,
     pub memory_reserved_bytes: u64,
@@ -178,76 +182,9 @@ pub struct ResourceSnapshot {
     pub observed_rss_bytes: Option<u64>,
     pub available_memory_bytes: Option<u64>,
     pub telemetry_complete: bool,
-    pub pending_provider_drains: usize,
-    pub provider_drain_error: bool,
     pub pressure: bool,
     pub running_jobs: usize,
     pub waiting_projects: usize,
-}
-
-impl ResourceSnapshot {
-    /// Whether optional background work, such as the decision 88 background
-    /// hasher, may run now under the service preset. It yields to memory
-    /// pressure, an exhausted memory budget, saturated extraction threads
-    /// (indexing work) and exhausted background I/O, and to incomplete
-    /// telemetry, which gives no proof of headroom.
-    #[must_use]
-    pub fn admits_background_work(&self) -> bool {
-        self.telemetry_complete
-            && !self.pressure
-            && self.memory_reserved_bytes < self.memory_limit_bytes
-            && self.extraction_threads_reserved < self.extraction_threads_limit
-            && self.background_io_reserved_bytes_per_second
-                < self.background_io_limit_bytes_per_second
-    }
-}
-
-#[cfg(test)]
-mod background_admission_tests {
-    use super::*;
-
-    fn open() -> ResourceSnapshot {
-        ResourceSnapshot {
-            configuration: ResourceConfiguration::default(),
-            logical_cpus: 8,
-            detected_memory_bytes: Some(16 << 30),
-            resident_limit: 4,
-            resident_workers: 1,
-            extraction_threads_limit: 4,
-            inference_threads_limit: 4,
-            extraction_threads_reserved: 1,
-            memory_limit_bytes: 8 << 30,
-            memory_reserved_bytes: 1 << 30,
-            query_headroom_bytes: 1 << 30,
-            background_io_limit_bytes_per_second: 256 << 20,
-            background_io_reserved_bytes_per_second: 0,
-            observed_rss_bytes: Some(1 << 30),
-            available_memory_bytes: Some(8 << 30),
-            telemetry_complete: true,
-            pending_provider_drains: 0,
-            provider_drain_error: false,
-            pressure: false,
-            running_jobs: 1,
-            waiting_projects: 0,
-        }
-    }
-
-    #[test]
-    fn background_work_yields_to_the_preset_and_memory() {
-        assert!(open().admits_background_work());
-        let refusals: [fn(&mut ResourceSnapshot); 5] = [
-            |s| s.pressure = true,
-            |s| s.telemetry_complete = false,
-            |s| s.memory_reserved_bytes = s.memory_limit_bytes,
-            |s| s.extraction_threads_reserved = s.extraction_threads_limit,
-            |s| s.background_io_reserved_bytes_per_second = s.background_io_limit_bytes_per_second,
-        ];
-        for refuse in refusals {
-            let mut snapshot = open();
-            refuse(&mut snapshot);
-            assert!(!snapshot.admits_background_work());
-        }
-    }
 }
 
 #[cfg(test)]

@@ -4,10 +4,13 @@
 //! canonical catalog setup. Neither qualifies release signatures or predecessors.
 #![allow(dead_code)]
 
+pub mod catalog_receipts;
 pub mod ctl;
+pub mod group_fixture;
 pub mod http;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 pub mod i4_fixture;
+pub mod native;
 pub mod parity;
 pub mod pipe;
 pub mod read_retry;
@@ -41,119 +44,6 @@ pub(crate) type FixtureForeground = reviewed::FixtureForeground;
 type Scope = (PathBuf, PathBuf, String);
 static FIXTURES: OnceLock<Mutex<HashMap<Scope, Weak<Service>>>> = OnceLock::new();
 
-/// Independent owner CLI catalog roster, including native Workbench reads.
-/// Exact sorted equality rejects missing, extra and duplicate tool names.
-pub(crate) fn assert_owner_tool_catalog_names(tools: &[serde_json::Value]) {
-    let expected = [
-        "capabilities",
-        "code_facts",
-        "covering_tests",
-        "diagnostics",
-        "document_facts",
-        "file_info",
-        "find_code",
-        "find_definition",
-        "find_identifier_occurrences",
-        "help",
-        "imports",
-        "index_status",
-        "list_indexed_files",
-        "outline_file",
-        "parse",
-        "projects",
-        "query_scope",
-        "read_around",
-        "read_document",
-        "read_indexed_range",
-        "read_work",
-        "related_code",
-        "relationships",
-        "search_passages",
-        "session_map",
-        "trail_query",
-    ];
-    let mut actual = tools
-        .iter()
-        .map(|tool| tool["name"].as_str().expect("owner catalog tool name"))
-        .collect::<Vec<_>>();
-    actual.sort_unstable();
-    assert_eq!(actual, expected, "complete owner CLI tool catalog");
-}
-
-pub(crate) fn catalog_tool<'a>(
-    tools: &'a [serde_json::Value],
-    name: &str,
-) -> &'a serde_json::Value {
-    tools
-        .iter()
-        .find(|tool| tool["name"] == name)
-        .unwrap_or_else(|| panic!("missing tool {name}"))
-}
-
-/// Check the advertised wire schema against the Core types for the admitted
-/// surface, without using the catalog constructor as the expectation.
-pub(crate) fn assert_read_work_catalog_schemas<
-    Input: schemars::JsonSchema,
-    Output: schemars::JsonSchema,
->(
-    tools: &[serde_json::Value],
-) {
-    let read_work = catalog_tool(tools, "read_work");
-    let mut input = serde_json::to_value(schemars::schema_for!(Input)).unwrap();
-    let mut output = serde_json::to_value(schemars::schema_for!(Output)).unwrap();
-    input["type"] = serde_json::json!("object");
-    input["properties"] = serde_json::json!({});
-    output["type"] = serde_json::json!("object");
-    assert_eq!(read_work["inputSchema"], input);
-    assert_eq!(read_work["outputSchema"], output);
-    assert_eq!(
-        read_work["annotations"],
-        serde_json::json!({
-            "readOnlyHint": true, "idempotentHint": true,
-            "destructiveHint": false, "openWorldHint": false
-        })
-    );
-}
-
-/// Independently reviewed canonical native read catalog. Annotation checks
-/// remain separate so adding a read never licenses a management operation.
-pub(crate) fn assert_native_mcp_catalog_names(tools: &[serde_json::Value]) {
-    let expected = [
-        "airk_capabilities",
-        "airk_code_facts",
-        "airk_context",
-        "airk_covering_tests",
-        "airk_diagnostics",
-        "airk_document_facts",
-        "airk_file_info",
-        "airk_find_code",
-        "airk_help",
-        "airk_imports",
-        "airk_list_files",
-        "airk_outline",
-        "airk_parse",
-        "airk_query_scope",
-        "airk_read_document",
-        "airk_read_file",
-        "airk_references",
-        "airk_related_code",
-        "airk_relationships",
-        "airk_search",
-        "airk_session_map",
-        "airk_status",
-        "airk_symbols",
-    ];
-    let mut actual = tools
-        .iter()
-        .map(|tool| tool["name"].as_str().expect("canonical native tool name"))
-        .collect::<Vec<_>>();
-    actual.sort_unstable();
-    assert_eq!(
-        actual, expected,
-        "complete canonical native MCP read catalog"
-    );
-}
-
 pub(crate) fn service_diagnostic_tail(path: &Path) -> String {
     use std::io::{Read, Seek, SeekFrom};
     const MAX_BYTES: u64 = 4096;
@@ -182,83 +72,6 @@ pub struct Service {
     owner: tempfile::TempDir,
     pub control: PathBuf,
     pub project: ProjectRegistration,
-}
-
-fn scorer_startup_codes(control: &Path) -> Vec<String> {
-    airk_host::service_logs::recent(control, 24)
-        .map(|page| {
-            page.records
-                .into_iter()
-                .rev()
-                .take_while(|record| {
-                    record.kind != airk_core::service_logs::LogKind::ServiceStarted
-                })
-                .filter_map(|record| record.code)
-                .filter(|code| code.starts_with("gte_startup_") || code.starts_with("gte_host_"))
-                .take(8)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Compare native views only after the embedded scorer's startup attempt settles.
-pub(crate) async fn scorer_settled(control: &Path) -> anyhow::Result<()> {
-    use airk_core::workbench_scoring::{GTE_COLD_MS, Request, Verification};
-
-    if !cfg!(feature = "local-inference") {
-        return Ok(());
-    }
-    let started = Instant::now();
-    // A resource reconfiguration can wait for an earlier warm-up to retire.
-    // Allow two cold attempts and one cold-budget interval for observation.
-    let deadline = started + Duration::from_millis(3 * GTE_COLD_MS);
-    let mut observation = String::from("no status reply");
-    while Instant::now() < deadline {
-        let reply = tokio::time::timeout_at(
-            deadline.into(),
-            airk_cli::service_runtime::request(
-                control,
-                Method::WorkbenchScoring {
-                    request: Request::Status,
-                },
-            ),
-        )
-        .await;
-        let Ok(reply) = reply else { break };
-        if let Ok(Response::WorkbenchScoring { scoring }) = &reply
-            && (scoring.availability.is_some()
-                || !(scoring.search_enabled || scoring.screen_context_enabled)
-                || matches!(
-                    scoring.verification,
-                    Verification::Missing | Verification::IntegrityFailed
-                ))
-        {
-            if std::env::var_os("AIRK_PROCESS_DIAGNOSTICS").is_some() {
-                diagnostic(&format!(
-                    "scorer settled after {} ms; latest startup phases {:?}",
-                    started.elapsed().as_millis(),
-                    scorer_startup_codes(control)
-                ));
-            }
-            return Ok(());
-        }
-        observation = match &reply {
-            Ok(reply) => serde_json::to_string(reply)?,
-            Err(error) => format!("{error:#}"),
-        };
-        tokio::time::sleep_until(
-            deadline
-                .min(Instant::now() + Duration::from_millis(25))
-                .into(),
-        )
-        .await;
-    }
-    anyhow::bail!(
-        "the embedded scorer did not settle after {} ms; latest startup phases {:?}; last status {}",
-        started.elapsed().as_millis(),
-        scorer_startup_codes(control),
-        observation.chars().take(1024).collect::<String>()
-    )
 }
 
 /// Run `future` on its own current-thread runtime on its own thread, so a
@@ -448,15 +261,7 @@ pub fn installed_runtime_fixture(owner: &Path) -> anyhow::Result<(PathBuf, PathB
 pub fn interim<'a>(args: &[&'a str]) -> Vec<&'a str> {
     let pre_split = matches!(
         args.first().copied(),
-        Some(
-            "runtime"
-                | "setup"
-                | "uninstall"
-                | "host"
-                | "project-worker"
-                | "derived-worker"
-                | "source-worker"
-        )
+        Some("runtime" | "setup" | "uninstall" | "host" | "project-worker" | "derived-worker")
     ) || args.starts_with(&["service", "legacy"]);
     if pre_split {
         ["__airk_role", "setup-interim"]
@@ -610,10 +415,6 @@ impl Service {
     /// read whole.
     pub fn open_scope(&self) -> http::Scope {
         http::Scope::indexes([self.reviewed_scope().index_id])
-    }
-    /// The open read (U105) of this fixture's one index through the pipe.
-    pub fn open_tools(&self) -> Arc<pipe::PipeTools> {
-        pipe::PipeTools::open(&self.control, &[self.reviewed_scope().index_id])
     }
     /// This fixture's window (W1/W4 over its Index and Project), renewed and
     /// granted at the current catalog revision. One window is kept per
@@ -836,9 +637,6 @@ impl Service {
             );
             std::thread::sleep(Duration::from_millis(25));
         }
-        runtime
-            .block_on(scorer_settled(&service.control))
-            .unwrap_or_else(|error| panic!("owned service fixture refused: {error:#}"));
         diagnostic("registration request started");
         let registered = service.request(Method::Register {
             project: service.project.clone(),
@@ -1013,9 +811,7 @@ impl Service {
         };
         self.wait(job.id)
     }
-    // A successful text Index receipt can precede its automatically scheduled
-    // semantic publication. Baseline fixtures observe that native work; they
-    // never enqueue a second mutation or disable the selected model.
+    // Observe pending native source work before pinning a fixture publication.
     pub fn background_pending_until(
         &self,
         project: airk_core::service::ProjectBinding,
@@ -1065,12 +861,7 @@ impl Service {
             after = Some(next);
         }
     }
-    pub fn settle_reviewed_index(
-        &self,
-        root: &Path,
-        data: &Path,
-        until: Instant,
-    ) -> anyhow::Result<()> {
+    pub fn settle_reviewed_index(&self, until: Instant) -> anyhow::Result<()> {
         if self.reviewed.is_none() {
             return Ok(());
         }
@@ -1088,7 +879,6 @@ impl Service {
                 },
                 until,
             );
-            last = serde_json::to_string(&progress).ok();
             let Response::Progress {
                 project,
                 observation,
@@ -1208,109 +998,8 @@ impl Service {
                 std::thread::sleep(Duration::from_millis(25));
                 continue;
             }
-            let envelope = call_until(
-                root,
-                data,
-                &self.project.collection,
-                &["tools", "call", "airk_diagnostics"],
-                until,
-            )?;
-            anyhow::ensure!(envelope["isError"] != true, "{envelope}");
-            let status: serde_json::Value = serde_json::from_str(
-                envelope["content"][0]["text"]
-                    .as_str()
-                    .context("Index diagnostic content missing")?,
-            )?;
-            if !read_retry::publication_pending(
-                &status,
-                &self.project.collection,
-                &self.project.binding.to_string(),
-            )? {
-                let semantic: airk_core::readiness::SemanticReadiness =
-                    serde_json::from_value(status["semantic_readiness"].clone())?;
-                anyhow::ensure!(
-                    semantic.state != airk_core::readiness::SemanticState::Failed,
-                    "native Index semantic work failed: {status}"
-                );
-                if idle
-                    && watch.completed_revision == watch.requested_revision
-                    && matches!(
-                        semantic.state,
-                        airk_core::readiness::SemanticState::Ready
-                            | airk_core::readiness::SemanticState::Disabled
-                    )
-                {
-                    return Ok(());
-                }
-            }
-            anyhow::ensure!(
-                Instant::now() + Duration::from_millis(25) < until,
-                "native Index settlement deadline exhausted: {status}"
-            );
-            std::thread::sleep(Duration::from_millis(25));
+            return self.published_status_until(until).map(|_| ());
         }
-    }
-    #[cfg(feature = "local-inference")]
-    pub fn wait_semantic(&self, artifacts: u64) -> anyhow::Result<serde_json::Value> {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?
-            .block_on(async {
-                let connection: Arc<dyn airk_mcp::remote::RemoteTools> = if self.reviewed.is_some()
-                {
-                    self.open_tools()
-                } else {
-                    airk_cli::project_client::tools(self.control.clone(), self.project.binding)
-                };
-                let deadline = Instant::now() + Duration::from_secs(90);
-                loop {
-                    let envelope = tokio::time::timeout_at(
-                        deadline.into(),
-                        connection.call(
-                            "airk_diagnostics".into(),
-                            serde_json::json!({"response_mode":"full"})
-                                .as_object()
-                                .unwrap()
-                                .clone(),
-                        ),
-                    )
-                    .await??;
-                    anyhow::ensure!(
-                        Instant::now() < deadline,
-                        "semantic observation deadline exhausted"
-                    );
-                    if let Some(retry) = read_retry::within(&envelope, deadline) {
-                        tokio::time::sleep(retry.delay).await;
-                        continue;
-                    }
-                    anyhow::ensure!(envelope["isError"] != true, "{envelope}");
-                    let status: serde_json::Value =
-                        serde_json::from_str(envelope["content"][0]["text"].as_str().unwrap())?;
-                    if !read_retry::publication_pending(
-                        &status,
-                        &self.project.collection,
-                        &self.project.binding.to_string(),
-                    )? {
-                        let readiness: airk_core::readiness::SemanticReadiness =
-                            serde_json::from_value(status["semantic_readiness"].clone())?;
-                        anyhow::ensure!(
-                            readiness.state != airk_core::readiness::SemanticState::Failed,
-                            "semantic phase failed"
-                        );
-                        if readiness.state == airk_core::readiness::SemanticState::Ready
-                            && readiness.completed_artifacts == artifacts
-                        {
-                            return Ok(status);
-                        }
-                    }
-                    anyhow::ensure!(
-                        Instant::now() < deadline,
-                        "semantic work did not complete: {}",
-                        read_retry::status_summary(&status)
-                    );
-                    tokio::time::sleep(Duration::from_millis(25)).await;
-                }
-            })
     }
     pub fn configure(&self, draft: airk_cli::service_configuration::Draft) {
         self.job(JobKind::Inspect);
@@ -1611,43 +1300,6 @@ fn foreground_fixture(owner: &Path) -> anyhow::Result<(PathBuf, PathBuf, PathBuf
     }
 }
 
-/// An `airk` invocation (in process) for this scope's fixture: its control
-/// root and project binding, or, without a fixture, a control root that does
-/// not exist so the command is refused as the absent installation was.
-pub fn command(root: &Path, data: &Path, collection: &str) -> ctl::Ctl {
-    let service = fixture(root, data, collection);
-    let mut command = ctl::Ctl::new();
-    if let Some(service) = &service {
-        command
-            .with_fixture_discovery(service.fixture_discovery())
-            .arg("--root")
-            .arg(&service.project.root)
-            .arg("--data-dir")
-            .arg(&service.project.data_root)
-            .args([
-                "--collection",
-                &service.project.collection,
-                "--service-runtime-dir",
-            ])
-            .arg(&service.control)
-            .arg("--service-project")
-            .arg(service.project.binding.to_string());
-    } else {
-        command
-            .arg("--root")
-            .arg(root)
-            .arg("--data-dir")
-            .arg(data)
-            .args(["--collection", collection])
-            .arg("--service-runtime-dir")
-            .arg(data.join("not-an-installed-runtime"));
-    }
-    command
-        .env("AIRK_MCP_RESPONSE_MODE", "full")
-        .env("AIRK_USAGE_MODE", "disabled");
-    command
-}
-
 pub fn reviewed_scope(root: &Path, data: &Path, collection: &str) -> anyhow::Result<ReviewedScope> {
     let service = fixture(root, data, collection).context("reviewed fixture binding missing")?;
     anyhow::ensure!(
@@ -1657,524 +1309,13 @@ pub fn reviewed_scope(root: &Path, data: &Path, collection: &str) -> anyhow::Res
     Ok(service.reviewed_scope())
 }
 
-/// A further reviewed Index set up on the same service (`additional_project`)
-/// gets its own Project holding it whole, as the fixture's first one does.
-pub fn scoped_command(root: &Path, data: &Path, collection: &str) -> ctl::Ctl {
-    let service = fixture(root, data, collection).expect("scoped read has no owned fixture");
-    service
-        .reviewed
-        .as_ref()
-        .expect("scoped read requires explicit reviewed fixture");
-    // The reviewed scope is read through this fixture's window selection over
-    // its Index and Project, the `airk session` route.
-    let window = service
-        .window()
-        .unwrap_or_else(|error| panic!("reviewed fixture window selection failed: {error:#}"));
-    let mut command = ctl::Ctl::new();
-    command
-        .window(window)
-        .arg("--service-runtime-dir")
-        .arg(&service.control)
-        .env("AIRK_MCP_RESPONSE_MODE", "full")
-        .env("AIRK_USAGE_MODE", "disabled");
-    command
-}
-
-/// The pre-split `airk` user command line for this scope, kept only for the
-/// Phase 3 parity tests that run the old command beside `airkctl` (split
-/// Phase 4 deletes them with the user tree). Every other test uses `command`.
-pub fn legacy_airk_command(root: &Path, data: &Path, collection: &str) -> Command {
-    let service = fixture(root, data, collection);
-    let mut command = if let Some(managed) = service.as_ref().and_then(|s| s.reviewed.as_ref()) {
-        let mut command = Command::new(&managed.executable);
-        reviewed::git_environment(
-            &mut command,
-            managed
-                .install
-                .parent()
-                .expect("reviewed fixture owner missing"),
-        );
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
-        command
-    } else {
-        native_command()
-    };
-    // U93: interim selector first (see `installed_command`).
-    command.args(["__airk_role", "setup-interim"]);
-    if let Some(service) = &service {
-        command
-            .arg("--root")
-            .arg(&service.project.root)
-            .arg("--data-dir")
-            .arg(&service.project.data_root)
-            .args([
-                "--collection",
-                &service.project.collection,
-                "--service-runtime-dir",
-            ])
-            .arg(&service.control)
-            .arg("--service-project")
-            .arg(service.project.binding.to_string());
-    } else {
-        command
-            .arg("--root")
-            .arg(root)
-            .arg("--data-dir")
-            .arg(data)
-            .args(["--collection", collection])
-            .arg("--service-install-dir")
-            .arg(data.join("not-an-installed-runtime"));
-    }
-    command
-        .env("AIRK_MCP_RESPONSE_MODE", "full")
-        .env("AIRK_USAGE_MODE", "disabled");
-    command
-}
-
-/// Evidence reads use the reviewed window selection; owner mutations retain their
-/// independent native control arguments. Legacy fixtures remain explicit.
-pub fn evidence_command(root: &Path, data: &Path, collection: &str) -> ctl::Ctl {
-    if fixture(root, data, collection).is_some_and(|service| service.reviewed.is_some()) {
-        scoped_command(root, data, collection)
-    } else {
-        command(root, data, collection)
-    }
-}
-
-fn evidence_arguments(args: &[&str]) -> bool {
-    args.starts_with(&["tools", "call"])
-        || matches!(
-            args.first(),
-            Some(
-                &("status"
-                    | "search"
-                    | "files"
-                    | "read"
-                    | "info"
-                    | "outline"
-                    | "symbol"
-                    | "imports"
-                    | "facts"
-                    | "refs"
-                    | "context"
-                    | "code-facts"
-                    | "relationships"
-                    | "tests"
-                    | "find"
-                    | "related"
-                    | "map")
-            )
-        )
-}
-
-pub fn scoped_call(
-    root: &Path,
-    data: &Path,
-    collection: &str,
-    args: &[&str],
-) -> anyhow::Result<serde_json::Value> {
-    let mut command = scoped_command(root, data, collection);
-    let output = read_retry::output(command.args(args))?;
-    anyhow::ensure!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&output.stdout)
-    );
-    command.decode_json(&output)
-}
-
-pub fn call(
-    root: &Path,
-    data: &Path,
-    collection: &str,
-    args: &[&str],
-) -> anyhow::Result<serde_json::Value> {
-    call_until(
-        root,
-        data,
-        collection,
-        args,
-        Instant::now() + Duration::from_secs(60),
-    )
-}
-
+/// The complete status document of a published fixture Index.
 pub fn published_status(
     root: &Path,
     data: &Path,
     collection: &str,
 ) -> anyhow::Result<serde_json::Value> {
-    let project = airk_kernel::service_projects::registration(root, data, collection)?
-        .binding
-        .to_string();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let response = call_until(
-            root,
-            data,
-            collection,
-            &["tools", "call", "airk_diagnostics"],
-            deadline,
-        )?;
-        let value = serde_json::from_str(
-            response["content"][0]["text"]
-                .as_str()
-                .context("diagnostic status payload missing")?,
-        )?;
-        anyhow::ensure!(
-            Instant::now() < deadline,
-            "publication observation deadline exhausted"
-        );
-        if !read_retry::publication_pending(&value, collection, &project)? {
-            return Ok(value);
-        }
-        anyhow::ensure!(
-            Instant::now() + Duration::from_millis(25) < deadline,
-            "published status unavailable at deadline; cause unknown: {}",
-            read_retry::status_summary(&value)
-        );
-        std::thread::sleep(Duration::from_millis(25));
-    }
-}
-
-fn call_until(
-    root: &Path,
-    data: &Path,
-    collection: &str,
-    args: &[&str],
-    deadline: Instant,
-) -> anyhow::Result<serde_json::Value> {
-    let mut invocation_started = false;
-    let mut invocation_returned = false;
-    let read = evidence_arguments(args);
-    let registry_read = matches!(args, ["index", "status"] | ["index", "watch", "status"]);
-    let registry_change = matches!(
-        args,
-        ["index" | "inspect"] | ["index", "pause" | "resume"] | ["index", "watch", "on" | "off"]
-    );
-    let (command, output) = loop {
-        if !invocation_started {
-            diagnostic("first native CLI invocation started");
-            invocation_started = true;
-        }
-        let mut native = if read {
-            evidence_command(root, data, collection)
-        } else {
-            command(root, data, collection)
-        };
-        if registry_read || registry_change {
-            native.args(["--output", "json"]);
-        }
-        let output = read_retry::once_until(&*native.args(args), deadline)?;
-        if !invocation_returned {
-            diagnostic("native CLI invocation returned");
-            invocation_returned = true;
-        }
-        // Evidence commands are read-only. A typed rejection repeats these exact
-        // arguments (including revision/cursor); never retry an accepted mutation.
-        let delay = if read {
-            read_retry::from_output(&output, deadline).map(|retry| retry.delay)
-        } else if registry_read && registry_reply_unknown(&output).is_some() {
-            Some(Duration::from_millis(25))
-        } else {
-            None
-        };
-        if let Some(delay) = delay
-            && Instant::now() + delay < deadline
-        {
-            std::thread::sleep(delay);
-            continue;
-        }
-        break (native, output);
-    };
-    let recovered = if registry_change && let Some(error) = registry_reply_unknown(&output) {
-        let service = fixture(root, data, collection).context("missing original command scope")?;
-        Some(settle_cli_registry_change(
-            &service, args, &error, deadline,
-        )?)
-    } else {
-        None
-    };
-    if !output.status.success() && recovered.is_none() {
-        let scope = (
-            root.canonicalize()?,
-            data.canonicalize()?,
-            collection.into(),
-        );
-        let service = FIXTURES
-            .get()
-            .and_then(|fixtures| fixtures.lock().ok()?.get(&scope)?.upgrade());
-        if let Some(service) = service {
-            use std::io::Read;
-            if let Ok(file) = std::fs::File::open(service.owner.path().join("stderr")) {
-                let mut text = String::new();
-                if file.take(16384).read_to_string(&mut text).is_ok() {
-                    eprintln!("native fixture child diagnostic: {text}");
-                }
-            }
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()?;
-            for method in [
-                Method::Resources,
-                Method::Workers {
-                    projects: vec![service.project.binding],
-                },
-            ] {
-                let observation =
-                    runtime.block_on(airk_cli::service_runtime::request(&service.control, method));
-                if let Ok(observation) = observation {
-                    eprintln!(
-                        "native fixture failure observation: {}",
-                        serde_json::to_string(&observation)?
-                    );
-                }
-            }
-        }
-    }
-    let value = if let Some(recovered) = recovered {
-        serde_json::to_value(recovered)?
-    } else {
-        anyhow::ensure!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stderr),
-            String::from_utf8_lossy(&output.stdout)
-        );
-        command.decode_json(&output)?
-    };
-    if args == ["index"] {
-        let scope = (
-            root.canonicalize()?,
-            data.canonicalize()?,
-            collection.into(),
-        );
-        let service = FIXTURES
-            .get()
-            .unwrap()
-            .lock()
-            .unwrap()
-            .get(&scope)
-            .and_then(Weak::upgrade)
-            .unwrap();
-        let job = service.wait_outcome_until(
-            serde_json::from_value(value["job"]["id"].clone())?,
-            deadline,
-        );
-        anyhow::ensure!(
-            matches!(job.outcome, Some(JobOutcome::Succeeded { .. })),
-            "native index failed: {job:?}"
-        );
-        service.settle_reviewed_index(root, data, deadline)?;
-    }
-    if args.first() != Some(&"tools") && value.get("content").is_some() {
-        anyhow::ensure!(value["isError"] != true, "{value}");
-        return Ok(serde_json::from_str(
-            value["content"][0]["text"].as_str().unwrap(),
-        )?);
-    }
-    Ok(value)
-}
-
-pub fn registry_reply_unknown(
-    output: &std::process::Output,
-) -> Option<airkctl::contract::ErrorLine> {
-    registry_error_line(
-        output.status.code()?,
-        std::str::from_utf8(&output.stderr).ok()?,
-    )
-}
-
-pub(crate) fn registry_error_line(code: i32, stderr: &str) -> Option<airkctl::contract::ErrorLine> {
-    if code != 6 {
-        return None;
-    }
-    let last = stderr.lines().last()?;
-    let line: airkctl::contract::ErrorLine = serde_json::from_str(last).ok()?;
-    (line.class == airkctl::contract::ExitClass::OutcomeUnknown
-        && line.code == "registry_response_unknown_retry_with_key")
-        .then_some(line)
-}
-
-pub(crate) fn saved_nonce(
-    error: &airkctl::contract::ErrorLine,
-) -> anyhow::Result<airk_core::identity::Incarnation> {
-    error
-        .message
-        .split_once(" retry ")
-        .and_then(|(_, tail)| tail.split_whitespace().next())
-        .context("uncertain CLI reply omitted its saved nonce")?
-        .parse()
-}
-
-fn settle_cli_registry_change(
-    service: &Service,
-    args: &[&str],
-    error: &airkctl::contract::ErrorLine,
-    deadline: Instant,
-) -> anyhow::Result<Response> {
-    let project = service.project.binding;
-    match args {
-        [command @ ("index" | "inspect")] => {
-            let kind = if *command == "index" {
-                JobKind::Index
-            } else {
-                JobKind::Inspect
-            };
-            let job = retry_saved_job(service, saved_nonce(error)?, deadline)?;
-            anyhow::ensure!(
-                job.project == project && job.kind == kind,
-                "saved CLI job crossed scope or kind"
-            );
-            Ok(Response::Job { job })
-        }
-        ["index", action @ ("pause" | "resume")] => {
-            let paused = *action == "pause";
-            let (mut after, mut revision) = (None, None);
-            loop {
-                let response = service.request_until(
-                    Method::Projects {
-                        after,
-                        revision,
-                        limit: 32,
-                    },
-                    deadline,
-                )?;
-                let Response::Projects { page } = response else {
-                    anyhow::bail!(
-                        "scoped pause status unavailable: {}",
-                        serde_json::to_string(&response)?
-                    );
-                };
-                if let Some(saved) = page
-                    .projects
-                    .into_iter()
-                    .find(|row| row.registration.binding == project)
-                {
-                    anyhow::ensure!(saved.paused == paused, "scoped pause status did not change");
-                    return Ok(Response::Registered { project: saved });
-                }
-                after = page.after;
-                revision = Some(page.revision);
-                anyhow::ensure!(after.is_some(), "scoped pause project absent");
-            }
-        }
-        ["index", "watch", action @ ("on" | "off")] => {
-            let observed = service.request_until(Method::Watch { project }, deadline)?;
-            anyhow::ensure!(
-                matches!(&observed, Response::Watch { project: observed, observation } if *observed == project && observation.enabled == (*action == "on")),
-                "scoped watch status did not change: {}",
-                serde_json::to_string(&observed)?
-            );
-            Ok(observed)
-        }
-        _ => anyhow::bail!("no fixture observation for {args:?}"),
-    }
-}
-
-fn cli_job(output: &std::process::Output) -> anyhow::Result<JobRecord> {
-    anyhow::ensure!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let Response::Job { job } = serde_json::from_slice(&output.stdout)? else {
-        anyhow::bail!("configuration command did not return a job receipt");
-    };
-    Ok(job)
-}
-
-pub(crate) fn retry_saved_job(
-    service: &Service,
-    nonce: airk_core::identity::Incarnation,
-    deadline: Instant,
-) -> anyhow::Result<JobRecord> {
-    let mut retry = ctl::Ctl::new();
-    retry
-        .with_fixture_discovery(service.fixture_discovery())
-        .args(["--output", "json", "service", "requests", "--runtime-dir"])
-        .arg(&service.control)
-        .args(["retry", &nonce.to_string()]);
-    loop {
-        let output = read_retry::once_until(&retry, deadline)?;
-        if registry_reply_unknown(&output).is_none() {
-            return cli_job(&output);
-        }
-    }
-}
-
-pub fn configure_cli(
-    service: &Service,
-    root: &Path,
-    data: &Path,
-    collection: &str,
-    draft: serde_json::Value,
-) -> anyhow::Result<JobRecord> {
-    use std::io::Write;
-    let mut file = tempfile::NamedTempFile::new()?;
-    file.write_all(&serde_json::to_vec(&draft)?)?;
-    let output = command(root, data, collection)
-        .args(["--output", "json", "configure", "--file"])
-        .arg(file.path())
-        .output()?;
-    let deadline = Instant::now() + Duration::from_secs(90);
-    let job = if let Some(error) = registry_reply_unknown(&output) {
-        recover_configuration_cli(service, file.path(), &error, deadline)?
-    } else {
-        cli_job(&output)?
-    };
-    anyhow::ensure!(
-        job.project == service.project.binding && job.kind == JobKind::Configure,
-        "expected a configuration receipt for the original project: {job:?}"
-    );
-    Ok(service.wait_outcome_until(job.id, deadline))
-}
-
-pub(crate) fn recover_configuration_cli(
-    service: &Service,
-    draft: &Path,
-    error: &airkctl::contract::ErrorLine,
-    deadline: Instant,
-) -> anyhow::Result<JobRecord> {
-    let mut job = retry_saved_job(service, saved_nonce(error)?, deadline)?;
-    anyhow::ensure!(
-        job.project == service.project.binding,
-        "saved request crossed projects"
-    );
-    if job.kind == JobKind::Inspect {
-        let inspected = service.wait_outcome_until(job.id, deadline);
-        anyhow::ensure!(
-            matches!(inspected.outcome, Some(JobOutcome::Succeeded { .. })),
-            "saved prerequisite inspection failed: {inspected:?}"
-        );
-        // This invocation saved only its prerequisite inspection. Prepare the
-        // configuration once and submit that newly saved configuration key.
-        let mut prepare = ctl::Ctl::new();
-        prepare
-            .with_fixture_discovery(service.fixture_discovery())
-            .args(["service", "requests", "--runtime-dir"])
-            .arg(&service.control)
-            .args(["prepare-configuration", "--service-project"])
-            .arg(service.project.binding.to_string())
-            .arg("--file")
-            .arg(draft);
-        let output = read_retry::once_until(&prepare, deadline)?;
-        anyhow::ensure!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let prepared = prepare.decode_json(&output)?;
-        let nonce = serde_json::from_value(prepared["prepared"].clone())?;
-        job = retry_saved_job(service, nonce, deadline)?;
-    }
-    anyhow::ensure!(
-        job.project == service.project.binding && job.kind == JobKind::Configure,
-        "expected a configuration receipt for the original project: {job:?}"
-    );
-    Ok(job)
+    fixture(root, data, collection)
+        .context("published status has no owned fixture")?
+        .published_status()
 }

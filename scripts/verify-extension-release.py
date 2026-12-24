@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Verify the published candidate for the one universal VSIX."""
+"""Verify the four published VS Code packages; one missing or different package fails them all."""
 import argparse
 import importlib.util
 import json
 from pathlib import Path
 import re
-import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
-spec = importlib.util.spec_from_file_location("package_extension", ROOT / "scripts/package-extension.py")
-package = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(package)
+spec = importlib.util.spec_from_file_location("package_vsix", ROOT / "scripts/package-vsix.py")
+targets = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(targets)
+package = targets.extension
 
 
 def read_receipt(path):
@@ -19,31 +19,20 @@ def read_receipt(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def verify_universal(directory, commit, version, channel, *, receipts=None, tree=None):
-    """Exactly one universal VSIX with its C7 receipt; no native entry of any kind."""
-    receipts = sorted(directory.glob("*/manifest.json")) if receipts is None else receipts
-    if len(receipts) != 1:
-        raise ValueError("Expected exactly one universal VSIX receipt")
-    receipt_path, = receipts
+def verify_package(receipt_path, commit, version, channel, *, tree=None):
+    """One target VSIX against its own receipt, this source and this lock file."""
     receipt = read_receipt(receipt_path)
-    package.receipts.validate_vsix(receipt)
+    package.receipts.validate_target_vsix(receipt)
     if (not package.same_source(receipt, commit, tree) or receipt["version"] != version
             or receipt["extension_id"] != "iokaio.airk" or receipt["pre_release"] is not (channel == "preview")
-            or receipt["locks"] != {package.LOCK: package.digest((ROOT / package.LOCK).read_bytes())}):
+            or receipt["locks"] != {package.LOCK: targets.sha256(ROOT / package.LOCK)}
+            or receipt["ui_inventory_sha256"] != receipt["payload"].get("airk-update.json")):
         raise ValueError("Release identity/channel/lock differs")
-    name = receipt["archive"]
-    package.safe_name(name)
-    if name != f"airk-{version}.vsix":
-        raise ValueError("Unexpected release archive name")
-    archive = receipt_path.parent / name
-    if archive.is_symlink() or package.digest(archive.read_bytes()) != receipt["archive_sha256"]:
+    archive = receipt_path.parent / receipt["archive"]
+    if archive.is_symlink() or targets.sha256(archive) != receipt["archive_sha256"]:
         raise ValueError("Release archive digest mismatch")
-    package.verify_vsix(archive, receipt["payload"], version=version, pre_release=channel == "preview",
-                        display_name=receipt["display_name"])
-    with zipfile.ZipFile(archive) as zipped:
-        if package.digest(zipped.read("extension/airk-update.json")) != receipt["ui_inventory_sha256"]:
-            raise ValueError("Release UI inventory differs from its receipt")
-    return [str(archive.resolve())]
+    targets.verify_archive(archive, receipt, channel)
+    return receipt, archive
 
 
 def verify(directory, commit, version, channel, *, receipts=None, tree=None):
@@ -51,9 +40,17 @@ def verify(directory, commit, version, channel, *, receipts=None, tree=None):
         raise ValueError("Expected full commit SHA and numeric extension version")
     if channel not in ("preview", "stable"):
         raise ValueError("Unknown release channel")
-    if not package.receipts.split_version(version):
-        raise ValueError("Release requires the current universal VSIX catalog")
-    return verify_universal(directory, commit, version, channel, receipts=receipts, tree=tree)
+    if not targets.standalone.required(version, channel):
+        raise ValueError("Release requires the current package set")
+    receipts = sorted(directory.glob("*/manifest.json")) if receipts is None else receipts
+    verified = [verify_package(path, commit, version, channel, tree=tree) for path in receipts]
+    if sorted(receipt["target"] for receipt, _ in verified) != sorted(targets.standalone.TARGETS):
+        raise ValueError("Expected exactly one VSIX for each of the four targets")
+    base = [{name: value for name, value in receipt["payload"].items() if not name.startswith(targets.FOLDER)}
+            for receipt, _ in verified]
+    if any(files != base[0] for files in base):
+        raise ValueError("Target packages contain different extension files")
+    return [str(archive.resolve()) for _, archive in verified]
 
 
 def main():

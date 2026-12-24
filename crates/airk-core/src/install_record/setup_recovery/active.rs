@@ -415,6 +415,111 @@ impl ActiveSetup {
         })
     }
 
+    /// Human-readable scope of the admitted request. These are the retained
+    /// choices, even if a retry presents different folders or options.
+    pub fn saved_scope(&self) -> String {
+        use crate::install_record::IndexDeletion;
+        let folders = &self.operation.locations;
+        let choice = match self.operation.options.delete_indexes {
+            IndexDeletion::Keep => "Keep my indexes and settings",
+            IndexDeletion::Purge => "Remove everything",
+            IndexDeletion::Ask => "Confirm before deleting",
+        };
+        format!(
+            "Saved deletion choice: {choice}. Saved folders: program {}, data {}, state {}, cache {}, logs {}.",
+            folders.program, folders.data, folders.state, folders.cache, folders.logs
+        )
+    }
+
+    /// Identifies legacy portable Setup metadata without authorizing any effects.
+    pub fn is_portable_registration(&self) -> bool {
+        use crate::install_record::Installer;
+
+        match &self.target {
+            Target::Place { publication } => {
+                publication.candidate.record.installed_by.installer == Installer::Portable
+                    || publication.prior.as_ref().is_some_and(|prior| {
+                        prior.record.installed_by.installer == Installer::Portable
+                    })
+            }
+            Target::Remove { installation } => {
+                self.stage != Stage::Settled
+                    && installation.record.installed_by.installer == Installer::Portable
+            }
+        }
+    }
+
+    /// What is unfinished, and the next step that is true for the installer or
+    /// command that started it. The record cannot show whether that one still
+    /// runs, so the step starts with waiting. Shared by the service and its client.
+    pub fn unfinished_guidance(&self) -> String {
+        use crate::install_record::IndexDeletion;
+        if self.is_portable_registration() || self.operation.requested_by == "airkctl-portable" {
+            return "This portable registration is retired. Open the current managed AIRK installer for instructions on preserving the old registration.".into();
+        }
+        let (what, next) = match (self.operation.kind, self.operation.requested_by.as_str()) {
+            (OperationKind::Uninstall | OperationKind::Purge, "airkctl") => (
+                "uninstall",
+                if self.operation.options.delete_indexes == IndexDeletion::Purge {
+                    "If the uninstaller is still running, wait for it to finish. Otherwise run airk service uninstall --yes --purge-indexes to continue the saved removal. If the installed airk is gone, use the airk in the portable AIRK archive for your platform."
+                } else {
+                    "If the uninstaller is still running, wait for it to finish. Otherwise run airk service uninstall --yes to continue the saved removal. If the installed airk is gone, use the airk in the portable AIRK archive for your platform."
+                },
+            ),
+            (OperationKind::Uninstall | OperationKind::Purge, "inno") => (
+                "uninstall",
+                "If the uninstaller is still running, wait for it to finish. Otherwise open Windows Setup for the verified recovery command.",
+            ),
+            (OperationKind::Uninstall | OperationKind::Purge, _) => (
+                "uninstall",
+                "If the uninstaller is still running, wait for it to finish. Otherwise run the AIRK uninstaller again to continue the saved removal.",
+            ),
+            (kind, requester) => (
+                match kind {
+                    OperationKind::Repair => "repair",
+                    OperationKind::Upgrade => "upgrade",
+                    _ => "installation",
+                },
+                match (kind, requester) {
+                    (OperationKind::Repair | OperationKind::Upgrade, "install-sh" | "dmg") => {
+                        "If the installer is still running, wait for it to finish. Otherwise run the same installer again and follow the command it prints."
+                    }
+                    (_, "install-sh" | "dmg") => {
+                        "If the installer is still running, wait for it to finish. Otherwise run the same installer again and follow the recovery message."
+                    }
+                    (_, "inno") => {
+                        "If the installer is still running, wait for it to finish. Otherwise run the Windows installer you started with and use the saved AIRK folders."
+                    }
+                    _ => {
+                        "If the installer is still running, wait for it to finish. Otherwise run the same installer again."
+                    }
+                },
+            ),
+        };
+        let guidance = format!("An AIRK {what} is not finished. {next}");
+        if what == "uninstall" || self.operation.requested_by == "inno" {
+            return format!("{guidance} {}", self.saved_scope());
+        }
+        guidance
+    }
+
+    /// Why an ordinary start is refused. A published candidate that setup may start
+    /// is decided by [`Self::candidate_start_allowed`].
+    pub fn start_refusal(&self) -> Option<String> {
+        let refused = match self.stage {
+            Stage::Settled => false,
+            Stage::PairPublished => !self.operation.options.start,
+            Stage::Admitted | Stage::Prepared | Stage::RemovalApplied => true,
+        };
+        refused.then(|| {
+            format!(
+                "installation_in_progress: setup {} owns placement. {}",
+                self.operation.operation_id,
+                self.unfinished_guidance()
+            )
+        })
+    }
+
     /// Expiry never releases the logical placement fence. Only the bound
     /// candidate may be considered for startup, after full pair publication;
     /// adapters must still prove actual images, root continuity and admission.
@@ -457,7 +562,7 @@ impl ActiveSetup {
         prior: Option<&RootSnapshot>,
         displaced_program: Option<&RootObservation>,
     ) -> Result<(), Refusal> {
-        if authority != &self.authority_root {
+        if !self.authority_root.matches_live(authority) {
             return Err(Refusal::Malformed);
         }
         for (index, (binding, observed)) in self
@@ -484,26 +589,41 @@ impl ActiveSetup {
                     .selected_roots
                     .program_replacement
                     .as_ref()
-                    .is_some_and(|r| present(observed) == Some(&r.staged.identity));
+                    .is_some_and(|r| {
+                        present(observed).is_some_and(|live| r.staged.identity.matches_live(live))
+                    });
             let allowed_initial_absence =
                 self.stage == Stage::Admitted && original.is_none() && present(observed).is_none();
-            let removed_program = index == 0
-                && matches!(self.stage, Stage::RemovalApplied | Stage::Settled)
-                && matches!(self.target, Target::Remove { .. })
+            let removed_root = matches!(self.target, Target::Remove { .. })
+                && (self.stage == Stage::Settled
+                    || (index == 0 && self.stage == Stage::RemovalApplied))
                 && present(observed).is_none();
-            if present(observed) != expected
+            let replaceable_root = index >= 3
+                && self.stage == Stage::Settled
+                && matches!(self.target, Target::Place { .. });
+            let same_root = match (expected, present(observed)) {
+                (Some(expected), Some(live)) => expected.matches_live(live),
+                (None, None) => true,
+                _ => false,
+            };
+            if !same_root
                 && !allowed_prepared_program
                 && !allowed_initial_absence
-                && !removed_program
+                && !removed_root
+                && !replaceable_root
             {
                 return Err(Refusal::Malformed);
             }
         }
         match &self.selected_roots.program_replacement {
             Some(replacement)
-                if present(&selected.program) == Some(&replacement.staged.identity) =>
+                if present(&selected.program)
+                    .is_some_and(|live| replacement.staged.identity.matches_live(live)) =>
             {
-                if displaced_program.and_then(present) != Some(&replacement.original) {
+                if !displaced_program
+                    .and_then(present)
+                    .is_some_and(|live| replacement.original.matches_live(live))
+                {
                     return Err(Refusal::Malformed);
                 }
             }
@@ -520,8 +640,8 @@ impl ActiveSetup {
                         .zip(expected.rows())
                         .zip(observed.rows().iter().zip(selected.rows()))
                 {
-                    if (*old_path == new_path && *live != selected)
-                        || (*old_path != new_path && *live != old)
+                    if (*old_path == new_path && !selected.matches_live(live))
+                        || (*old_path != new_path && !old.matches_live(live))
                     {
                         return Err(Refusal::Malformed);
                     }
@@ -536,7 +656,51 @@ impl ActiveSetup {
     /// the full current pair/removal and rooted filesystem state before clearing.
     pub fn validate_settlement(&self, receipt: &SetupReceipt) -> Result<(), Refusal> {
         self.validate()?;
-        self.check_settlement(receipt)
+        self.check_completion(receipt, false)
+    }
+
+    /// A completion receipt can reach disk before its owner advances to
+    /// Settled. Prior releases also left a published placement unsettled
+    /// when the only failure was login registration.
+    pub fn validate_completion(&self, receipt: &SetupReceipt) -> Result<(), Refusal> {
+        self.validate()?;
+        self.check_completion(receipt, true)
+    }
+
+    /// Recover a published install after startup or finalization failed.
+    /// This proves the publication phases, and cannot authorize startup.
+    pub fn validate_failed_publication(&self, receipt: &SetupReceipt) -> Result<(), Refusal> {
+        if self.stage != Stage::PairPublished || receipt.failure.is_none() {
+            return Err(Refusal::Malformed);
+        }
+        SetupReceipt::decode(&canonical(receipt))?;
+        let mut published = receipt.clone();
+        published.failure = None;
+        self.validate_completion(&published)
+    }
+
+    /// An open receipt can still bind an already published pair. The native
+    /// owner must verify the actual pair before a later operation can use it.
+    pub fn validate_interrupted_publication(&self, receipt: &SetupReceipt) -> Result<(), Refusal> {
+        self.validate()?;
+        SetupReceipt::decode(&canonical(receipt))?;
+        if self.stage != Stage::PairPublished
+            || receipt.closed
+            || receipt.operation_id != self.operation.operation_id
+            || receipt.operation_sha256 != self.operation_sha256
+            || receipt.kind != self.operation.kind
+            || receipt.expires_unix_ms != self.operation.expires_unix_ms
+        {
+            return Err(Refusal::Malformed);
+        }
+        let mut steps = receipt.steps.iter();
+        if !steps.any(|step| step.phase == SetupPhase::RecordWritten && step.outcome == "written")
+            || !steps
+                .any(|step| step.phase == SetupPhase::PointerWritten && step.outcome == "written")
+        {
+            return Err(Refusal::Malformed);
+        }
+        Ok(())
     }
 
     pub fn validate_inno_predecessor_settlement(
@@ -544,18 +708,30 @@ impl ActiveSetup {
         receipt: &SetupReceipt,
     ) -> Result<(), Refusal> {
         self.validate_inno_predecessor()?;
-        self.check_settlement(receipt)
+        self.check_completion(receipt, false)
     }
 
-    fn check_settlement(&self, receipt: &SetupReceipt) -> Result<(), Refusal> {
+    fn check_completion(
+        &self,
+        receipt: &SetupReceipt,
+        allow_published: bool,
+    ) -> Result<(), Refusal> {
         SetupReceipt::decode(&canonical(receipt))?;
-        if self.stage != Stage::Settled
+        let login_only = matches!(self.target, Target::Place { .. })
+            && receipt
+                .failure
+                .as_ref()
+                .is_some_and(|failure| failure.code == "login_startup_failed");
+        let stage_completed = self.stage == Stage::Settled
+            || allow_published
+                && matches!(self.stage, Stage::PairPublished | Stage::RemovalApplied);
+        if !stage_completed
             || receipt.operation_id != self.operation.operation_id
             || receipt.operation_sha256 != self.operation_sha256
             || receipt.kind != self.operation.kind
             || receipt.expires_unix_ms != self.operation.expires_unix_ms
             || !receipt.closed
-            || receipt.failure.is_some()
+            || receipt.failure.is_some() && !login_only
         {
             return Err(Refusal::Malformed);
         }
@@ -598,6 +774,43 @@ impl ActiveSetup {
             .ok_or(Refusal::Malformed)?;
         if first >= second || second >= complete || complete + 1 != receipt.steps.len() {
             return Err(Refusal::Malformed);
+        }
+        if login_only {
+            let after_publication = &receipt.steps[second + 1..complete];
+            let login = after_publication
+                .iter()
+                .position(|step| step.phase == SetupPhase::LoginFailed)
+                .ok_or(Refusal::Malformed)?;
+            if !receipt.steps[..first]
+                .iter()
+                .any(|step| step.phase == SetupPhase::Placed && step.outcome == "verified")
+                || !matches!(
+                    after_publication[login].outcome.as_str(),
+                    "login_failed" | "login_consent_required"
+                )
+                || receipt.steps.iter().enumerate().any(|(index, step)| {
+                    index != second + 1 + login
+                        && (step.outcome == "failed"
+                            || matches!(
+                                step.phase,
+                                SetupPhase::LoginFailed | SetupPhase::LoginRegistered
+                            ))
+                })
+            {
+                return Err(Refusal::Malformed);
+            }
+            if self.operation.options.start && !receipt.stays_stopped() {
+                let started = after_publication[login + 1..]
+                    .iter()
+                    .position(|step| step.phase == SetupPhase::Started && step.outcome == "started")
+                    .ok_or(Refusal::Malformed)?;
+                if !after_publication[login + started + 2..]
+                    .iter()
+                    .any(|step| step.phase == SetupPhase::Healthy && step.outcome == "healthy")
+                {
+                    return Err(Refusal::Malformed);
+                }
+            }
         }
         let purged = receipt
             .steps

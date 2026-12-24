@@ -47,6 +47,52 @@ fn apply_replaces_case_insensitively_and_clears_with_no_selection() -> Result<()
     stored.validate()
 }
 
+/// The catalog stores `\\?\C:\…`, and a caller sends its folder as `C:\…`.
+#[test]
+fn a_folder_covers_the_same_place_with_and_without_the_verbatim_prefix() {
+    for (folder, inside, beside) in [
+        (r"\\?\C:\work\a", r"C:\work\a\src", r"C:\work\ab"),
+        (r"C:\work\a", r"\\?\C:\work\a\src", r"\\?\C:\work\ab"),
+        (
+            r"\\?\UNC\server\share\a",
+            r"\\Server\share\A\src",
+            r"\\server\share\ab",
+        ),
+        (
+            r"\\server\share\a",
+            r"\\?\UNC\server\share\a\src",
+            r"\\?\UNC\server\share\ab",
+        ),
+    ] {
+        assert!(covers(folder, inside), "{folder} {inside}");
+        assert!(covers(folder, folder), "{folder}");
+        assert!(!covers(folder, beside), "{folder} {beside}");
+        assert!(!covers(inside, folder), "{inside} {folder}");
+    }
+}
+
+/// Both spellings name one default, and it keeps the spelling saved last.
+#[test]
+fn a_default_is_replaced_and_cleared_under_either_spelling() -> Result<()> {
+    for (one, two) in [
+        (r"\\?\C:\work\a", r"C:\work\a"),
+        (r"\\?\UNC\server\share\a", r"\\server\share\a"),
+    ] {
+        for (saved, other) in [(one, two), (two, one)] {
+            let mut stored = defaults();
+            stored.apply(&[saved.into()], &[index(1)], &[], 1)?;
+            assert_eq!(stored.matching(other).unwrap().index_ids, [index(1)]);
+            stored.apply(&[other.into()], &[index(2)], &[], 2)?;
+            assert_eq!(stored.entries.len(), 1, "{saved}");
+            assert_eq!(stored.entries[0].folder, other);
+            assert_eq!(stored.matching(saved).unwrap().index_ids, [index(2)]);
+            stored.apply(&[saved.into()], &[], &[], 3)?;
+            assert!(stored.entries.is_empty(), "{saved}");
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn paths_must_be_absolute_and_bounded() {
     for bad in ["", "relative/path", "C:", "a\u{0}b", &"/x".repeat(3000)] {

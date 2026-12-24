@@ -30,22 +30,6 @@ def valid_identities(*rows):
 
 
 class HostedSigningContracts(unittest.TestCase):
-    def test_acquires_bundled_model_inputs_before_provisioning(self):
-        workflow = (signing.ROOT / ".github/workflows/macos-signing.yml").read_text(encoding="utf-8")
-        self.assertNotIn("model_inputs_asset_id", workflow)
-        steps = workflow.split("\n      - ")
-        model_step = next(step for step in steps if step.startswith("name: Prepare pinned bundled model build inputs\n"))
-        self.assertNotIn("GH_TOKEN", model_step)
-        self.assertIn("shell: bash", model_step)
-        commands = [line.strip() for line in model_step.split("run: |\n", 1)[1].splitlines()
-                    if line.startswith("          ")]
-        self.assertIn("AIRK_BUNDLED_MODEL_DIR=", commands[-1])
-        self.assertEqual(commands[:-1], [
-            "python -m pip install --only-binary=:all: numpy==2.3.2",
-            'python -I -B scripts/model-build-inputs.py fetch --destination target/model-sources',
-            "python -I -B scripts/provision-local-model.py --source-directory target/model-sources --destination target/local-vector-model",
-        ])
-
     def test_shared_ticket_transport_covers_every_hosted_mac_signing_caller(self):
         action_path = ".github/actions/macos-ticket-network/action.yml"
         action = (signing.ROOT / action_path).read_text(encoding="utf-8")
@@ -168,8 +152,8 @@ class HostedSigningContracts(unittest.TestCase):
                 main.write_bytes(b"inert signed-bundle fixture, never executed")
                 files = {"AIRK.app/Contents/MacOS/airk":hashlib.sha256(main.read_bytes()).hexdigest()}
                 builder = SimpleNamespace(single_image_version=Mock(return_value=True), source_identity=Mock(return_value="input seal"),
-                    verify_model_smoke=Mock(side_effect=RuntimeError("model refused") if failure == "model" else None,
-                                            return_value={"source":"embedded","pipeline_digest":"a" * 64,"engine":"candle-cpu"}))
+                    verify_runtime_self_test=Mock(side_effect=RuntimeError("model refused") if failure == "model" else None,
+                                            return_value={"self_test": "passed", "version": "1.8.14"}))
                 package = SimpleNamespace(bounded_json=Mock(return_value={"schema":2,"version":"1.8.14"}),
                     runtime_builder=Mock(return_value=builder), validate_runtime=Mock(return_value=(files,tuple(files))),
                     sha256=Mock(return_value="b" * 64), inventory=Mock(return_value={} if failure == "payload" else files))
@@ -186,7 +170,7 @@ class HostedSigningContracts(unittest.TestCase):
                     else:
                         signing.qualify_signed_runtime(output, True, "aarch64-apple-darwin")
                 package.validate_runtime.assert_called_once_with(runtime,"1.8.14","aarch64-apple-darwin","input seal")
-                builder.verify_model_smoke.assert_called_once_with(runtime,"macos","1.8.14")
+                builder.verify_runtime_self_test.assert_called_once_with(runtime,"macos","1.8.14")
                 if failure == "model":
                     execute.assert_not_called()
                 else:
@@ -229,14 +213,14 @@ class HostedSigningContracts(unittest.TestCase):
             (runtime / name).write_bytes(b"inert signed split image " + name.encode())
         files = {name: hashlib.sha256((runtime / name).read_bytes()).hexdigest() for name in names}
         builder = SimpleNamespace(single_image_version=Mock(return_value=True), source_identity=Mock(return_value="input seal"),
-                                  verify_model_smoke=Mock(return_value={"source": "embedded", "pipeline_digest": "a" * 64, "engine": "candle-cpu"}))
+                                  verify_runtime_self_test=Mock(return_value={"self_test": "passed", "version": version}))
         package = SimpleNamespace(bounded_json=Mock(return_value={"schema": schema, "version": version}),
                                   runtime_builder=Mock(return_value=builder), validate_runtime=Mock(return_value=(files, names)),
                                   sha256=Mock(return_value="b" * 64), inventory=Mock(return_value=files))
         spec = SimpleNamespace(loader=SimpleNamespace(exec_module=lambda value: None))
         return runtime, builder, package, spec
 
-    def test_split_signed_pair_probes_model_and_nested_airkctl_but_not_the_presplit_install_harness(self):
+    def test_split_signed_pair_probes_service_and_nested_airkctl_but_not_the_presplit_install_harness(self):
         for reply in ("airk 1.8.24", "airk 1.8.23"):
             with self.subTest(reply=reply), tempfile.TemporaryDirectory() as temporary:
                 output = Path(temporary)
@@ -250,7 +234,7 @@ class HostedSigningContracts(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(RuntimeError, "airk"):
                             signing.qualify_signed_runtime(output, True, "aarch64-apple-darwin")
-                builder.verify_model_smoke.assert_called_once_with(runtime, "macos", "1.8.24")
+                builder.verify_runtime_self_test.assert_called_once_with(runtime, "macos", "1.8.24")
                 self.assertEqual(execute.call_count, 1)
                 self.assertEqual(execute.call_args.args[0], [str(runtime / "AIRK.app/Contents/MacOS/airk"), "--version"])
                 self.assertFalse(set(signing.SECRET_NAMES) & execute.call_args.kwargs["env"].keys())
@@ -258,7 +242,7 @@ class HostedSigningContracts(unittest.TestCase):
                 self.assertNotIn("service_install", report)
                 if reply.endswith("1.8.24"):
                     self.assertEqual(report["status"], "passed")
-                    self.assertEqual(report["stages"], ["signed_embedded_model_passed", "signed_airkctl_version_passed"])
+                    self.assertEqual(report["stages"], ["signed_runtime_self_test_passed", "signed_airkctl_version_passed"])
                 else:
                     self.assertEqual((report["status"], report["failure_stage"]), ("failed", "signed_airkctl_version"))
 

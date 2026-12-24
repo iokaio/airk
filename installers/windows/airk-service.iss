@@ -10,7 +10,8 @@
 ; Build through scripts/build-local-service-installer.py, which defines:
 ;   AirkVersion, AirkPayload (the staged layout), AirkOutput, AirkArtifact,
 ;   AirkInventorySHA (payload-inventory.json), AirkBinarySHA (service\airksvc.exe),
-;   AirkCtlBinarySHA (bin\airk.exe), and, for a signed build,
+;   AirkCtlBinarySHA (bin\airk.exe), AirkGuide (the installation guide as text), and,
+;   for a signed build,
 ;   AirkUninstallers (the folder of the signed uninstaller).
 #ifndef AirkVersion
   #error Build through scripts/build-local-service-installer.py
@@ -24,6 +25,10 @@ AppName=AIRK Service
 AppVersion={#AirkVersion}
 AppPublisher=Ioka LLC
 AppPublisherURL=https://airk.ioka.io
+; `airk service repair` reads these signed values to tell this installer from another release's.
+VersionInfoVersion={#AirkVersion}
+VersionInfoProductName=AIRK Service
+VersionInfoProductTextVersion={#AirkVersion}
 DefaultDirName={localappdata}\AIRK Service\program
 DisableDirPage=no
 DisableStartupPrompt=yes
@@ -47,6 +52,10 @@ ChangesEnvironment=yes
 UninstallDisplayName=AIRK Service
 UninstallDisplayIcon={app}\service\airksvc.exe
 LicenseFile={#AirkPayload}\notices\LICENSE
+InfoBeforeFile={#AirkGuide}
+
+[Messages]
+ConfirmUninstall=Uninstall %1?%n%nThe next window confirms what happens to your indexes and settings.
 
 [Dirs]
 ; Native Prepare may create the private program root before Inno places files.
@@ -68,7 +77,10 @@ Source: "{#AirkPayload}\service\airksvc.exe"; DestName: "airk-setup.exe"; Flags:
 Source: "{#AirkPayload}\payload-inventory.json"; DestName: "setup-payload-inventory.json"; Flags: dontcopy
 
 [Icons]
-Name: "{userprograms}\AIRK Admin"; Filename: "{app}\bin\airk.exe"; Parameters: "open"; Comment: "Open the AIRK admin pages in your browser"
+Name: "{userprograms}\AIRK Management"; Filename: "{app}\bin\airk.exe"; Parameters: "open"; Comment: "Open AIRK Management in your browser"
+
+[Run]
+Filename: "{app}\bin\airk.exe"; Parameters: "open"; Description: "{code:ManagementLaunchDescription}"; Flags: postinstall nowait skipifsilent runhidden; Check: SetupSucceeded
 
 [Code]
 const
@@ -79,6 +91,10 @@ const
   DefaultRootName = 'AIRK Service';
   SetupNoticeByteLimit = 16384;
   SetupNoticeTextLimit = 8192;
+  { Setup finished, but the result the caller asked for could not be written. }
+  ResultUndeliveredExit = 13;
+  { How long to wait for another installer; native setup uses the same time. }
+  ContentionMs = 5000;
   MONITOR_DEFAULTTONEAREST = 2;
 
 type
@@ -106,6 +122,8 @@ function ReleaseMutex(Handle: THandle): Boolean;
   external 'ReleaseMutex@kernel32.dll stdcall';
 function CloseHandle(Handle: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
+function MoveFileW(Existing, Destination: String): Boolean;
+  external 'MoveFileW@kernel32.dll stdcall';
 
 function MonitorFromWindow(Window: HWND; Flags: Cardinal): THandle;
   external 'MonitorFromWindow@user32.dll stdcall';
@@ -125,20 +143,49 @@ var
   { Shown while setup --plan runs, so a slow check does not look like a hang. }
   PlanProgressPage: TOutputMarqueeProgressWizardPage;
   NeedsAcknowledgement: Boolean;
-  PredecessorResetToken: String;
+  SettledPredecessor: String;
   PlacementKind: String;
+  { What native setup offers: install, reuse, repair, upgrade or replace. }
+  PlanAction: String;
+  { Unattended callers: /AIRKREVIEW=1, /AIRKAPPROVE=<action>, /AIRKRESULT=<file>. }
+  ReviewOnly, LeaveUnchanged: Boolean;
+  ApprovedAction, ResultTarget: String;
+  { Admitted: setup may have changed something, so its private folder is kept. }
+  Admitted, ResultDelivered, ResultUndelivered: Boolean;
+  ReviewFolder, ReviewId, ReviewOperation: String;
+  ReviewCreated: Int64;
+  ReviewedTransition, ReviewedPrior, ReviewedLocations, ReviewedStorage: String;
+  { The review argument for the base folders that nobody chose. }
+  ReviewedUnchosen: String;
+  ReviewedDataBase, ReviewedStateBase, ReviewedCacheBase, ReviewedLogsBase: String;
+  InitialDataBase, InitialCacheBase: String;
   SetupOperation: String;
   PrivateFolder: String;
   ProjectionOperation: String;
   ProjectionOriginalSHA: String;
+  ServiceStartAdvisory: String;
   FinalizationFailed: Boolean;
   FinalizationError: String;
+  FinalizationSucceeded: Boolean;
+  { KeepsIndexes: the indexes and settings stay. IndexesAgain: the settings
+    stay and AIRK indexes the folders of older index formats again.
+    IndexRefused: AIRK did not accept every one of those new indexes. }
+  KeepsIndexes, IndexesAgain, IndexRefused: Boolean;
+  StartAfterSetup: Boolean;
+  StartConfirmed: Boolean;
+  StaysStopped: Boolean;
+  CommandPathAvailable: Boolean;
   UninstallOperationSHA: String;
 
+  RetiredUninstaller: String;
+  RetiredRegistrationProgram: String;
+  RetainedUninstallInventory: String;
   RecoveryOperation: String;
   RecoveryPlacement: Boolean;
   RecoveryCompletion: Boolean;
   WrapperLease: THandle;
+  { End of the one wait for another setup, in Unix milliseconds. }
+  WaitUntil: Int64;
 
 { Preserve the child exit code when translating the cross-platform spelling.
   Windows command-line quoting doubles runs of backslashes before a quote. }
@@ -245,13 +292,19 @@ begin
   Result := RemoveBackslashUnlessRoot(DataPage.Values[1]);
 end;
 
-function LocationsJson(const ProgramDir, Data, Cache: String): String;
+function FullLocationsJson(const ProgramDir, Data, State, Cache, Logs: String): String;
 begin
   Result := '{"program":' + JsonString(ProgramDir) +
-    ',"data":' + JsonString(Data + '\data\indexes') +
-    ',"state":' + JsonString(Data + '\state\service') +
-    ',"cache":' + JsonString(Cache + '\cache\service') +
-    ',"logs":' + JsonString(Cache + '\logs\service') + '}';
+    ',"data":' + JsonString(Data) +
+    ',"state":' + JsonString(State) +
+    ',"cache":' + JsonString(Cache) +
+    ',"logs":' + JsonString(Logs) + '}';
+end;
+
+function LocationsJson(const ProgramDir, Data, Cache: String): String;
+begin
+  Result := FullLocationsJson(ProgramDir, Data + '\data\indexes',
+    Data + '\state\service', Cache + '\cache\service', Cache + '\logs\service');
 end;
 
 // Remove the inherited entries of a folder this installer just created and
@@ -294,7 +347,14 @@ end;
   extracted its unused 64-bit helper here. Retire that exact owned file and
   empty directories; preserve anything unexpected or still open. }
 procedure ExitRelay(Code: Cardinal);
+var
+  I: Integer;
 begin
+  { A review leaves nothing behind, not even its log. }
+  for I := 1 to ParamCount do
+    if (CompareText(ParamStr(I), '/AIRKREVIEW=1') = 0) and (PrivateFolder <> '') then
+      if not DelTree(PrivateFolder, True, True, True) then
+        Log('The review files are still in use: ' + PrivateFolder);
   if FileExists(ExpandConstant('{tmp}\_isetup\_setup64.tmp')) then
     if not DeleteFile(ExpandConstant('{tmp}\_isetup\_setup64.tmp')) then
       Log('The relay helper is still in use; its temporary file was preserved.');
@@ -338,6 +398,8 @@ begin
       Log('Headless relay could not start: ' + SysErrorMessage(Code));
       ExitRelay(12);
     end;
+    { The child ran from these bytes; the original installer still has them. }
+    if not DeleteFile(Relay) then Log('The headless installer copy is still in use; it was preserved.');
     ExitRelay(Code);
     Result := False;
     except
@@ -359,20 +421,19 @@ begin
     (CompareText(Copy(Path, 1, Length(DefaultRoot) + 1), DefaultRoot + '\') = 0);
 end;
 
-// Write one airk-setup-operation/1 file into a fresh folder below the private
-// setup folder and return its path. Setup refuses anything but these
-// canonical bytes.
-function WriteOperation(const Kind, Locations, InventorySha, DeleteIndexes: String;
-  Acknowledged, LoginStartup, Start: Boolean): String;
-var
-  Folder, Id, Text, AliasPathOption: String;
-  Created: Int64;
+procedure SaveOperationBackup(const Operation: String);
 begin
-  Id := NewOperationId;
-  Folder := SetupPrivateFolder + '\airk-setup-' + Id;
-  if not CreateDir(Folder) then
-    RaiseException('AIRK could not create its setup operation folder ' + Folder);
-  Created := UnixMillis;
+  if not FileCopy(Operation, ExtractFileDir(Operation) + '\operation-request.json', True) then
+    RaiseException('AIRK could not retain its setup recovery request.');
+end;
+
+// Write one canonical airk-setup-operation/1 file below the private setup folder.
+// Discovery leaves the backup name free for the original admitted request.
+function WriteOperationAt(const Path, Id, Kind, Locations, InventorySha, DeleteIndexes: String;
+  Created: Int64; Acknowledged, LoginStartup, Start, Retain: Boolean): String;
+var
+  Text, AliasPathOption: String;
+begin
   AliasPathOption := '';
   if ((Kind = 'install') or (Kind = 'upgrade') or (Kind = 'repair')) and SkipPathAliasCheck then
     AliasPathOption := ',"skip_path_alias_check":true';
@@ -388,11 +449,36 @@ begin
     ',"options":{"login_startup":' + JsonBool(LoginStartup) +
     ',"start":' + JsonBool(Start) +
     ',"delete_indexes":"' + DeleteIndexes + '"' + AliasPathOption + '}}' + #10;
-  Result := Folder + '\operation.json';
+  Result := Path;
   if not SaveStringToFile(Result, Utf8Encode(Text), False) then
     RaiseException('AIRK could not write its setup operation ' + Result);
-  if not SaveStringToFile(Folder + '\operation-request.json', Utf8Encode(Text), False) then
-    RaiseException('AIRK could not retain its setup recovery request.');
+  if Retain then SaveOperationBackup(Result);
+end;
+
+function NewOperationFolder(const Id: String): String;
+begin
+  Result := SetupPrivateFolder + '\airk-setup-' + Id;
+  if not CreateDir(Result) then
+    RaiseException('AIRK could not create its setup operation folder ' + Result);
+end;
+
+function WriteOperation(const Kind, Locations, InventorySha, DeleteIndexes: String;
+  Acknowledged, LoginStartup, Start, Retain: Boolean): String;
+var
+  Id, Folder: String;
+begin
+  Id := NewOperationId;
+  Folder := NewOperationFolder(Id);
+  Result := WriteOperationAt(Folder + '\operation.json', Id, Kind, Locations,
+    InventorySha, DeleteIndexes, UnixMillis, Acknowledged, LoginStartup, Start, Retain);
+end;
+
+{ Windows reads a path of 260 characters or more only in this form. Native
+  setup writes such paths when the profile folder is long. }
+function LongPath(const Path: String): String;
+begin
+  Result := Path;
+  if (Length(Path) > 259) and (Copy(Path, 2, 2) = ':\') then Result := '\\?\' + Path;
 end;
 
 function ReadText(const Path: String): String;
@@ -400,8 +486,53 @@ var
   Value: AnsiString;
 begin
   Result := '';
-  if FileExists(Path) and LoadStringFromFile(Path, Value) then
+  if FileExists(LongPath(Path)) and LoadStringFromFile(LongPath(Path), Value) then
     Result := Utf8Decode(Value);
+end;
+
+function GetFileAttributesW(Path: String): Cardinal;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+
+function ReadScalar(const Path: String): String;
+var
+  Value: AnsiString;
+  Attributes: Cardinal;
+  Stream: TFileStream;
+  Count: Integer;
+begin
+  Attributes := GetFileAttributesW(LongPath(Path));
+  if (Attributes = $FFFFFFFF) or ((Attributes and $410) <> 0) then
+    RaiseException('Missing or invalid native AIRK projection: ' + Path);
+  Stream := TFileStream.Create(LongPath(Path), fmOpenRead or fmShareDenyWrite);
+  try
+    SetLength(Value, 16385);
+    Count := Stream.Read(Value, 16385);
+  finally
+    Stream.Free;
+  end;
+  if (Count < 1) or (Count > 16384) then
+    RaiseException('Invalid native AIRK projection size: ' + Path);
+  if Value[Count] <> #10 then
+    RaiseException('Missing native AIRK projection terminator: ' + Path);
+  SetLength(Value, Count - 1);
+  Result := Utf8Decode(Value);
+  if (Utf8Encode(Result) <> Value) or (Pos(#0, Result) > 0) then
+    RaiseException('Invalid UTF-8 in native AIRK projection: ' + Path);
+end;
+
+function PlanScalar(const Name: String): String;
+begin
+  Result := ReadScalar(ReviewFolder + '\plan-' + Name + '.txt');
+end;
+
+function PlanFlag(const Name: String): Boolean;
+var
+  Value: String;
+begin
+  Value := PlanScalar(Name);
+  if (Value <> 'true') and (Value <> 'false') then
+    RaiseException('Invalid native AIRK review flag: ' + Name);
+  Result := Value = 'true';
 end;
 
 { Run airk's private setup role and return its exit code. }
@@ -416,33 +547,42 @@ begin
     RaiseException('AIRK setup could not start: ' + SysErrorMessage(Result));
 end;
 
+function CompleteSetup(const Airk, Operation: String): Integer;
+var
+  Output: TExecOutput;
+  I: Integer;
+  Advisory: String;
+begin
+  if not ExecAndCaptureOutput(Airk, '__airk_role setup --operation "' + Operation + '"',
+    ExtractFileDir(Operation), SW_HIDE, ewWaitUntilTerminated, Result, Output) then
+    RaiseException('AIRK setup could not start: ' + SysErrorMessage(Result));
+  if Result <> 0 then Exit;
+  Advisory := 'A Windows job may stop AIRK when the program that started it closes, even with Keep running on.';
+  for I := 0 to GetArrayLength(Output.StdErr) - 1 do begin
+    if Output.StdErr[I] = 'airk: warning: ' + Advisory then begin
+      ServiceStartAdvisory := Advisory;
+      Log(Advisory);
+      if not WizardSilent then WizardForm.StatusLabel.Caption := Advisory;
+      Exit;
+    end;
+  end;
+end;
+
+function RecoveryDialogText(const Text: String): String;
+begin
+  Result := Text;
+  if (Pos('/AIRKOPERATION=', Text) > 0) and (Pos('Press Ctrl+C', Text) = 0) then
+    Result := Text + #13#10 + #13#10 + 'Press Ctrl+C to copy the whole dialog.';
+end;
+
 function SetupFailure(const Operation: String): String;
 begin
   Result := Trim(ReadText(ExtractFileDir(Operation) + '\error.txt'));
   if Result = '' then Result := 'AIRK setup failed without a message.';
+  Result := RecoveryDialogText(Result);
 end;
 
-{ Remove recognized AIRK hook entries before uninstall. The successor relies on
-  the user's explicit connection after indexing. A refusal is logged. }
-procedure MaintainClientHookEntries(const Action, Client: String);
-var
-  Args: String;
-  Code: Integer;
-begin
-  Args := 'agents hooks ' + Action + ' --client ' + Client;
-  if not Exec(ExpandConstant('{app}\bin\airk.exe'), Args, '', SW_HIDE,
-    ewWaitUntilTerminated, Code) then
-    Log('airk ' + Args + ' could not start')
-  else if Code <> 0 then
-    Log('airk ' + Args + ' exited with ' + IntToStr(Code));
-end;
 
-procedure MaintainHookEntries(const Action: String);
-begin
-  MaintainClientHookEntries(Action, 'claude');
-  MaintainClientHookEntries(Action, 'codex');
-  MaintainClientHookEntries(Action, 'copilot');
-end;
 
 { Extract the setup image and its inventory for the steps that precede
   placement. The image is copied into the private setup folder and verified
@@ -481,7 +621,6 @@ end;
 
 function InstallLocations: String;
 begin
-  PrepareDefaultRoot;
   Result := LocationsJson(RemoveBackslashUnlessRoot(ExpandConstant('{app}')),
     DataRoot, CacheRoot);
 end;
@@ -491,46 +630,214 @@ begin
   Result := RegKeyExists(HKCU, AppKey);
 end;
 
+function DefinitelyMissing(const Path: String): Boolean;
+var
+  Code: Integer;
+begin
+  Result := False;
+  if GetFileAttributesW(Path) <> $FFFFFFFF then Exit;
+  Code := DLLGetLastError;
+  Result := (Code = 2) or (Code = 3);
+end;
+
+procedure ReadRetiredRegistration(const Operation: String);
+var
+  Folder: String;
+begin
+  Folder := ExtractFileDir(Operation);
+  RetiredUninstaller := ReadText(Folder + '\retired-uninstaller.txt');
+  RetiredRegistrationProgram := ReadText(Folder + '\retired-registration-program.txt');
+end;
+
+function RetiredRegistrationMatches: Boolean;
+var
+  ProgramPath, Command, QuietCommand, Expected, Image, Name: String;
+  Subkeys: TArrayOfString;
+begin
+  Result := False;
+  if (RetiredRegistrationProgram = '') or
+    (CompareText(RetiredRegistrationProgram, RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) <> 0) then Exit;
+  if not RegQueryStringValue(HKCU, AppKey, 'Inno Setup: App Path', ProgramPath) or
+    (CompareText(RemoveBackslashUnlessRoot(ProgramPath), RetiredRegistrationProgram) <> 0) then Exit;
+  if not RegQueryStringValue(HKCU, AppKey, 'UninstallString', Command) or
+    not RegQueryStringValue(HKCU, AppKey, 'QuietUninstallString', QuietCommand) or
+    not RegGetSubkeyNames(HKCU, AppKey, Subkeys) or (GetArrayLength(Subkeys) <> 0) then Exit;
+  if RetiredUninstaller <> '' then begin
+    Expected := '"' + RetiredUninstaller + '"';
+    Result := (Command = Expected) and (QuietCommand = Expected + ' /SILENT');
+    Exit;
+  end;
+  { Native setup proved settlement, but all tracked wrapper files are gone.
+    Accept only the stock, exact commands and a missing uninstaller here. }
+  if (Length(Command) < 3) or (Command[1] <> '"') or
+    (Command[Length(Command)] <> '"') or (QuietCommand <> Command + ' /SILENT') then Exit;
+  Image := Copy(Command, 2, Length(Command) - 2);
+  Name := Lowercase(ExtractFileName(Image));
+  if (Length(Name) <> 12) or (Copy(Name, 1, 5) <> 'unins') or (Copy(Name, 9, 4) <> '.exe') then Exit;
+  if (Pos(Name[6], '0123456789') = 0) or (Pos(Name[7], '0123456789') = 0) or
+    (Pos(Name[8], '0123456789') = 0) then Exit;
+  Result := (CompareText(Image, RetiredRegistrationProgram + '\' + Name) = 0) and
+    DefinitelyMissing(Image);
+end;
+
+function DeleteRetiredRegistration: Boolean;
+begin
+  Result := RegDeleteKeyIncludingSubkeys(HKCU, AppKey);
+end;
+
 function PlacementRegistrationAllowed: Boolean;
 var
   RegisteredProgram: String;
 begin
   if PlacementKind = 'install' then begin
-    Result := not OriginalUninstallRegistrationPresent;
+    Result := (not OriginalUninstallRegistrationPresent) or RetiredRegistrationMatches;
     Exit;
   end;
+  { A resumed setup asks before the wizard has set the app constant. }
   Result := RegQueryStringValue(HKCU, AppKey, 'Inno Setup: App Path', RegisteredProgram) and
     (CompareText(RemoveBackslashUnlessRoot(RegisteredProgram),
-      RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) = 0);
+      RemoveBackslashUnlessRoot(WizardDirValue)) = 0);
+end;
+
+{ Whether the person chose the folder, with an option or on the page. }
+function DataChosen: Boolean;
+begin
+  Result := (ExpandConstant('{param:DATA|}') <> '') or (CompareText(DataRoot, InitialDataBase) <> 0);
+end;
+
+function CacheChosen: Boolean;
+begin
+  Result := (ExpandConstant('{param:CACHE|}') <> '') or (CompareText(CacheRoot, InitialCacheBase) <> 0);
+end;
+
+{ The base folders the person chose, for the first review. Setup follows the
+  data of the last uninstall that kept it for a folder that nobody chose. }
+function ChosenBases: String;
+begin
+  Result := '';
+  if DataChosen then
+    Result := ' --review-data-base ' + QuoteArgument(DataRoot) +
+      ' --review-state-base ' + QuoteArgument(DataRoot);
+  if CacheChosen then
+    Result := Result + ' --review-cache-base ' + QuoteArgument(CacheRoot) +
+      ' --review-logs-base ' + QuoteArgument(CacheRoot);
+end;
+
+{ The base folders that this page shows and nobody chose. Setup compares only a
+  chosen folder with the folders of kept data. }
+function UnchosenBases: String;
+var
+  Roles: String;
+begin
+  if not DataChosen then Roles := 'data,state';
+  if not CacheChosen then begin
+    if Roles <> '' then Roles := Roles + ',';
+    Roles := Roles + 'cache,logs';
+  end;
+  Result := '';
+  if Roles <> '' then Result := ' --review-unchosen-bases ' + Roles;
 end;
 
 { The U13 disclosure: run setup --plan and load what it found. Returns False
   when the chosen locations cannot be used. }
 function LoadPlan(var Text: String): Boolean;
 var
-  Operation, Json: String;
+  Operation, Flags, Storage, ProgramDir, Data, State, Cache, Logs: String;
 begin
-  Operation := WriteOperation('install', InstallLocations, '{#AirkInventorySHA}', 'keep',
-    False, False, False);
-  if RunSetup(PreflightImage(Operation), Operation, '--plan') <> 0 then
+  ReviewId := NewOperationId;
+  ReviewCreated := UnixMillis;
+  ReviewFolder := NewOperationFolder(ReviewId);
+  Operation := WriteOperationAt(ReviewFolder + '\operation-preview.json', ReviewId,
+    'install', InstallLocations, '{#AirkInventorySHA}', 'keep', ReviewCreated,
+    False, False, False, False);
+  ReviewOperation := Operation;
+  if RunSetup(PreflightImage(Operation), Operation, '--recovery-field matching-inno-request') <> 0 then
     RaiseException(SetupFailure(Operation));
-  Text := ReadText(ExtractFileDir(Operation) + '\plan.txt');
-  Json := ReadText(ExtractFileDir(Operation) + '\plan.json');
-  PredecessorResetToken := ReadText(ExtractFileDir(Operation) + '\predecessor-reset.txt');
-  NeedsAcknowledgement := (PredecessorResetToken <> '') or (Pos('"removed":true', Json) > 0);
-  Result := (Pos('"location_problems":[]', Json) > 0) and (Pos('"blockers":[]', Json) > 0);
-  PlacementKind := 'install';
-  if not Result then Exit;
-  { A supported placement kind comes from the native plan, never from a flag.
-    A fresh install plan has kind install even when it contains predecessor plans. }
-  if Pos('"kind":"install"', Json) = 0 then begin
-    if Pos('"kind":"upgrade"', Json) > 0 then PlacementKind := 'upgrade'
-    else if Pos('"kind":"repair"', Json) > 0 then PlacementKind := 'repair'
-    else RaiseException('Invalid AIRK setup placement kind.');
+  RecoveryOperation := ReadText(ExtractFileDir(Operation) + '\recovery-matching-inno-request.txt');
+  if RecoveryOperation <> '' then begin
+    NeedsAcknowledgement := False;
+    Text := 'Setup will continue the previous AIRK operation using ' + RecoveryOperation;
+    Result := True;
+    Exit;
   end;
-  if (PredecessorResetToken <> '') and (PlacementKind <> 'install') then
-    RaiseException('A predecessor reset requires a fresh install plan.');
-  if (PredecessorResetToken = '') and not PlacementRegistrationAllowed then begin
+  Flags := '--plan --managed-placement-review --review-program-explicit';
+  { Read this before the page shows other folders. }
+  ReviewedUnchosen := UnchosenBases;
+  if RunSetup(PreflightImage(Operation), Operation, Flags + ChosenBases) <> 0 then
+    RaiseException(SetupFailure(Operation));
+  ReviewedTransition := PlanScalar('transition');
+  Storage := PlanScalar('storage');
+  if ReviewedTransition = 'retain_trim' then begin
+    if (DataRoot <> InitialDataBase) or (CacheRoot <> InitialCacheBase) or
+       (ExpandConstant('{param:DATA|}') <> '') or (ExpandConstant('{param:CACHE|}') <> '') then
+      RaiseException('Use the recorded storage locations to repair or update this AIRK installation.');
+  end else begin
+    if (ReviewedTransition <> 'fresh') and (ReviewedTransition <> 'predecessor_replacement') then
+      RaiseException('Invalid native AIRK placement transition.');
+    { Kept data already names all four folders. Everything else is reviewed
+      again with the folders that this page shows. }
+    if (Storage <> 'kept') and (Storage <> 'kept_reindex') then begin
+      Flags := Flags + ' --review-data-base ' + QuoteArgument(DataRoot) +
+        ' --review-state-base ' + QuoteArgument(DataRoot) +
+        ' --review-cache-base ' + QuoteArgument(CacheRoot) +
+        ' --review-logs-base ' + QuoteArgument(CacheRoot) + ReviewedUnchosen;
+      if RunSetup(PreflightImage(Operation), Operation, Flags) <> 0 then
+        RaiseException(SetupFailure(Operation));
+      ReviewedTransition := PlanScalar('transition');
+      if (ReviewedTransition <> 'fresh') and (ReviewedTransition <> 'predecessor_replacement') then
+        RaiseException('The installed AIRK identity changed during review. Review the installation again.');
+      Storage := PlanScalar('storage');
+    end;
+    ReviewedDataBase := PlanScalar('base-data');
+    ReviewedStateBase := PlanScalar('base-state');
+    ReviewedCacheBase := PlanScalar('base-cache');
+    ReviewedLogsBase := PlanScalar('base-logs');
+    if (Storage = 'kept') or (Storage = 'kept_reindex') then begin
+      if ReviewedTransition <> 'fresh' then
+        RaiseException('Invalid native AIRK storage choice.');
+      { Show the kept folders. Another choice on this page starts empty. }
+      DataPage.Values[0] := ReviewedDataBase;
+      DataPage.Values[1] := ReviewedCacheBase;
+      InitialDataBase := DataRoot;
+      InitialCacheBase := CacheRoot;
+    end else if Storage <> 'new' then
+      RaiseException('Invalid native AIRK storage choice.');
+  end;
+  if PlanScalar('operation-id') <> ReviewId then
+    RaiseException('Native AIRK review did not match the operation.');
+  Text := ReadText(ExtractFileDir(Operation) + '\plan.txt');
+  PlanAction := PlanScalar('action');
+  if (PlanAction <> 'install') and (PlanAction <> 'reuse') and (PlanAction <> 'repair') and
+     (PlanAction <> 'upgrade') and (PlanAction <> 'replace') then
+    RaiseException('Invalid native AIRK setup action.');
+  ReadRetiredRegistration(Operation);
+  SettledPredecessor := ReadText(ExtractFileDir(Operation) + '\settled-predecessor.txt');
+  NeedsAcknowledgement := PlanFlag('needs-predecessor-acknowledgement');
+  Result := not PlanFlag('has-location-problems') and not PlanFlag('has-blockers');
+  if not Result then Exit;
+  PlacementKind := PlanScalar('kind');
+  if (PlacementKind <> 'install') and (PlacementKind <> 'repair') and (PlacementKind <> 'upgrade') then
+    RaiseException('Invalid AIRK setup placement kind.');
+  ReviewedPrior := PlanScalar('prior-record-sha256');
+  ProgramDir := PlanScalar('location-program');
+  Data := PlanScalar('location-data');
+  State := PlanScalar('location-state');
+  Cache := PlanScalar('location-cache');
+  Logs := PlanScalar('location-logs');
+  if CompareText(ProgramDir, RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) <> 0 then
+    RaiseException('Native AIRK review selected a different program folder.');
+  ReviewedLocations := FullLocationsJson(ProgramDir, Data, State, Cache, Logs);
+  Text := Text + #13#10 + 'Program: ' + ProgramDir + #13#10 +
+    'Index data: ' + Data + #13#10 + 'Service state: ' + State + #13#10 +
+    'Cache: ' + Cache + #13#10 + 'Logs: ' + Logs + #13#10;
+  ReviewedStorage := Storage;
+  KeepsIndexes := (ReviewedTransition = 'retain_trim') or (Storage = 'kept');
+  IndexesAgain := Storage = 'kept_reindex';
+  if (SettledPredecessor <> '') and (PlacementKind <> 'install') then
+    RaiseException('A settled earlier uninstall requires a fresh install plan.');
+  if OriginalUninstallRegistrationPresent and RetiredRegistrationMatches then
+    Text := Text + #13#10 + 'Setup will remove the verified retired AIRK entry from Windows Installed apps.';
+  if (SettledPredecessor = '') and not PlacementRegistrationAllowed then begin
     if PlacementKind = 'install' then
       Text := Text + #13#10 + 'Finish the original Windows uninstall and its registration cleanup before installing again.'
     else
@@ -668,8 +975,14 @@ begin
   if ReadPathOwner(Lines) then begin
     if Lines[1] = 'owned' then begin
       if HasPathEntry(Before, Entry) then Exit;
+    end else if HadValue and (Before = Lines[5]) then begin
+      { The exact pending result proves the previous PATH write finished. }
+      Lines[1] := 'owned';
+      if not SaveStringsToUTF8File(PathOwnerFile, Lines, False) then
+        RaiseException('AIRK could not confirm ownership of its PATH update: ' + PathOwnerFile);
+      Exit;
     end else if (Before <> Lines[4]) or (HadValue <> (Lines[3] = '1')) then
-      RaiseException('An earlier AIRK PATH update was interrupted. Existing PATH and its receipt were preserved for review.');
+      RaiseException('An earlier AIRK PATH update was interrupted. Review ' + PathOwnerFile + ' and the user PATH.');
   end else if HasPathEntry(Before, Entry) then begin
     Log('The AIRK bin directory was already on the user PATH; no ownership was claimed.');
     Exit;
@@ -689,6 +1002,32 @@ begin
     RaiseException('AIRK could not confirm ownership of its PATH update. Its pending receipt was preserved.');
 end;
 
+procedure CheckOwnedUserPathRemoval;
+var
+  Lines, Parts: TArrayOfString;
+  Before: String;
+  HadValue: Boolean;
+  I, ExactCount: Integer;
+begin
+  try
+    if not ReadPathOwner(Lines) then Exit;
+    Before := ReadUserPath(HadValue);
+    if Lines[1] = 'pending' then begin
+      if (Before = Lines[4]) and (HadValue = (Lines[3] = '1')) then Exit;
+      if (not HadValue) or (Before <> Lines[5]) then
+        RaiseException('The interrupted AIRK PATH update cannot be verified. Restore the recorded PATH or correct its ownership receipt.');
+    end;
+    Parts := PathParts(Before);
+    ExactCount := 0;
+    for I := 0 to GetArrayLength(Parts) - 1 do
+      if Parts[I] = Lines[2] then ExactCount := ExactCount + 1;
+    if ExactCount > 1 then
+      RaiseException('The AIRK PATH entry is duplicated. Remove the duplicate entries and retry.');
+  except
+    RaiseException('AIRK could not verify user PATH ownership in ' + PathOwnerFile + ': ' + GetExceptionMessage);
+  end;
+end;
+
 procedure RemoveOwnedUserPath;
 var
   Lines, Parts: TArrayOfString;
@@ -696,11 +1035,19 @@ var
   HadValue: Boolean;
   I, ExactCount, Kept: Integer;
 begin
+  CheckOwnedUserPathRemoval;
   if not ReadPathOwner(Lines) then Exit;
-  if Lines[1] <> 'owned' then
-    RaiseException('The AIRK PATH update has no completed ownership receipt. Existing PATH and packaged files were preserved.');
   Entry := Lines[2];
   Before := ReadUserPath(HadValue);
+  if Lines[1] = 'pending' then begin
+    if (Before = Lines[4]) and (HadValue = (Lines[3] = '1')) then begin
+      if not DeleteFile(PathOwnerFile) then
+        RaiseException('AIRK could not retire the unapplied PATH receipt.');
+      Exit;
+    end;
+    if (not HadValue) or (Before <> Lines[5]) then
+      RaiseException('The interrupted AIRK PATH update cannot be verified.');
+  end;
   Parts := PathParts(Before);
   After := '';
   ExactCount := 0;
@@ -722,6 +1069,13 @@ begin
   end;
   if not DeleteFile(PathOwnerFile) then
     RaiseException('The AIRK PATH update completed, but its ownership receipt could not be retired.');
+end;
+
+procedure DiscardProjection;
+begin
+  if ProjectionOperation <> '' then
+    DelTree(ExtractFileDir(ProjectionOperation), True, True, True);
+  ProjectionOperation := '';
 end;
 
 { Each producer gets a private nonce-scoped projection context. Copy original
@@ -773,12 +1127,22 @@ begin
     RaiseException(SetupFailure(Projection));
   WrapperLease := StrToInt64(ReadText(ExtractFileDir(Projection) + '\recovery-wrapper-lock-handle.txt'));
   if WrapperLease = 0 then RaiseException('Native wrapper lease handle is missing.');
-  ResultCode := WaitForSingleObject(WrapperLease, 0);
+  { A retry in the same window reviews again, under a new request. }
+  if not IsUninstaller then DiscardProjection;
+  { The one wait of this run. Native steps get only what it leaves. }
+  WaitUntil := UnixMillis + ContentionMs;
+  ResultCode := WaitForSingleObject(WrapperLease, ContentionMs);
   if (ResultCode <> 0) and (ResultCode <> 128) then begin
     CloseHandle(WrapperLease);
     WrapperLease := 0;
-    RaiseException('Another AIRK installer is still producing files. Preserve the original request and retry after it exits.');
+    RaiseException('installation_in_progress: Another AIRK installer is still working. ' +
+      'Nothing was changed. Run Setup again after it finishes.');
   end;
+end;
+
+function WaitArgument: String;
+begin
+  Result := ' --wait-until ' + IntToStr(WaitUntil);
 end;
 
 procedure ReleaseWrapperLease;
@@ -790,9 +1154,133 @@ begin
   end;
 end;
 
+{ Give the caller the native result. The target is a new file, and it gets its
+  name only when it is complete. True when no result was asked for. }
+function DeliverResult: Boolean;
+var
+  Operation, Source, Partial: String;
+begin
+  Result := (ResultTarget = '') or ResultDelivered;
+  if Result then Exit;
+  Operation := SetupOperation;
+  if Operation = '' then Operation := ReviewOperation;
+  Source := ExtractFileDir(Operation) + '\installer-result.json';
+  if (Operation <> '') and FileExists(Source) then begin
+    Partial := ResultTarget + '.' + NewOperationId + '.partial';
+    if CopyFileW(Source, Partial, True) then begin
+      Result := MoveFileW(Partial, ResultTarget);
+      if not Result then DeleteFile(Partial);
+    end;
+  end;
+  ResultDelivered := Result;
+  if not Result then Log('AIRK could not write its setup result to ' + ResultTarget);
+end;
+
+{ Record a failure that native setup did not see. Its result replaces nothing
+  the caller already has. }
+procedure ReportFailure(const Message: String);
+var
+  Operation: String;
+begin
+  { A run that stopped before approval has only its review. That review is not
+    the result of this run. }
+  Operation := SetupOperation;
+  if Operation = '' then Operation := ReviewOperation;
+  if (ResultTarget = '') or (Operation = '') then Exit;
+  try
+    if not SaveStringToFile(ExtractFileDir(Operation) + '\failure.txt', Utf8Encode(Message), False) or
+      (RunSetup(PreflightImage(Operation), Operation, '--report-failure') <> 0) then
+      Log('AIRK could not record this setup failure.');
+  except
+    Log('AIRK could not record this setup failure: ' + GetExceptionMessage);
+  end;
+end;
+
+procedure DeletePrivateFolder;
+begin
+  if PrivateFolder = '' then Exit;
+  { The folder name is short enough, but not every file in it. }
+  if Copy(PrivateFolder, 2, 2) = ':\' then DelTree('\\?\' + PrivateFolder, True, True, True)
+  else DelTree(PrivateFolder, True, True, True);
+end;
+
+{ End a run that changed nothing. Setup has no successful exit before
+  installation, so this removes the run's own copies and exits directly. }
+procedure FinishUnchanged(const Reason: String);
+var
+  Code: Cardinal;
+begin
+  Log(Reason);
+  Code := 0;
+  if not DeliverResult then Code := ResultUndeliveredExit;
+  ReleaseWrapperLease;
+  DeletePrivateFolder;
+  DelTree(ExpandConstant('{tmp}'), True, True, True);
+  ExitProcess(Code);
+end;
+
+{ Another installer finished this release first. Its healthy installation is
+  used, in the place it chose. }
+procedure UseFinishedInstallation(const Refusal: String);
+var
+  Found: String;
+begin
+  Found := Refusal;
+  if Pos('setup_already_current: ', Found) <> 1 then Exit;
+  Delete(Found, 1, Length('setup_already_current: '));
+  if not WizardSilent then MsgBox(Found, mbInformation, MB_OK);
+  FinishUnchanged(Found);
+end;
+
+function InstalledAlreadyText: String;
+begin
+  Result := 'AIRK Service {#AirkVersion} is already installed in ' + ExpandConstant('{app}') +
+    ' and passed its check. Nothing was changed.';
+end;
+
+{ Compare what native setup offers now with what the caller approved earlier. }
+function UnattendedRefusal(Usable: Boolean): String;
+begin
+  Result := '';
+  if RecoveryOperation <> '' then PlanAction := 'resume';
+  if ReviewOnly then FinishUnchanged('AIRK setup review finished. Nothing was changed.');
+  if PlanAction = 'reuse' then begin
+    if Usable and (ApprovedAction <> 'repair') then FinishUnchanged(InstalledAlreadyText);
+  end else if (ApprovedAction <> '') and (ApprovedAction <> PlanAction) then
+    Result := 'setup_action_changed: you approved ' + ApprovedAction + ', but setup now offers ' +
+      PlanAction + '. Review setup again.';
+end;
+
+procedure LoadUnattendedChoices;
+begin
+  ReviewOnly := ExpandConstant('{param:AIRKREVIEW|0}') = '1';
+  ApprovedAction := ExpandConstant('{param:AIRKAPPROVE|}');
+  ResultTarget := ExpandConstant('{param:AIRKRESULT|}');
+  if (ReviewOnly or (ApprovedAction <> '')) and not WizardSilent then
+    RaiseException('Use /AIRKREVIEW and /AIRKAPPROVE with --silent.');
+  if ReviewOnly and (ApprovedAction <> '') then
+    RaiseException('Choose /AIRKREVIEW=1 or /AIRKAPPROVE.');
+  if (ApprovedAction <> '') and (ApprovedAction <> 'install') and (ApprovedAction <> 'repair') and
+     (ApprovedAction <> 'upgrade') and (ApprovedAction <> 'replace') and (ApprovedAction <> 'resume') then
+    RaiseException('/AIRKAPPROVE needs install, repair, upgrade, replace or resume.');
+  if ResultTarget = '' then Exit;
+  if (ExtractFileDrive(ResultTarget) = '') or
+     ((GetFileAttributesW(ExtractFileDir(ResultTarget)) and $80000410) <> $10) then
+    RaiseException('/AIRKRESULT needs an absolute path in an existing folder that is not a link.');
+  if not DefinitelyMissing(ResultTarget) then
+    RaiseException('/AIRKRESULT needs a new file name. That name is already in use.');
+end;
+
+function SetupRecoveryInstruction(const Operation: String): String; forward;
+
 procedure DeinitializeSetup;
 begin
+  if Admitted and not FinalizationSucceeded and
+     not FileExists(ExtractFileDir(SetupOperation) + '\installer-result.json') then
+    ReportFailure('Setup stopped before it finished. ' + SetupRecoveryInstruction(SetupOperation));
+  DeliverResult;
   ReleaseWrapperLease;
+  if not Admitted then DeletePrivateFolder;
 end;
 
 procedure DeinitializeUninstall;
@@ -805,10 +1293,58 @@ begin
   Result := (RecoveryOperation = '') or RecoveryPlacement;
 end;
 
+{ What the native receipt says about the indexes. }
+procedure ReadIndexOutcome(const Value: String);
+begin
+  if (Value <> 'true') and (Value <> 'false') and (Value <> 'reindex') and (Value <> 'reindex_refused') then
+    RaiseException('Invalid native index retention observation.');
+  KeepsIndexes := Value = 'true';
+  IndexesAgain := (Value = 'reindex') or (Value = 'reindex_refused');
+  IndexRefused := Value = 'reindex_refused';
+end;
+
+procedure ConfigureRecovery;
+var
+  Kind, Data, State, Cache, Logs, Value: String;
+begin
+  if (not FileExists(RecoveryOperation)) or (not FileExists(ExtractFileDir(RecoveryOperation) + '\payload-inventory.json')) then
+    RaiseException('Preserve the complete original private recovery folder and request.');
+  if RecoveryField(RecoveryOperation, 'requested-by') <> 'inno' then
+    RaiseException('The original operation belongs to a different installer.');
+  Kind := RecoveryField(RecoveryOperation, 'kind');
+  if (Kind <> 'install') and (Kind <> 'repair') and (Kind <> 'upgrade') then
+    RaiseException('Removal must resume through the original uninstaller.');
+  PlacementKind := Kind;
+  Value := RecoveryField(RecoveryOperation, 'keeps-indexes');
+  ReadIndexOutcome(Value);
+  Value := RecoveryField(RecoveryOperation, 'start');
+  if (Value <> 'true') and (Value <> 'false') then RaiseException('Invalid native startup observation.');
+  StartAfterSetup := Value = 'true';
+  if RecoveryField(RecoveryOperation, 'inventory-sha256') <> '{#AirkInventorySHA}' then
+    RaiseException('Recovery requires the exact original installer payload.');
+  WizardForm.DirEdit.Text := RecoveryField(RecoveryOperation, 'program');
+  Data := RecoveryField(RecoveryOperation, 'data');
+  Cache := RecoveryField(RecoveryOperation, 'cache');
+  State := RecoveryField(RecoveryOperation, 'state');
+  Logs := RecoveryField(RecoveryOperation, 'logs');
+  ReviewedLocations := FullLocationsJson(WizardForm.DirEdit.Text, Data, State, Cache, Logs);
+  DataPage.Values[0] := Data;
+  DataPage.Values[1] := Cache;
+  Value := RecoveryField(RecoveryOperation, 'placement-required');
+  if (Value <> 'true') and (Value <> 'false') then RaiseException('Invalid native recovery observation.');
+  RecoveryPlacement := Value = 'true';
+  if RecoveryPlacement and (Kind <> 'install') and not PlacementRegistrationAllowed then
+    RaiseException('The Windows uninstall registration does not match the original program location.');
+  Value := RecoveryField(RecoveryOperation, 'completion-required');
+  if (Value <> 'true') and (Value <> 'false') then RaiseException('Invalid native completion observation.');
+  RecoveryCompletion := Value = 'true';
+  if RecoveryPlacement and (not RecoveryCompletion) then RaiseException('Native placement and completion observations conflict.');
+end;
+
 procedure LoadRecovery;
 var
   I: Integer;
-  Arg, Kind, Data, Cache, Value: String;
+  Arg: String;
 begin
   RecoveryOperation := ExpandConstant('{param:AIRKOPERATION|}');
   if RecoveryOperation = '' then Exit;
@@ -818,34 +1354,11 @@ begin
        (Pos('/CACHE=', Arg) = 1) or
        (Pos('/ACKNOWLEDGE-RESET', Arg) = 1) or (Pos('/CLIALIAS', Arg) = 1) or
        (Pos('/NOCLIALIAS', Arg) = 1) or (Pos('/AUTOCLIALIAS', Arg) = 1) or
+       (Pos('/AIRKREVIEW', Arg) = 1) or (Pos('/AIRKAPPROVE', Arg) = 1) or
        (Pos('/SKIPPATHALIASCHECK', Arg) = 1) then
       RaiseException('/AIRKOPERATION resumes original locations and options; overrides are forbidden.');
   end;
-  if (not FileExists(RecoveryOperation)) or (not FileExists(ExtractFileDir(RecoveryOperation) + '\payload-inventory.json')) then
-    RaiseException('Preserve the complete original private recovery folder and request.');
-  if RecoveryField(RecoveryOperation, 'requested-by') <> 'inno' then
-    RaiseException('The original operation belongs to a different installer.');
-  Kind := RecoveryField(RecoveryOperation, 'kind');
-  if (Kind <> 'install') and (Kind <> 'repair') and (Kind <> 'upgrade') then
-    RaiseException('Removal must resume through the original uninstaller.');
-  if RecoveryField(RecoveryOperation, 'inventory-sha256') <> '{#AirkInventorySHA}' then
-    RaiseException('Recovery requires the exact original installer payload.');
-  WizardForm.DirEdit.Text := RecoveryField(RecoveryOperation, 'program');
-  Data := RecoveryField(RecoveryOperation, 'data');
-  Cache := RecoveryField(RecoveryOperation, 'cache');
-  DataPage.Values[0] := ExtractFileDir(ExtractFileDir(Data));
-  DataPage.Values[1] := ExtractFileDir(ExtractFileDir(Cache));
-  if (Data <> DataRoot + '\data\indexes') or (Cache <> CacheRoot + '\cache\service') or
-     (RecoveryField(RecoveryOperation, 'state') <> DataRoot + '\state\service') or
-     (RecoveryField(RecoveryOperation, 'logs') <> CacheRoot + '\logs\service') then
-    RaiseException('The original locations do not match this installer layout.');
-  Value := RecoveryField(RecoveryOperation, 'placement-required');
-  if (Value <> 'true') and (Value <> 'false') then RaiseException('Invalid native recovery observation.');
-  RecoveryPlacement := Value = 'true';
-  Value := RecoveryField(RecoveryOperation, 'completion-required');
-  if (Value <> 'true') and (Value <> 'false') then RaiseException('Invalid native completion observation.');
-  RecoveryCompletion := Value = 'true';
-  if RecoveryPlacement and (not RecoveryCompletion) then RaiseException('Native placement and completion observations conflict.');
+  ConfigureRecovery;
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -887,8 +1400,8 @@ function ProbeAlias(const Flags: String): String;
 var
   Operation: String;
 begin
-  Operation := WriteOperation('install', InstallLocations, '{#AirkInventorySHA}', 'keep',
-    False, True, True);
+  Operation := ReviewOperation;
+  if Operation = '' then RaiseException('Review the installation location before choosing an AIRK shortcut.');
   if RunSetup(PreflightImage(Operation), Operation, '--probe-cli-alias ' + Flags) <> 0 then
     RaiseException(SetupFailure(Operation));
   Result := Trim(ReadText(ExtractFileDir(Operation) + '\cli-alias-probe.txt'));
@@ -910,22 +1423,25 @@ end;
 
 procedure InitializeWizard;
 begin
+  LoadUnattendedChoices;
   DataPage := CreateInputDirPage(wpSelectDir, 'AIRK data locations',
-    'Where should AIRK keep its indexes, service state, cache and logs?',
-    'AIRK keeps index data and service state in one folder, and cache and logs in another. ' +
-    'Choose folders that only your account uses. Index data moves later only through the ' +
-    'AIRK admin Storage page or airk, never by this installer.' + #13#10 + #13#10 +
+    'Choose the parent folders for new AIRK storage.',
+    'Choose folders that only your account uses. Setup creates new storage below trim in ' +
+    'each parent and shows the exact folders in the plan. An in-place update uses the ' +
+    'recorded folders.' + #13#10 + #13#10 +
     'If VS Code is open, update the AIRK extension to {#AirkVersion} or later first, or close ' +
     'VS Code. With an up-to-date extension, open VS Code windows release AIRK while setup ' +
     'runs and reconnect when it finishes; an older extension keeps AIRK in use or sets up ' +
     'the old AIRK again.',
     False, '');
-  DataPage.Add('Index data and service state');
-  DataPage.Add('Cache and logs');
+  DataPage.Add('Parent folder for index data and service state');
+  DataPage.Add('Parent folder for cache and logs');
   DataPage.Values[0] := ExpandConstant('{param:DATA|' +
     GetPreviousData('DataRoot', DefaultRoot) + '}');
   DataPage.Values[1] := ExpandConstant('{param:CACHE|' +
     GetPreviousData('CacheRoot', DefaultRoot) + '}');
+  InitialDataBase := DataRoot;
+  InitialCacheBase := CacheRoot;
 
   SkipPathAliasCheck := SkipAliasPathRequested;
   AliasOption := ExpandConstant('{param:CLIALIAS|}');
@@ -952,8 +1468,8 @@ begin
   else if AliasMode = 'auto' then AliasPage.Values[0] := 'rk'
   else AliasPage.Values[0] := AliasOption;
 
-  DisclosurePage := CreateCustomPage(AliasPage.ID, 'Earlier AIRK installations',
-    'Review what this installation changes before anything is changed.');
+  DisclosurePage := CreateCustomPage(AliasPage.ID, 'Review the installation plan',
+    'Setup has not changed anything yet. Read what it will do, then click Next.');
   DisclosureMemo := TNewMemo.Create(DisclosurePage);
   DisclosureMemo.Parent := DisclosurePage.Surface;
   DisclosureMemo.ReadOnly := True;
@@ -969,6 +1485,7 @@ begin
   AcknowledgeBox.OnClick := @AcknowledgeClicked;
 
   PlacementKind := 'install';
+  StartAfterSetup := True;
   PlanProgressPage := CreateOutputMarqueeProgressPage('Checking AIRK data locations',
     'Setup is checking the chosen folders and looking for earlier AIRK installations.');
   LoadRecovery;
@@ -976,8 +1493,25 @@ end;
 
 procedure RegisterPreviousData(PreviousDataKey: Integer);
 begin
-  SetPreviousData(PreviousDataKey, 'DataRoot', DataRoot);
-  SetPreviousData(PreviousDataKey, 'CacheRoot', CacheRoot);
+  if (RecoveryOperation = '') and (ReviewedTransition <> 'retain_trim') then begin
+    SetPreviousData(PreviousDataKey, 'DataRoot', ReviewedDataBase);
+    SetPreviousData(PreviousDataKey, 'CacheRoot', ReviewedCacheBase);
+  end;
+end;
+
+{ Reuse closes Setup with nothing to confirm: nothing was started. }
+procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
+begin
+  if LeaveUnchanged then Confirm := False;
+end;
+
+function ChooseReuse: Boolean;
+begin
+  Result := TaskDialogMsgBox('AIRK Service {#AirkVersion} is already installed',
+    'Setup checked the installation in ' + ExpandConstant('{app}') + ' and found no damage.' + #13#10#13#10 +
+    'Reuse changes nothing. Your locations, settings, indexes and shortcut stay as they are. ' +
+    'Repair places the program files again.',
+    mbInformation, MB_YESNO, ['&Reuse', 'Re&pair'], 0) = IDYES;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -1015,14 +1549,28 @@ begin
       try
         PlanProgressPage.Animate;
         Result := LoadPlan(Text);
+        if Result and (RecoveryOperation <> '') then ConfigureRecovery;
       finally
         PlanProgressPage.Hide;
       end;
+      if Result and (RecoveryOperation = '') and (PlanAction = 'reuse') and ChooseReuse then begin
+        LeaveUnchanged := True;
+        Result := False;
+        WizardForm.Close;
+        Exit;
+      end;
       if not Result then begin
-        MsgBox(Text + #13#10 + #13#10 + 'Resolve the items above (choose other folders on this page, or update the AIRK extension or close VS Code), then click Next.',
+        MsgBox(RecoveryDialogText(Text + #13#10 + #13#10 + 'Resolve the items above, then click Next.'),
           mbError, MB_OK);
         Result := False;
         Exit;
+      end;
+      if NeedsAcknowledgement then begin
+        DisclosurePage.Caption := 'Earlier AIRK installations';
+        DisclosurePage.Description := 'Review what this installation changes before anything is changed.';
+      end else begin
+        DisclosurePage.Caption := 'Review the installation plan';
+        DisclosurePage.Description := 'Setup has not changed anything yet. Read what it will do, then click Next.';
       end;
       DisclosureMemo.Text := Text;
       AcknowledgeBox.Checked := False;
@@ -1034,19 +1582,96 @@ begin
   end;
 end;
 
+function SetupSucceeded: Boolean;
+begin
+  Result := FinalizationSucceeded and not FinalizationFailed and StartConfirmed;
+end;
+
+function GuidesFirstFolder: Boolean;
+begin
+  Result := not KeepsIndexes and not IndexesAgain and (RecoveryOperation = '') and
+    ((PlacementKind = 'install') or (ReviewedTransition = 'predecessor_replacement'));
+end;
+
+function ManagementLaunchDescription(Param: String): String;
+begin
+  if GuidesFirstFolder then
+    Result := 'Open AIRK Management to add your first folder'
+  else
+    Result := 'Open AIRK Management';
+end;
+
+function InstalledAlias: String;
+var
+  Note, Prefix: String;
+  Start, Last, I: Integer;
+begin
+  Result := '';
+  Note := ReadText(ExpandConstant('{app}\airkctl-aliases.txt'));
+  Prefix := #10 + 'Selected alias: ';
+  Start := Pos(Prefix, Note);
+  if Start = 0 then Exit;
+  Note := Copy(Note, Start + Length(Prefix), 64);
+  Last := Pos(#10, Note);
+  if Last = 0 then Exit;
+  Note := Trim(Copy(Note, 1, Last - 1));
+  if (Note = '') or (Note = 'none') then Exit;
+  for I := 1 to Length(Note) do
+    if Pos(Note[I], 'abcdefghijklmnopqrstuvwxyz0123456789_-') = 0 then Exit;
+  Result := Note;
+end;
+
+function FinishText(const ServiceReady, PreservedIndexes, OldFormats, Refused, FirstFolder, PathAvailable: Boolean;
+  const Alias: String): String;
+begin
+  Result := 'AIRK Service is installed';
+  if ServiceReady then Result := Result + ' and running';
+  Result := Result + '.';
+  if PreservedIndexes then
+    Result := Result + #13#10 + 'Your indexes and settings were kept.'
+  else if Refused then
+    Result := Result + #13#10 + 'Your folders and settings were kept. ' +
+      'AIRK could not queue a new index for every folder whose index has an older format. ' +
+      'Rebuild those indexes in AIRK Management.'
+  else if OldFormats then
+    Result := Result + #13#10 + 'Your folders and settings were kept. ' +
+      'AIRK indexes the folders whose index has an older format again.'
+  else if FirstFolder and ServiceReady then
+    Result := Result + #13#10#13#10 +
+      'Add a folder to index in AIRK Management, then search it in the Workbench. ' +
+      'For VS Code, add the AIRK extension. It reuses this installation.';
+  if PathAvailable then begin
+    Result := Result + #13#10#13#10 + 'Open a new terminal to use airk';
+    if Alias <> '' then Result := Result + ' or ' + Alias;
+    Result := Result + '.';
+  end;
+end;
+
 procedure CurPageChanged(CurPageID: Integer);
 begin
   if CurPageID = DisclosurePage.ID then
     AcknowledgeClicked(nil);
-  if (CurPageID = wpFinished) and FinalizationFailed then begin
-    WizardForm.FinishedHeadingLabel.Caption := 'AIRK setup needs recovery';
-    WizardForm.FinishedLabel.Caption := FinalizationError;
+  if CurPageID = wpFinished then begin
+    if FinalizationFailed then begin
+      WizardForm.FinishedHeadingLabel.Caption := 'AIRK setup needs recovery';
+      WizardForm.FinishedLabel.Caption := FinalizationError;
+    end else begin
+      WizardForm.FinishedLabel.Caption := FinishText(StartConfirmed, KeepsIndexes,
+        IndexesAgain, IndexRefused, GuidesFirstFolder, CommandPathAvailable, InstalledAlias) + #13#10;
+      if StaysStopped then
+        WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10 +
+          'AIRK stays stopped, as you chose. To start it, run airk service start.' + #13#10;
+      if ServiceStartAdvisory <> '' then
+        WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10 + ServiceStartAdvisory;
+      WizardForm.IncTopDecHeight(WizardForm.RunList, WizardForm.AdjustLabelHeight(WizardForm.FinishedLabel));
+    end;
   end;
 end;
 
 { Unattended installs take the same choices as arguments (section 9.1):
   /DIR=, /DATA=, /CACHE=, and /ACKNOWLEDGE-RESET=1 when Setup discloses
-  earlier installations or leftover data for removal. The local service is plain HTTP on
+  earlier installations for removal. Setup accepts that flag at any time. The
+  flag deletes no kept data. The local service is plain HTTP on
   127.0.0.1, so there is no certificate trust to ask for. }
 function Acknowledged: Boolean;
 begin
@@ -1058,24 +1683,26 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Text, AliasArguments: String;
-  FreshInstall: Boolean;
+  Text, AliasArguments, ReviewArguments: String;
+  FreshInstall, Usable: Boolean;
 begin
   Result := '';
   try
+    if WizardSilent and (RecoveryOperation = '') then begin
+      Usable := LoadPlan(Text);
+      Result := UnattendedRefusal(Usable);
+      if (Result = '') and not Usable then Result := Text;
+      if Result <> '' then Exit;
+      if RecoveryOperation <> '' then ConfigureRecovery;
+    end;
     if RecoveryOperation <> '' then begin
       SetupOperation := RecoveryOperation;
+      Admitted := True;
       AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);
       if RecoveryPlacement then
-        if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--prepare') <> 0 then
+        if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--prepare' + WaitArgument) <> 0 then
           Result := SetupFailure(SetupOperation);
       Exit;
-    end;
-    if WizardSilent then begin
-      if not LoadPlan(Text) then begin
-        Result := Text;
-        Exit;
-      end;
     end;
     if NeedsAcknowledgement and not Acknowledged then begin
       Result := 'predecessor_acknowledgement_required: confirm the disclosed AIRK cleanup in Setup or pass /ACKNOWLEDGE-RESET=1.';
@@ -1083,38 +1710,79 @@ begin
       Exit;
     end;
     FreshInstall := PlacementKind = 'install';
-    if not (FreshInstall and (PredecessorResetToken <> '')) and not PlacementRegistrationAllowed then begin
-      if FreshInstall then
-        Result := 'Finish the original Windows uninstall and its registration cleanup before installing again.'
-      else
-        Result := 'The Windows uninstall registration does not match this setup plan.';
+    SetupOperation := WriteOperationAt(ReviewFolder + '\operation.json', ReviewId,
+      PlacementKind, ReviewedLocations, '{#AirkInventorySHA}', 'keep', ReviewCreated,
+      FreshInstall and Acknowledged, False, True, True);
+    ReviewArguments := ' --review-transition ' + QuoteArgument(ReviewedTransition) +
+      ' --review-prior-record-sha256 ' + QuoteArgument(ReviewedPrior);
+    if ReviewedTransition <> 'retain_trim' then
+      ReviewArguments := ReviewArguments + ' --review-data-base ' + QuoteArgument(ReviewedDataBase) +
+        ' --review-state-base ' + QuoteArgument(ReviewedStateBase) +
+        ' --review-cache-base ' + QuoteArgument(ReviewedCacheBase) +
+        ' --review-logs-base ' + QuoteArgument(ReviewedLogsBase) + ReviewedUnchosen;
+    { Decide under the lease whether the reviewed action still applies. This
+      comes before every check that would refuse another installer's work. }
+    AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);
+    if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--confirm-review' + WaitArgument + ReviewArguments) <> 0 then begin
+      Result := SetupFailure(SetupOperation);
+      UseFinishedInstallation(Result);
       Exit;
     end;
-    SetupOperation := WriteOperation(PlacementKind, InstallLocations, '{#AirkInventorySHA}', 'keep',
-      FreshInstall and Acknowledged, FreshInstall, True);
-    if FreshInstall and (PredecessorResetToken <> '') then begin
-      if not SaveStringToFile(ExtractFileDir(SetupOperation) + '\predecessor-reset.txt',
-        Utf8Encode(PredecessorResetToken), False) then
-        RaiseException('AIRK could not retain the disclosed predecessor identity.');
-      { Reset the verified leftovers from a settled original uninstall. }
-      if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--retire-predecessor') <> 0 then begin
+    if not (FreshInstall and (SettledPredecessor <> '')) and not PlacementRegistrationAllowed then begin
+      if FreshInstall then
+        RaiseException('Finish the original Windows uninstall and its registration cleanup before installing again.');
+      RaiseException('The Windows uninstall registration does not match this setup plan.');
+    end;
+    Admitted := True;
+    PrepareDefaultRoot;
+    if FreshInstall and (SettledPredecessor <> '') then begin
+      if not SaveStringToFile(ExtractFileDir(SetupOperation) + '\settled-predecessor.txt',
+        Utf8Encode(SettledPredecessor), False) then
+        RaiseException('AIRK could not save the reviewed identity of the earlier uninstall.');
+      { Archive the record of the settled original uninstall. Its data stays. }
+      if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--retire-predecessor' + WaitArgument) <> 0 then begin
         Result := SetupFailure(SetupOperation);
         Exit;
       end;
     end;
-    AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);
-    if (PredecessorResetToken <> '') and OriginalUninstallRegistrationPresent then begin
+    if (SettledPredecessor <> '') and OriginalUninstallRegistrationPresent then begin
       Result := 'Finish the original Windows uninstall and its registration cleanup before installing again.';
       Exit;
+    end;
+    if FreshInstall and OriginalUninstallRegistrationPresent then begin
+      { Confirm the settled native proof again under the wrapper lease. }
+      if RunSetup(PreflightImage(SetupOperation), ReviewOperation,
+        '--plan --managed-placement-review --review-program-explicit --review-data-base ' + QuoteArgument(ReviewedDataBase) +
+        ' --review-state-base ' + QuoteArgument(ReviewedStateBase) +
+        ' --review-cache-base ' + QuoteArgument(ReviewedCacheBase) +
+        ' --review-logs-base ' + QuoteArgument(ReviewedLogsBase) + ReviewedUnchosen) <> 0 then
+        RaiseException(SetupFailure(ReviewOperation));
+      if PlanFlag('has-location-problems') or PlanFlag('has-blockers') or
+         (PlanScalar('storage') <> ReviewedStorage) or
+         (PlanScalar('transition') <> ReviewedTransition) or
+         (PlanScalar('prior-record-sha256') <> ReviewedPrior) or
+         (FullLocationsJson(PlanScalar('location-program'), PlanScalar('location-data'),
+           PlanScalar('location-state'), PlanScalar('location-cache'), PlanScalar('location-logs')) <> ReviewedLocations) then
+        RaiseException('The AIRK installation changed. Review setup again.');
+      ReadRetiredRegistration(SetupOperation);
+      if not RetiredRegistrationMatches then
+        RaiseException('The Windows AIRK uninstall entry does not match the verified retired uninstaller.');
+      if not DeleteRetiredRegistration then
+        RaiseException('Setup could not remove the verified retired AIRK entry from Windows Installed apps.');
+      Log('Setup removed the verified retired AIRK entry from Windows Installed apps.');
     end;
     { Retirement and the drain run before any file is replaced (section 9.6). }
     AliasArguments := '';
     if FreshInstall then AliasArguments := AliasFlags;
     if AliasArguments <> '' then AliasArguments := ' ' + AliasArguments;
-    if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--prepare' + AliasArguments) <> 0 then
+    if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--prepare' + WaitArgument +
+      ReviewArguments + AliasArguments) <> 0 then begin
       Result := SetupFailure(SetupOperation);
+      UseFinishedInstallation(Result);
+    end;
   except
     Result := GetExceptionMessage;
+    ReportFailure(Result);
   end;
 end;
 
@@ -1125,13 +1793,139 @@ begin
     RaiseException('The installed ' + Relative + ' changed; its files were preserved.');
 end;
 
-function UninstallSourceImage: String;
+{ Recognize the compact native hook report. The setup log records only
+  whether cleanup was incomplete and the exit code. }
+function HookRemovalComplete(Code: Integer; const Output: TExecOutput): Boolean;
+var
+  Report, Suffix: String;
+begin
+  Result := False;
+  if (Code <> 0) or Output.Error or (GetArrayLength(Output.StdOut) <> 1) then Exit;
+  Report := Trim(Output.StdOut[0]);
+  { Match the compact outer report in sorted or insertion order. }
+  if Pos('{"action":"remove-all","clients":[', Report) = 1 then
+    Suffix := '],"schema":1}'
+  else if Pos('{"schema":1,"action":"remove-all","clients":[', Report) = 1 then
+    Suffix := ']}'
+  else Exit;
+  Result := (Copy(Report, Length(Report) - Length(Suffix) + 1, Length(Suffix)) = Suffix) and
+    (Pos('"skipped":', Report) = 0);
+end;
+
+procedure RemoveAgentHooks;
+var
+  Code: Integer;
+  Output: TExecOutput;
+begin
+  try
+    if not ExecAndCaptureOutput(InstalledBinary('bin\airk.exe', '{#AirkCtlBinarySHA}'),
+      'agents hooks remove-all --output json', '', SW_HIDE,
+      ewWaitUntilTerminated, Code, Output) then begin
+      Log('AIRK could not start agent hook removal.');
+      Exit;
+    end;
+    if not HookRemovalComplete(Code, Output) then
+      Log('AIRK could not remove every agent hook entry (exit ' + IntToStr(Code) + ').');
+  except
+    Log('AIRK could not capture the hook removal report.');
+  end;
+end;
+
+function IsRecoveryFolder(const Rec: TFindRec; const Prefix: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if (Rec.Attributes and $410) <> $10 then Exit;
+  if (Length(Rec.Name) <> Length(Prefix) + 32) or
+    (Copy(Rec.Name, 1, Length(Prefix)) <> Prefix) then Exit;
+  for I := Length(Prefix) + 1 to Length(Rec.Name) do
+    if Pos(Rec.Name[I], '0123456789abcdef') = 0 then Exit;
+  Result := True;
+end;
+
+function MatchesUninstallDigest(const Path, Digest: String): Boolean;
+begin
+  Result := False;
+  if FileExists(Path) then begin
+    try
+      Result := CompareText(GetSHA256OfFile(Path), Digest) = 0;
+    except
+      Log('AIRK could not read a candidate recovery file at ' + Path);
+    end;
+  end;
+end;
+
+function FindRetainedUninstallInventory(const Root: String): String;
+var
+  Child: TFindRec;
+  Inventory: String;
+  Count: Integer;
 begin
   Result := '';
-  if ExpandConstant('{param:AIRKOPERATION|}') <> '' then
-    Result := ExpandConstant('{param:AIRKRECOVERYIMAGE|}');
-  if Result = '' then Result := InstalledBinary('service\airksvc.exe', '{#AirkBinarySHA}');
-  if (not FileExists(Result)) or (CompareText(GetSHA256OfFile(Result), '{#AirkBinarySHA}') <> 0) then
+  Count := 0;
+  if not FindFirst(Root + '\airk-setup-*', Child) then Exit;
+  try
+    repeat
+      Count := Count + 1;
+      if Count > 8192 then Exit;
+      if IsRecoveryFolder(Child, 'airk-setup-') then begin
+        Inventory := Root + '\' + Child.Name + '\payload-inventory.json';
+        if MatchesUninstallDigest(Inventory, '{#AirkInventorySHA}') then begin
+          Result := Inventory;
+          Exit;
+        end;
+      end;
+    until not FindNext(Child);
+  finally
+    FindClose(Child);
+  end;
+end;
+
+function FindRetainedUninstallSource: String;
+var
+  Outer: TFindRec;
+  Local, Root, Image: String;
+  Count: Integer;
+begin
+  Result := '';
+  Local := ExpandConstant('{localappdata}');
+  Count := 0;
+  if not FindFirst(Local + '\airk-setup-recovery-*', Outer) then Exit;
+  try
+    repeat
+      Count := Count + 1;
+      if Count > 8192 then Exit;
+      if IsRecoveryFolder(Outer, 'airk-setup-recovery-') then begin
+        Root := Local + '\' + Outer.Name;
+        Image := Root + '\airk-setup.exe';
+        if MatchesUninstallDigest(Image, '{#AirkBinarySHA}') then begin
+          RetainedUninstallInventory := FindRetainedUninstallInventory(Root);
+          if RetainedUninstallInventory <> '' then begin
+            Result := Image;
+            Exit;
+          end;
+        end;
+      end;
+    until not FindNext(Outer);
+  finally
+    FindClose(Outer);
+  end;
+end;
+
+function UninstallSourceImage: String;
+begin
+  RetainedUninstallInventory := '';
+  Result := ExpandConstant('{param:AIRKRECOVERYIMAGE|}');
+  if ExpandConstant('{param:AIRKOPERATION|}') = '' then begin
+    Result := ExpandConstant('{app}\service\airksvc.exe');
+    if DefinitelyMissing(Result) then
+      Result := FindRetainedUninstallSource
+    else
+      Result := InstalledBinary('service\airksvc.exe', '{#AirkBinarySHA}');
+  end else if Result = '' then
+    Result := InstalledBinary('service\airksvc.exe', '{#AirkBinarySHA}');
+  if (Result = '') or not MatchesUninstallDigest(Result, '{#AirkBinarySHA}') then
     RaiseException('The exact verified retained removal image is missing or changed; preserve the original recovery folder.');
 end;
 
@@ -1149,7 +1943,8 @@ begin
     RaiseException('The retained uninstall image changed.');
   Inventory := ExtractFileDir(Operation) + '\payload-inventory.json';
   if not FileExists(Inventory) then begin
-    SourceInventory := ExpandConstant('{app}\payload-inventory.json');
+    SourceInventory := RetainedUninstallInventory;
+    if SourceInventory = '' then SourceInventory := ExpandConstant('{app}\payload-inventory.json');
     if (not FileExists(SourceInventory)) or
       (CompareText(GetSHA256OfFile(SourceInventory), '{#AirkInventorySHA}') <> 0) then
       RaiseException('The original uninstall inventory is missing or changed; preserve the original recovery folder.');
@@ -1209,6 +2004,7 @@ end;
 function ShowSetupNotice(const Caption, Notice, ReportPath: String): Boolean;
 var
   Info: TNoticeMonitorInfo;
+  NoticeParent: HWND;
   Left, Top, Width, Height, MinWidth, MinHeight: Integer;
   Form: TSetupForm;
   Memo: TNewMemo;
@@ -1217,7 +2013,9 @@ begin
   Result := False;
   { MONITORINFO is 40 bytes on both Windows architectures. }
   Info.Size := 40;
-  if not GetMonitorInfoW(MonitorFromWindow(WizardForm.Handle, MONITOR_DEFAULTTONEAREST), Info) then Exit;
+  if IsUninstaller then NoticeParent := UninstallProgressForm.Handle
+  else NoticeParent := WizardForm.Handle;
+  if not GetMonitorInfoW(MonitorFromWindow(NoticeParent, MONITOR_DEFAULTTONEAREST), Info) then Exit;
 
   { ISCC 6.7.1 takes the initial client size, then initializes font scaling. }
   Form := CreateCustomForm(480, 300, True, True);
@@ -1302,6 +2100,48 @@ begin
     Result := 'Setup details are unavailable. See leftovers.txt beside the retained setup request if the report is available.';
 end;
 
+function CommandOnUserPath: Boolean;
+var
+  PathExists: Boolean;
+begin
+  Result := HasPathEntry(ReadUserPath(PathExists), UserPathEntry);
+end;
+
+procedure RetirePreviousManagementShortcut;
+var
+  Previous: String;
+  Shell, Shortcut: Variant;
+begin
+  { A previous installation can leave its icon after Keep or an in-place
+    update. Remove it only when its target, arguments and description
+    match the old Inno shortcut for this program folder. }
+  Previous := ExpandConstant('{userprograms}\AIRK Admin.lnk');
+  if not FileExists(Previous) then Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Shortcut := Shell.CreateShortcut(Previous);
+    if (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\bin\airk.exe')) = 0) and
+      (Shortcut.Arguments = 'open') and
+      (Shortcut.Description = 'Open the AIRK admin pages in your browser') then
+      if not DeleteFile(Previous) then
+        Log('The earlier AIRK shortcut could not be removed.');
+  except
+    Log('The earlier AIRK shortcut could not be reviewed.');
+  end;
+end;
+
+function SetupRecoveryInstruction(const Operation: String): String;
+var
+  Original: String;
+begin
+  Original := ExtractFileDir(Operation) + '\operation-request.json';
+  if not FileExists(Original) then Original := Operation;
+  if FileExists(Original) then
+    Result := 'Resume this exact installer with /SILENT /AIRKOPERATION="' + Original + '". Use the original locations and options.'
+  else
+    Result := 'Run the same Windows installer again to continue saved setup.';
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then begin
@@ -1309,11 +2149,20 @@ begin
       InstalledBinary('bin\airk.exe', '{#AirkCtlBinarySHA}');
       { The same operation and retained image complete after placed-image checks. }
       InstalledBinary('service\airksvc.exe', '{#AirkBinarySHA}');
-      if ((RecoveryOperation = '') or RecoveryCompletion) and
-        (RunSetup(PreflightImage(SetupOperation), SetupOperation, '') <> 0) then
-        RaiseException('AIRK Service files are installed, but setup did not complete:' + #13#10 +
-          SetupCompletionFailure(SetupOperation));
+      if (RecoveryOperation = '') or RecoveryCompletion then begin
+        if StartAfterSetup and not WizardSilent then
+          WizardForm.StatusLabel.Caption := 'Finishing setup and checking whether AIRK Service is ready...';
+        if CompleteSetup(PreflightImage(SetupOperation), SetupOperation) <> 0 then
+          RaiseException('AIRK Service files are installed, but setup did not complete:' + #13#10 +
+            SetupCompletionFailure(SetupOperation));
+      end;
+      { A closed native receipt can be resumed before Inno seals the operation. }
+      StaysStopped := FileExists(ExtractFileDir(SetupOperation) + '\stays-stopped.txt');
+      StartConfirmed := StartAfterSetup and not StaysStopped;
+      { Only now is it known whether AIRK accepted every new index. }
+      if IndexesAgain then ReadIndexOutcome(RecoveryField(SetupOperation, 'keeps-indexes'));
       AddOwnedUserPath;
+      CommandPathAvailable := CommandOnUserPath;
       { Inno has finalized and closed both uninstaller files before ssPostInstall. }
       if RunSetup(PreflightImage(SetupOperation),
         ExtractFileDir(SetupOperation) + '\operation-request.json', '--seal-inno') <> 0 then
@@ -1322,6 +2171,19 @@ begin
       if not SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('complete' + #10 + 'operation_sha256=' + GetSHA256OfFile(ExtractFileDir(SetupOperation) + '\operation-request.json') + #10), False) then
         RaiseException('AIRK could not retain its wrapper completion diagnostic.');
+      RetirePreviousManagementShortcut;
+      FinalizationSucceeded := True;
+      { The last required step is done, so the result can say so. }
+      if ResultTarget <> '' then
+        ResultUndelivered := (RunSetup(PreflightImage(SetupOperation),
+          ExtractFileDir(SetupOperation) + '\operation-request.json', '--report-complete') <> 0) or
+          not DeliverResult;
+      if ResultUndelivered then begin
+        Log('AIRK Service setup finished, but its result could not be written to ' + ResultTarget);
+        if not WizardSilent then
+          MsgBox('AIRK Service setup finished, but its result could not be written to ' + ResultTarget,
+            mbError, MB_OK);
+      end;
       if not WizardSilent then begin
         try
           ShowSetupLeftovers(SetupOperation);
@@ -1334,8 +2196,8 @@ begin
     except
       FinalizationFailed := True;
       FinalizationError := GetExceptionMessage + #13#10 + #13#10 +
-        'Recovery request and verified setup image: ' + SetupPrivateFolder + #13#10 +
-        'Resume this exact installer with --silent /AIRKOPERATION="' + ExtractFileDir(SetupOperation) + '\operation-request.json". Do not add location or option overrides.';
+        SetupRecoveryInstruction(SetupOperation);
+      ReportFailure(FinalizationError);
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('failed' + #10 + FinalizationError + #10), False);
       Log(FinalizationError);
@@ -1355,7 +2217,9 @@ end;
 
 function GetCustomSetupExitCode: Integer;
 begin
-  if FinalizationFailed then Result := 11 else Result := 0;
+  if FinalizationFailed then Result := 11
+  else if ResultUndelivered then Result := ResultUndeliveredExit
+  else Result := 0;
 end;
 
 { ---------- Uninstall: the setup role removes, Inno removes its files ---------- }
@@ -1375,10 +2239,23 @@ begin
   end;
 end;
 
-function PreviousRoot(const Name: String): String;
+function InstalledLocationSnapshot(const Image, Operation: String): String;
+var
+  Folder, ProgramDir, RegisteredProgram: String;
 begin
-  if not RegQueryStringValue(HKCU, AppKey, 'Inno Setup CodeFile: ' + Name, Result) then
-    Result := DefaultRoot;
+  ProgramDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  if not RegQueryStringValue(HKCU, AppKey, 'Inno Setup: App Path', RegisteredProgram) or
+     (CompareText(ProgramDir, RemoveBackslashUnlessRoot(RegisteredProgram)) <> 0) then
+    RaiseException('The registered Windows program folder does not match this AIRK uninstaller.');
+  Folder := ExtractFileDir(Operation);
+  if RunSetup(Image, Operation, '--project-installed-locations --installed-program ' +
+    QuoteArgument(ProgramDir) + ' --projection-dir ' + QuoteArgument(Folder)) <> 0 then
+    RaiseException(SetupFailure(Operation));
+  Result := FullLocationsJson(ReadScalar(Folder + '\installed-location-program.txt'),
+    ReadScalar(Folder + '\installed-location-data.txt'),
+    ReadScalar(Folder + '\installed-location-state.txt'),
+    ReadScalar(Folder + '\installed-location-cache.txt'),
+    ReadScalar(Folder + '\installed-location-logs.txt'));
 end;
 
 function RecoveryUninstallRequest(const Operation: String): String;
@@ -1457,17 +2334,102 @@ begin
   end;
 end;
 
+function ConfirmSavedUninstall(const Image, Operation: String): Boolean;
+var
+  Projection, Choice: String;
+begin
+  Projection := PrivateProjectionOperation(Operation);
+  if RunSetup(Image, Projection, '--recovery-field delete-indexes') <> 0 then
+    RaiseException(SetupFailure(Projection));
+  Choice := ReadText(ExtractFileDir(Projection) + '\recovery-delete-indexes.txt');
+  if Choice = 'keep' then Choice := 'Keep my indexes and settings'
+  else if Choice = 'purge' then Choice := 'Remove everything'
+  else RaiseException('Invalid saved uninstall choice.');
+  Result := MsgBox('Continue the previous AIRK uninstall with its saved choice: ' +
+    Choice + '?' + #13#10 + #13#10 + 'Your source files stay in place.', mbConfirmation, MB_YESNO) = IDYES;
+end;
+
+function PowerShellLiteral(const Value: String): String;
+var
+  I: Integer;
+begin
+  Result := #39;
+  for I := 1 to Length(Value) do begin
+    Result := Result + Value[I];
+    if (Value[I] = #39) or (Value[I] = #8216) or (Value[I] = #8217) or
+      (Value[I] = #8218) or (Value[I] = #8219) then
+      Result := Result + Value[I];
+  end;
+  Result := Result + #39;
+end;
+
+function UninstallRecoveryCommand(const Uninstaller, Operation, Image: String): String;
+begin
+  Result := '& ' + PowerShellLiteral(Uninstaller) + ' /VERYSILENT /SUPPRESSMSGBOXES /NORESTART ' +
+    PowerShellLiteral('/AIRKOPERATION=' + Operation) + ' ' +
+    PowerShellLiteral('/AIRKRECOVERYIMAGE=' + Image);
+end;
+
+procedure DiscardCancelledUninstallLeaves(const Folder: String);
+var
+  Entry: TFindRec;
+  Path: String;
+begin
+  if (GetFileAttributesW(Folder) and $410) <> $10 then Exit;
+  if not FindFirst(Folder + '\*', Entry) then Exit;
+  try
+    repeat
+      if (Entry.Attributes and $410) = 0 then begin
+        Path := Folder + '\' + Entry.Name;
+        if (GetFileAttributesW(Path) and $410) = 0 then
+          DeleteFile(Path);
+      end;
+    until not FindNext(Entry);
+  finally
+    FindClose(Entry);
+  end;
+end;
+
+procedure DiscardCancelledUninstallFolder;
+var
+  Entry: TFindRec;
+  Folder: String;
+begin
+  if PrivateFolder = '' then Exit;
+  ReleaseWrapperLease;
+  if (GetFileAttributesW(PrivateFolder) and $410) <> $10 then Exit;
+  if FindFirst(PrivateFolder + '\*', Entry) then begin
+    try
+      repeat
+        if IsRecoveryFolder(Entry, 'airk-setup-') or
+          ((Entry.Name = 'recovery-projection') and ((Entry.Attributes and $410) = $10)) then begin
+          Folder := PrivateFolder + '\' + Entry.Name;
+          DiscardCancelledUninstallLeaves(Folder);
+          if (GetFileAttributesW(Folder) and $410) = $10 then RemoveDir(Folder);
+        end;
+      until not FindNext(Entry);
+    finally
+      FindClose(Entry);
+    end;
+  end;
+  DiscardCancelledUninstallLeaves(PrivateFolder);
+  if not RemoveDir(PrivateFolder) then
+    Log('AIRK kept files it could not discard from its cancelled uninstall folder: ' + PrivateFolder);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Operation, Image, CompletionRequired, Projection, Backup, Deletion: String;
-  Handoff, Purge: Boolean;
+  Operation, Image, CompletionRequired, Projection, Backup, Deletion, Failure, Saved, Pristine, Field: String;
+  Locations, ProbeFolder, ProbeId: String;
+  Handoff, Purge, RemovalMayNeedResume, DiscoverRemoval, Cancelled: Boolean;
 begin
   if CurUninstallStep = usUninstall then begin
     Operation := ExpandConstant('{param:AIRKOPERATION|}');
     Handoff := Operation <> '';
     Purge := False;
-    if (not UninstallSilent) and (not Handoff) then
-      if not ChooseUninstallData(Purge) then Abort;
+    Cancelled := False;
+    RemovalMayNeedResume := Handoff;
+    DiscoverRemoval := (not Handoff) and (RetainedUninstallInventory <> '');
     try
       if UninstallSilent then begin
         Purge := UninstallFlag('/PURGE');
@@ -1477,42 +2439,122 @@ begin
       { A recovery handoff carries its already admitted original deletion scope. }
       if not Handoff then begin
         if Purge then Deletion := 'purge' else Deletion := 'keep';
-        Operation := WriteOperation('uninstall',
-          LocationsJson(RemoveBackslashUnlessRoot(ExpandConstant('{app}')),
-            PreviousRoot('DataRoot'), PreviousRoot('CacheRoot')),
-          '{#AirkInventorySHA}', Deletion, Purge, False, False);
+        ProbeId := NewOperationId;
+        ProbeFolder := NewOperationFolder(ProbeId);
+        Operation := WriteOperationAt(ProbeFolder + '\operation-preview.json', ProbeId, 'uninstall',
+          LocationsJson(RemoveBackslashUnlessRoot(ExpandConstant('{app}')), DefaultRoot, DefaultRoot),
+          '{#AirkInventorySHA}', Deletion, UnixMillis, Purge, False, False, False);
       end;
       if not FileExists(Operation) then RaiseException('The original uninstall operation is missing.');
-      UninstallOperationSHA := GetSHA256OfFile(Operation);
       Image := RetainedInstalledImage(Operation);
+      if DiscoverRemoval then begin
+        { The matched image and inventory were copied into the new private
+          folder and rehashed. Native setup verifies the original kit and
+          returns the exact admitted request, including its deletion choice. }
+        if RunSetup(Image, Operation, '--recovery-field inno-removal-request') <> 0 then
+          RaiseException(SetupFailure(Operation));
+        Saved := ReadText(ExtractFileDir(Operation) + '\recovery-inno-removal-request.txt');
+        if Saved = '' then RaiseException('AIRK could not locate the saved uninstall request.');
+        Operation := Saved;
+        Handoff := True;
+        RemovalMayNeedResume := True;
+      end else if not Handoff then begin
+        if UninstallSilent then Field := 'matching-inno-request' else Field := 'matching-inno-removal';
+        if RunSetup(Image, Operation, '--recovery-field ' + Field) <> 0 then
+          RaiseException(SetupFailure(Operation));
+        Saved := ReadText(ExtractFileDir(Operation) + '\recovery-' + Field + '.txt');
+        if Saved <> '' then begin
+          Operation := Saved;
+          Handoff := True;
+          RemovalMayNeedResume := True;
+        end else begin
+          if not UninstallSilent then begin
+            if not ChooseUninstallData(Purge) then begin
+              Cancelled := True;
+              Abort;
+            end;
+          end;
+          Locations := InstalledLocationSnapshot(Image, Operation);
+          if Purge then Deletion := 'purge' else Deletion := 'keep';
+          Operation := WriteOperationAt(ProbeFolder + '\operation.json', ProbeId, 'uninstall',
+            Locations, '{#AirkInventorySHA}', Deletion, UnixMillis, Purge, False, False, True);
+        end;
+      end;
+      UninstallOperationSHA := GetSHA256OfFile(Operation);
       AcquireWrapperLease(Image, Operation);
+      if Handoff and not UninstallSilent then
+        if not ConfirmSavedUninstall(Image, Operation) then begin
+          Cancelled := True;
+          Abort;
+        end;
       CompletionRequired := 'true';
+      Pristine := 'true';
       if Handoff then begin
         Projection := PrivateProjectionOperation(Operation);
         if RunSetup(Image, Projection, '--recovery-field completion-required') <> 0 then
           RaiseException(SetupFailure(Projection));
         CompletionRequired := ReadText(ExtractFileDir(Projection) + '\recovery-completion-required.txt');
+        if CompletionRequired = 'true' then begin
+          if RunSetup(Image, Projection, '--recovery-field removal-pristine') <> 0 then
+            RaiseException(SetupFailure(Projection));
+          Pristine := ReadText(ExtractFileDir(Projection) + '\recovery-removal-pristine.txt');
+        end else Pristine := 'false';
       end;
       if (CompletionRequired <> 'true') and (CompletionRequired <> 'false') then
         RaiseException('Invalid native removal recovery observation.');
-      MaintainHookEntries('remove');
-      if (CompletionRequired = 'true') and (RunSetup(Image, Operation, '') <> 0) then
-        RaiseException('AIRK Service uninstall did not complete; its files were preserved:' + #13#10 +
-          SetupFailure(Operation));
-      RemoveOwnedUserPath;
+      if (Pristine <> 'true') and (Pristine <> 'false') then
+        RaiseException('Invalid native removal preflight observation.');
+      if Pristine = 'true' then CheckOwnedUserPathRemoval;
+      RemovalMayNeedResume := True;
+      if (CompletionRequired = 'true') and (RunSetup(Image, Operation, '') <> 0) then begin
+        Failure := SetupFailure(Operation);
+        if Pos('removal_not_started:', Failure) = 1 then begin
+          RemovalMayNeedResume := False;
+          RaiseException(Trim(Copy(Failure, Length('removal_not_started:') + 1, Length(Failure))));
+        end;
+        RaiseException('AIRK Service uninstall stopped partway.' + #13#10 + Failure);
+      end;
+      RemoveAgentHooks;
+      try
+        RemoveOwnedUserPath;
+      except
+        Failure := 'AIRK kept the user PATH after uninstall. Review ' + PathOwnerFile + ': ' + GetExceptionMessage;
+        Log(Failure);
+        if not UninstallSilent then MsgBox(Failure, mbInformation, MB_OK);
+      end;
       Backup := ExtractFileDir(Operation) + '\operation-request.json';
       { Inno releases the launching uninstaller with exit 0 during tracked
         removal. Refuse here, while Abort can still preserve recovery. }
       if RunSetup(Image, Backup, '--finish-inno-removal') <> 0 then
         RaiseException('AIRK Service program cleanup did not complete.' + #13#10 + SetupFailure(Backup));
+      RetirePreviousManagementShortcut;
+      if UninstallSilent then begin
+        Saved := ReadSetupNotice(ExtractFileDir(Backup) + '\leftovers-summary.txt');
+        if Saved <> '' then Log(Saved);
+      end else begin
+        try
+          ShowSetupLeftovers(Backup);
+        except
+          Log('AIRK could not show the uninstall report: ' + GetExceptionMessage);
+        end;
+      end;
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('native-complete-wrapper-removal-pending' + #10 + 'operation_sha256=' + UninstallOperationSHA + #10), False);
     except
-      SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt', Utf8Encode('failed' + #10 + GetExceptionMessage + #10 +
-        'Resume the same original uninstaller with /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /AIRKOPERATION="' + RecoveryUninstallRequest(Operation) +
-        '" /AIRKRECOVERYIMAGE="' + Image + '". Preserve its matching EXE and DAT.' + #10), False);
-      Log(GetExceptionMessage);
-      if not UninstallSilent then MsgBox(GetExceptionMessage, mbError, MB_OK);
+      if Cancelled then begin
+        DiscardCancelledUninstallFolder;
+        Abort;
+      end;
+      Failure := GetExceptionMessage;
+      if RemovalMayNeedResume and (Image <> '') and FileExists(RecoveryUninstallRequest(Operation)) then
+        Failure := Failure + #13#10 + #13#10 +
+          'Preserve the original uninstaller EXE and DAT. Start the AIRK uninstaller again to continue the saved removal.' + #13#10 +
+          'You can also run this command in PowerShell. Wait until it finishes before running Setup again.' + #13#10 +
+          UninstallRecoveryCommand(ExpandConstant('{uninstallexe}'), RecoveryUninstallRequest(Operation), Image);
+      SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
+        Utf8Encode('failed' + #10 + Failure + #10), False);
+      Log(Failure);
+      if not UninstallSilent then MsgBox(RecoveryDialogText(Failure), mbError, MB_OK);
       { Abort stops Inno's tracked-file removal (pinned Inno 6.7.1). }
       Abort;
     end;

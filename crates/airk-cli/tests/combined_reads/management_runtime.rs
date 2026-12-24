@@ -1,77 +1,68 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Response-mode precedence through native control, editor I2 and HTTP MCP.
+//! The agent's result and argument validation across the native pipe and MCP.
 
 use super::super::*;
 
 #[tokio::test]
-async fn management_runtime_editor_response_default_yields_to_explicit_mode() -> Result<()> {
-    let fixture = Fixture::with_runtime_topology(false, 3, false, None, false, false, true)?;
+async fn agent_replies_ignore_legacy_headers_and_refuse_legacy_arguments() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
     let _service = fixture.start().await?;
-    set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
-    let scope = http::Scope::indexes([fixture.indexes[0]]);
-    let control = &fixture.control;
-    let mut full = McpSession::start_transport(
-        &fixture,
-        http::HttpMcpSession::start_with_mode(control, scope.clone(), Some("full"))?,
-    )?;
-    let mut terse = McpSession::start_transport(
-        &fixture,
-        http::HttpMcpSession::start_with_mode(control, scope, Some("terse"))?,
-    )?;
-    let mut editor = AgentParitySession::start(&fixture)?;
+    at_rest(&fixture, &[0]).await?;
     let index = fixture.indexes[0].to_string();
+    let mut full = McpSession::start_transport(http::HttpMcpSession::start_configured_with_mode(
+        &fixture.control,
+        &index,
+        Some("full"),
+    )?)?;
+    let mut terse = McpSession::start_transport(http::HttpMcpSession::start_configured_with_mode(
+        &fixture.control,
+        &index,
+        Some("terse"),
+    )?)?;
 
-    for (case, (tool, args)) in [
+    for (step, (tool, arguments)) in [
+        ("search", json!({"query":"wb_probe","kind":"definition"})),
         (
-            "find_code",
-            json!({"query":"wb_probe","kind":"definition","path":"api/probe.rs","reply_detail":"rich"}),
+            "related_code",
+            json!({"target":"wb_trace_leaf","focus":"callers"}),
         ),
-        ("related_code", json!({"target":"wb_probe"})),
     ]
     .into_iter()
     .enumerate()
     {
-        for (offset, mode) in [(0, "full"), (2, "terse")] {
-            let id = 20 + 4 * case as u64 + offset;
-            let (default_session, override_session) = if mode == "full" {
-                (&mut full, &mut terse)
-            } else {
-                (&mut terse, &mut full)
-            };
-            let mut explicit = args.clone();
+        let id = 20 + step as u64 * 4;
+        let full_reply = full.call_mcp(id, tool, arguments.clone())?;
+        let terse_reply = terse.call_mcp(id, tool, arguments.clone())?;
+        let complete = agent_parity_body(&full_reply["result"])?;
+        assert_eq!(agent_parity_body(&terse_reply["result"])?, complete);
+        assert_eq!(
+            agent_parity_body(&full.pipe(&fixture, tool, &arguments).await?)?,
+            complete
+        );
+        assert_eq!(complete["status"]["coverage"], "complete");
+        assert_eq!(
+            complete["status"]["members"][0]["index_id"],
+            json!(fixture.indexes[0])
+        );
+        for (offset, (session, mode)) in [(&mut full, "terse"), (&mut terse, "full")]
+            .into_iter()
+            .enumerate()
+        {
+            let mut explicit = arguments.clone();
             explicit["response_mode"] = json!(mode);
-            let label = format!("{tool} {mode}");
-            let overridden = override_session.request(
-                id,
-                "tools/call",
-                json!({"name":tool,"arguments":explicit}),
-            )?;
-            ensure!(overridden.get("error").is_none(), "{label}: {overridden}");
-            let overridden = &overridden["result"];
-            ensure!(overridden["isError"] != true, "{label}: {overridden}");
-            let native = override_session.pipe(&fixture, tool, &explicit).await?;
-            ensure!(native["isError"] != true, "{label}: {native}");
-            let native = body(&native)?;
-            assert_parity(&format!("{label} explicit MCP"), &native, &body(overridden)?)?;
-            let selected = default_session.request(
-                id + 1,
-                "tools/call",
-                json!({"name":tool,"arguments":args}),
-            )?;
-            ensure!(selected.get("error").is_none(), "{label}: {selected}");
-            let selected = &selected["result"];
-            ensure!(selected["isError"] != true, "{label}: {selected}");
-            assert_parity(&format!("{label} default MCP"), &native, &body(selected)?)?;
-
-            let invoked = editor.call(json!({"invoke":{
-                "argv":["tools","call",tool,"--index",index,"--args",explicit.to_string()],
-                "deadline_ms":15000
-            }}))?;
-            ensure!(invoked["status"] == "invoked" && invoked["exit_code"] == 0, "{invoked}");
-            let result: Value =
-                serde_json::from_str(invoked["stdout"].as_str().context("I2 stdout missing")?)?;
-            assert_parity(&format!("{label} I2"), &native, &body(&result)?)?;
+            let refusal = session.call_mcp(id + 1 + offset as u64, tool, explicit.clone())?;
+            http::assert_agent_argument_refused(&refusal, "response_mode")?;
+            let piped = session.pipe(&fixture, tool, &explicit).await?;
+            assert_eq!(
+                agent_parity_body(&piped)?,
+                agent_parity_body(&refusal["result"])?
+            );
         }
     }
+    http::assert_open_read_refused(&full.call_mcp(
+        98,
+        "find_code",
+        json!({"query":"wb_probe"}),
+    )?)?;
     Ok(())
 }

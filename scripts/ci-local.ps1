@@ -19,8 +19,7 @@ param(
     [ValidateSet('smoke', 'clients', 'install')][string[]]$Suites = @('smoke', 'clients', 'install'),
     [ValidateRange(0, 64)][int]$Load = 0,
     [switch]$SkipBuild,
-    [string]$RuntimeDir,
-    [string]$ModelSourceDirectory
+    [string]$RuntimeDir
 )
 $ErrorActionPreference = 'Stop'
 if (-not $Suites.Count) { throw 'At least one suite is required.' }
@@ -48,11 +47,6 @@ function Invoke-AirkTool {
 
 if (-not $SkipBuild) {
     # The build runs on all processors; only the measured checks are restricted.
-    $airkModelDirectory = if ($env:AIRK_BUNDLED_MODEL_DIR) { $env:AIRK_BUNDLED_MODEL_DIR } else { Join-Path $airkRoot 'target/local-vector-model' }
-    $airkModelArgs = @('-I', '-B', 'scripts/provision-local-model.py', '--destination', $airkModelDirectory)
-    if ($ModelSourceDirectory) { $airkModelArgs += @('--source-directory', (Resolve-Path -LiteralPath $ModelSourceDirectory).Path) }
-    if ((Invoke-AirkTool python $airkModelArgs (Join-Path $airkOutput 'model-inputs.log')) -ne 0) { throw 'Model input verification failed.' }
-    $env:AIRK_BUNDLED_MODEL_DIR = $airkModelDirectory
     # Use a fresh owned output; never delete an existing runtime to start a build.
     $airkRuntime = Join-Path $airkOutput 'runtime'
 
@@ -78,7 +72,7 @@ try {
             $started = Get-Date
             $code = switch ($suite) {
                 'smoke' { Invoke-AirkTool python @('scripts/check-service-clients.py', '--runtime-dir', $airkRuntime, '--cold-clients-only', '--report', (Join-Path $airkOutput "cold-$iteration.json")) $log }
-                'clients' { Invoke-AirkTool python @('scripts/check-service-clients.py', '--runtime-dir', $airkRuntime, '--files', '16', '--model', '--report', (Join-Path $airkOutput "clients-$iteration.json")) $log }
+                'clients' { Invoke-AirkTool python @('scripts/check-service-clients.py', '--runtime-dir', $airkRuntime, '--files', '16', '--report', (Join-Path $airkOutput "clients-$iteration.json")) $log }
                 'install' { Invoke-AirkTool python @('scripts/check-service-install.py', '--runtime', $airkRuntime) $log }
             }
             $results.Add([pscustomobject]@{ Iteration = $iteration; Suite = $suite; Passed = ($code -eq 0); Seconds = [math]::Round(((Get-Date) - $started).TotalSeconds, 1); Log = $log })

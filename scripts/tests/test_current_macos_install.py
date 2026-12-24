@@ -405,20 +405,65 @@ class CurrentMacInstallTests(unittest.TestCase):
             old={'instance':'a'*32,'process_id':123,'executable_sha256':'c'*64};new={'instance':'b'*32,'process_id':124}
             journey.health=Mock(side_effect=[old,new])
             stop={'record':{'request':{'expected_instance':'a'*32,'action':'stop','runtime':'c'*64}},'service_instance':'a'*32,'process_id':123}
-            journey.cli=Mock(side_effect=[stop,{'service':{'state':'not_running'}},{'observation':new}])
-            self.assertEqual(journey.lifecycle({}),new)
+            value={'version':'1.10.0'}
+            commands.run.side_effect=[{'schema':'airk.cli/1','ok':True,'command':'service '+action,'data':data} for action,data in (
+                ('stop',stop),('status',{'service':{'state':'not_running'}}),('start',{'observation':new}))]
+            self.assertEqual(journey.lifecycle(value),new)
             factory.assert_called_once_with(pid=123);observer.wait.assert_called_once_with(135)
-            self.assertEqual(journey.cli.call_args_list,[call('service','stop',timeout=125),call('service','status'),call('service','start')])
+            image=journey.locations['program']/DRIVER.CLI
+            self.assertEqual(commands.run.call_args_list,[
+                call([image,'service',action,'--json'],json_result=True,timeout=125) for action in ('stop','status','start')])
             self.assertTrue(commands.report['lifecycle']['exact_process_exit_event'])
+
+    def test_user_commands_follow_the_installed_version_and_refuse_a_failed_document(self):
+        data={'service':{'state':'running'}}
+        reply={'schema':'airk.cli/1','ok':True,'command':'service status','data':data}
+        for version in ('1.9.15','1.9.201'):
+            self.assertEqual(DRIVER.user_command(version,'service','status'),['--output','json','service','status'])
+            self.assertEqual(DRIVER.user_data(version,data,'service','status'),data)
+        for version in ('1.9.202','1.10.0'):
+            self.assertEqual(DRIVER.user_command(version,'service','status'),['service','status','--json'])
+            self.assertEqual(DRIVER.user_data(version,reply,'service','status'),data)
+            self.assertEqual(DRIVER.user_data(version,{**reply,'command':'version'},'version'),data)
+        for document in (data,{'schema':'airk.cli/1','ok':False,'command':'service status','error':{'code':'service_missing'}},
+                         {**reply,'command':'service stop'},{**reply,'schema':'airk.cli/2'},{**reply,'data':{}},{**reply,'data':[1]},
+                         {**reply,'error':{'code':'internal'}},
+                         {**reply,'ok':1}):
+            with self.subTest(document=document),self.assertRaisesRegex(ValueError,'did not answer'):
+                DRIVER.user_data('1.10.0',document,'service','status')
+
+    def test_storage_folders_follow_the_installed_version(self):
+        program=Path('/run/program');ident='c'*32
+        bases={role:Path('/run')/role for role in ('data','state','cache','logs')}
+        self.assertEqual(DRIVER.expected_locations('1.9.15',ident,program,bases),{'program':program,**bases})
+        for version,below in (('1.9.201',f'trim/{ident}/'),('1.9.202',f'trim/{ident}/state-3/'),('1.10.0',f'trim/{ident}/state-3/')):
+            with self.subTest(version=version):
+                self.assertEqual(DRIVER.expected_locations(version,ident,program,bases),{'program':program,
+                    'data':Path('/run/data')/(below+'data/indexes'),'state':Path('/run/state')/(below+'state/service'),
+                    'cache':Path('/run/cache')/(below+'cache/service'),'logs':Path('/run/logs')/(below+'logs/service')})
+
+    def test_an_upgrade_names_new_bases_only_when_the_storage_layout_changes(self):
+        for old,new,moved in ((None,'1.10.0',False),('1.9.15','1.10.0',True),('1.9.201','1.10.0',True),
+                              ('1.9.202','1.10.0',False),('1.9.14','1.9.15',False)):
+            with self.subTest(old=old,new=new),tempfile.TemporaryDirectory() as temporary:
+                out=Path(temporary);journey,commands,_,_=self.journey(out)
+                journey.active={'version':old} if old else None
+                commands.run.side_effect=ValueError('stop before any wrapper runs')
+                with self.assertRaisesRegex(ValueError,'stop before'):journey.install({'version':new,'mount':out/'mounted'})
+                argv=commands.run.call_args.args[0]
+                folder=lambda role:Path(argv[argv.index(f'--{role}-dir')+1])
+                self.assertEqual(folder('program'),out/'program')
+                for role in ('data','state','cache','logs'):
+                    self.assertEqual(folder(role),out/'storage'/new/role if moved else out/role)
 
     def test_unobserved_stop_never_restarts_or_claims_cleanup(self):
         with tempfile.TemporaryDirectory() as temporary:
             journey,commands,observer,_=self.journey(Path(temporary))
             journey.health=Mock(return_value={'instance':'a'*32,'process_id':123,'executable_sha256':'c'*64})
-            journey.cli=Mock(return_value={'record':{'request':{'expected_instance':'a'*32,'action':'stop','runtime':'c'*64}},'service_instance':'a'*32,'process_id':123})
+            journey.user=Mock(return_value={'record':{'request':{'expected_instance':'a'*32,'action':'stop','runtime':'c'*64}},'service_instance':'a'*32,'process_id':123})
             observer.wait.side_effect=ValueError('original deadline expired')
-            with self.assertRaisesRegex(ValueError,'deadline'):journey.lifecycle({})
-            journey.cli.assert_called_once_with('service','stop',timeout=125)
+            with self.assertRaisesRegex(ValueError,'deadline'):journey.lifecycle({'version':'1.10.0'})
+            journey.user.assert_called_once_with({'version':'1.10.0'},'service','stop',timeout=125)
             self.assertNotIn('lifecycle',commands.report)
 
     def test_original_reconciliation_never_changes_operation_or_claims_interrupted_recovery(self):
@@ -430,7 +475,7 @@ class CurrentMacInstallTests(unittest.TestCase):
             observation={'operation_id':'a'*32,'receipt':{'closed':True}}
             journey.installed=Mock(side_effect=[copy.deepcopy(observation),copy.deepcopy(observation)])
             journey.health=Mock(return_value={'instance':'b'*32,'process_id':123})
-            journey.cli=Mock(return_value={'op':'login_startup','login':{'supported':True,'registered':False}})
+            journey.user=Mock(return_value={'op':'login_startup','login':{'supported':True,'registered':False}})
             original=out/'original-request.json';original.write_bytes(b'retained original')
             with patch.object(DRIVER,'original_request',return_value=original):journey.install(value)
             self.assertEqual(commands.run.call_count,2)
@@ -443,7 +488,7 @@ class CurrentMacInstallTests(unittest.TestCase):
             out=Path(temporary);journey,commands,_,_=self.journey(out)
             commands.run.side_effect=ValueError('native admission outcome unknown')
             journey.installed=Mock();journey.cli=Mock()
-            with self.assertRaisesRegex(ValueError,'unknown'):journey.install({'mount':out/'mounted'})
+            with self.assertRaisesRegex(ValueError,'unknown'):journey.install({'version':'1.10.0','mount':out/'mounted'})
             commands.run.assert_called_once();journey.installed.assert_not_called();journey.cli.assert_not_called()
 
     def test_removal_needs_native_original_completion_not_just_pointer_absence(self):

@@ -72,14 +72,7 @@ fn activate_genesis(root: &Path, intent: &Intent, successor: bool) -> Result<()>
     let mut owner = CatalogGenesis::begin(service, producer.installer, operation)?;
     let mut receipt = owner.receipt()?;
     if receipt.authority_v1.is_none() {
-        if matches!(
-            receipt.stage,
-            GenesisStage::Admitted | GenesisStage::BackedUp | GenesisStage::Migrating
-        ) {
-            owner.backup()?;
-            owner.migrate()?;
-        }
-        owner.promote_authority_v1()?;
+        owner.initialize()?;
         receipt = owner.record_authority_v1_readiness(
             airk_kernel::service_broker::new_instance_id()?,
             &producer,
@@ -102,7 +95,6 @@ pub(in crate::runtime_install) fn activate_managed(
     origin: &airk_store::service::registry::catalog::genesis::ManagedGenesisOrigin,
     owner: &mut airk_store::service::registry::catalog::genesis::CatalogGenesis,
 ) -> Result<()> {
-    use airk_store::service::registry::catalog::genesis::GenesisStage;
     managed::catalog::verify_origin(authority, policy, origin)?;
     let producer = NativeProducer {
         root: authority.root,
@@ -118,14 +110,7 @@ pub(in crate::runtime_install) fn activate_managed(
         "managed Genesis origin changed"
     );
     if receipt.authority_v1.is_none() {
-        if matches!(
-            receipt.stage,
-            GenesisStage::Admitted | GenesisStage::BackedUp | GenesisStage::Migrating
-        ) {
-            owner.backup()?;
-            owner.migrate()?;
-        }
-        owner.promote_authority_v1()?;
+        owner.initialize()?;
         receipt = owner.record_authority_v1_readiness(
             airk_kernel::service_broker::new_instance_id()?,
             &producer,
@@ -257,12 +242,8 @@ impl AuthorityV1ReadinessProducer for NativeProducer<'_> {
             .arg(self.control())
             .arg("--nonce")
             .arg(expected.nonce.to_string());
-        match expected.basis {
-            AuthorityV1Basis::FreshGenesis { operation, .. } => {
-                probe.arg("--operation").arg(operation.to_string());
-            }
-            AuthorityV1Basis::LegacyUpgrade { .. } => bail!(CATALOG_UPGRADE_UNSUPPORTED),
-        }
+        let AuthorityV1Basis::FreshGenesis { operation, .. } = expected.basis;
+        probe.arg("--operation").arg(operation.to_string());
         let result = capture(self.control(), probe, 16384, Duration::from_secs(30))?;
         self.candidate()?;
         require_success(&result, "native authority candidate probe failed")?;

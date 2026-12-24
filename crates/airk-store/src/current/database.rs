@@ -128,7 +128,7 @@ fn validate_owned_owner(directory: &Path, owner: Owner) -> Result<Owner> {
     }
     ensure!(
         owner.version == super::wal::version(directory),
-        "incompatible collection format; run airk index --full (or Rebuild in the extension) to rebuild for SQLite FTS5 in 1.3.0"
+        "incompatible collection format; rebuild this index in AIRK Management"
     );
     Ok(owner)
 }
@@ -145,7 +145,7 @@ pub(super) fn legacy_retirement_scope(directory: &Path) -> Result<CurrentScope> 
 fn read_owner_any(directory: &Path) -> Result<Owner> {
     let path = directory.join(OWNER_FILE);
     let metadata = fs::symlink_metadata(&path)
-        .context("current ownership header missing; run airk index --full")?;
+        .context("current ownership header missing; rebuild this index in AIRK Management")?;
     ensure!(
         metadata.is_file() && !metadata.file_type().is_symlink() && metadata.len() <= 65_536,
         "invalid current ownership header"
@@ -341,7 +341,7 @@ pub(crate) fn plain_database(path: &Path) -> Result<()> {
             );
             ensure!(
                 suffix == "-journal",
-                "current database uses unsupported WAL state; rebuild with airk index --full"
+                "current database uses unsupported WAL state; rebuild this index in AIRK Management"
             );
         }
     }
@@ -358,7 +358,7 @@ pub(crate) fn require_version(connection: &Connection) -> Result<()> {
                 .and_then(|path| Path::new(path).parent())
                 .map_or(DATABASE_VERSION, super::wal::version)
             && application == APPLICATION_ID,
-        "obsolete current index format; run airk index --full to rebuild for SQLite FTS5"
+        "obsolete current index format; rebuild this index in AIRK Management"
     );
     let page: i64 = connection.pragma_query_value(None, "page_size", |r| r.get(0))?;
     ensure!(

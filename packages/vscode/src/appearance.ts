@@ -1,41 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
+//! The appearance setting of AIRK in VS Code. It applies to every window of this
+//! user and is kept apart from the browser's choice.
 import * as vscode from 'vscode';
-import type { AppearanceMode } from './appearanceAssets';
+import { APPEARANCES, type Appearance } from './views/protocol';
 
-const setting = 'appearance';
-
-export function currentAppearance(): AppearanceMode {
-    return vscode.workspace.getConfiguration('airk').get(setting) === 'light' ? 'light' : 'dark';
+export function appearanceOf(value: unknown): Appearance {
+    return APPEARANCES.find(item => item === value) ?? 'editor';
 }
-
-/** The global user setting is authoritative across all extension views. */
-export function bindAppearance(webview: Pick<vscode.Webview, 'postMessage'>) {
-    let ready = false;
-    const refresh = () => {
-        if (ready) void webview.postMessage({ type: 'appearance.state', mode: currentAppearance() });
-    };
-    const subscription = vscode.workspace.onDidChangeConfiguration(event => {
-        if (event.affectsConfiguration('airk.appearance')) refresh();
-    });
-    const receive = (input: unknown): boolean => {
-        if (!input || typeof input !== 'object' || Array.isArray(input)) return false;
-        const message = input as Record<string, unknown>;
-        const keys = Object.keys(message).length;
-        if (message.type === 'appearance.ready' && keys === 1) {
-            ready = true;
-            refresh();
-            return true;
-        }
-        if (message.type !== 'appearance.set' || keys !== 2 || (message.mode !== 'dark' && message.mode !== 'light')) return false;
-        if (ready) void saveAppearance(message.mode).finally(refresh);
-        return true;
-    };
-    return { receive, refresh, dispose() { ready = false; subscription.dispose(); } };
+export function currentAppearance(): Appearance {
+    return appearanceOf(vscode.workspace.getConfiguration('airk').get('appearance'));
 }
-
-async function saveAppearance(mode: AppearanceMode): Promise<void> {
+export async function saveAppearance(value: Appearance): Promise<void> {
     try {
-        await vscode.workspace.getConfiguration('airk').update(setting, mode, vscode.ConfigurationTarget.Global);
+        await vscode.workspace.getConfiguration('airk').update('appearance', value === 'editor' ? undefined : value, vscode.ConfigurationTarget.Global);
     } catch {
         void vscode.window.showErrorMessage('AIRK could not save the appearance setting.');
     }

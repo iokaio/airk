@@ -238,13 +238,13 @@ mod tests {
     }
 
     #[test]
-    fn native_page_table_and_worksheet_boundaries_never_merge() -> Result<()> {
-        let mut p = payload("Original page.\nOriginal table row.\nOriginal worksheet row.\n");
+    fn native_slide_table_and_worksheet_boundaries_never_merge() -> Result<()> {
+        let mut p = payload("Original slide.\nOriginal table row.\nOriginal worksheet row.\n");
         p.extraction_method = "original-native-fixture".into();
         let first = p.text.find("Original table").unwrap();
         let second = p.text.find("Original worksheet").unwrap();
         p.chunks = vec![
-            hint(0, first, DocumentLocation::Page { number: 7 }),
+            hint(0, first, DocumentLocation::Slide { number: 7 }),
             hint(
                 first,
                 second,
@@ -270,18 +270,21 @@ mod tests {
     }
 
     #[test]
-    fn split_native_page_retains_original_page_label() -> Result<()> {
-        let mut p = payload(&"Original page evidence.\n".repeat(400));
+    fn split_native_slide_retains_its_original_label() -> Result<()> {
+        let mut p = payload(&"Original slide evidence.\n".repeat(400));
         p.extraction_method = "pdf-text-layer".into();
-        p.chunks
-            .push(hint(0, p.text.len(), DocumentLocation::Page { number: 42 }));
+        p.chunks.push(hint(
+            0,
+            p.text.len(),
+            DocumentLocation::Slide { number: 42 },
+        ));
         let chunks = partition(&p, &[])?;
         assert_partition(&p, &chunks);
         assert!(chunks.len() > 1);
         assert!(
             chunks
                 .iter()
-                .all(|chunk| chunk.location == DocumentLocation::Page { number: 42 })
+                .all(|chunk| chunk.location == DocumentLocation::Slide { number: 42 })
         );
         Ok(())
     }

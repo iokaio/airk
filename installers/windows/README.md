@@ -1,10 +1,28 @@
 # AIRK standalone Windows installer
 
-The Inno Setup package contains the verified AIRK service/client payload,
-bundled models and legal notices. It installs per user without elevation.
+The Inno Setup package contains the verified AIRK service and client payload
+and legal notices. It installs per user without elevation.
 The packaged service's native setup role owns the installation transaction;
 Inno passes the reviewed operation, places the payload, and completes that same
-operation. The package does not install VS Code or a VSIX.
+operation. The package does not install VS Code or a VSIX. The Windows VSIX
+contains this same signed installer and starts it with the unattended options
+below.
+
+Setup shows the installation guide before it changes anything. The text comes
+from [installers/guide](../guide/README.md).
+
+## Reuse, repair and unattended review
+
+When the same release is installed and healthy, Setup offers **Reuse**, which
+changes nothing, and **Repair**, which places the program files again. A damaged
+copy goes straight to repair, and the review page names the first damaged file.
+
+Unattended callers add these to `--silent`: `/AIRKREVIEW=1` reports the action
+and changes nothing, `/AIRKAPPROVE=<action>` runs only if Setup still offers that
+action, and `/AIRKRESULT=<absolute file>` receives the native result in a new
+file. Setup stops with `setup_action_changed` when the approved action no longer
+applies. Exit code 13 means that setup finished but could not write the result.
+[Wrapper contract](../CONTRACT.md#review-approval-and-result)
 
 After native setup succeeds, the package adds its owned `bin` directory to the
 current user's `PATH`, making the canonical `airk.exe` available in new
@@ -17,6 +35,30 @@ literal `REG_SZ` expands variables. Inno Setup broadcasts the environment change
 already-running terminals keep their inherited environment. A terminal opened
 from an application that has not refreshed its environment can require restarting
 that application first.
+
+## Upgrading an existing 1.9 installation
+
+Setup keeps the verified program folder. It creates fresh index data,
+service state, cache and log folders under `trim` in the selected parent
+folders. The previous data stays in its original folders. To find the exact
+paths after setup, run `airk doctor --json` and look under `data.location`. Open
+AIRK Management and approve source folders to rebuild indexes. Review MCP
+access separately. Repairing a 1.10 installation uses its recorded folders.
+
+Windows Settings removal uses the current installation's verified storage
+locations. To resume an interruption, use the original installer and the
+recovery request named in its diagnostic.
+
+## Installing again after "Keep my indexes and settings"
+
+Setup finds the folders of the last uninstall that kept them and uses them
+again, also with silent Setup. The review names the folders before anything
+changes. Give other base folders on the location page, or `/DATA=` and
+`/CACHE=`, to start with empty storage. The kept folders then stay as they are.
+An index with an older format is indexed again, which replaces its old files.
+Data that this version cannot use stays in its folders, and Setup starts with new
+storage: add your folders again.
+[Rules](../../crates/airk-service/src/setup_role/CONTRACT.md#which-kept-data-windows-setup-uses)
 
 ## CLI alias choice
 
@@ -56,6 +98,8 @@ before setup and uninstall; modified executables are not launched.
 
 In the signed 1.9 installer, Inno can hold `unins000.dat` open during final cleanup. Keep preserves indexes and settings. If setup reports `kept_program_cleanup_incomplete`, follow the [Windows cleanup instructions](../../docs/campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use).
 
+On 1.10.0, if uninstall reports `inno_program_cleanup_incomplete`, start the AIRK uninstaller again and let the saved removal finish before you run Setup. See the [1.10.0 known issues](../../docs/releases/release-1.10.0.md#known-issues).
+
 `scripts/package-standalone-windows.py` verifies the explicit **Inno Setup 6.7.1**
 compiler from the [data-only provisioner](../../scripts/inno-setup/README.md)
 at prepare, build and record. The installer receipt binds the authenticated
@@ -77,5 +121,5 @@ The [Abort contract](https://jrsoftware.org/ishelp/topic_isxfunc_abort.htm) and
 pinned [6.7.1 uninstall event ordering](https://github.com/jrsoftware/issrc/blob/is-6_7_1/Projects/Src/Setup.Uninstall.pas)
 define the failure-preserving post-confirmation boundary.
 
-The repository includes static lifecycle/PATH and mocked packaging/signing tests. Rehearsal `49071014250` built and signed the Windows runtime, uninstaller and installer. The download check verified the published installer’s Authenticode signature and matched the portable archive to the candidate. For installed lifecycle cases and their limits, see the [installed evidence](../../docs/releases/release-1.9.0.md#validation) and [publication record](../../docs/releases/release-1.9.0.md#publication-2026-12-13).
-Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with candle. The Windows installer includes the signed service executable. [Embedded CPU models](../../docs/product/indexing/embedded-models.md)
+The repository includes static lifecycle/PATH and mocked packaging/signing tests. Rehearsal `49071014250` built and signed the Windows runtime, uninstaller and installer. The download check verified the published installer’s Authenticode signature and matched the portable archive to the candidate. For installed lifecycle cases and their limits, see the [installed evidence](../../docs/releases/release-1.9.0.md#validation) and [publication record](../../docs/releases/release-1.9.0.md#publication-2026-12-13). These links describe the 1.9.0 publication. Record the 1.10.0 installed evidence with the [1.10.0 release](../../docs/releases/release-1.10.0.md).
+The Windows installer includes the signed service executable.

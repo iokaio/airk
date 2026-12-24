@@ -1,0 +1,105 @@
+{
+  "description": "The service's answer to a Management review, or its confirmation, that names an older revision of the catalog (decision 155). The owner is the test a_review_of_an_older_catalog_says_that_the_catalog_changed in crates/airk-cli/tests/catalog_management/stale_reviews.rs, which compares this file with a running service.",
+  "answers": [
+    {
+      "review": "rename_project",
+      "operation": "catalog.preview",
+      "status": 409,
+      "error": {
+        "class": "refused",
+        "code": "catalog_revision_changed",
+        "retryable": false
+      }
+    },
+    {
+      "review": "delete_project",
+      "operation": "catalog.preview",
+      "status": 409,
+      "error": {
+        "class": "refused",
+        "code": "catalog_revision_changed",
+        "retryable": false
+      }
+    },
+    {
+      "review": "set_project_defaults",
+      "operation": "catalog.preview",
+      "status": 409,
+      "error": {
+        "class": "refused",
+        "code": "catalog_revision_changed",
+        "retryable": false
+      }
+    },
+    {
+      "review": "create_group",
+      "operation": "catalog.preview",
+      "status": 409,
+      "error": {
+        "class": "refused",
+        "code": "catalog_revision_changed",
+        "retryable": false
+      }
+    },
+    {
+      "review": "rename_index",
+      "operation": "catalog.preview",
+      "status": 409,
+      "error": {
+        "class": "refused",
+        "code": "catalog_revision_changed",
+        "retryable": false
+      }
+    },
+    {
+      "review": "add_root",
+      "operation": "catalog.source_draft",
+      "status": 409,
+      "error": {
+        "class": "refused",
+        "code": "catalog_revision_changed",
+        "retryable": false
+      }
+    },
+    {
+      "review": "retire_index",
+      "operation": "catalog.source_draft",
+      "status": 409,
+      "error": {
+        "class": "refused",
+        "code": "catalog_revision_changed",
+        "retryable": false
+      }
+    },
+    {
+      "review": "index_setup",
+      "operation": "catalog.index_setup_draft",
+      "status": 409,
+      "error": {
+        "class": "refused",
+        "code": "catalog_revision_changed",
+        "retryable": false
+      }
+    },
+    {
+      "review": "rename_project",
+      "operation": "catalog.apply",
+      "status": 409,
+      "error": {
+        "class": "refused",
+        "code": "catalog_revision_changed",
+        "retryable": false
+      }
+    },
+    {
+      "review": "delete_project",
+      "operation": "catalog.apply",
+      "status": 409,
+      "error": {
+        "class": "refused",
+        "code": "catalog_revision_changed",
+        "retryable": false
+      }
+    }
+  ]
+}

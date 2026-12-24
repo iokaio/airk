@@ -495,6 +495,7 @@ pub(super) fn capture(root: &Path, intent: &Intent, guard: &Quiescence) -> Resul
     airk_store::service::registry::ServiceRegistry::recover_wal_after_stop(&guard._service)?;
     let mut envelope = read(root)?.context("upgrade journal missing")?;
     binding(&envelope.journal, root, intent)?;
+    require_fence_for_captured_packet(&intent.control, operation.parse()?)?;
     let path = root.join(name(operation)?);
     if exists(&path)? {
         let bytes = read_bounded(&path, MAX_CHECKPOINT)?;
@@ -658,6 +659,27 @@ pub(super) fn reattach_legacy_rollback(root: &Path, intent: &mut Intent) -> Resu
 
 /// New predecessors acknowledge actual durable work and native model completion
 /// while still alive. Old versions use only the explicitly named exit adapter.
+fn require_prepared_fence(
+    control: &Path,
+    operation: airk_core::identity::Incarnation,
+) -> Result<()> {
+    ensure!(
+        airk_host::checkpoint_fence::fence_operation(control)? == Some(operation),
+        "native_checkpoint_expired: admission reopened after preparation; review the activation again"
+    );
+    Ok(())
+}
+
+fn require_fence_for_captured_packet(
+    control: &Path,
+    operation: airk_core::identity::Incarnation,
+) -> Result<()> {
+    if exists(&control.join(airk_host::checkpoint_packet::packet_name(operation)))? {
+        require_prepared_fence(control, operation)?;
+    }
+    Ok(())
+}
+
 pub(super) async fn prepare_graceful(root: &Path, intent: &Intent) -> Result<()> {
     let Some(operation) = &intent.checkpoint else {
         return Ok(());
@@ -668,6 +690,7 @@ pub(super) async fn prepare_graceful(root: &Path, intent: &Intent) -> Result<()>
     let saved = read(root)?.context("upgrade journal missing")?;
     binding(&saved.journal, root, intent)?;
     if saved.journal.checkpoint_sha256.is_some() {
+        require_fence_for_captured_packet(&intent.control, operation.parse()?)?;
         return verify(root, intent);
     }
     // Native Ready may have committed before the temporary installer exited.
@@ -677,6 +700,7 @@ pub(super) async fn prepare_graceful(root: &Path, intent: &Intent) -> Result<()>
         .control
         .join(airk_host::checkpoint_packet::packet_name(operation_id));
     if exists(&packet_path)? {
+        require_prepared_fence(&intent.control, operation_id)?;
         let digest = airk_host::checkpoint_packet::packet_digest(&intent.control, operation_id)?;
         let packet =
             airk_host::checkpoint_packet::read_packet(&intent.control, operation_id, digest)?;
@@ -693,7 +717,7 @@ pub(super) async fn prepare_graceful(root: &Path, intent: &Intent) -> Result<()>
             "saved native checkpoint changed approved image bindings"
         );
         let observation = airk_core::service_checkpoint::UpgradeCheckpointObservation {
-            schema: 1,
+            schema: packet.schema,
             operation_id,
             service_instance: packet.service_instance,
             execution_sha256: packet.execution_sha256,
@@ -703,7 +727,7 @@ pub(super) async fn prepare_graceful(root: &Path, intent: &Intent) -> Result<()>
             sealed_workers: packet.workers.len(),
             state_sha256: Some(packet.state.digest()?),
             native_packet_sha256: Some(digest),
-            provider: Some(packet.provider),
+            provider: packet.provider,
             blocked_code: None,
             blocked_details: None,
         };

@@ -1,5 +1,11 @@
 # One AIRK MCP connection
 
+In AIRK 1.10.0 the resident endpoint advertises `project_overview`, `search`, `read_source`, `map_change`, `related_code` and `airk_help`. Use the [MCP tool guide](mcp.md) and the [agent setup guide](../setup/agent-integration.md) for current operation.
+
+## Earlier unified catalogs
+
+The descriptions below record earlier wire contracts and development checkpoints.
+
 P7 adds explicit reviewed combined sessions, unique-index execution, shared
 budgets and complete member-qualified results. [Combined-read contracts](combined-reads.md)
 record selectors, discovery, publication vectors, plan verification and the
@@ -35,7 +41,7 @@ records defaults, legacy conflicts and per-step plan selection.
 
 
 
-The service advertises six tools to coding agents. The table below describes the wider native read catalog available through the CLI. Use `airk tools` to inspect it.
+The table records the earlier native operations catalog, which was available through `airk tools`.
 
 | Tool | Description |
 
@@ -51,7 +57,7 @@ The service advertises six tools to coding agents. The table below describes the
 
 | `capabilities` | Describe extraction adapters and supported evidence capabilities. |
 
-| `search_passages` | Search indexed code/documents and return bounded, cited lexical, vector or hybrid evidence. |
+| `search_passages` | Search indexed code/documents and return bounded, cited lexical evidence. |
 
 | `read_indexed_range` | Read an indexed line range with its revision and source identity. |
 
@@ -135,7 +141,7 @@ Every other public tool, including `file_info`, keeps its name.
 
 ## What MCP offers
 
-Coding agents can discover and call `find_code`, `related_code`, `read_document`, `trail_query`, `read_work` and `airk_help`. The native owner is `airk_core::tool_names::MCP_TOOLS`. Other native reads remain available to local clients. An MCP call outside the advertised catalog returns `UNKNOWN_TOOL`.
+Coding agents can discover and call `project_overview`, `search`, `read_source` and `airk_help`. The native owner is `airk_core::tool_names::MCP_TOOLS`. Other native reads remain available to local clients. An MCP call outside the advertised catalog returns `UNKNOWN_TOOL`.
 
 The schemas MCP advertises carry no scope argument (`project`, `project_ids`,
 `index_ids`, `index_set_ids`, `workspace`, `member_availability`,
@@ -154,7 +160,7 @@ refused once that publication is superseded.
 
 
 
-Use `find_code` to locate definitions, uses or a passage. Follow a symbol or change with `related_code`, and use `read_document` for indexed text and its original document locations. Retain each result’s scope, citation and indexed revision.
+The 1.9 workflow used `find_code` to locate definitions, uses and passages, `related_code` to follow a symbol or change, and `read_document` to inspect indexed documents. Keep the scope, citation and revision with the result.
 
 
 

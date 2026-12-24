@@ -15,8 +15,10 @@ The starting list presents native OS drive roots as opaque shortcuts. It applies
 lexical reserved-path refusal but never opens or canonicalizes those roots;
 disconnected/network drives cannot consume a control request's frame deadline
 merely by appearing in the inventory. A displayed shortcut grants no source or
-folder access. Home and installation-data shortcuts retain native canonical
-privacy checks. Explicitly selecting any folder, including a drive root or
+folder access. The serving copy's data folder is tagged as AIRK data in the
+starting list and when browsed. For portable AIRK this is the private data
+folder inside the verified package. Home and data shortcuts retain native
+canonical privacy checks. Explicitly selecting any folder, including a drive root or
 alias, retains the ordinary canonical reserved-path and ancestor/link checks.
 
 Pure observer regressions prove that drive presentation makes no native folder

@@ -9,27 +9,48 @@
 //! digest check still decides whether the reviewed draft is current.
 use super::Dispatch;
 use airk_core::{
-    catalog_management::{CatalogEntity, CatalogItem, ConfirmationTarget, plan_confirmation_text},
+    catalog_management::{
+        CatalogEntity, CatalogItem, CatalogRevisionChanged, ConfirmationTarget,
+        plan_confirmation_text,
+    },
     index_catalog::CatalogRevision,
     service::{ControlMethod, ControlResponse},
 };
 use airk_endpoint::admin_contract::{AdminCode, Confirmation, MAX_CONFIRM_TEXT_BYTES};
+
+/// Why the call was not sent: a refusal of this plane, or the answer of the
+/// native read that the confirmation depends on.
+pub(super) enum Refused {
+    Admin(AdminCode),
+    Native(Box<ControlResponse>),
+}
+impl From<AdminCode> for Refused {
+    fn from(code: AdminCode) -> Self {
+        Self::Admin(code)
+    }
+}
 
 /// The current display name of a catalog entity at `revision`.
 async fn entity_name(
     dispatch: &Dispatch,
     entity: CatalogEntity,
     revision: CatalogRevision,
-) -> Result<String, AdminCode> {
+) -> Result<String, Refused> {
     let response = dispatch(ControlMethod::CatalogDetail {
         entity: entity.clone(),
         expected_catalog_revision: Some(revision),
     })
     .await
     .map_err(|_| AdminCode::AdminInternal)?;
-    // A stale revision or a retired target leaves nothing to confirm against.
-    let ControlResponse::CatalogDetail { detail, .. } = response else {
-        return Err(AdminCode::AdminConfirmationMismatch);
+    let detail = match response {
+        ControlResponse::CatalogDetail { detail, .. } => detail,
+        // The reviewed catalog is gone. The typed name may well be right, so the
+        // page is told what happened and can prepare the review again.
+        ControlResponse::Failure { ref code } if code == CatalogRevisionChanged::CODE => {
+            return Err(Refused::Native(Box::new(response)));
+        }
+        // A retired target leaves nothing to confirm against.
+        _ => return Err(AdminCode::AdminConfirmationMismatch.into()),
     };
     match (entity, detail.item) {
         (CatalogEntity::Project { id }, Some(CatalogItem::Project(project)))
@@ -40,7 +61,7 @@ async fn entity_name(
         (CatalogEntity::Index { id }, Some(CatalogItem::Index(index))) if index.id == id => {
             Ok(index.name)
         }
-        _ => Err(AdminCode::AdminConfirmationMismatch),
+        _ => Err(AdminCode::AdminConfirmationMismatch.into()),
     }
 }
 
@@ -49,7 +70,7 @@ async fn expected(
     dispatch: &Dispatch,
     rule: Confirmation,
     method: &ControlMethod,
-) -> Result<Option<String>, AdminCode> {
+) -> Result<Option<String>, Refused> {
     match (rule, method) {
         (Confirmation::CatalogTarget, ControlMethod::CatalogApply { request, .. }) => {
             let revision = request.expected_catalog_revision;
@@ -77,16 +98,16 @@ async fn expected(
                 .await
                 .map_err(|_| AdminCode::AdminInternal)?;
             let ControlResponse::StorageInventory { inventory } = response else {
-                return Err(AdminCode::AdminConfirmationMismatch);
+                return Err(AdminCode::AdminConfirmationMismatch.into());
             };
             inventory
                 .locations
                 .into_iter()
                 .find(|location| location.kind == *kind)
                 .map(|location| Some(location.path))
-                .ok_or(AdminCode::AdminConfirmationMismatch)
+                .ok_or(AdminCode::AdminConfirmationMismatch.into())
         }
-        _ => Err(AdminCode::AdminMalformedRequest),
+        _ => Err(AdminCode::AdminMalformedRequest.into()),
     }
 }
 
@@ -96,13 +117,13 @@ pub(super) async fn check(
     rule: Confirmation,
     method: &ControlMethod,
     text: Option<&str>,
-) -> Result<(), AdminCode> {
+) -> Result<(), Refused> {
     if text.is_some_and(|text| text.len() > MAX_CONFIRM_TEXT_BYTES) {
-        return Err(AdminCode::AdminMalformedRequest);
+        return Err(AdminCode::AdminMalformedRequest.into());
     }
     match expected(dispatch, rule, method).await? {
         None => Ok(()),
         Some(name) if text == Some(name.as_str()) => Ok(()),
-        Some(_) => Err(AdminCode::AdminConfirmationMismatch),
+        Some(_) => Err(AdminCode::AdminConfirmationMismatch.into()),
     }
 }

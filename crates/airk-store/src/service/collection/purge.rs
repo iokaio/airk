@@ -4,6 +4,9 @@ use super::*;
 use crate::service::ProjectLease;
 use crate::service::data_scope::CleanBreakNamespaceOwner;
 use airk_core::service::ProjectRegistration;
+use held::{HeldDirectories, reached};
+
+pub(super) mod held;
 
 const CLEAN_BREAK_RETIREMENT: &str = "clean-break-retirement.json";
 const MAX_RETIRED_METADATA: usize = 64;
@@ -292,7 +295,9 @@ impl Collection {
             let retirement: CleanBreakRetirement = json(&marker)?;
             return finish_clean_break_metadata(&directory, registration, &retirement);
         }
-        if !Self::purge_removed_turn_mode(registration, lease, namespace)? {
+        if let Some(held) = Self::admit_removed(registration, lease)?
+            && !Self::purge_held_turn_mode(registration, held, namespace)?
+        {
             return Ok(false);
         }
         if !directory.try_exists()? {
@@ -342,7 +347,7 @@ impl Collection {
             use crate::store_fs::SetupDirectory;
             // The complete namespace capability already owns exclusive lifecycle
             // and all credit ledgers. A disposal receipt must not reserve new
-            // work or recursively acquire those same quota/relocation locks.
+            // work or recursively acquire those same quota locks.
             let target = SetupDirectory::open_canonical(&directory)?;
             write_exact(
                 &target,
@@ -355,55 +360,123 @@ impl Collection {
         finish_clean_break_metadata(&directory, registration, &retirement)
     }
 
+    /// Deletes a bounded part of an admitted collection. The directories stay
+    /// held from its admission to its last deletion.
+    pub(crate) fn purge_held_turn(
+        registration: &ProjectRegistration,
+        held: HeldDirectories,
+    ) -> Result<bool> {
+        Self::purge_held_turn_mode(registration, held, None)
+    }
+
+    #[cfg(test)]
     pub(crate) fn purge_removed_turn(
         registration: &ProjectRegistration,
         lease: &ProjectLease,
     ) -> Result<bool> {
-        Self::purge_removed_turn_mode(registration, lease, None)
+        Self::admit_removed(registration, lease)?
+            .map_or(Ok(true), |held| Self::purge_held_turn(registration, held))
     }
 
-    fn purge_removed_turn_mode(
+    /// Holds the collection directory of a removal once its owner record, or
+    /// what an interrupted removal leaves of it, names this registration.
+    /// `None` means that no directory is left.
+    pub(crate) fn admit_removed(
         registration: &ProjectRegistration,
         lease: &ProjectLease,
-        namespace: Option<&CleanBreakNamespaceOwner<'_>>,
-    ) -> Result<bool> {
+    ) -> Result<Option<HeldDirectories>> {
         ensure!(
             lease.identity().0 == registration.binding,
             "foreign removal lease"
         );
-        let directory = Path::new(&registration.data_root)
-            .join("collections-1.4")
-            .join(&registration.collection);
-        crate::managed_collection::validate_ancestors(&directory)?;
-        match fs::symlink_metadata(&directory) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
-            Err(error) => return Err(error.into()),
-            Ok(_) => (),
-        }
-        ensure!(
-            plain(&directory)?.is_dir(),
-            "invalid removed collection directory"
-        );
-        let policy = crate::current::policy_capsule::PolicyCapsule::load(&directory)?;
+        let Some(mut held) = HeldDirectories::open(registration)? else {
+            return Ok(None);
+        };
+        let directory = held.collection();
+        let policy = crate::current::policy_capsule::PolicyCapsule::load(directory)?;
         if let Some(policy) = &policy {
             policy.validate_registration(registration)?;
         }
+        if directory.join("service-owner.json").try_exists()? {
+            Self::existing(
+                Path::new(&registration.data_root),
+                &registration.root,
+                &registration.collection,
+            )?;
+        } else {
+            for entry in fs::read_dir(directory)? {
+                ensure!(
+                    policy.is_some() && entry?.file_name() == "source-policy.json",
+                    "unowned removal state is preserved"
+                );
+            }
+        }
+        held.preflight_retired_usage_lock()?;
+        held.check()?;
+        Ok(Some(held))
+    }
+
+    /// The deny-only capsule and its owner record that a finished removal leaves
+    /// behind. They guard a folder that is gone, so storage that an index has
+    /// only left drops them. The owner goes first: an interrupted turn leaves
+    /// the capsule alone, or an empty directory, and the next turn accepts both.
+    pub(crate) fn purge_left_policy(
+        registration: &ProjectRegistration,
+        lease: &ProjectLease,
+    ) -> Result<()> {
+        let Some(mut held) = Self::admit_removed(registration, lease)? else {
+            return Ok(());
+        };
+        let directory = held.collection().to_path_buf();
+        let path = directory.join("source-policy.json");
+        if !path.try_exists()? {
+            return Ok(());
+        }
+        ensure!(plain(&path)?.is_file(), "invalid retained source policy");
+        let owner = directory.join("service-owner.json");
+        for entry in fs::read_dir(&directory)? {
+            let entry = entry?.path();
+            ensure!(
+                entry == path || entry == owner,
+                "left storage still has index files"
+            );
+        }
+        // Which files these are comes first, so what is validated is deleted.
+        held.found(&path)?;
+        let owned = owner.try_exists()?;
+        if owned {
+            held.found(&owner)?;
+            Self::existing(
+                Path::new(&registration.data_root),
+                &registration.root,
+                &registration.collection,
+            )?;
+        }
+        validate_retired_metadata_file(&directory, &path, registration)?;
+        reached("policy inventory", &directory)?;
+        held.check()?;
+        reached("policy admitted", &directory)?;
+        if owned {
+            held.remove_file(&owner)?;
+            held.sync(&directory)?;
+        }
+        reached("policy owner removed", &directory)?;
+        held.remove_file(&path)?;
+        held.remove_directory(&directory)
+    }
+
+    fn purge_held_turn_mode(
+        registration: &ProjectRegistration,
+        mut held: HeldDirectories,
+        namespace: Option<&CleanBreakNamespaceOwner<'_>>,
+    ) -> Result<bool> {
+        let directory = held.collection().to_path_buf();
+        let policy = crate::current::policy_capsule::PolicyCapsule::load(&directory)?;
         // Owner is deleted last. A crash after that point may leave only an empty directory.
         if !directory.join("service-owner.json").try_exists()? {
-            if policy.is_some() {
-                for entry in fs::read_dir(&directory)? {
-                    ensure!(
-                        entry?.file_name() == "source-policy.json",
-                        "unowned removal state is preserved"
-                    );
-                }
-                return Ok(true);
+            if policy.is_none() {
+                held.remove_directory(&directory)?;
             }
-            ensure!(
-                fs::read_dir(&directory)?.next().is_none(),
-                "unowned removal state is preserved"
-            );
-            fs::remove_dir(&directory)?;
             return Ok(true);
         }
         let collection = Self::existing(
@@ -419,11 +492,9 @@ impl Collection {
         } else {
             std::collections::BTreeSet::new()
         };
-        let _usage = if namespace.is_none() {
-            Some(crate::usage::deletion_guard(&directory)?)
-        } else {
-            None
-        };
+        // A linked retired lock refuses the turn before even the scratch sweep.
+        // The top-level inventory below owns the eventual removal.
+        held.preflight_retired_usage_lock()?;
         collection.sweep_metadata_scratch()?;
         let incarnations = directory.join("incarnations");
         // Prove the complete top-level scope before deleting anything.
@@ -473,9 +544,12 @@ impl Collection {
                 "unknown removal entry is preserved: {name}"
             );
             ensure!(plain(&path)?.is_file(), "invalid removal metadata");
+            held.found(&path)?;
             top.push(path);
         }
+        held.check()?;
         if incarnations.try_exists()? {
+            held.hold(&incarnations)?;
             let mut slots = Vec::new();
             for (count, entry) in fs::read_dir(&incarnations)?.enumerate() {
                 ensure!(count < 16, "removal incarnation budget exceeded");
@@ -509,7 +583,9 @@ impl Collection {
                         })
                         .take(64)
                     {
-                        fs::remove_file(file)?;
+                        fs::remove_file(file).with_context(|| {
+                            format!("remove owned index file {}", file.display())
+                        })?;
                     }
                     if files.len() > 64 {
                         return Ok(false);
@@ -540,7 +616,17 @@ impl Collection {
                 );
                 let incarnation = scope.map(|scope| scope.incarnation);
                 let quota = Quota::for_store(&store)?;
-                let (files, mut directories) = retirement_inventory(&path)?;
+                let (files, mut directories) =
+                    retirement_inventory_of(&path, |path, directory| {
+                        if directory {
+                            held.hold(path)
+                        } else {
+                            held.found(path)
+                        }
+                    })?;
+                reached("slot inventory", &path)?;
+                held.check()?;
+                reached("slot admitted", &path)?;
                 let ordinary: Vec<_> = files
                     .iter()
                     .filter(|file| {
@@ -549,7 +635,11 @@ impl Collection {
                     })
                     .collect();
                 for file in ordinary.iter().take(4096) {
-                    fs::remove_file(file)?;
+                    held.remove_file(file)
+                        .with_context(|| format!("remove owned index file {}", file.display()))?;
+                }
+                for directory in &directories {
+                    held.sync(directory)?;
                 }
                 // The inventory's extra entry is a continuation sentinel. Keep
                 // it even when the preserved owner reduces the deletion count.
@@ -562,17 +652,17 @@ impl Collection {
                     }
                 }
                 if path.join("current-owner.json").try_exists()? {
-                    fs::remove_file(path.join("current-owner.json"))?;
+                    held.remove_file(&path.join("current-owner.json"))?;
                 }
                 directories.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
                 for path in directories {
-                    fs::remove_dir(&path)
+                    held.remove_directory(&path)
                         .with_context(|| format!("remove owned directory {}", path.display()))?;
                 }
                 // Bound each turn to one incarnation; the registry guard persists.
                 return Ok(false);
             }
-            fs::remove_dir(&incarnations)?;
+            held.remove_directory(&incarnations)?;
         }
         // Last-incarnation disposal normally removed these through canonical
         // journal/quota reconciliation on the prior turn. Never report complete
@@ -592,6 +682,7 @@ impl Collection {
         }
         let gates = directory.join(".current-gates");
         if gates.try_exists()? {
+            held.hold(&gates)?;
             let mut gate_files = Vec::new();
             for (count, entry) in fs::read_dir(&gates)?.enumerate() {
                 ensure!(count < 4096, "removal gate inventory budget exceeded");
@@ -602,31 +693,29 @@ impl Collection {
                     .context("invalid removal gate")?
                     .parse()?;
                 ensure!(plain(&path)?.is_file(), "invalid removal gate file");
+                held.found(&path)?;
                 gate_files.push(path);
             }
+            held.check()?;
             for path in gate_files {
                 let file = fs::OpenOptions::new().read(true).write(true).open(&path)?;
                 file.try_lock()?;
-                fs::remove_file(path)?;
+                held.remove_file(&path)?;
             }
-            fs::remove_dir(gates)?;
+            held.remove_directory(&gates)?;
         }
-        top.sort_by_key(|path| {
-            path.file_name()
-                .is_some_and(|name| name == "service-owner.json")
-        });
-        for path in top {
-            if policy.is_some()
-                && path
-                    .file_name()
-                    .is_some_and(|name| name == "service-owner.json")
-            {
-                continue;
-            }
-            fs::remove_file(path)?;
+        reached("collection inventory", &directory)?;
+        held.check()?;
+        reached("collection admitted", &directory)?;
+        let owner = directory.join("service-owner.json");
+        for path in top.iter().filter(|path| **path != owner) {
+            held.remove_file(path)?;
         }
         if policy.is_none() {
-            fs::remove_dir(&directory)?;
+            held.remove_file(&owner)?;
+            held.remove_directory(&directory)?;
+        } else {
+            held.sync(&directory)?;
         }
         Ok(true)
     }

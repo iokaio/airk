@@ -310,7 +310,6 @@ mod tests {
             ..Default::default()
         });
         for location in [
-            DocumentLocation::Page { number: 2 },
             DocumentLocation::Block { number: 3 },
             DocumentLocation::Slide { number: 4 },
             DocumentLocation::WorksheetRow {

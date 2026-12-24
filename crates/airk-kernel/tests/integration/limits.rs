@@ -66,7 +66,7 @@ fn limits_are_persisted_isolated_and_failure_preserves_revision() -> Result<()> 
         std::fs::read(data.join("collections-1.2/first/scan-limits.json"))?,
         before
     );
-    // Explicit OCR cannot bypass ignored/source-internal files.
+    // Selected-source reads cannot bypass ignore or path boundaries.
     std::fs::write(root.join(".airkignore"), "secret.png\n")?;
     std::fs::write(root.join("secret.png"), b"not an image")?;
     assert!(airk_ingest::read_selected_source(&root, &data, "secret.png").is_err());
@@ -135,38 +135,26 @@ fn large_text_retains_exact_source_reports_partial_and_preserves_revision_on_cap
 }
 
 #[test]
-fn optional_extractors_reject_pending_roots_and_file_budget_before_launch() -> Result<()> {
-    use airk_ingest::{
-        ocr::OcrRequest,
-        providers::{LiveRequest, ProviderCommand},
-    };
+fn live_providers_reject_pending_roots_and_file_budget_before_launch() -> Result<()> {
+    use airk_ingest::providers::{LiveRequest, ProviderCommand};
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     let alias = tempfile::tempdir()?;
-    std::fs::write(root.path().join("one.md"), "original\n")?;
+    let source = b"original\n";
+    std::fs::write(root.path().join("one.md"), source)?;
     let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
     kernel.index()?;
     let generation = kernel.status()?.generation;
-    let command = ProviderCommand {
-        program: data.path().join("must-not-be-launched"),
-        args: vec![],
-        timeout_ms: 100,
-    };
     let provider = LiveRequest {
-        command: command.clone(),
+        command: ProviderCommand {
+            program: data.path().join("must-not-be-launched"),
+            args: vec![],
+            timeout_ms: 100,
+        },
         producer: "fixture".into(),
         producer_version: "1".into(),
         build_inputs: vec![],
         paths: vec!["one.md".into()],
-    };
-    let ocr = OcrRequest {
-        tesseract: command,
-        pdf_renderer: None,
-        tessdata_dir: data.path().into(),
-        language: "eng".into(),
-        first_page: 1,
-        last_page: 1,
-        dpi: 150,
     };
     kernel.add_root("extra", alias.path())?;
     assert!(
@@ -176,34 +164,30 @@ fn optional_extractors_reject_pending_roots_and_file_budget_before_launch() -> R
             .to_string()
             .contains("pending source root")
     );
-    assert!(
-        kernel
-            .run_provider("ctags", &provider)
-            .unwrap_err()
-            .to_string()
-            .contains("pending source root")
-    );
-    assert!(
-        kernel
-            .extract_ocr("one.md", &ocr)
-            .unwrap_err()
-            .to_string()
-            .contains("pending source root")
-    );
+    for adapter in ["ctags", "lsp"] {
+        assert!(
+            kernel
+                .run_provider(adapter, &provider)
+                .unwrap_err()
+                .to_string()
+                .contains("pending source root")
+        );
+    }
     kernel.remove_root("extra")?;
     kernel.configure_scan_limits(ScanLimits {
-        file_bytes: 8,
+        file_bytes: source.len() - 1,
         ..kernel.scan_limits()?
     })?;
-    std::fs::write(root.path().join("image.png"), [0; 32])?;
-    assert!(
-        kernel
-            .extract_ocr("image.png", &ocr)
-            .unwrap_err()
-            .to_string()
-            .contains("file limit")
-    );
+    for adapter in ["ctags", "lsp"] {
+        assert!(
+            kernel
+                .run_provider(adapter, &provider)
+                .unwrap_err()
+                .to_string()
+                .contains("source changed; reindex before running provider")
+        );
+    }
     assert_eq!(kernel.status()?.generation, generation);
-    assert_eq!(std::fs::read(root.path().join("image.png"))?, [0; 32]);
+    assert_eq!(std::fs::read(root.path().join("one.md"))?, source);
     Ok(())
 }

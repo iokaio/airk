@@ -18,6 +18,8 @@ pub mod setup_recovery;
 pub const POINTER_SCHEMA: &str = "airk-install-pointer/1";
 pub const RECORD_SCHEMA: &str = "airk-install-record/2";
 const PREDECESSOR_RECORD_SCHEMA: &str = "airk-install-record/1";
+/// The outcome of `started` when setup kept a saved Stop.
+pub const STAYS_STOPPED: &str = "stays_stopped";
 pub const SETUP_OPERATION_SCHEMA: &str = "airk-setup-operation/1";
 pub const MAX_POINTER_BYTES: usize = 4 * 1024;
 pub const MAX_RECORD_BYTES: usize = 64 * 1024;
@@ -455,6 +457,16 @@ impl SetupReceipt {
     /// Whether `phase` has been recorded.
     pub fn reached(&self, phase: SetupPhase) -> bool {
         self.steps.iter().any(|step| step.phase == phase)
+    }
+
+    /// Whether setup left the service stopped, because the user had stopped it.
+    /// A later start in the same operation ends this.
+    pub fn stays_stopped(&self) -> bool {
+        self.steps
+            .iter()
+            .rev()
+            .find(|step| matches!(step.phase, SetupPhase::Started | SetupPhase::Healthy))
+            .is_some_and(|step| step.phase == SetupPhase::Started && step.outcome == STAYS_STOPPED)
     }
 }
 

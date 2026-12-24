@@ -4,16 +4,18 @@
 use super::ServiceRegistry;
 pub use airk_core::catalog_setup::{
     IndexSetupReceipt, IndexSetupRequest, PreparationEvidence, SetupCompletion,
-    SetupPreparationReview, SetupSource, SetupStage,
+    SetupPolicyAdmission, SetupPreparationReview, SetupSource, SetupStage,
 };
 use airk_core::{
     catalog_management::{MAX_RECEIPT_BYTES, catalog_operation_id},
     catalog_setup::{
-        canonical_setup_sources, setup_index_id, setup_source_ids, validate_setup_sources,
+        SetupExclusion, SetupMove, canonical_setup_exclusions, canonical_setup_sources,
+        setup_index_id, setup_policy, setup_source_ids, validate_setup_sources,
     },
     identity::{Incarnation, Sha256Digest, framed_digest},
-    index_catalog::{CatalogRevision, encoded_size},
+    index_catalog::{CatalogRevision, IndexId, SourceImportState, SourceRootId, encoded_size},
     service::{ProjectBinding, ProjectRegistration, RequestKey},
+    service_configuration::ConfigurationWork,
 };
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -37,6 +39,8 @@ pub enum IndexSetupConflict {
     ExistingIndex,
     ExistingRegistration,
     OccupiedStorage,
+    RetainedStorage,
+    MoveBusy,
 }
 
 impl std::fmt::Display for IndexSetupConflict {
@@ -51,6 +55,12 @@ impl std::fmt::Display for IndexSetupConflict {
             }
             Self::OccupiedStorage => {
                 "custom index storage is occupied without matching native ownership"
+            }
+            Self::RetainedStorage => {
+                "this storage still holds the index of a removed folder; purge that index first"
+            }
+            Self::MoveBusy => {
+                "the index cannot move while its sources or exclusions change, or before the index files of its last move are deleted"
             }
         })
     }
@@ -205,11 +215,183 @@ fn saved(
     );
     Ok(Some(receipt))
 }
+/// The completed setup behind this operation. None when another kind of
+/// operation, or none, has this ID.
+pub(super) fn completed(
+    db: &Connection,
+    operation: Incarnation,
+) -> Result<Option<IndexSetupReceipt>> {
+    let bytes: Option<Vec<u8>> = db.query_row("SELECT substr(payload,1,16385) FROM index_operation_receipts WHERE id=?1 AND kind=?2 AND stage='ready'", params![operation.to_string(), KIND], |row| row.get(0)).optional()?;
+    bytes
+        .map(|bytes| {
+            ensure!(
+                bytes.len() <= MAX_RECEIPT_BYTES,
+                "index setup receipt exceeds bound"
+            );
+            let receipt: IndexSetupReceipt = serde_json::from_slice(&bytes)?;
+            receipt.validate()?;
+            ensure!(
+                receipt.operation_id == operation && receipt.stage == SetupStage::Ready,
+                "index setup receipt identity changed"
+            );
+            Ok(receipt)
+        })
+        .transpose()
+}
 fn replace(db: &Connection, before: &IndexSetupReceipt, after: &IndexSetupReceipt) -> Result<()> {
     after.validate()?;
     ensure!(db.execute("UPDATE index_operation_receipts SET stage=?1,revision=?2,payload=?3 WHERE id=?4 AND kind=?5 AND stage=?6 AND payload=?7", params![after.stage.as_str(),number(after.catalog_revision),serde_json::to_vec(after)?,after.operation_id.to_string(),KIND,before.stage.as_str(),serde_json::to_vec(before)?])? == 1, "index setup receipt changed");
     Ok(())
 }
+/// The index files of a removed folder keep their storage until they are gone.
+fn no_retained_index(db: &Connection, request: &IndexSetupRequest) -> Result<()> {
+    let retained: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM index_definitions i JOIN projects p ON p.binding=i.legacy_binding WHERE i.data_root=?1 AND i.collection=?2 AND i.tombstone=1 AND p.registered=0 AND p.cleanup_guard IS NOT NULL)",
+        params![
+            request.registration.data_root,
+            request.registration.collection
+        ],
+        |row| row.get(0),
+    )?;
+    ensure!(!retained, IndexSetupConflict::RetainedStorage);
+    Ok(())
+}
+/// An index and the parts of it that a move takes along.
+pub struct MovedIndex {
+    pub name: String,
+    pub registration: ProjectRegistration,
+    pub sources: Vec<SetupSource>,
+    /// In the order of `sources`.
+    pub source_ids: Vec<SourceRootId>,
+    pub exclusions: Vec<SetupExclusion>,
+    pub watch: bool,
+    pub paused: bool,
+    pub definition_revision: CatalogRevision,
+    pub source_revision: CatalogRevision,
+}
+
+/// The index of a move as it is now. A folder that is gone, or that is not
+/// ready, cannot move.
+fn movable(db: &Connection, id: IndexId) -> Result<MovedIndex> {
+    let known: Option<bool> = db
+        .query_row(
+            "SELECT tombstone FROM index_definitions WHERE id=?1",
+            [id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    ensure!(known == Some(false), IndexSetupConflict::StaleRevision);
+    let index = super::operations::index_record(db, id)?;
+    ensure!(
+        index.source_import == SourceImportState::Complete,
+        IndexSetupConflict::MoveBusy
+    );
+    // One move at a time: the files of the last one wait for the first complete
+    // build in the present storage and are then deleted.
+    ensure!(
+        !super::super::project_removal::left_storage(db, id)?,
+        IndexSetupConflict::MoveBusy
+    );
+    let policy = super::policy::snapshot(db, id)?;
+    ensure!(
+        policy
+            .as_ref()
+            .is_none_or(|policy| policy.application.is_some()),
+        IndexSetupConflict::MoveBusy
+    );
+    let binding = index.backing.binding.to_string();
+    let row: Option<(Vec<u8>, bool)> = db
+        .query_row(
+            "SELECT substr(payload,1,20481),paused FROM projects WHERE binding=?1 AND registered=1 AND cleanup_guard IS NULL",
+            [&binding],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let (payload, paused) = row.context(IndexSetupConflict::StaleRevision)?;
+    let watch: Option<bool> = db
+        .query_row(
+            "SELECT enabled FROM service_watch WHERE project=?1",
+            [&binding],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let roots = super::policy::source_roots(db, id)?;
+    let mut exclusions = Vec::new();
+    if let Some(policy) = &policy {
+        ensure!(
+            policy.policy.positive_includes.is_none(),
+            "a policy with positive includes cannot move"
+        );
+        for rule in &policy.policy.denies {
+            let source = roots
+                .iter()
+                .find(|root| root.id == rule.source_root_id)
+                .context("exclusion names an unknown source")?;
+            exclusions.push(SetupExclusion {
+                source: source.canonical_path.clone(),
+                kind: rule.kind,
+                path: rule.path.clone(),
+            });
+        }
+    }
+    let source_ids = roots.iter().map(|root| root.id).collect();
+    Ok(MovedIndex {
+        name: index.name,
+        registration: super::super::decode(&payload, 0, paused)?.registration,
+        sources: roots
+            .into_iter()
+            .map(|root| SetupSource {
+                canonical_path: root.canonical_path,
+                aliases: root.aliases,
+                owner: root.owner,
+            })
+            .collect(),
+        source_ids,
+        exclusions: canonical_setup_exclusions(exclusions),
+        watch: watch.unwrap_or(false),
+        paused,
+        definition_revision: index.definition_revision,
+        source_revision: index.source_revision,
+    })
+}
+
+/// Refuses a move whose index has changed since the review, or whose new
+/// storage is not free. Every step of the move repeats this check, because the
+/// index stays in use until the last one.
+fn check_move(
+    db: &Connection,
+    request: &IndexSetupRequest,
+    moves: SetupMove,
+) -> Result<MovedIndex> {
+    let index = movable(db, moves.index_id)?;
+    ensure!(
+        index.registration.binding == moves.from
+            && index.registration.root == request.registration.root
+            && index.registration.collection == request.registration.collection
+            && index.definition_revision == moves.definition_revision
+            && index.source_revision == moves.source_revision
+            && index.name == request.name
+            && index.sources == request.sources
+            && index.exclusions == request.exclusions
+            && index.watch == request.setup_watch,
+        IndexSetupConflict::StaleRevision
+    );
+    let binding = request.registration.binding.to_string();
+    let occupied: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM index_definitions WHERE legacy_binding=?1 OR (data_root=?2 AND collection=?3))",
+        params![binding, request.registration.data_root, request.registration.collection],
+        |row| row.get(0),
+    )?;
+    ensure!(!occupied, IndexSetupConflict::OccupiedStorage);
+    let leaving: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1)",
+        [binding],
+        |row| row.get(0),
+    )?;
+    ensure!(!leaving, IndexSetupConflict::MoveBusy);
+    Ok(index)
+}
+
 fn additional(request: &IndexSetupRequest) -> Vec<String> {
     request
         .sources
@@ -229,37 +411,30 @@ pub(in crate::service::registry) fn require_registration_admission(
     if let super::super::RegistrationAdmission::Reserved(receipt) = admission {
         let state = catalog(db)?;
         let stored = saved(db, receipt.request.caller, &receipt.request.key)?;
+        // A new folder registers with its reservation. A move registers its new
+        // storage only once it is prepared.
         ensure!(
             stored.as_ref() == Some(receipt)
-                && receipt.stage == SetupStage::Reserved
                 && receipt.request.registration == *registration
                 && state.namespace == receipt.request.key.namespace
-                && state.revision == receipt.request.expected_catalog_revision,
+                && if receipt.request.moves.is_some() {
+                    receipt.stage == SetupStage::Prepared
+                } else {
+                    receipt.stage == SetupStage::Reserved
+                        && state.revision == receipt.request.expected_catalog_revision
+                },
             "registration lacks its exact native setup reservation"
         );
         no_pending_fence(db)?;
         return Ok(());
     }
-    let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= 12 {
-        let authority: u32 = db.query_row(
-            "SELECT authority_contract FROM index_catalog_meta WHERE id=1",
-            [],
-            |row| row.get(0),
-        )?;
-        if authority >= 1 {
-            no_pending_fence(db)?;
-            let exact:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM index_definitions i JOIN projects p ON p.binding=i.active_registration WHERE i.legacy_binding=?1 AND i.active_registration=?1 AND i.backing_root=?2 AND i.data_root=?3 AND i.collection=?4 AND i.tombstone=0 AND i.source_import_state='complete' AND p.registered=1 AND p.cleanup_guard IS NULL)",params![registration.binding.to_string(),registration.root,registration.data_root,registration.collection],|row|row.get(0))?;
-            ensure!(
-                exact,
-                "live catalog registration requires its ready canonical index mapping"
-            );
-        } else {
-            // P5's authority-zero compatibility fixtures retain their original
-            // behavior. A newly accepted normal setup still cannot be bypassed.
-            let pending:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM index_operation_receipts WHERE kind=?1 AND stage<>'ready' AND json_extract(payload,'$.request.registration.binding')=?2)",params![KIND,registration.binding.to_string()],|row|row.get(0))?;
-            ensure!(!pending, "index setup awaits validated native preparation");
-        }
+    if super::admitted(db)? {
+        no_pending_fence(db)?;
+        let exact:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM index_definitions i JOIN projects p ON p.binding=i.active_registration WHERE i.legacy_binding=?1 AND i.active_registration=?1 AND i.backing_root=?2 AND i.data_root=?3 AND i.collection=?4 AND i.tombstone=0 AND i.source_import_state='complete' AND p.registered=1 AND p.cleanup_guard IS NULL)",params![registration.binding.to_string(),registration.root,registration.data_root,registration.collection],|row|row.get(0))?;
+        ensure!(
+            exact,
+            "live catalog registration requires its ready canonical index mapping"
+        );
         let collision: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM index_definitions WHERE data_root=?1 AND collection=?2 AND legacy_binding<>?3)", params![registration.data_root, registration.collection, registration.binding.to_string()], |row| row.get(0))?;
         ensure!(
             !collision,
@@ -269,8 +444,71 @@ pub(in crate::service::registry) fn require_registration_admission(
     Ok(())
 }
 
+/// Points an index at its prepared storage. Its ID, sources, groups, sharing and
+/// default uses stay. The caller admits its exclusions, queues its first build
+/// and releases the storage that it leaves, in the same transaction.
+fn switch_storage(
+    db: &Connection,
+    root: &Path,
+    before: &IndexSetupReceipt,
+    after: &IndexSetupReceipt,
+) -> Result<()> {
+    let registration = &before.request.registration;
+    let moves = before.request.moves.context("not a move")?;
+    super::super::register_project_in(
+        db,
+        root,
+        registration,
+        None,
+        false,
+        super::super::RegistrationAdmission::Reserved(before),
+    )?;
+    db.execute(
+        "DELETE FROM index_source_policies WHERE index_id=?1",
+        [after.index_id.to_string()],
+    )?;
+    ensure!(
+        db.execute(
+            "UPDATE index_definitions SET legacy_binding=?1,active_registration=?1,data_root=?2,definition_revision=?3,source_revision=?4,policy_epoch=0,policy_digest=NULL WHERE id=?5 AND legacy_binding=?6 AND source_revision=?7 AND tombstone=0 AND source_import_state='complete'",
+            params![
+                registration.binding.to_string(),
+                registration.data_root,
+                number(moves.definition_revision.next()?),
+                number(after.source_revision),
+                after.index_id.to_string(),
+                moves.from.to_string(),
+                number(before.source_revision),
+            ],
+        )? == 1,
+        "moved index changed"
+    );
+    let registered: Vec<u8> = db.query_row(
+        "SELECT substr(payload,1,20481) FROM projects WHERE binding=?1 AND registered=1",
+        [registration.binding.to_string()],
+        |row| row.get(0),
+    )?;
+    ensure!(
+        super::super::decode(&registered, 0, false)?.registration == *registration
+            && super::operations::index_record(db, after.index_id)?.backing == *registration,
+        "the moved index and its registration name different storage"
+    );
+    // A paused folder stays paused.
+    db.execute(
+        "UPDATE projects SET paused=(SELECT paused FROM projects WHERE binding=?1) WHERE binding=?2",
+        params![moves.from.to_string(), registration.binding.to_string()],
+    )?;
+    Ok(())
+}
+
 pub(super) fn reserved_sources(db: &Connection, receipt: &IndexSetupReceipt) -> Result<()> {
     let request = &receipt.request;
+    if let Some(moves) = request.moves {
+        ensure!(
+            check_move(db, request, moves)?.source_ids == receipt.source_ids,
+            "moved index sources changed"
+        );
+        return Ok(());
+    }
     let (payload, registered, cleanup): (Vec<u8>, bool, Option<String>) = db.query_row(
         "SELECT substr(payload,1,20481),registered,cleanup_guard FROM projects WHERE binding=?1",
         [request.registration.binding.to_string()],
@@ -345,6 +583,18 @@ impl ServiceRegistry {
         self.connection.query_row("SELECT EXISTS(SELECT 1 FROM index_definitions WHERE legacy_binding=?1 AND source_import_state='pending_metadata')", [binding.to_string()], |row|row.get(0)).map_err(Into::into)
     }
 
+    /// The index that a move starts from, and what it takes along.
+    pub fn movable_index(&self, id: IndexId) -> Result<MovedIndex> {
+        catalog(&self.connection)?;
+        movable(&self.connection, id)
+    }
+
+    /// Early review of a move. The reservation repeats this under its write lock.
+    pub fn preflight_index_move(&self, request: &IndexSetupRequest) -> Result<()> {
+        let moves = request.moves.context("not a move")?;
+        check_move(&self.connection, request, moves).map(drop)
+    }
+
     /// Early display-name review. The reservation repeats this under its write lock.
     pub fn preflight_index_setup_name(&self, request: &IndexSetupRequest) -> Result<()> {
         super::require_index_name_available(
@@ -353,6 +603,11 @@ impl ServiceRegistry {
             None,
             Some(request.registration.binding),
         )
+    }
+
+    /// Early storage review. The reservation repeats this under its write lock.
+    pub fn preflight_index_setup_storage(&self, request: &IndexSetupRequest) -> Result<()> {
+        no_retained_index(&self.connection, request)
     }
 
     /// Reserve both the legacy storage binding and its new library identity in
@@ -404,31 +659,40 @@ impl ServiceRegistry {
         state: super::CatalogState,
     ) -> Result<IndexSetupReceipt> {
         no_pending_fence(tx)?;
-        super::require_index_name_available(
-            tx,
-            &request.name,
-            None,
-            Some(request.registration.binding),
-        )?;
+        if request.moves.is_none() {
+            super::require_index_name_available(
+                tx,
+                &request.name,
+                None,
+                Some(request.registration.binding),
+            )?;
+        }
         ensure!(
             state.revision == request.expected_catalog_revision,
             IndexSetupConflict::StaleRevision
         );
-        let occupied: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM index_definitions WHERE legacy_binding=?1 OR id=?2)",
-            params![
-                request.registration.binding.to_string(),
-                setup_index_id(request)?.to_string()
-            ],
-            |row| row.get(0),
-        )?;
-        ensure!(!occupied, IndexSetupConflict::ExistingIndex);
-        let existing: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1)",
-            [request.registration.binding.to_string()],
-            |row| row.get(0),
-        )?;
-        ensure!(!existing, IndexSetupConflict::ExistingRegistration);
+        no_retained_index(tx, request)?;
+        let source_ids = if let Some(moves) = request.moves {
+            check_move(tx, request, moves)?.source_ids
+        } else {
+            let occupied: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM index_definitions WHERE legacy_binding=?1 OR id=?2)",
+                params![
+                    request.registration.binding.to_string(),
+                    setup_index_id(request)?.to_string()
+                ],
+                |row| row.get(0),
+            )?;
+            ensure!(!occupied, IndexSetupConflict::ExistingIndex);
+            let existing: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1)",
+                [request.registration.binding.to_string()],
+                |row| row.get(0),
+            )?;
+            ensure!(!existing, IndexSetupConflict::ExistingRegistration);
+            setup_source_ids(request)?
+        };
+        let source_revision = request.starting_source_revision();
         super::super::super::data_scope::check(
             Path::new(&request.registration.data_root),
             root,
@@ -446,10 +710,10 @@ impl ServiceRegistry {
             request: request.clone(),
             request_digest: request.identity()?,
             index_id: setup_index_id(request)?,
-            source_ids: setup_source_ids(request)?,
+            source_ids,
             stage: SetupStage::Reserved,
             catalog_revision: state.revision.next()?,
-            source_revision: CatalogRevision::INITIAL,
+            source_revision,
             preparation: None,
             completion: None,
             legacy_adoption,
@@ -463,14 +727,14 @@ impl ServiceRegistry {
             source_configuration_digest: Sha256Digest::from_bytes([255; 32]),
             review: SetupPreparationReview {
                 expected_catalog_revision: u64::try_from(i64::MAX - 1)?.try_into()?,
-                expected_source_revision: CatalogRevision::INITIAL,
+                expected_source_revision: source_revision,
             },
             legacy_adoption,
         });
         largest.completion = Some(SetupCompletion {
             prepared_digest: Sha256Digest::from_bytes([255; 32]),
             expected_catalog_revision: u64::try_from(i64::MAX - 1)?.try_into()?,
-            expected_source_revision: CatalogRevision::INITIAL,
+            expected_source_revision: source_revision,
             legacy_adoption: legacy_adoption.map(|plan| {
                 airk_core::catalog_legacy_adoption::LegacyAdoptionPublication {
                     schema: 1,
@@ -486,6 +750,14 @@ impl ServiceRegistry {
                     compatibility_sha256: Sha256Digest::from_bytes([255; 32]),
                 }
             }),
+            exclusions: setup_policy(request, &receipt.source_ids)?
+                .map(|policy| {
+                    anyhow::Ok(SetupPolicyAdmission {
+                        job: Sha256Digest::from_bytes([255; 32]),
+                        policy_digest: policy.identity()?,
+                    })
+                })
+                .transpose()?,
         });
         largest.stage = SetupStage::Ready;
         largest.catalog_revision = largest
@@ -494,7 +766,7 @@ impl ServiceRegistry {
             .unwrap()
             .expected_catalog_revision
             .next()?;
-        largest.source_revision = CatalogRevision::INITIAL.next()?;
+        largest.source_revision = source_revision.next()?;
         largest.validate()?;
         if let Some(plan_digest) = legacy_adoption {
             airk_core::catalog_legacy_adoption::LegacyAdoptionReceipt {
@@ -505,11 +777,6 @@ impl ServiceRegistry {
             .validate()?;
         }
         receipt.validate()?;
-        if legacy_adoption.is_some() {
-            // New durable receipt semantics fence older managed readers before
-            // any destination metadata or Current evidence can be written.
-            super::super::runtime_contract::arm_in_transaction(tx)?;
-        }
         tx.execute(
             "INSERT INTO index_operation_receipts VALUES(?1,?2,'reserved',?3,?4)",
             params![
@@ -519,13 +786,33 @@ impl ServiceRegistry {
                 serde_json::to_vec(&receipt)?
             ],
         )?;
+        if request.moves.is_none() {
+            Self::reserve_folder(tx, root, request, &receipt)?;
+        }
+        ensure!(
+            tx.execute(
+                "UPDATE index_catalog_meta SET revision=?1 WHERE id=1 AND revision=?2",
+                params![number(receipt.catalog_revision), number(state.revision)]
+            )? == 1,
+            "index setup catalog revision changed"
+        );
+        Ok(receipt)
+    }
+
+    /// The registration, definition and sources of a new folder.
+    fn reserve_folder(
+        tx: &rusqlite::Transaction<'_>,
+        root: &Path,
+        request: &IndexSetupRequest,
+        receipt: &IndexSetupReceipt,
+    ) -> Result<()> {
         super::super::register_project_in(
             tx,
             root,
             &request.registration,
             None,
             false,
-            super::super::RegistrationAdmission::Reserved(&receipt),
+            super::super::RegistrationAdmission::Reserved(receipt),
         )?;
         tx.execute("INSERT INTO index_definitions VALUES(?1,?2,?2,?3,?4,'collections-1.4',?5,?6,1,1,0,NULL,0,'pending_metadata')",params![receipt.index_id.to_string(),request.registration.binding.to_string(),request.registration.root,request.registration.data_root,request.registration.collection,request.name])?;
         for (source, id) in request.sources.iter().zip(&receipt.source_ids) {
@@ -545,14 +832,7 @@ impl ServiceRegistry {
                 )?;
             }
         }
-        ensure!(
-            tx.execute(
-                "UPDATE index_catalog_meta SET revision=?1 WHERE id=1 AND revision=?2",
-                params![number(receipt.catalog_revision), number(state.revision)]
-            )? == 1,
-            "index setup catalog revision changed"
-        );
-        Ok(receipt)
+        Ok(())
     }
 
     /// Native-only attestation after actual owned storage/source preparation.
@@ -613,50 +893,23 @@ impl ServiceRegistry {
 
     /// Ready means native source/storage metadata is admitted. Publication and
     /// semantic readiness are separate; the ordinary saved setup jobs run later.
+    /// A new folder is read by itself: setup puts it into no group. `policy` is
+    /// the job of the reviewed exclusions. An exact retry finds the receipt.
     pub fn complete_index_setup(
         &mut self,
         caller: Incarnation,
         key: &RequestKey,
         request_digest: Sha256Digest,
         completion: &SetupCompletion,
+        policy: Option<&ConfigurationWork>,
     ) -> Result<IndexSetupReceipt> {
         ensure!(
             completion.legacy_adoption.is_none(),
             "ordinary setup cannot supply a legacy adoption publication"
         );
-        self.complete_setup_inner(caller, key, request_digest, completion, false)
-    }
-
-    /// U103: [`Self::complete_index_setup`] that also creates the index's
-    /// index set in the same transaction (`operations::create_setup_index_set`),
-    /// so the new index is readable through a window or catalog selection at
-    /// once. The receipt is unchanged; an exact retry finds the completed
-    /// receipt and its set.
-    pub fn complete_index_setup_with_index_set(
-        &mut self,
-        caller: Incarnation,
-        key: &RequestKey,
-        request_digest: Sha256Digest,
-        completion: &SetupCompletion,
-    ) -> Result<IndexSetupReceipt> {
-        ensure!(
-            completion.legacy_adoption.is_none(),
-            "ordinary setup cannot supply a legacy adoption publication"
-        );
-        self.complete_setup_inner(caller, key, request_digest, completion, true)
-    }
-
-    fn complete_setup_inner(
-        &mut self,
-        caller: Incarnation,
-        key: &RequestKey,
-        request_digest: Sha256Digest,
-        completion: &SetupCompletion,
-        index_set: bool,
-    ) -> Result<IndexSetupReceipt> {
         let tx = crate::service::registry::RegistryWrite::begin(
             &mut self.connection,
-            "complete_setup_inner",
+            "complete_index_setup",
         )?;
         let state = catalog(&tx)?;
         ensure!(
@@ -709,25 +962,29 @@ impl ServiceRegistry {
         after.catalog_revision = state.revision.next()?;
         after.source_revision = before.source_revision.next()?;
         after.validate()?;
-        ensure!(tx.execute("UPDATE index_definitions SET source_import_state='complete',source_revision=?1 WHERE id=?2 AND source_revision=?3 AND source_import_state='pending_metadata' AND tombstone=0",params![number(after.source_revision),after.index_id.to_string(),number(before.source_revision)])? == 1, "index setup source revision changed");
-        tx.execute(
-            "UPDATE index_sources SET enabled=1 WHERE index_id=?1",
-            [after.index_id.to_string()],
-        )?;
-        if index_set {
-            super::operations::create_setup_index_set(
-                &tx,
-                after.operation_id,
-                &before.request.name,
-                after.index_id,
-                &after.source_ids,
+        if before.request.moves.is_some() {
+            switch_storage(&tx, &self.root, &before, &after)?;
+        } else {
+            ensure!(tx.execute("UPDATE index_definitions SET source_import_state='complete',source_revision=?1 WHERE id=?2 AND source_revision=?3 AND source_import_state='pending_metadata' AND tombstone=0",params![number(after.source_revision),after.index_id.to_string(),number(before.source_revision)])? == 1, "index setup source revision changed");
+            tx.execute(
+                "UPDATE index_sources SET enabled=1 WHERE index_id=?1",
+                [after.index_id.to_string()],
             )?;
         }
+        super::policy::admit_setup(&tx, &after, policy)?;
         super::super::schedule_project_setup(
             &tx,
             before.request.registration.binding,
             before.request.setup_watch,
         )?;
+        if let Some(moves) = before.request.moves {
+            super::super::unregistration::release(
+                &tx,
+                moves.from,
+                None,
+                &super::super::project_removal::moved_guard(moves.index_id),
+            )?;
+        }
         replace(&tx, &before, &after)?;
         ensure!(
             tx.execute(

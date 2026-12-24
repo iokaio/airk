@@ -42,24 +42,32 @@ installation:
   order, then a newline. A decoder accepts only canonical bytes.
 - Unknown fields and other schemas are refused. Every refusal maps to
   `installation_unverified` (I2 exit 7) in readers.
+- Managed records written by this build name `airk-state/3`. Current-format
+  managed records that name any other generation (`airk-state/1` up to 1.9.15,
+  `airk-state/2` in 1.9.201) remain decodable for verified program
+  replacement. Reading the record does not admit its store. Replacement
+  preserves the install ID and program location and records fresh storage
+  locations below `trim/<install-id>/state-3/`. Decision 179 keeps the existing
+  canonical schemas and digest coverage for the record, pointer, setup
+  operation and active setup.
+- `contracts.i1_protocol` is the control protocol of the service the record
+  installed. A replacing setup drains that service with this value, so the
+  writer always records the protocol its own build speaks. A record without
+  the field does not decode; `0` decodes and names no protocol, and setup
+  refuses to replace it.
 - A record must match the pointer's `record_sha256`, `install_id`, `version`
   and program folder; locations are absolute; executable paths stay inside the
   program folder (`/`-separated, no `..`, no absolute path, no backslash).
 - `SetupOperation::decode` takes the caller's clock (`now_unix_ms`).
-- Portable setup uses the exact `requested_by: "airkctl-portable"`
-  discriminator and `installed_by.installer: "portable"`. This additive
-  installer value retains the existing I4 schemas, field order and all prior
-  fixture bytes; older closed readers refuse the new value. Portable requests
-  place an installation with login startup disabled (no trust option since
-  local trust plan C). Only a portable install may request start, which
-  decision 77 uses to adopt kept current-format data; the setup role refuses
-  start unless it adopts a settled keep-data uninstall. Generic `airk`
-  requests do not imply portable ownership.
-  Adapters additionally prove the full approved payload inventory and reject
-  every extra program file before adopting an already extracted portable
-  candidate. Portable ownership never grants Inno, PATH or login ownership.
-- A new placing operation from `airkctl-portable` or `inno` may record
-  `options.skip_path_alias_check: true`. Setup binds this option through the
+- The historical portable registration remains decodable. Its setup requester
+  is exactly "airkctl-portable" and its record installer is "portable". The
+  decoder keeps the historical checks and canonical bytes. Ordinary AIRK 1.10
+  Setup refuses to act on a retired portable request, pointer or unfinished
+  journal. Only the private Windows debug I4 fixture can use the retained
+  placement path, with custody enforced at its entry point.
+- Inno placing operations may record options.skip_path_alias_check: true.
+  The decoder also recognizes the option in historical portable placing
+  requests. Setup binds this option through the
   original operation digest. Omission means false and preserves the exact
   canonical bytes of older requests. Removal and other producers cannot use
   this option. The usual I4 admission checks apply.
@@ -86,8 +94,8 @@ clean-break reader recognizes `airk-install-record/1` with the original
 pointer digest and identities. A live predecessor requires the user to run
 the original uninstall. When its pointer and program record are gone,
 the settled removal receipt and matching Inno handoff bind any leftover
-state to that predecessor. Fresh setup publishes a schema-2 record and a
-fresh catalog once the reset settles. Other schemas refuse with
+state to that predecessor. Setup archives this removal, leaves the old state in
+place and publishes a schema-2 record and a fresh catalog in new storage. Other schemas refuse with
 `install_file_unknown_schema`.
 
 ## Separate private setup recovery metadata
@@ -256,6 +264,13 @@ under its installation lock. The snapshot alone grants no effect authority.
   perform filesystem, ownership or signature checks, verify a payload inventory,
   prove process exit, or authorize a rename, purge or rollback. Adapters must
   establish all those facts and reobserve them at the owning fence boundaries.
+- Decision 150 recognizes a placing owner at `pair_published` or `settled`
+  with the exact closed receipt, verified placement and publication phases, and
+  a final `complete` step where login registration is the only failure. When
+  setup requested service startup, the receipt must also show startup and
+  health after the login failure. This proof is independent of login startup.
+  Other owners still require their original request. The records keep their
+  existing format.
 - Candidate startup is eligible only at `pair_published`, for the exact
   recorded candidate image/install ID when the operation requests start.
   Adapters still check the full pair/inventory, live root continuity, saved Stop

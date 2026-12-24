@@ -11,8 +11,6 @@ publish.workspace = true
 
 [features]
 default = []
-local-inference = ["airk-kernel/local-inference", "airk-retrieval/local-inference", "bundled-model", "airk-host/local-inference"]
-bundled-model = []
 parser-training = []
 # Test helpers for the tests of crates built on this one (never production).
 test-support = ["airk-host/test-support"]

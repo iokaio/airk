@@ -4,14 +4,26 @@ import io
 import json
 
 import common
-import mcp_wrapper
+
+
+def _result(msg_id: object, result: dict) -> dict:
+    return {"jsonrpc": "2.0", "id": msg_id, "result": result}
+
+
+def write_message(stream, message: dict, framing: str) -> None:
+    data = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if framing == "header":
+        stream.write(b"Content-Length: %d\r\n\r\n" % len(data) + data)
+    else:
+        stream.write(data + b"\n")
+    stream.flush()
 
 
 def encode(body, request_id, framing, error=False):
     content = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
     result = {"content": [{"type": "text", "text": content}], "isError": error}
     stream = io.BytesIO()
-    mcp_wrapper.write_message(stream, mcp_wrapper._result(request_id, result), framing)
+    write_message(stream, _result(request_id, result), framing)
     return stream.getvalue()
 
 
@@ -65,7 +77,7 @@ def compare(campaign, receipt, allocation_file, reference, caps):
     from pathlib import Path
     import adaptive_passage_budget as replay
     import prompt_need_audit as audit
-    from agent_cost_batch import working_set
+    from common import working_set
 
     selected = audit.read_json(allocation_file)
     if selected["receipt_sha256"] != audit.digest(receipt.read_bytes()) or selected["reference_sha256"] != audit.digest(reference.read_bytes()):

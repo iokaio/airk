@@ -20,13 +20,20 @@ read it. Valid JSON that fails MCP message decoding returns HTTP 400 with
 JSON-RPC code -32600. The refusal excludes the rejected body and reaches
 no tool handler.
 
-## Public stdio
+## Agent catalog
 
-The public stdio transport uses the same `Bridge` as HTTP. It projects the
-same six names for discovery and rejects other names before dispatch. The
-internal `LocalTools` adapter uses the native catalog over its own in-process
-duplex connection. The `real_stdio_lists_and_dispatches_only_exact_public_names`
-test exercises process stdin and stdout.
+The loopback MCP and JSON tool endpoints offer `project_overview`, `search`,
+`read_source`, `map_change`, `related_code` and `airk_help`. The CLI uses the same
+adapter via protocol 3 `AgentTool`.
+The internal `LocalTools` adapter keeps the native catalog for its in-process
+duplex connection. The live `combined_reads::agent_tools` tests cover discovery,
+admission and equivalent replies over the actual transports.
+
+`search` takes either `query` with its typed options or `expr` with a
+person's search expression. With `expr`, omit `match`, `kind`, `type`,
+`exclude_type`, `language`, `ext` and `exclude_ext`. Scope, location,
+order, detail and page controls apply to either form. An expression error
+gives the byte range and a correction without repeating the expression.
 
 ## Session lease
 
@@ -81,9 +88,12 @@ test exercises process stdin and stdout.
 ## Supported reads and delivery
 
 The resident agent MCP endpoint admits exactly the names returned by
-`tools/list`: `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work`
-and `read_document`. Other spellings and operator-only calls return
-`UNKNOWN_TOOL` before backend dispatch.
+`tools/list`: `project_overview`, `search`, `read_source`, `map_change`,
+`related_code` and `airk_help`. The service refuses any other name with
+`unknown_tool`, which names the tools that exist. `/api/v1/tools/{name}` returns that same tool result with status 404.
+The `X-AIRK-Scope` header reaches the service as the configured scope. The
+workspace roots reach it only when that header is absent, and never as an
+argument. `X-AIRK-Response-Mode` has no effect on an agent tool.
 A terminal pre-query worker startup refusal retains its native code,
 operator message, `retryable: false` and `query_submitted: false` in
 structured content and text. When a selector was requested the same

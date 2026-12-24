@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Approve a folder</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, excluded view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#f3f7f8" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1440" height="68" rx="0" fill="#112e3b" stroke="none" stroke-width="1"/>
+<path transform="translate(30 20) scale(1)" d="M0 28 14 0l14 28H17l-3-7-3 7Z" fill="#78e1c4"/>
+<text x="68" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start" xml:space="preserve">AIRK</text>
+<text x="174" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#91ebd4" text-anchor="start" xml:space="preserve">Folders</text>
+<rect x="173" y="64" width="64" height="4" rx="2" fill="#81e7cf" stroke="none" stroke-width="1"/>
+<text x="292" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Groups</text>
+<text x="410" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Diagnostics</text>
+<text x="564" y="42" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#d7e2e8" text-anchor="start" xml:space="preserve">Agent setup</text>
+<path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2" transform="translate(1223 24) scale(0.8333)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1253" y="41" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#ffffff" text-anchor="start" xml:space="preserve">Follow system</text>
+<path d="M6 9l6 6 6-6" transform="translate(1364 25) scale(0.7500)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M5 12h1m5.5 0h1m5.5 0h1" transform="translate(1398 23) scale(0.9167)" fill="none" stroke="#d7e2e8" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="274" y="133" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Folders   /   Add folder</text>
+<text x="274" y="185" font-family="Segoe UI, Arial, sans-serif" font-size="31" font-weight="700" fill="#142f3c" text-anchor="start" xml:space="preserve">Approve a folder</text>
+<text x="274" y="217" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">We’ll keep your search for “settlement date” while the index is built.</text>
+<rect x="274" y="255" width="892" height="537" rx="11" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="311" y="302" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Source folder</text>
+<rect x="311" y="320" width="681" height="45" rx="6" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="324" y="348.5" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#142f3c" text-anchor="start" xml:space="preserve">D:\work\payments</text>
+<path d="M6 9l6 6 6-6" transform="translate(963 333.5) scale(0.7500)" fill="none" stroke="#4c6471" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="1005" y="320" width="125" height="45" rx="7" fill="#ffffff" stroke="#cfdee2" stroke-width="1"/>
+<text x="1067.5" y="348.5" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#142f3c" text-anchor="middle" xml:space="preserve">Browse</text>
+<rect x="311" y="385" width="819" height="48" rx="7" fill="#fff1d8" stroke="none" stroke-width="1"/>
+<path d="M12 3 2 21h20ZM12 10v4m0 3v.4" transform="translate(325 399) scale(0.8333)" fill="none" stroke="#905008" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="357" y="415" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#905008" text-anchor="start" xml:space="preserve">An exclusion covers this entire folder. Review the rule before indexing.</text>
+<text x="311" y="463" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">payments/**</text>
+<text x="981" y="463" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Edit exclusions</text>
+<rect x="311" y="492" width="819" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="311" y="534" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Private index storage</text>
+<text x="311" y="567" font-family="Consolas, monospace" font-size="17" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">C:\Users\Alex\AppData\Local\AIRK\indexes</text>
+<text x="1130" y="566" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="end" xml:space="preserve">About 18 MB</text>
+<rect x="311" y="598" width="819" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="311" y="644" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Watch for saved changes</text>
+<rect x="640" y="627" width="42" height="24" rx="12" fill="#6b808b" stroke="none" stroke-width="1"/>
+<circle cx="652" cy="639" r="9" fill="#ffffff"/>
+<text x="311" y="677" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Refresh manually when watching is off.</text>
+<text x="741" y="644" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#142f3c" text-anchor="start" xml:space="preserve">Available to AI agents</text>
+<rect x="1067" y="623" width="63" height="28" rx="14" fill="#e6eef1" stroke="none" stroke-width="1"/>
+<text x="1098.5" y="642" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#4c6471" text-anchor="middle" xml:space="preserve">Off</text>
+<text x="741" y="677" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="400" fill="#4c6471" text-anchor="start" xml:space="preserve">Enable for all MCP clients later in Admin.</text>
+<rect x="875" y="730" width="254" height="40" rx="7" fill="#006c60" stroke="#006c60" stroke-width="1"/>
+<path d="M3 12h18m-7-7 7 7-7 7" transform="translate(889 741.0) scale(0.7500)" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1014.0" y="756.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle" xml:space="preserve">Review exclusions</text>
+<rect x="274" y="708" width="892" height="1" rx="0" fill="#cfdee2" stroke="none" stroke-width="1"/>
+<text x="312" y="757" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#006c60" text-anchor="start" xml:space="preserve">Cancel</text>
+</svg>

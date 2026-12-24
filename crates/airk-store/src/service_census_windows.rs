@@ -662,17 +662,50 @@ mod tests {
         Ok(())
     }
     #[test]
-    #[ignore = "requires administrator-provisioned private root containing one junction/volume mount"]
+    #[ignore = "requires a protected mount parent or AIRK_TEST_MOUNT_OUTPUT for a private junction fixture"]
     fn actual_mount_reparse_entry_is_refused_before_target_enumeration() -> Result<()> {
-        let root = std::env::var_os("AIRK_TEST_CENSUS_MOUNT_ROOT")
-            .context("set AIRK_TEST_CENSUS_MOUNT_ROOT to the approved private mount fixture")?;
-        let mut walk = WindowsWalk::begin(Path::new(&root))?;
+        let Some(output) = std::env::var_os("AIRK_TEST_MOUNT_OUTPUT") else {
+            let root = std::env::var_os("AIRK_TEST_CENSUS_MOUNT_ROOT")
+                .context("set AIRK_TEST_CENSUS_MOUNT_ROOT to the approved private mount fixture")?;
+            return refuse_mount_entry(Path::new(&root));
+        };
+        let output = Path::new(&output);
+        ensure!(
+            output.is_absolute() && output.is_dir(),
+            "expected the mounted output parent"
+        );
+        // The live mount's parent may inherit its DACL; a census root requires
+        // an explicit private DACL. Pin a new private fixture and place the
+        // same mount-point reparse tag inside it without changing the live ACL.
+        let (_temporary, root) = fixture()?;
+        let junction = root.join("mount");
+        let created = std::process::Command::new("cmd.exe")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(output)
+            .output()?;
+        ensure!(
+            created.status.success(),
+            "junction creation failed: {}",
+            String::from_utf8_lossy(&created.stderr)
+        );
+        let outcome = (|| {
+            assert_eq!(junction.canonicalize()?, output.canonicalize()?);
+            refuse_mount_entry(&root)
+        })();
+        fs::remove_dir(junction)?;
+        outcome
+    }
+
+    fn refuse_mount_entry(root: &Path) -> Result<()> {
+        let mut walk = WindowsWalk::begin(root)?;
         let error = walk
             .step(64, || Ok(()))
             .err()
             .context("mount entry was traversed")?;
         assert!(format!("{error:#}").contains("reparse"));
         assert_eq!(walk.seen.len(), 1);
+        eprintln!("census refused the mount reparse entry before traversing its target");
         Ok(())
     }
     #[test]

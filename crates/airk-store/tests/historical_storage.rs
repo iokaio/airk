@@ -821,51 +821,6 @@ mod original {
     }
 
     #[test]
-    fn historical_primitive_relocation_preserves_reads_but_public_removal_requires_current_owner()
-    -> Result<()> {
-        let fixture = Fixture::new()?;
-        let writer = fixture.store.lock()?;
-        let token = fixture.tokens[0];
-        fixture
-            .store
-            .history_convert(&writer, &fixture.quota, &token, Fixture::budget())?;
-        drop(writer);
-        let pinned = fixture.store.history_at(&token, 64 * 1024 * 1024)?.unwrap();
-        let original = pinned.descriptor.publication.clone();
-        let target = tempfile::tempdir()?;
-        let destination = target.path().join("relocated");
-        assert!(airk_store::relocation::relocate(fixture._root.path(), &destination).is_err());
-        assert!(airk_store::remove_collection(fixture._root.path(), "fixture").is_err());
-        assert_eq!(
-            pinned.source("note.txt")?,
-            b"Original historical publication 1.\n"
-        );
-        drop(pinned);
-        airk_store::relocation::relocate(fixture._root.path(), &destination)?;
-        let moved = FileStore::new(destination.join("collections-1.2/fixture"));
-        assert_eq!(moved.receipt(&token)?, Some(original));
-        assert!(moved.catalog_at(&token, 64 * 1024 * 1024)?.is_none());
-        let pinned = moved.history_at(&token, 64 * 1024 * 1024)?.unwrap();
-        assert_eq!(
-            pinned.source("note.txt")?,
-            b"Original historical publication 1.\n"
-        );
-        assert!(airk_store::remove_collection(&destination, "fixture").is_err());
-        drop(pinned);
-        let error = airk_store::remove_collection(&destination, "fixture").unwrap_err();
-        assert!(error.to_string().contains("no current collection owner"));
-        assert!(moved.directory().exists());
-        assert_eq!(
-            moved
-                .history_at(&token, 64 * 1024 * 1024)?
-                .unwrap()
-                .source("note.txt")?,
-            b"Original historical publication 1.\n"
-        );
-        Ok(())
-    }
-
-    #[test]
     fn quota_and_work_admission_failure_leave_full_revision_and_receipt_readable() -> Result<()> {
         let fixture = Fixture::new()?;
         let writer = fixture.store.lock()?;

@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Human-facing setup disclosures. The receipt and setup JSON keep their full rows.
 
-use super::{Leftover, files};
+use super::{Leftover, display_path, files};
 use anyhow::{Context, Result};
 use std::{collections::BTreeMap, fmt::Write, path::Path};
+
+pub(super) const EMPTY_DEFAULT_PARENT: &str =
+    "empty parent folder kept because no record proves AIRK created it";
+pub(super) const SETUP_AUTHORITY: &str =
+    "kept for setup ownership, operation history and recovery locks";
 
 const FULL_REPORT: &str = "leftovers.txt";
 const SUMMARY: &str = "leftovers-summary.txt";
@@ -65,7 +70,13 @@ fn is_layout_control(ch: char) -> bool {
         || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
-fn write_items(text: &mut String, heading: &str, items: &[&Leftover], limit: usize) {
+fn write_items(
+    text: &mut String,
+    heading: &str,
+    items: &[&Leftover],
+    limit: usize,
+    path_chars: usize,
+) {
     if items.is_empty() {
         return;
     }
@@ -79,7 +90,7 @@ fn write_items(text: &mut String, heading: &str, items: &[&Leftover], limit: usi
         let _ = writeln!(
             text,
             "  - {}{restart} — {}",
-            one_line(&leftover.item, ITEM_CHARS),
+            one_line(&display_path(Path::new(&leftover.item)), path_chars),
             one_line(&leftover.reason, REASON_CHARS)
         );
     }
@@ -88,8 +99,7 @@ fn write_items(text: &mut String, heading: &str, items: &[&Leftover], limit: usi
     }
 }
 
-/// Human summary for both planning and completion. The three capped sections
-/// and capped fields bound the output to 19 lines and 3,400 Unicode characters.
+/// A bounded human summary for both planning and completion.
 pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Option<String> {
     if leftovers.is_empty() {
         return None;
@@ -97,10 +107,29 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
 
     let mut programs = Vec::new();
     let mut recovered = Vec::new();
+    let mut unavailable = Vec::new();
+    let mut indexed_again = Vec::new();
+    let mut changed_folders = Vec::new();
+    let mut empty_parents = Vec::new();
+    let mut setup_records = Vec::new();
     let mut folders = BTreeMap::new();
     let mut observations = 0;
     for leftover in leftovers {
-        if is_recovery(leftover) {
+        if leftover.reason == EMPTY_DEFAULT_PARENT {
+            empty_parents.push(leftover);
+        } else if leftover.reason == SETUP_AUTHORITY {
+            setup_records.push(leftover);
+        } else if leftover.reason.starts_with("index storage is unavailable") {
+            unavailable.push(leftover);
+        } else if super::kept::is_index_note(&leftover.reason) {
+            indexed_again.push(leftover);
+        } else if leftover
+            .reason
+            .starts_with("setup will recreate the missing")
+            || leftover.reason.starts_with("AIRK is using the new private")
+        {
+            changed_folders.push(leftover);
+        } else if is_recovery(leftover) {
             recovered.push(leftover);
         } else if is_program_or_registration(leftover) {
             programs.push(leftover);
@@ -122,12 +151,49 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
         "Earlier AIRK programs, registrations, or possible restart risks",
         &programs,
         PROGRAM_LIMIT,
+        ITEM_CHARS,
     );
     write_items(
         &mut text,
         "Setup recovered from an earlier AIRK installation that could not finish",
         &recovered,
         RECOVERY_LIMIT,
+        ITEM_CHARS,
+    );
+    write_items(
+        &mut text,
+        "Indexes with unavailable storage",
+        &unavailable,
+        3,
+        ITEM_CHARS,
+    );
+    write_items(
+        &mut text,
+        "Kept indexes in an older format",
+        &indexed_again,
+        5,
+        ITEM_CHARS,
+    );
+    write_items(
+        &mut text,
+        "Cache and log folders",
+        &changed_folders,
+        2,
+        ITEM_CHARS,
+    );
+    write_items(
+        &mut text,
+        "Empty folders kept in place",
+        &empty_parents,
+        FOLDER_LIMIT,
+        FOLDER_CHARS,
+    );
+    write_items(
+        &mut text,
+        "Setup records kept for recovery",
+        &setup_records,
+        1,
+        FOLDER_CHARS,
     );
     if !folders.is_empty() || observations != 0 {
         text.push_str("Files kept in place and other setup observations\n");
@@ -136,7 +202,7 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
             let _ = writeln!(
                 text,
                 "  - {count} {noun} in {} — kept for their original owner and safe to leave.",
-                one_line(&folder.to_string_lossy(), FOLDER_CHARS)
+                one_line(&display_path(folder), FOLDER_CHARS)
             );
         }
         if folders.len() > FOLDER_LIMIT {
@@ -163,9 +229,9 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
 }
 
 fn report_location(report_path: &Path) -> String {
-    let path = report_path.to_string_lossy();
+    let path = display_path(report_path);
     if path.chars().count() <= REPORT_PATH_CHARS && !path.chars().any(is_layout_control) {
-        path.into_owned()
+        path
     } else {
         let name = report_path
             .file_name()
@@ -186,7 +252,12 @@ pub(super) fn publish(folder: &Path, leftovers: &[Leftover], receipt_path: &Path
     }
     let mut report = String::new();
     for item in leftovers {
-        let _ = writeln!(report, "{}: {}", item.item, item.reason);
+        let _ = writeln!(
+            report,
+            "{}: {}",
+            display_path(Path::new(&item.item)),
+            item.reason
+        );
         let _ = writeln!(
             report,
             "  restarts_old_service: {}",

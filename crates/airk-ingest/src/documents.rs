@@ -2,6 +2,7 @@
 //! Native document adapters share extraction limits and original location labels.
 use airk_core::{
     Chunk, DocumentLocation, Fact,
+    agent_assist::document::UnavailableKind,
     extraction::{IndexDetail, LocalSpan},
 };
 use anyhow::{Context, Result, ensure};
@@ -38,6 +39,31 @@ pub fn budget_exceeded(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| cause.is::<BudgetExceeded>())
 }
 
+/// The contents are not text, so no text adapter reads this file. It is a refusal
+/// of the format, unlike a malformed document or an exceeded budget.
+#[derive(Debug)]
+struct NotText(&'static str);
+impl std::fmt::Display for NotText {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.0)
+    }
+}
+impl std::error::Error for NotText {}
+
+pub(crate) fn source_text(bytes: &[u8]) -> Result<&str> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| NotText("binary or non-UTF-8; extractor unavailable"))?;
+    if text.contains('\0') {
+        return Err(NotText("binary data; extractor unavailable").into());
+    }
+    Ok(text)
+}
+
+/// True when extraction refused the file because its contents are not text.
+pub(crate) fn not_text(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.is::<NotText>())
+}
+
 pub(crate) const MAX_EXTRACTED: usize = airk_core::extraction::MAX_TEXT_BYTES;
 /// Keep costly syntax/structured parsing within the established input bound.
 /// Larger UTF-8 sources retain exact text and locations, with no claimed facts.
@@ -46,28 +72,76 @@ pub(crate) fn large_text(
     profile: &airk_core::extraction::ExtractionProfile,
 ) -> Result<Option<Extracted>> {
     if bytes.len() <= crate::MAX_STRUCTURED_BYTES
-        || matches!(
-            profile.adapter_id.as_str(),
-            "pdf" | "docx" | "xlsx" | "pptx"
-        )
+        || matches!(profile.adapter_id.as_str(), "docx" | "xlsx" | "pptx")
     {
         return Ok(None);
     }
+    lexical_text(
+        bytes,
+        profile,
+        "partial-text-only: source exceeds 4 MiB structured parsing budget; symbols, relationships and document facts unavailable",
+    )
+    .map(Some)
+}
+
+const ANALYSIS_FAILED: &str = "partial-text-only: structured analysis failed; symbols, relationships and document facts unavailable";
+const ANALYSIS_OVER_BUDGET: &str = "partial-text-only: structured analysis exceeded its work budget; symbols, relationships and document facts unavailable";
+
+pub(crate) fn analysis_failure_code(parse_status: &str) -> Option<&'static str> {
+    match parse_status {
+        ANALYSIS_FAILED => Some("extraction_failed"),
+        ANALYSIS_OVER_BUDGET => Some("extraction_budget_exceeded"),
+        _ => None,
+    }
+}
+
+/// Recover only native text. Preserve the original per-file failure if this
+/// source is ineligible for lexical extraction or its profile was refused.
+pub(crate) fn after_analysis_failure(
+    path: &str,
+    bytes: &[u8],
+    profile: &airk_core::extraction::ExtractionProfile,
+    error: anyhow::Error,
+) -> Result<Extracted> {
+    if matches!(
+        profile.adapter_id.as_str(),
+        "docx" | "pptx" | "xlsx" | "pdf"
+    ) || is_pdf_input(path)
+        || not_text(&error)
+        || crate::adapters::registry::AdapterRegistry::baseline()
+            .validate_effective_profile(path, profile)
+            .is_err()
+    {
+        return Err(error);
+    }
+    let status = if budget_exceeded(&error) {
+        ANALYSIS_OVER_BUDGET
+    } else {
+        ANALYSIS_FAILED
+    };
+    lexical_text(bytes, profile, status).or(Err(error))
+}
+
+fn lexical_text(
+    bytes: &[u8],
+    profile: &airk_core::extraction::ExtractionProfile,
+    status: &str,
+) -> Result<Extracted> {
     within(
         bytes.len() <= MAX_EXTRACTED,
         "text exceeds 32 MiB extraction limit",
     )?;
-    let text = std::str::from_utf8(bytes).context("binary or non-UTF-8; extractor unavailable")?;
-    ensure!(!text.contains('\0'), "binary data; extractor unavailable");
-    Ok(Some(Extracted {
+    let text = source_text(bytes)?;
+    Ok(Extracted {
         chunks: crate::chunk(text),
         language: profile.language.clone(),
         method: "utf8".into(),
-        parse_status: "partial-text-only: source exceeds 4 MiB structured parsing budget; symbols, relationships and document facts unavailable".into(),
+        parse_status: status.into(),
         facts: vec![],
         semantic_seeds: Some(crate::semantic_projection::SemanticSeeds::default()),
-    }))
+    })
 }
+
 pub struct Extracted {
     pub chunks: Vec<Chunk>,
     pub language: String,
@@ -77,7 +151,29 @@ pub struct Extracted {
     pub(crate) semantic_seeds: Option<crate::semantic_projection::SemanticSeeds>,
 }
 
+pub(crate) const UNSUPPORTED_PDF_REASON: &str = "PDF indexing is unsupported";
+
+pub(crate) fn is_pdf_input(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+}
+
+/// Binary document formats that no adapter reads. PDF is refused by name. The
+/// others are refused when their contents are not text, which is usual.
+const OMITTED_DOCUMENTS: &[&str] = &[
+    "pdf", "doc", "dot", "docm", "dotm", "dotx", "xls", "xlt", "xlsb", "xlsm", "xltm", "xltx",
+    "ppt", "pot", "pps", "potm", "potx", "ppsm", "ppsx", "pptm", "odt", "ods", "odp", "epub",
+];
+
+/// Whether the name suggests that indexing will leave this document out.
+pub(crate) fn omitted_by_name(path: &str) -> bool {
+    OMITTED_DOCUMENTS.contains(&airk_core::omitted_files::extension(path).as_str())
+}
+
 pub fn extract(path: &str, bytes: &[u8]) -> Result<Extracted> {
+    ensure!(!is_pdf_input(path), UNSUPPORTED_PDF_REASON);
     let registry = crate::adapters::registry::AdapterRegistry::baseline();
     let policy = crate::adapters::profile::ExtractionPolicy {
         retained_profile: None,
@@ -88,6 +184,7 @@ pub fn extract(path: &str, bytes: &[u8]) -> Result<Extracted> {
     };
     let selected = policy.select_with_prefix(&registry, path, bytes)?;
     extract_selected(path, bytes, &selected.profile)
+        .or_else(|error| after_analysis_failure(path, bytes, &selected.profile, error))
 }
 
 pub(crate) fn extract_selected(
@@ -95,6 +192,10 @@ pub(crate) fn extract_selected(
     bytes: &[u8],
     profile: &airk_core::extraction::ExtractionProfile,
 ) -> Result<Extracted> {
+    ensure!(
+        !is_pdf_input(path) && profile.adapter_id != "pdf",
+        UNSUPPORTED_PDF_REASON
+    );
     let registry = crate::adapters::registry::AdapterRegistry::baseline();
     registry.validate_effective_profile(path, profile)?;
     if let Some(extracted) = large_text(bytes, profile)? {
@@ -103,22 +204,6 @@ pub(crate) fn extract_selected(
     let adapter = profile.adapter_id.as_str();
     let detail = IndexDetail::from_profile(profile)?;
     match adapter {
-        "pdf" => {
-            let pages = crate::pdf_worker::extract(bytes)?;
-            from_blocks_selected(
-                "pdf",
-                "pdf-text-layer",
-                pages
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, t)| (t, DocumentLocation::Page { number: i + 1 }))
-                    .collect(),
-                BTreeMap::new(),
-                BTreeMap::new(),
-                BTreeSet::new(),
-                detail,
-            )
-        }
         "docx" => {
             let mut archive =
                 zip::ZipArchive::new(Cursor::new(bytes)).context("invalid DOCX archive")?;
@@ -161,6 +246,7 @@ pub(crate) fn extract_selected(
             let mut reader = Reader::from_str(&presentation);
             let mut slides = Vec::new();
             let mut titles = BTreeMap::new();
+            let mut unavailable = Vec::new();
             let mut total = 0;
             loop {
                 match reader.read_event()? {
@@ -173,8 +259,15 @@ pub(crate) fn extract_selected(
                                 && !target.contains('\\'),
                             "unsupported slide relationship target"
                         );
-                        let xml = read_part(&mut archive, &format!("ppt/{target}"))?;
+                        let part = format!("ppt/{target}");
+                        let xml = read_part(&mut archive, &part)?;
                         total += xml.len();
+                        let rels = crate::spreadsheets::relationships_path(&part);
+                        if archive.index_for_name(&rels).is_some() {
+                            let rels = read_part(&mut archive, &rels)?;
+                            total += rels.len();
+                            unavailable.push((slides.len() + 1, unavailable_kinds(&rels)?));
+                        }
                         within(
                             total <= MAX_EXTRACTED,
                             "PPTX XML exceeds 32 MiB extraction limit",
@@ -195,20 +288,27 @@ pub(crate) fn extract_selected(
                     _ => {}
                 }
             }
-            from_blocks_selected(
-                "pptx",
-                "pptx-slide-text",
-                slides,
-                BTreeMap::new(),
-                titles,
-                BTreeSet::new(),
-                detail,
-            )
+            unavailable.retain(|(_, kinds): &(usize, BTreeSet<_>)| !kinds.is_empty());
+            let mut extracted = if !unavailable.is_empty()
+                && slides.iter().all(|(text, _)| text.trim().is_empty())
+            {
+                textless_deck(&unavailable)
+            } else {
+                from_blocks_selected(
+                    "pptx",
+                    "pptx-slide-text",
+                    slides,
+                    BTreeMap::new(),
+                    titles,
+                    BTreeSet::new(),
+                    detail,
+                )?
+            };
+            append_unavailable(&mut extracted, unavailable)?;
+            Ok(extracted)
         }
         _ => {
-            let text =
-                std::str::from_utf8(bytes).context("binary or non-UTF-8; extractor unavailable")?;
-            ensure!(!text.contains('\0'), "binary data; extractor unavailable");
+            let text = source_text(bytes)?;
             within(
                 text.len() <= MAX_EXTRACTED,
                 "text exceeds 32 MiB extraction limit",
@@ -258,6 +358,78 @@ pub(crate) fn extract_selected(
             })
         }
     }
+}
+
+/// Speaker notes, charts and pictures that a slide links to, in the package or
+/// outside it. Their text is not extracted, so a read can say what it did not see.
+/// The relationship's own kind decides. Nothing resolves or fetches a target.
+fn unavailable_kinds(relationships: &str) -> Result<BTreeSet<UnavailableKind>> {
+    Ok(crate::spreadsheets::declared_relationships(relationships)?
+        .values()
+        .filter_map(|rel| match rel.kind.rsplit('/').next() {
+            Some("notesSlide") => Some(UnavailableKind::Notes),
+            Some("chart" | "chartEx") => Some(UnavailableKind::Chart),
+            Some("image") => Some(UnavailableKind::ImageText),
+            _ => None,
+        })
+        .collect())
+}
+
+/// A deck whose slides hold only content that AIRK does not extract. Each such slide
+/// gets one blank line, so the deck stays indexed and its facts have a place.
+fn textless_deck(slides: &[(usize, BTreeSet<UnavailableKind>)]) -> Extracted {
+    let chunks = slides
+        .iter()
+        .enumerate()
+        .map(|(index, (number, _))| Chunk {
+            text: "\n".into(),
+            start_line: index + 1,
+            end_line: index + 1,
+            location: DocumentLocation::Slide { number: *number },
+        })
+        .collect();
+    Extracted {
+        chunks,
+        facts: Vec::new(),
+        language: "pptx".into(),
+        method: "pptx-slide-text".into(),
+        parse_status: "extracted-document; no slide text".into(),
+        semantic_seeds: Some(crate::semantic_projection::SemanticSeeds::default()),
+    }
+}
+
+/// A slide without text has no line of its own. Its fact keeps the native slide
+/// location and borrows the nearest earlier line, or the first line of the deck.
+fn append_unavailable(
+    extracted: &mut Extracted,
+    slides: Vec<(usize, BTreeSet<UnavailableKind>)>,
+) -> Result<()> {
+    for (number, kinds) in slides {
+        let line = extracted
+            .chunks
+            .iter()
+            .take_while(|chunk| {
+                matches!(&chunk.location, DocumentLocation::Slide { number: at } if *at <= number)
+            })
+            .last()
+            .map_or(1, |chunk| chunk.start_line);
+        for kind in kinds {
+            extracted.facts.push(Fact {
+                code: None,
+                name: kind.as_str().into(),
+                kind: UnavailableKind::FACT.into(),
+                syntax_kind: "pptx-slide-relationship".into(),
+                start_line: line,
+                end_line: line,
+                location: DocumentLocation::Slide { number },
+                document: None,
+            });
+        }
+    }
+    within(
+        extracted.facts.len() <= 10_000,
+        "document exceeds 10000 facts",
+    )
 }
 
 pub(crate) fn from_blocks(
@@ -383,10 +555,7 @@ fn from_blocks_selected(
         }
         within(facts.len() <= 10_000, "document exceeds 10000 facts")?;
     }
-    ensure!(
-        !chunks.is_empty(),
-        "document contains no extractable text (OCR unavailable)"
-    );
+    ensure!(!chunks.is_empty(), "document contains no extractable text");
     Ok(Extracted {
         chunks,
         facts,
@@ -556,83 +725,70 @@ mod selected_tests {
     #[test]
     fn native_seed_offsets_titles_and_hard_locations_match_reference() -> Result<()> {
         let registry = crate::adapters::registry::AdapterRegistry::baseline();
-        for language in ["pdf", "pptx"] {
-            let blocks = vec![
-                (
-                    "  Café\r\nRequirements\r\nThe service must use 20 ms.\r\n".into(),
-                    if language == "pdf" {
-                        DocumentLocation::Page { number: 2 }
-                    } else {
-                        DocumentLocation::Slide { number: 2 }
-                    },
-                ),
-                (
-                    "Second\n## Deep\nTail 界.\n".into(),
-                    if language == "pdf" {
-                        DocumentLocation::Page { number: 4 }
-                    } else {
-                        DocumentLocation::Slide { number: 4 }
-                    },
-                ),
-            ];
-            let titles = if language == "pptx" {
-                BTreeMap::from([(1, "Café".into()), (2, "Second".into())])
-            } else {
-                BTreeMap::new()
-            };
-            let base = registry.get(language).unwrap().profile.clone();
-            for detail in [
-                IndexDetail::Essential,
-                IndexDetail::Balanced,
-                IndexDetail::Detailed,
-            ] {
-                let mut profile = base.clone();
-                profile
-                    .options
-                    .insert("index_detail".into(), detail.as_str().into());
-                let full = from_blocks(
-                    language,
-                    "fixture",
-                    blocks.clone(),
-                    BTreeMap::new(),
-                    titles.clone(),
-                    BTreeSet::new(),
-                )?;
-                let selected = from_blocks_selected(
-                    language,
-                    "fixture",
-                    blocks.clone(),
-                    BTreeMap::new(),
-                    titles.clone(),
-                    BTreeSet::new(),
-                    detail,
-                )?;
-                let reference = prepare(
-                    &format!("a.{language}"),
-                    b"native fixture",
-                    &profile,
-                    full,
-                    false,
-                )?;
-                let selected = prepare(
-                    &format!("a.{language}"),
-                    b"native fixture",
-                    &profile,
-                    selected,
-                    true,
-                )?;
-                assert_eq!(
-                    serde_json::to_value(&selected)?,
-                    serde_json::to_value(&reference)?,
-                    "{language} {detail:?}"
-                );
-                assert!(
-                    selected
-                        .chunks
-                        .iter()
-                        .all(|chunk| !matches!(chunk.location, DocumentLocation::Lines { .. }))
-                );
-            }
+        let language = "pptx";
+        let blocks = vec![
+            (
+                "  Café\r\nRequirements\r\nThe service must use 20 ms.\r\n".into(),
+                DocumentLocation::Slide { number: 2 },
+            ),
+            (
+                "Second\n## Deep\nTail 界.\n".into(),
+                DocumentLocation::Slide { number: 4 },
+            ),
+        ];
+        let titles = BTreeMap::from([(1, "Café".into()), (2, "Second".into())]);
+        let base = registry.get(language).unwrap().profile.clone();
+        for detail in [
+            IndexDetail::Essential,
+            IndexDetail::Balanced,
+            IndexDetail::Detailed,
+        ] {
+            let mut profile = base.clone();
+            profile
+                .options
+                .insert("index_detail".into(), detail.as_str().into());
+            let full = from_blocks(
+                language,
+                "fixture",
+                blocks.clone(),
+                BTreeMap::new(),
+                titles.clone(),
+                BTreeSet::new(),
+            )?;
+            let selected = from_blocks_selected(
+                language,
+                "fixture",
+                blocks.clone(),
+                BTreeMap::new(),
+                titles.clone(),
+                BTreeSet::new(),
+                detail,
+            )?;
+            let reference = prepare(
+                &format!("a.{language}"),
+                b"native fixture",
+                &profile,
+                full,
+                false,
+            )?;
+            let selected = prepare(
+                &format!("a.{language}"),
+                b"native fixture",
+                &profile,
+                selected,
+                true,
+            )?;
+            assert_eq!(
+                serde_json::to_value(&selected)?,
+                serde_json::to_value(&reference)?,
+                "{language} {detail:?}"
+            );
+            assert!(
+                selected
+                    .chunks
+                    .iter()
+                    .all(|chunk| !matches!(chunk.location, DocumentLocation::Lines { .. }))
+            );
         }
         Ok(())
     }
@@ -896,8 +1052,13 @@ fn delimited_facts(text: &str, tsv: bool) -> Result<Vec<Fact>> {
     let start = headers
         .position()
         .map_or(0, |position| position.byte() as usize);
-    // csv records the position before ignored blank lines, so advance only over
-    // newline bytes (spaces are real field contents).
+    // The record can start before the BOM and ignored empty lines. CSV's
+    // end position already counts the BOM bytes.
+    let start = if start == 0 {
+        crate::source_text::bom_len(text)
+    } else {
+        start
+    };
     let start = start
         + text[start..]
             .bytes()
@@ -935,14 +1096,14 @@ fn delimited_facts(text: &str, tsv: bool) -> Result<Vec<Fact>> {
 }
 
 fn xml_facts(text: &str) -> Result<Vec<Fact>> {
-    let mut reader = Reader::from_str(text);
+    let mut reader = crate::source_text::XmlReader::new(text);
     let mut facts = Vec::new();
     loop {
-        let start = reader.buffer_position() as usize;
-        match reader.read_event()? {
+        let (event, span) = reader.read()?;
+        match event {
             Event::Start(e) | Event::Empty(e) => {
                 let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
-                let end = reader.buffer_position() as usize;
+                let (start, end) = (span.start, span.end);
                 facts.push(line_fact(text, start, end, name, "element", "xml-element"));
                 for (index, attr) in e.attributes().enumerate() {
                     within(
@@ -978,6 +1139,7 @@ fn xml_facts(text: &str) -> Result<Vec<Fact>> {
 }
 
 fn line_facts(text: &str, language: &str) -> Result<Vec<Fact>> {
+    let text = &text[crate::source_text::bom_len(text)..];
     let mut facts = Vec::new();
     for (ordinal, line) in text.split_inclusive('\n').enumerate() {
         let trimmed = line.trim();
@@ -1099,6 +1261,39 @@ mod tests {
                 .to_string()
                 .contains("non-UTF-8")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn xml_utf8_bom_keeps_elements_and_attributes_on_original_lines() -> Result<()> {
+        let text = "<svg>\r\n<rect id=\"café\"\r\n width=\"10\" />\r\n</svg>\r\n";
+        let baseline = xml_facts(text)?;
+        assert!(
+            baseline.iter().any(|fact| {
+                fact.name == "id=café" && fact.start_line == 2 && fact.end_line == 3
+            })
+        );
+        let marked = xml_facts(&format!("\u{feff}{text}"))?;
+        assert_eq!(
+            serde_json::to_value(baseline)?,
+            serde_json::to_value(marked)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn csv_and_line_directives_utf8_bom_keep_original_lines() -> Result<()> {
+        for (tsv, delimiter) in [(false, ','), (true, '\t')] {
+            let text =
+                format!("\u{feff}\r\n\"first\r\nheader\"{delimiter}second\r\n1{delimiter}2\r\n");
+            let facts = delimited_facts(&text, tsv)?;
+            assert_eq!(facts[0].name, "first\r\nheader");
+            assert_eq!((facts[0].start_line, facts[0].end_line), (2, 3));
+        }
+        let facts = line_facts("\u{feff}[section]\r\nkey=value\r\n", "ini")?;
+        assert_eq!(facts[0].name, "[section]");
+        assert_eq!(facts[0].start_line, 1);
+        assert_eq!(facts[1].start_line, 2);
         Ok(())
     }
 
@@ -1238,6 +1433,166 @@ mod tests {
     }
 
     #[test]
+    fn docx_rows_record_the_paragraph_numbers_inside_them() -> Result<()> {
+        // Paragraphs: 1 body, 2 empty body, 3-4 first row, 5 first cell of the second
+        // row, 6 the nested table, 7 the paragraph after it, 8 the second cell.
+        let bytes = archive(&[(
+            "word/document.xml",
+            r#"<w:document xmlns:w="word"><w:body><w:p><w:r><w:t>Intro</w:t></w:r></w:p><w:p/><w:tbl><w:tr><w:tc><w:p><w:r><w:t>ID</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Rule</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>PAY-1</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Nested</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/></w:tc><w:tc><w:p><w:r><w:t>Settle daily</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#,
+        )])?;
+        let result = extract("a.docx", &bytes)?;
+        let blocks: Vec<_> = result
+            .facts
+            .iter()
+            .filter(|fact| fact.kind == "table_row")
+            .map(|fact| {
+                let table = fact.document.as_ref().unwrap().table.as_ref().unwrap();
+                (table.table, table.row, table.blocks)
+            })
+            .collect();
+        assert_eq!(
+            blocks,
+            [
+                (Some(1), 1, Some([3, 4])),
+                (Some(1), 2, Some([5, 8])),
+                (Some(2), 1, Some([6, 6])),
+            ]
+        );
+        assert!(result.chunks.iter().any(|chunk| {
+            chunk.location == DocumentLocation::Block { number: 8 }
+                && chunk.text.trim() == "Settle daily"
+        }));
+        Ok(())
+    }
+
+    #[test]
+    fn pptx_names_linked_content_that_has_no_extracted_text() -> Result<()> {
+        let slide =
+            r#"<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>Goals</a:t></a:r></a:p></p:sld>"#;
+        let bytes = archive(&[
+            (
+                "ppt/presentation.xml",
+                r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId r:id="r1"/><p:sldId r:id="r2"/></p:sldIdLst></p:presentation>"#,
+            ),
+            (
+                "ppt/_rels/presentation.xml.rels",
+                r#"<Relationships><Relationship Id="r1" Target="slides/slide1.xml"/><Relationship Id="r2" Target="slides/slide2.xml"/></Relationships>"#,
+            ),
+            ("ppt/slides/slide1.xml", slide),
+            (
+                "ppt/slides/slide2.xml",
+                r#"<p:sld xmlns:p="p"><p:pic/></p:sld>"#,
+            ),
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                r#"<Relationships><Relationship Id="a" Type="p/slideLayout" Target="../slideLayouts/l.xml"/><Relationship Id="b" Type="p/notesSlide" Target="../notesSlides/n.xml"/><Relationship Id="c" Type="p/chart" Target="../charts/c.xml"/></Relationships>"#,
+            ),
+            (
+                "ppt/slides/_rels/slide2.xml.rels",
+                r#"<Relationships><Relationship Id="a" Type="p/image" Target="../media/a.png"/><Relationship Id="b" Type="p/image" Target="../media/b.png"/></Relationships>"#,
+            ),
+        ])?;
+        let result = extract("a.pptx", &bytes)?;
+        let observed: Vec<_> = result
+            .facts
+            .iter()
+            .filter(|fact| fact.kind == "unavailable_content")
+            .map(|fact| (fact.name.as_str(), fact.location.clone()))
+            .collect();
+        assert_eq!(
+            observed,
+            [
+                ("notes", DocumentLocation::Slide { number: 1 }),
+                ("chart", DocumentLocation::Slide { number: 1 }),
+                ("image_text", DocumentLocation::Slide { number: 2 }),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_deck_of_linked_pictures_keeps_a_receipt_for_every_slide() -> Result<()> {
+        let picture = r#"<p:sld xmlns:p="p" xmlns:a="a"><p:pic/></p:sld>"#;
+        let deck = |first: &str| {
+            archive(&[
+                (
+                    "ppt/presentation.xml",
+                    r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId r:id="r1"/><p:sldId r:id="r2"/><p:sldId r:id="r3"/></p:sldIdLst></p:presentation>"#,
+                ),
+                (
+                    "ppt/_rels/presentation.xml.rels",
+                    r#"<Relationships><Relationship Id="r1" Target="slides/slide1.xml"/><Relationship Id="r2" Target="slides/slide2.xml"/><Relationship Id="r3" Target="slides/slide3.xml"/></Relationships>"#,
+                ),
+                ("ppt/slides/slide1.xml", first),
+                ("ppt/slides/slide2.xml", picture),
+                ("ppt/slides/slide3.xml", picture),
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    r#"<Relationships><Relationship Id="a" Type="p/image" Target="https://example.com/private.png" TargetMode="External"/><Relationship Id="b" Type="p/hyperlink" Target="https://example.com" TargetMode="External"/></Relationships>"#,
+                ),
+                (
+                    "ppt/slides/_rels/slide3.xml.rels",
+                    r#"<Relationships><Relationship Id="a" Type="p/image" Target="../media/a.png"/></Relationships>"#,
+                ),
+            ])
+        };
+        let receipts = |result: &Extracted| -> Vec<_> {
+            result
+                .facts
+                .iter()
+                .filter(|fact| fact.kind == "unavailable_content")
+                .map(|fact| (fact.name.clone(), fact.location.clone()))
+                .collect()
+        };
+        let slide = |number| DocumentLocation::Slide { number };
+        let expected = [
+            ("image_text".to_owned(), slide(1)),
+            ("image_text".to_owned(), slide(3)),
+        ];
+
+        let pictures = extract("a.pptx", &deck(picture)?)?;
+        assert_eq!(receipts(&pictures), expected);
+        // One blank line for each slide with a receipt, and no invented text.
+        let lines: Vec<_> = pictures
+            .chunks
+            .iter()
+            .map(|chunk| {
+                (
+                    chunk.text.as_str(),
+                    chunk.start_line,
+                    chunk.location.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(lines, [("\n", 1, slide(1)), ("\n", 2, slide(3))]);
+
+        // The external picture is disclosed beside text too. Its address is not kept.
+        let titled = extract(
+            "a.pptx",
+            &deck(
+                r#"<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>Goals</a:t></a:r></a:p></p:sld>"#,
+            )?,
+        )?;
+        assert_eq!(receipts(&titled), expected);
+        assert!(!serde_json::to_string(&titled.facts)?.contains("example.com"));
+
+        // A deck with neither text nor anything to disclose is still refused.
+        let empty = archive(&[
+            (
+                "ppt/presentation.xml",
+                r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId r:id="r1"/></p:sldIdLst></p:presentation>"#,
+            ),
+            (
+                "ppt/_rels/presentation.xml.rels",
+                r#"<Relationships><Relationship Id="r1" Target="slides/slide1.xml"/></Relationships>"#,
+            ),
+            ("ppt/slides/slide1.xml", picture),
+        ])?;
+        assert!(extract("a.pptx", &empty).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn pptx_uses_presentation_order_not_slide_filenames() -> Result<()> {
         let bytes = archive(&[
             (
@@ -1301,48 +1656,14 @@ mod tests {
     }
 
     #[test]
-    fn pdf_text_layer_preserves_page_location() -> Result<()> {
-        // Tiny original test PDF; no customer/upstream fixture material.
-        let stream = "BT /F1 12 Tf 10 100 Td (Airk needle shall be secure by 2026-10-13.) Tj ET";
-        let objects = [
-            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
-            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".to_owned(),
-            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
-            format!("<< /Length {} >>\nstream\n{stream}\nendstream",stream.len()),
-        ];
-        let mut pdf = "%PDF-1.4\n".to_owned();
-        let mut offsets = Vec::new();
-        for (i, object) in objects.iter().enumerate() {
-            offsets.push(pdf.len());
-            pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", i + 1));
-        }
-        let xref = pdf.len();
-        pdf.push_str("xref\n0 6\n0000000000 65535 f \n");
-        for offset in offsets {
-            pdf.push_str(&format!("{offset:010} 00000 n \n"));
-        }
-        pdf.push_str(&format!(
-            "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
-        ));
-        let result = extract("a.pdf", pdf.as_bytes())?;
-        assert!(result.chunks.iter().any(|c| c.text.contains("Airk needle")));
-        assert_eq!(
-            result.chunks[0].location,
-            DocumentLocation::Page { number: 1 }
-        );
-        let requirement = result
-            .facts
-            .iter()
-            .find(|fact| fact.kind == "requirement")
-            .expect("requirement");
-        assert_eq!(requirement.location, DocumentLocation::Page { number: 1 });
-        assert_eq!(
-            requirement.document.as_ref().expect("details").dates[0]
-                .normalized
-                .as_deref(),
-            Some("2026-10-13")
-        );
+    fn a_selected_pdf_profile_is_unsupported_before_text_fallback() -> Result<()> {
+        let path = "renamed.txt";
+        let profile = crate::adapters::registry::AdapterRegistry::baseline()
+            .effective_profile(path, "pdf")?;
+        let error = extract_selected(path, b"valid UTF-8", &profile)
+            .err()
+            .context("a selected PDF profile unexpectedly extracted text")?;
+        assert_eq!(error.to_string(), UNSUPPORTED_PDF_REASON);
         Ok(())
     }
 
@@ -1356,7 +1677,12 @@ mod tests {
         let svg=extract("a.svg",br#"<svg viewBox="0 0 10 10"><title>Mark</title><path id="logo" d="M0 0 L10 10"/></svg>"#)?;
         assert!(svg.facts.iter().any(|f| f.name == "id=logo"));
         assert!(svg.facts.iter().any(|f| f.name == "viewBox=0 0 10 10"));
-        assert!(extract("a.svg", b"<!DOCTYPE svg SYSTEM 'file:///private'><svg/>").is_err());
+        let refused = "<!DOCTYPE svg SYSTEM 'urn:fixture'><svg/>";
+        assert!(xml_facts(refused).is_err());
+        let lexical = extract("a.svg", refused.as_bytes())?;
+        assert!(lexical.facts.is_empty());
+        assert_eq!(lexical.parse_status, ANALYSIS_FAILED);
+        assert_eq!(lexical.chunks[0].text, refused);
         Ok(())
     }
 
@@ -1367,14 +1693,17 @@ mod tests {
                 .map(|i| format!(" a{i}=\"v\""))
                 .collect::<String>();
             let xml = format!("<root{attrs}/>");
+            assert_eq!(xml_facts(&xml).is_ok(), count == MAX_XML_ATTRIBUTES);
             for path in ["a.xml", "a.svg"] {
-                let result = extract(path, xml.as_bytes());
-                assert_eq!(
-                    result.is_ok(),
-                    count == MAX_XML_ATTRIBUTES,
-                    "{path}: {:?}",
-                    result.err()
-                );
+                let result = extract(path, xml.as_bytes())?;
+                assert_eq!(result.chunks[0].text, xml);
+                if count == MAX_XML_ATTRIBUTES {
+                    assert_eq!(result.parse_status, "structured-xml", "{path}");
+                    assert_eq!(result.facts[0].name, "root");
+                } else {
+                    assert_eq!(result.parse_status, ANALYSIS_OVER_BUDGET, "{path}");
+                    assert!(result.facts.is_empty());
+                }
             }
             // All Office adapters validate each expanded XML part through read_part.
             for name in [
@@ -1404,7 +1733,8 @@ mod tests {
         }
         // Keep duplicate-name rejection: disabling checks would change valid-input semantics.
         let xml = "<root a=\"1\" a=\"2\"/>";
-        assert!(extract("a.xml", xml.as_bytes()).is_err());
+        assert!(xml_facts(xml).is_err());
+        assert!(extract("a.xml", xml.as_bytes())?.facts.is_empty());
         let bytes = archive(&[("word/document.xml", xml)])?;
         let mut zipped = zip::ZipArchive::new(Cursor::new(bytes.as_slice()))?;
         assert!(read_part(&mut zipped, "word/document.xml").is_err());
@@ -1438,9 +1768,10 @@ mod tests {
 
     #[test]
     fn malformed_documents_are_not_lossily_indexed() {
-        assert!(extract("a.pdf", b"not a pdf").is_err());
         assert!(extract("a.docx", b"not a zip").is_err());
         assert!(extract("a.pptx", b"not a zip").is_err());
         assert!(extract("a.unknown", &[0, 255]).is_err());
+        assert!(extract("a.xml", b"<root/>\0").is_err());
+        assert!(extract("a.svg", b"<root/>\xff").is_err());
     }
 }

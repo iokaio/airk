@@ -752,14 +752,7 @@ async fn run_with_owned(command: &RuntimeCommand, io: &crate::cli_io::CliIo) -> 
         }
         RuntimeCommand::SelfTest => {
             let main = std::env::current_exe()?;
-            if runtime_pair::single_executable(&main)? {
-                #[cfg(feature = "local-inference")]
-                {
-                    crate::bundled_assets::verify_inventory()?;
-                }
-                #[cfg(not(feature = "local-inference"))]
-                anyhow::bail!("single executable runtime requires embedded inference");
-            } else {
+            if !runtime_pair::single_executable(&main)? {
                 let helper = runtime_pair::verify_helper(&main)?;
                 crate::service_manager::check_executable_identity(
                     &helper,

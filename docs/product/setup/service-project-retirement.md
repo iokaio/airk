@@ -1,11 +1,20 @@
 # Index deletion and native retirement
 
+## Remove a folder or purge its index in AIRK 1.10
+
+Remove a folder in **Folders** in Admin, or run `airk folder remove <folder> --preview`. Review the proposal and use the request ID with `--apply` and the current name with `--confirm` to remove it from the library. The source files and the stored index stay on disk.
+
+To reclaim storage, open **Folders → Removed folders** and choose **Review the stored index → Review and delete** for the folder. To preview the purge in a terminal, run `airk index purge --in <removed-folder> --preview`. The separate purge review lists the derived storage to delete. Applying it deletes the stored index and that folder's usage counts. Source files stay in place.
+
+The sections below document earlier retirement contracts.
+
+
 ## Delete an index in 1.8.11
 
 In **Indexing → Index library**, choose **Delete index**, inspect **Delete this
 index?**, then confirm **Delete index and stop maintenance**. The existing native
-retirement owner stops that index's maintenance, removes its current set
-memberships/default references and schedules cleanup of its owned derived data.
+retirement owner stops that index's maintenance, removes its default references,
+marks its rules in index sets as removed and schedules cleanup of its owned derived data.
 The UI reports logical removal and physical cleanup separately. Pending cleanup
 is retained and must not be described as reclaimed disk space until confirmed.
 Original source files, independent indexes and shared models are preserved.
@@ -48,8 +57,9 @@ path unregisters an index, recreates a missing folder or silently narrows a gran
 The earlier 1.8.8 UI exposed this as **Prepare native index-retirement review**
 inside the selected index. In 1.8.11 use **Delete index** and its confirmation.
 The same native reviewed request remains authoritative. Retirement cancels the selected index's work,
-disables its source authority and removes its current Project memberships and
-default references, including context defaults no longer backed by a Project membership. Other memberships,
+disables its source authority and removes its
+default references, including context defaults that no Project includes any more. A Project that
+included the index keeps the rule, marked as removed, and refuses searches until you review it. Other rules,
 associations and independent indexes remain intact. Frozen grants and historical
 receipts remain unchanged: an old grant that names the retired index becomes
 stale; apply a fresh **Search scope** selection for the desired remaining indexes
@@ -125,6 +135,6 @@ This operation owns only the selected 1.4 collection. [Explicit legacy 1.3 retir
 
 ## Reviewing retained AIRK data
 
-Run `airk service inventory` to see the service’s program, data, state, cache and log locations and sizes. In VS Code, open **AIRK: Manage Service and Recovery**. Under **Storage purge**, choose **Review purge of cache** or **Review purge of closed logs**. Inspect the plan and type the path it names to confirm the selected purge.
+Open **Diagnostics → Storage** in Admin or run `airk doctor --json` and look under `data.location` to inspect service locations. Use **Folders → Removed folders** to review stored indexes of removed folders.
 
-The CLI gives the same preview with `airk service purge-plan --kind cache` or `--kind logs`. To apply it, pass the same kind, the returned digest and the exact location path to `airk service purge --kind <kind> --plan-digest <digest> --confirm <path>`. To retire an index, preview the separate operation with `airk library retire --index <index>`. Index retirement preserves source files. These operations provide logical deletion.
+In AIRK 1.10, use the [separate remove and purge reviews](#remove-a-folder-or-purge-its-index-in-airk-110) for a folder's index. Use `airk doctor` for installation and storage observations.

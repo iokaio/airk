@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Inert Project/index metadata contracts. IDs and context choices grant no access.
 use crate::{
+    group_review::GroupSummary,
     identity::{Incarnation, Sha256Digest},
     service_records::ProjectRegistration,
 };
@@ -8,9 +9,9 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fmt, str::FromStr};
 
-/// Latest runtime contract. Schema 13 retains schema-12 physical catalog DDL
-/// and requires the in-process provider / embedded default source semantics.
-pub const REGISTRY_SCHEMA: u32 = 13;
+/// The only registry schema this build creates or opens. Any other schema is
+/// refused and left unchanged.
+pub const REGISTRY_SCHEMA: u32 = 15;
 pub const MAX_DEFINITIONS: usize = 1024;
 pub const MAX_SELECTION: usize = 32;
 pub const MAX_ATOMS: usize = 128;
@@ -124,6 +125,17 @@ impl schemars::JsonSchema for IndexId {
 }
 
 catalog_id!(SourceRootId, "src_");
+
+impl schemars::JsonSchema for SourceRootId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "SourceRootId".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({"type": "string", "pattern": "^src_[0-9a-f]{32}$"})
+    }
+}
+
 catalog_id!(ContextId, "ctx_");
 catalog_id!(DenyId, "deny_");
 
@@ -261,9 +273,27 @@ pub struct IndexDefinition {
     /// digest input is the pre-U105 one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// What is still stored of a removed folder's index. Left out for every
+    /// folder that is not removed, and once nothing is left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_data: Option<RemovedIndexData>,
+}
+
+/// The index files of a removed folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovedIndexData {
+    /// Kept until the user purges them.
+    Retained,
+    /// Being deleted.
+    Purging,
 }
 impl IndexDefinition {
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.tombstone || self.index_data.is_none(),
+            "only a removed folder can have retained index files"
+        );
         label(&self.name)?;
         description(self.description.as_deref())?;
         self.backing.validate()
@@ -296,6 +326,7 @@ pub struct QueryProject {
     pub scope_revision: CatalogRevision,
     pub defaults_revision: CatalogRevision,
     pub default_indexes: Vec<IndexId>,
+    pub group: GroupSummary,
     /// U105: optional user-editable description; absent bytes are unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -304,10 +335,13 @@ impl QueryProject {
     pub fn validate(&self) -> Result<()> {
         label(&self.name)?;
         description(self.description.as_deref())?;
+        self.group.validate()?;
         unique_bounded(&self.default_indexes, MAX_SELECTION)
     }
 }
 
+/// The compiled positive atoms of one saved or temporary selection member. A
+/// saved group reaches this form only through [`QueryProject::subtree_atoms`], for stored Workbench shapes only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Membership {

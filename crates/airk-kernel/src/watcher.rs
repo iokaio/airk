@@ -1,61 +1,110 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Native events are hints. Durable intents and periodic inventory remain authoritative.
-use crate::Kernel;
-use airk_store::scheduler::Queue;
-use anyhow::{Context, Result, ensure};
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use serde::Serialize;
+//! The system's change notifications and the checks on them. They are hints: the
+//! periodic inventory remains authoritative.
+use airk_ingest::root_identity::RootIdentity;
+use notify::EventKind;
 use std::{
-    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{
-        Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender},
+        mpsc::SyncSender,
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
-const EVENT_CAPACITY: usize = 256;
+#[cfg(windows)]
+mod windows;
+/// The system's change notifications. On Windows this is AIRK's own adapter,
+/// because the one in `notify` does not report lost notices.
+#[cfg(not(windows))]
+pub(crate) use notify::RecommendedWatcher as DirectoryWatcher;
+#[cfg(windows)]
+pub(crate) use windows::WindowsWatcher as DirectoryWatcher;
+
 const EVENT_PATH_BYTES: usize = 32768;
-const REFRESH_INTERVAL: Duration = Duration::from_secs(10);
-const QUIET: Duration = Duration::from_secs(2);
-const MAX_DELAY: Duration = Duration::from_secs(30);
 
-#[derive(Debug, Serialize)]
-pub struct WatchReport {
-    pub backend: &'static str,
-    pub watched_roots: usize,
-    pub pending_collections: usize,
-    pub queued_collections: Vec<String>,
-    pub recovering_dropped_events: bool,
-    pub errors: Vec<String>,
+/// The terminal failure of a watcher, which no event reports. `notify` offers
+/// none for the other systems.
+pub(crate) fn health(watcher: &DirectoryWatcher) -> notify::Result<()> {
+    #[cfg(windows)]
+    {
+        watcher.health()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = watcher;
+        Ok(())
+    }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct Binding {
-    owner: String,
-    roots: Vec<PathBuf>,
-    prefixes: BTreeMap<PathBuf, String>,
-}
-struct Dirty {
-    first: Instant,
-    last: Instant,
-    paths: Option<BTreeSet<String>>,
+/// Whether every notice that the watcher had queued when this call began has
+/// been handed to its callback, and none arrived while it asked. On Windows the
+/// answer is never yes while a folder off local fixed disks is covered (see the
+/// adapter's `MARK_PASSES`). `notify` cannot be asked on the other systems.
+pub(crate) fn caught_up(watcher: &mut DirectoryWatcher, limit: Duration) -> notify::Result<bool> {
+    #[cfg(windows)]
+    {
+        watcher.caught_up(limit)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (watcher, limit);
+        Ok(true)
+    }
 }
 
-pub struct NativeWatcher {
-    kernel: Kernel,
-    managed_path: PathBuf,
-    watcher: Option<RecommendedWatcher>,
-    receiver: Receiver<Vec<PathBuf>>,
-    sender: SyncSender<Vec<PathBuf>>,
-    overflow: Arc<AtomicBool>,
-    watched: BTreeSet<PathBuf>,
-    bindings: BTreeMap<String, Binding>,
-    dirty: BTreeMap<String, Dirty>,
-    refreshed: Option<Instant>,
-    backend_error: Option<String>,
+/// Whether this process may create no further directory watcher. Only the
+/// Windows adapter has such a limit (see its `MAX_ABANDONED`).
+pub(crate) fn adapters_exhausted() -> bool {
+    #[cfg(windows)]
+    {
+        windows::exhausted(&windows::ABANDONED)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// What the watch of a path has open, compared with the directory it should.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only the Windows adapter can tell")
+)]
+pub(crate) enum Attachment {
+    /// Exactly that directory.
+    Attached,
+    /// No watch covers the path, or its watch has another directory open. The
+    /// path is not covered.
+    Detached,
+    /// A watch covers the path and reports its changes, but which directory it
+    /// has open cannot be read. It proves nothing.
+    Unidentified,
+}
+
+/// Whether the watch of `path` has exactly this directory open. A watch attaches
+/// to a directory and stays with it when something else takes the path. `notify`
+/// does not say which one it has. `path` is the registered spelling.
+pub(crate) fn attached(
+    watcher: &DirectoryWatcher,
+    path: &Path,
+    directory: &RootIdentity,
+) -> notify::Result<Attachment> {
+    #[cfg(windows)]
+    {
+        use windows::Held;
+        Ok(match watcher.identity(path)? {
+            Held::Folder(watched) if watched.same(directory) => Attachment::Attached,
+            Held::Folder(_) | Held::Nothing => Attachment::Detached,
+            Held::Unknown => Attachment::Unidentified,
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (watcher, path, directory);
+        Ok(Attachment::Attached)
+    }
 }
 
 pub(crate) fn deliver(
@@ -90,350 +139,6 @@ pub(crate) fn deliver(
     }
 }
 
-impl NativeWatcher {
-    pub fn new(kernel: &Kernel) -> Result<Self> {
-        let (sender, receiver) = mpsc::sync_channel(EVENT_CAPACITY);
-        let mut value = Self {
-            kernel: kernel.clone(),
-            managed_path: canonical_managed_path(kernel.data_dir())?,
-            watcher: None,
-            receiver,
-            sender,
-            overflow: Arc::new(AtomicBool::new(false)),
-            watched: BTreeSet::new(),
-            bindings: BTreeMap::new(),
-            dirty: BTreeMap::new(),
-            refreshed: None,
-            backend_error: None,
-        };
-        value.connect();
-        Ok(value)
-    }
-
-    fn connect(&mut self) {
-        let sender = self.sender.clone();
-        let overflow = self.overflow.clone();
-        let data = comparison_path(&self.managed_path);
-        match RecommendedWatcher::new(
-            move |mut event: notify::Result<notify::Event>| {
-                if let Ok(event) = &mut event
-                    && !event.need_rescan()
-                    && !event.paths.is_empty()
-                {
-                    event
-                        .paths
-                        .retain(|path| !comparison_path(path).starts_with(&data));
-                    if event.paths.is_empty() {
-                        return;
-                    }
-                }
-                deliver(&sender, &overflow, event);
-            },
-            notify::Config::default().with_follow_symlinks(false),
-        ) {
-            Ok(watcher) => {
-                self.watcher = Some(watcher);
-                self.backend_error = None;
-            }
-            Err(error) => {
-                self.backend_error = Some(format!(
-                    "native watcher unavailable; periodic reconciliation remains active: {error}"
-                ));
-            }
-        }
-    }
-
-    fn dirty(&mut self, collection: &str, at: Instant) {
-        self.dirty
-            .entry(collection.into())
-            .and_modify(|dirty| {
-                dirty.last = at;
-                dirty.paths = None;
-            })
-            .or_insert(Dirty {
-                first: at,
-                last: at,
-                paths: None,
-            });
-    }
-
-    fn hint(&mut self, collection: &str, paths: Vec<String>, at: Instant) {
-        let dirty = self
-            .dirty
-            .entry(collection.into())
-            .or_insert_with(|| Dirty {
-                first: at,
-                last: at,
-                paths: Some(BTreeSet::new()),
-            });
-        dirty.last = at;
-        if let Some(selected) = dirty.paths.as_mut() {
-            selected.extend(paths);
-            if selected.len() > 1024 || selected.iter().map(String::len).sum::<usize>() > 1 << 20 {
-                dirty.paths = None;
-            }
-        }
-    }
-
-    /// Call before each worker tick. No source bytes are read or written here.
-    /// Failed queue writes retain the in-memory hint; process loss is covered by
-    /// the durable queue plus the existing five-minute reconciliation inventory.
-    pub fn poll(&mut self) -> Result<WatchReport> {
-        let at = Instant::now();
-        let queue = Queue::new(self.kernel.data_dir());
-        let jobs = queue.list()?;
-        let mut errors = Vec::new();
-        if self
-            .refreshed
-            .is_none_or(|last| at.duration_since(last) >= REFRESH_INTERVAL)
-        {
-            if self.watcher.is_none() {
-                self.connect();
-            }
-            let mut bindings = BTreeMap::new();
-            for job in &jobs {
-                let binding = (|| -> Result<Binding> {
-                    let kernel = Kernel::open_collection(
-                        &job.root,
-                        Some(self.kernel.data_dir().into()),
-                        &job.collection,
-                    )?;
-                    ensure!(
-                        kernel.root_id() == job.root,
-                        "registered workspace root identity changed"
-                    );
-                    let mut roots = vec![kernel.root().to_path_buf()];
-                    let mut prefixes =
-                        BTreeMap::from([(kernel.root().to_path_buf(), String::new())]);
-                    for (alias, root) in kernel.configured_roots()? {
-                        let root = PathBuf::from(root);
-                        roots.push(root.clone());
-                        prefixes.insert(root, format!("@{alias}/"));
-                    }
-                    Ok(Binding {
-                        owner: job.root.clone(),
-                        roots,
-                        prefixes,
-                    })
-                })();
-                match binding {
-                    Ok(binding) => {
-                        if self
-                            .bindings
-                            .get(&job.collection)
-                            .is_some_and(|old| old != &binding)
-                        {
-                            self.dirty(&job.collection, at);
-                        }
-                        bindings.insert(job.collection.clone(), binding);
-                    }
-                    Err(error) => push_error(&mut errors, format!("{}: {error:#}", job.collection)),
-                }
-            }
-            self.bindings = bindings;
-            self.dirty
-                .retain(|collection, _| self.bindings.contains_key(collection));
-            let desired: BTreeSet<_> = self
-                .bindings
-                .values()
-                .flat_map(|binding| binding.roots.iter().cloned())
-                .collect();
-            if let Some(watcher) = &mut self.watcher {
-                for path in self
-                    .watched
-                    .difference(&desired)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                {
-                    if let Err(error) = watcher.unwatch(&path) {
-                        push_error(&mut errors, format!("unwatch {}: {error}", path.display()));
-                    }
-                    self.watched.remove(&path);
-                }
-                for path in desired
-                    .difference(&self.watched)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                {
-                    match watcher.watch(&path, RecursiveMode::Recursive) {
-                        Ok(()) => {
-                            self.watched.insert(path);
-                        }
-                        Err(error) => push_error(
-                            &mut errors,
-                            format!(
-                                "watch {} failed; periodic reconciliation remains active: {error}",
-                                path.display()
-                            ),
-                        ),
-                    }
-                }
-            }
-            self.refreshed = Some(at);
-        }
-        if let Some(error) = &self.backend_error {
-            push_error(&mut errors, error.clone());
-        }
-        // A callback never blocks the OS thread and never writes to SQLite.
-        for _ in 0..EVENT_CAPACITY {
-            let Ok(paths) = self.receiver.try_recv() else {
-                break;
-            };
-            let affected: Vec<_> = self
-                .bindings
-                .iter()
-                .filter(|(_, binding)| {
-                    paths.iter().any(|path| {
-                        binding
-                            .roots
-                            .iter()
-                            .any(|root| relevant(path, root, &self.managed_path))
-                    })
-                })
-                .map(|(collection, binding)| {
-                    let selected = paths
-                        .iter()
-                        .filter(|path| {
-                            binding
-                                .roots
-                                .iter()
-                                .any(|root| relevant(path, root, &self.managed_path))
-                        })
-                        .map(|path| logical_hint(path, binding))
-                        .collect::<Option<Vec<_>>>();
-                    (collection.clone(), selected)
-                })
-                .collect();
-            for (collection, selected) in affected {
-                if let Some(selected) = selected {
-                    self.hint(&collection, selected, at);
-                } else {
-                    self.dirty(&collection, at);
-                }
-            }
-        }
-        let recovering = self.overflow.swap(false, Ordering::AcqRel);
-        if recovering {
-            for collection in self.bindings.keys().cloned().collect::<Vec<_>>() {
-                self.dirty(&collection, at);
-            }
-        }
-        let mut queued = Vec::new();
-        for job in jobs {
-            let Some(dirty) = self.dirty.get(&job.collection) else {
-                continue;
-            };
-            if job.paused || job.blocked {
-                continue;
-            }
-            if at.duration_since(dirty.last) < QUIET && at.duration_since(dirty.first) < MAX_DELAY {
-                continue;
-            }
-            let result = (|| -> Result<()> {
-                let kernel = Kernel::open_collection(
-                    &job.root,
-                    Some(self.kernel.data_dir().into()),
-                    &job.collection,
-                )?;
-                ensure!(
-                    kernel.root_id() == job.root,
-                    "registered workspace root identity changed"
-                );
-                kernel.configured_roots()?; // Alias targets must retain their canonical binding.
-                let paths = dirty
-                    .paths
-                    .as_ref()
-                    .map(|paths| paths.iter().cloned().collect::<Vec<_>>());
-                queue.enqueue_selected(
-                    &job.collection,
-                    &job.root,
-                    false,
-                    false,
-                    true,
-                    u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?,
-                    paths.as_deref(),
-                    true,
-                )?;
-                Ok(())
-            })();
-            match result {
-                Ok(()) => {
-                    self.dirty.remove(&job.collection);
-                    queued.push(job.collection);
-                }
-                Err(error) => push_error(&mut errors, format!("{}: {error:#}", job.collection)),
-            }
-        }
-        Ok(WatchReport {
-            backend: if self.watcher.is_some() {
-                "native"
-            } else {
-                "periodic_fallback"
-            },
-            watched_roots: self.watched.len(),
-            pending_collections: self.dirty.len(),
-            queued_collections: queued,
-            recovering_dropped_events: recovering,
-            errors,
-        })
-    }
-}
-
-fn logical_hint(path: &Path, binding: &Binding) -> Option<String> {
-    let path = PathBuf::from(path.to_str()?.trim_start_matches(r"\\?\"));
-    for (root, prefix) in &binding.prefixes {
-        let root = PathBuf::from(root.to_str()?.trim_start_matches(r"\\?\"));
-        if !comparison_path(&path).starts_with(comparison_path(&root)) {
-            continue;
-        }
-        let relative: PathBuf = path.components().skip(root.components().count()).collect();
-        if relative.as_os_str().is_empty() {
-            return None;
-        }
-        return Some(format!("{prefix}{}", relative.to_str()?.replace('\\', "/")));
-    }
-    None
-}
-
-fn push_error(errors: &mut Vec<String>, error: String) {
-    if errors.len() < 16 {
-        errors.push(error.chars().take(1000).collect());
-    }
-}
-
-/// Notifications use absolute canonical watched paths, while a supplied data
-/// directory may be relative or use an alias such as macOS /var -> /private/var.
-/// Resolve only the existing ancestor: starting a watcher must not create state.
-fn canonical_managed_path(path: &Path) -> Result<PathBuf> {
-    let mut ancestor = std::path::absolute(path)?;
-    let mut missing = Vec::new();
-    loop {
-        match std::fs::metadata(&ancestor) {
-            Ok(metadata) => {
-                ensure!(metadata.is_dir(), "managed watcher path is not a directory");
-                let mut resolved = ancestor.canonicalize()?;
-                for component in missing.into_iter().rev() {
-                    resolved.push(component);
-                }
-                return Ok(resolved);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                missing.push(
-                    ancestor
-                        .file_name()
-                        .context("managed watcher path has no existing ancestor")?
-                        .to_os_string(),
-                );
-                ensure!(
-                    ancestor.pop(),
-                    "managed watcher path has no existing ancestor"
-                );
-            }
-            Err(error) => return Err(error).context("resolve managed watcher path"),
-        }
-    }
-}
-
 pub(crate) fn comparison_path(path: &Path) -> PathBuf {
     #[cfg(windows)]
     {
@@ -447,6 +152,22 @@ pub(crate) fn comparison_path(path: &Path) -> PathBuf {
     {
         path.to_path_buf()
     }
+}
+
+/// Whether the last name has the form Windows generates for old programs, such
+/// as `LONGNA~1.TXT`. A notice may use it in place of the long name.
+pub(crate) fn short_name(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let (stem, extension) = name.split_once('.').unwrap_or((name, ""));
+    stem.len() <= 8
+        && extension.len() <= 3
+        && stem.rsplit_once('~').is_some_and(|(start, number)| {
+            !start.is_empty()
+                && !number.is_empty()
+                && number.bytes().all(|byte| byte.is_ascii_digit())
+        })
 }
 
 pub(crate) fn relevant(path: &Path, root: &Path, data: &Path) -> bool {
@@ -467,52 +188,7 @@ pub(crate) fn relevant(path: &Path, root: &Path, data: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn missing_relative_managed_path_resolves_without_creating_directories() -> Result<()> {
-        let unique = tempfile::tempdir()?;
-        let relative = PathBuf::from(unique.path().file_name().context("unique fixture name")?)
-            .join("missing/managed");
-        ensure!(!relative.exists(), "unexpected existing fixture path");
-        let expected = std::env::current_dir()?.canonicalize()?.join(&relative);
-        assert_eq!(canonical_managed_path(&relative)?, expected);
-        assert!(!relative.ancestors().nth(2).unwrap().exists());
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn aliased_managed_directory_events_are_excluded_at_callback_admission() -> Result<()> {
-        use std::os::unix::fs::symlink;
-        let fixture = tempfile::tempdir()?;
-        let source = fixture.path().join("source");
-        std::fs::create_dir(&source)?;
-        std::fs::write(source.join("source.txt"), "unchanged source")?;
-        let alias = fixture.path().join("source-alias");
-        symlink(&source, &alias)?;
-        let managed = alias.join("custom-managed-state/missing");
-        let kernel = Kernel::open(&source, Some(managed.clone()))?;
-        let mut watcher = NativeWatcher::new(&kernel)?;
-        assert!(!managed.parent().unwrap().exists());
-        assert_eq!(
-            watcher.managed_path,
-            source.canonicalize()?.join("custom-managed-state/missing")
-        );
-        kernel.scheduled_index(false, false)?;
-        assert_eq!(watcher.poll()?.watched_roots, 1);
-        for ordinal in 0..400 {
-            std::fs::write(managed.join(format!("derived-{ordinal}")), "derived state")?;
-        }
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(50));
-            let report = watcher.poll()?;
-            assert!(!report.recovering_dropped_events);
-            assert_eq!(report.pending_collections, 0);
-            assert!(report.queued_collections.is_empty());
-        }
-        Ok(())
-    }
+    use std::sync::mpsc;
 
     #[test]
     fn bounded_callback_marks_overflow_and_ignores_access() {
@@ -541,72 +217,12 @@ mod tests {
     }
 
     #[test]
-    fn native_mutations_aliases_and_overflow_reach_durable_queue() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let alias = tempfile::tempdir()?;
-        let state = tempfile::tempdir()?;
-        std::fs::write(root.path().join("fixture.txt"), "first")?;
-        let kernel = Kernel::open(root.path(), Some(state.path().into()))?;
-        kernel.add_root("other", alias.path())?;
-        kernel.scheduled_index(false, false)?;
-        let mut watcher = NativeWatcher::new(&kernel)?;
-        assert_eq!(watcher.poll()?.watched_roots, 2);
-        let before = kernel.schedule_status()?.unwrap().requested_revision;
-        std::fs::write(
-            alias.path().join("alias.txt"),
-            "event from independent source",
-        )?;
-        let deadline = Instant::now() + Duration::from_secs(12);
-        loop {
-            watcher.poll()?;
-            if kernel.schedule_status()?.unwrap().requested_revision > before {
-                break;
-            }
-            ensure!(Instant::now() < deadline, "native mutation was not queued");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        kernel.schedule_pause(true)?;
-        watcher.overflow.store(true, Ordering::Release);
-        assert!(watcher.poll()?.recovering_dropped_events);
-        for dirty in watcher.dirty.values_mut() {
-            dirty.last -= QUIET;
-        }
-        assert!(watcher.poll()?.queued_collections.is_empty());
-        kernel.schedule_pause(false)?;
-        assert_eq!(watcher.poll()?.queued_collections, vec!["default"]);
-        assert!(!relevant(
-            &state.path().join("index.sqlite3"),
-            root.path(),
-            state.path()
-        ));
-        assert!(!relevant(
-            &root.path().join("target/build"),
-            root.path(),
-            state.path()
-        ));
-        Ok(())
-    }
-
-    #[test]
-    fn managed_state_changes_do_not_fill_the_source_event_channel() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let state = root.path().join("custom-managed-state");
-        std::fs::write(root.path().join("source.txt"), "unchanged source")?;
-        let kernel = Kernel::open(root.path(), Some(state.clone()))?;
-        kernel.scheduled_index(false, false)?;
-        let mut watcher = NativeWatcher::new(&kernel)?;
-        watcher.poll()?;
-        for ordinal in 0..400 {
-            std::fs::write(
-                state.join(format!("temporary-fixture-{ordinal}")),
-                "derived state",
-            )?;
-        }
-        std::thread::sleep(Duration::from_millis(250));
-        let report = watcher.poll()?;
-        assert!(!report.recovering_dropped_events);
-        assert_eq!(report.pending_collections, 0);
-        assert!(report.queued_collections.is_empty());
-        Ok(())
+    fn excluded_folders_and_the_data_root_are_not_relevant() {
+        let root = std::env::temp_dir().join("source");
+        let data = root.join("managed");
+        assert!(relevant(&root.join("src/main.rs"), &root, &data));
+        assert!(!relevant(&data.join("index.sqlite3"), &root, &data));
+        assert!(!relevant(&root.join("target/build"), &root, &data));
+        assert!(!relevant(&std::env::temp_dir(), &root, &data));
     }
 }

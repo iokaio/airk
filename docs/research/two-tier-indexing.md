@@ -32,7 +32,7 @@ file-aware adapter policies**, and **two independent reply choices, Lean and
 Rich**, shared by MCP, CLI and Workbench. MCP and CLI should default to Lean
 replies; Workbench should default to Rich, with Lean available. Workbench already
 explicitly requests rich facts/full metadata through its canonical read handler,
-so that part is consolidation rather than a new ability. [S1] [S2] [S3]
+so that part is consolidation rather than a new ability. [S1] [S2] `git show 816ca8cba:crates/airk-mcp/src/workbench.rs`
 
 Use one collection/publication with a common evidence core and optional rich
 enrichment under existing storage, job, lease and quota ownership. Do not create
@@ -183,7 +183,7 @@ turn search into full chunks; more text can reduce breadth.
 
 ## Why the four levels feel complicated
 
-There are three independent decisions in current contracts. [S1] [S3] [S5] [S6]
+There are three independent decisions in current contracts. [S1] `git show 816ca8cba:crates/airk-mcp/src/workbench.rs` [S5] [S6]
 
 | Decision | Current control | Effect |
 | --- | --- | --- |
@@ -392,7 +392,7 @@ Add one canonical projection policy, explicit per-call selection and legacy
 argument compatibility. Audit CLI convenience reads, `tools call`, shell, MCP
 aliases, parse/recipes, Workbench forms/defaults, structured details, JSON/Markdown
 copies, exports and session restoration. Workbench remains Rich by default;
-MCP/CLI default Lean. [S3] [S5] [S13]
+MCP/CLI default Lean. `git show 816ca8cba:crates/airk-mcp/src/workbench.rs` [S5] [S13]
 
 **Gate:** native handlers and actual CLI/MCP transports compare complete results
 and input catalogs for the same explicit choice. Differences are limited to
@@ -517,7 +517,7 @@ Links refer to the reviewed worktree. Existing dated research remains historical
 
 [S1]: ../../crates/airk-core/src/extraction.rs
 [S2]: ../../crates/airk-kernel/src/workbench.rs
-[S3]: ../../crates/airk-mcp/src/workbench.rs
+
 [S4]: ../../crates/airk-mcp/src/lib.rs
 [S5]: ../../crates/airk-mcp/src/response.rs
 [S6]: ../product/indexing/extraction-policy.md

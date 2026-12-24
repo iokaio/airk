@@ -36,15 +36,14 @@ use crate::contract::{
     SessionResponse, WindowSelection,
 };
 use airk_core::{
-    identity::{Incarnation, Sha256Digest},
+    identity::Incarnation,
     index_catalog::CatalogRevision,
     service::{ControlMethod, ControlResponse, WindowLease, WindowScopeSelection},
     service_events::{EventCursor, EventKind, EventPage, ServiceEvent},
 };
 use serde_json::Value;
 mod admin;
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-mod workbench;
+mod read;
 use std::{
     collections::{HashMap, VecDeque},
     ffi::OsString,
@@ -63,45 +62,26 @@ const EVENT_PAGE_LIMIT: usize = 32;
 /// Stack of each request thread: the command-line parser needs a full stack.
 const REQUEST_STACK_BYTES: usize = 8 * 1024 * 1024;
 /// Commands whose first word and a later word name a one-shot only (§3.8):
-/// they return bearer tokens, connection grants or launch codes, are
-/// pipe-only, or would nest an interactive loop.
+/// they change the installation or relay any I1 method, which would bypass
+/// the `control` refusals.
 const REFUSED_COMMANDS: &[(&str, &str)] = &[
-    ("agents", "credential"),
-    ("agents", "sessions"),
-    ("admin", "url"),
+    ("service", "repair"),
     ("service", "uninstall"),
-    ("tools", "shell"),
-    ("workbench", "owner-stdio"),
-    ("workbench", "child-mcp"),
-    ("workbench", "agent"),
-    ("workbench", "send"),
-    // Relays any I1 method, so it would bypass the `control` refusals.
     ("service", "rpc"),
 ];
-/// Options of `airk` that take a separate value: the global ones, and
-/// the open read selectors of `tools call` (U105), whose values (index and
-/// set names) must never be read as command words.
+/// Options of `airk` that take a separate value, whose values must never be
+/// read as command words.
 const VALUE_OPTIONS: &[&str] = &[
     "--output",
     "--service-runtime-dir",
     "--service-project",
-    "--catalog-session",
-    "--combined-session",
-    "--project-ids",
-    "--index-ids",
-    "--member-availability",
     "--root",
     "--data-dir",
     "--collection",
-    "--index",
-    "--set",
-    "--connection",
-    "--workspace",
-    "--project",
+    "--in",
+    "--limit",
     "--project-folder",
     "--client-executable",
-    "--adapter",
-    "--edit-mode",
 ];
 
 /// Wakes the session loop (a manual clock calls it after advancing).
@@ -194,6 +174,17 @@ pub(crate) trait Service: Send + Sync {
         expected: Incarnation,
         deadline: Option<std::time::Instant>,
     ) -> Result<ControlResponse, ErrorLine>;
+    /// One evidence read. `None` once `cancelled` holds: [`Pipe`] then closes
+    /// the connection, which ends the read in the service.
+    fn read(
+        &self,
+        method: ControlMethod,
+        expected: Incarnation,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<ControlResponse>, ErrorLine> {
+        let _ = cancelled;
+        self.request_until(method, expected, None).map(Some)
+    }
 }
 
 /// Runs one `airk` command line in process (the program name first).
@@ -301,63 +292,6 @@ where
     R: Read + Send + 'static,
     W: Write + Send + 'static,
 {
-    serve_streams_with(
-        input,
-        output,
-        options,
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        crate::workbench::broker::Broker::default(),
-    )
-}
-
-/// Exercise the real I2 and W4 broker paths with a disposable host process.
-#[cfg(all(windows, feature = "test-support"))]
-pub fn serve_scope_fixture<R, W>(
-    input: R,
-    output: W,
-    mut options: Options,
-    child: std::process::Child,
-) -> u8
-where
-    R: Read + Send + 'static,
-    W: Write + Send + 'static,
-{
-    let Ok(broker) = crate::workbench::broker::Broker::with_scope_fixture(child) else {
-        return ExitClass::Internal.code();
-    };
-    fixture_window_owner(&mut options);
-    serve_streams_with(input, output, options, broker)
-}
-
-#[cfg(all(windows, feature = "test-support"))]
-fn fixture_window_owner(options: &mut Options) {
-    options.owner = Some(Box::new(|| false));
-    options.capabilities.push(workbench::CAPABILITY.into());
-}
-
-/// Exercise only the installed records transport through a real W4 in I4.
-/// Disposition requests use I1 directly and do not launch a vendor helper.
-#[cfg(all(windows, feature = "test-support"))]
-pub fn serve_record_fixture<R: Read + Send + 'static, W: Write + Send + 'static>(
-    input: R,
-    output: W,
-    mut options: Options,
-) -> u8 {
-    fixture_window_owner(&mut options);
-    serve_streams(input, output, options)
-}
-
-fn serve_streams_with<R, W>(
-    input: R,
-    output: W,
-    options: Options,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    workbench: crate::workbench::broker::Broker,
-) -> u8
-where
-    R: Read + Send + 'static,
-    W: Write + Send + 'static,
-{
     let Options {
         control_root,
         version,
@@ -432,10 +366,6 @@ where
             admin: admin::Admin::default(),
             #[cfg(feature = "test-support")]
             fixture_admin_failure,
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            owner_renewals: workbench.renewals.clone(),
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            workbench: Mutex::new(workbench),
             clock: timing.clock.clone(),
         }),
         received: Received::now(timing.clock.as_ref()),
@@ -459,12 +389,6 @@ where
         poll_at: u64::MAX,
         closing: None,
         window_closing: false,
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        workbench_pending: None,
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        workbench_feedback_pending: None,
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        workbench_renew_pending: None,
         admin_closing: 0,
     };
     session.run(&receiver)
@@ -511,6 +435,20 @@ impl Service for Pipe {
             &self.version,
             Some(expected),
             deadline,
+        )
+    }
+    fn read(
+        &self,
+        method: ControlMethod,
+        expected: Incarnation,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<ControlResponse>, ErrorLine> {
+        crate::service::request_cancellable(
+            &self.root,
+            method,
+            &self.version,
+            Some(expected),
+            cancelled,
         )
     }
 }
@@ -567,8 +505,6 @@ enum Event {
     SubscriptionsPolled(Box<Effects>),
     WindowClosed,
     AdminClosed,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    WorkbenchFinished(Box<crate::contract::workbench_owner::WorkbenchOwnerReply>),
     OutputClosed,
 }
 
@@ -745,26 +681,6 @@ fn failed(code: SessionFailure) -> SessionOutcome {
     }
 }
 
-/// The refusal of a read under a stale, replaced or released W4 grant.
-const SCOPE_UNAVAILABLE: &str = "scoped_read_unavailable";
-
-/// The window-scope read routing of a snapshot holding a W4 grant.
-fn window_route(snapshot: &Snapshot) -> Option<crate::cli::WindowRoute> {
-    let (Some(instance), Some(window), Some(selection)) =
-        (snapshot.instance, &snapshot.window, &snapshot.scope)
-    else {
-        return None;
-    };
-    Some(crate::cli::WindowRoute {
-        window_id: window.id,
-        lease: window.lease.clone(),
-        instance,
-        selection: Some(selection.clone()),
-        grant_anchor: snapshot.grant_anchor,
-        refused: None,
-    })
-}
-
 /// Codes after which the window or the instance the session holds is gone.
 fn restart_code(code: &str) -> bool {
     matches!(
@@ -789,8 +705,6 @@ struct Snapshot {
     window: Option<Window>,
     /// The held W4 grant's selection.
     scope: Option<WindowScopeSelection>,
-    grant_anchor: Option<Sha256Digest>,
-    scope_generation: u64,
 }
 
 /// What a worker observed, applied by the session loop. Everything except
@@ -819,6 +733,8 @@ enum Work {
         stdin: Option<String>,
     },
     Control(Box<ControlMethod>),
+    Read(Box<read::Relayed>),
+    Expression(Box<airk_core::search_expression::SearchExpressionRequest>),
     Subscribe {
         topics: Vec<EventTopic>,
         native: Option<EventCursor>,
@@ -829,6 +745,9 @@ enum Work {
 
 enum Relay {
     Forward,
+    /// An evidence read. Only the form without the members this process sets
+    /// is relayed ([`read`]); the complete native request is malformed here.
+    Read,
     Refuse,
     Brokerage,
 }
@@ -894,13 +813,15 @@ fn method_name(method: &ControlMethod) -> Option<String> {
     ))
 }
 
-/// The `control` relay carries metadata only (§3.7, §3.8, §2.5): no
-/// connection grant, upgrade checkpoint, enrollment or lease-bearing method,
-/// and only the methods whose operation-table row lists `session` (U103).
+/// The `control` relay (§3.7, §3.8, §2.5) carries no connection grant,
+/// upgrade checkpoint, enrollment or lease-bearing method. It forwards the
+/// methods whose operation-table row lists `session` (U103) and the two
+/// evidence reads that name their own base.
 fn relay_rule(method: &ControlMethod) -> Relay {
     use ControlMethod as M;
     match method {
         M::Connect { .. } => Relay::Brokerage,
+        M::EvidenceRead { .. } | M::LocationTree { .. } => Relay::Read,
         M::PrepareUpgradeCheckpoint { .. }
         | M::AdminNativeOpen { .. }
         | M::AdminNativeCall { .. }
@@ -917,14 +838,9 @@ fn relay_rule(method: &ControlMethod) -> Relay {
         | M::WindowScopeRelease { .. }
         // A1 is owner pipe only (contracts §2.7, §3.8); A2 belongs to an
         // admin session, which a window session never is.
-        | M::AdminScopeGrant { .. }
         | M::ScopedLogs { .. }
-        | M::AgentSettingsApplyOwner { .. }
-        | M::WorkbenchPermissionApply { .. }
-        | M::WorkbenchRecordsOwner { .. }
-        | M::WorkbenchRecordDisclosure { .. }
-        | M::WorkbenchScoring { .. } => Relay::Refuse,
-        M::AgentSettingsApply { request } if request.changes_workbench_scoring() => Relay::Refuse,
+        | M::IndexStatus { .. }
+        | M::AgentSettingsApplyOwner { .. } => Relay::Refuse,
         _ if method_name(method).is_some_and(|name| session_methods().contains(&name)) => {
             Relay::Forward
         }
@@ -953,21 +869,16 @@ fn command_words(argv: &[String]) -> Vec<&str> {
 fn refused_command(argv: &[String]) -> bool {
     let words = command_words(argv);
     match words.split_first() {
+        // The interactive loop and the desktop.
         Some((&"session" | &"open", _)) => true,
+        // One folder's log, which the pipe also refuses to a session.
         Some((&"service", ["logs", ..]))
-            if argv.iter().any(|word| {
-                word == "--project-binding" || word.starts_with("--project-binding=")
-            }) =>
+            if argv
+                .iter()
+                .any(|word| word == "--in" || word.starts_with("--in=")) =>
         {
             true
         }
-        Some((&"workbench", [])) => !argv
-            .iter()
-            .any(|arg| matches!(arg.as_str(), "-h" | "--help")),
-        Some((&"records", ["owner", ..])) => true,
-        Some((&"scoring", _)) => true,
-        Some((&"settings", ["apply", ..])) => true,
-        Some((&"workbench", [action, ..])) => REFUSED_COMMANDS.contains(&("workbench", action)),
         Some((group, rest)) => REFUSED_COMMANDS
             .iter()
             .any(|(first, second)| first == group && rest.contains(second)),
@@ -1074,14 +985,23 @@ fn split_error_line(stderr: String) -> (String, Option<ErrorLine>) {
     }
 }
 
+/// The failure of a command that ran with `--json`: its one document on
+/// stdout says so. `native` stays empty, because `data` is in that document.
+fn envelope_error(class: ExitClass, stdout: &[u8]) -> Option<ErrorLine> {
+    if class == ExitClass::Success {
+        return None;
+    }
+    let reply: crate::contract::reply::CliReply = serde_json::from_slice(stdout).ok()?;
+    let error = reply.error?;
+    let mut line = ErrorLine::new(class, &error.code, error.retryable, &error.message);
+    line.retry_after_ms = error.retry_after_ms;
+    line.validate().is_ok().then_some(line)
+}
+
 struct Shared {
     admin: admin::Admin,
     #[cfg(feature = "test-support")]
     fixture_admin_failure: Option<FixtureAdminFailureObserver>,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    owner_renewals: crate::workbench::broker::OwnerRenewals,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    workbench: Mutex<crate::workbench::broker::Broker>,
     clock: Arc<dyn Clock>,
     version: String,
     executable_sha256: String,
@@ -1101,24 +1021,13 @@ struct Shared {
 
 #[derive(Default)]
 struct ScopeState {
-    generation: u64,
     held: Option<WindowScopeSelection>,
-    grant_anchor: Option<Sha256Digest>,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    identity: Option<airk_core::identity::Sha256Digest>,
     closing: bool,
 }
 
 impl Shared {
     fn scope(&self) -> MutexGuard<'_, ScopeState> {
         self.scope.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn scope_current(&self, epoch: u64, generation: u64) -> bool {
-        let scope = self.scope();
-        !scope.closing
-            && self.epoch.load(Ordering::SeqCst) == epoch
-            && scope.generation == generation
     }
 
     fn scope_open(&self, epoch: u64) -> bool {
@@ -1128,25 +1037,13 @@ impl Shared {
 
     /// Called under scope_mutation after native success. A plane reset/close
     /// invalidates an in-flight commit without waiting for its pipe call.
-    fn commit_scope(
-        &self,
-        epoch: u64,
-        held: Option<WindowScopeSelection>,
-        identity: Option<Sha256Digest>,
-        grant_anchor: Option<Sha256Digest>,
-    ) -> Option<u64> {
+    fn commit_scope(&self, epoch: u64, held: Option<WindowScopeSelection>) -> bool {
         let mut scope = self.scope();
         if scope.closing || self.epoch.load(Ordering::SeqCst) != epoch {
-            return None;
+            return false;
         }
-        scope.generation = scope.generation.wrapping_add(1);
         scope.held = held;
-        scope.grant_anchor = grant_anchor.or(identity);
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        {
-            scope.identity = identity;
-        }
-        Some(scope.generation)
+        true
     }
 }
 
@@ -1210,6 +1107,23 @@ impl Worker {
                 self.invoke(snapshot, argv, stdin, &mut effects, read_context)
             }
             Work::Control(method) => self.control(snapshot, *method, &mut effects),
+            Work::Read(read) => match read_context {
+                Some(context) => self.read(snapshot, *read, &mut effects, context),
+                None => unexpected(),
+            },
+            Work::Expression(request) => {
+                if snapshot.instance.is_some() && snapshot.window.is_some() {
+                    SessionOutcome::SearchExpression {
+                        reply: airk_core::search_expression::handle(*request),
+                    }
+                } else {
+                    SessionOutcome::Control {
+                        response: ControlResponse::Failure {
+                            code: "service_unavailable".into(),
+                        },
+                    }
+                }
+            }
             Work::Subscribe { topics, native } => {
                 self.subscribe(snapshot, topics, native, &mut effects)
             }
@@ -1232,16 +1146,7 @@ impl Worker {
                         catalog_revision,
                         expires_at_ms,
                     }) => {
-                        if self
-                            .shared
-                            .commit_scope(
-                                snapshot.epoch,
-                                Some(selection),
-                                Some(scope_identity),
-                                None,
-                            )
-                            .is_some()
-                        {
+                        if self.shared.commit_scope(snapshot.epoch, Some(selection)) {
                             SessionOutcome::Scope {
                                 scope_identity: scope_identity.to_string(),
                                 catalog_revision: catalog_revision.get(),
@@ -1264,11 +1169,7 @@ impl Worker {
                 }
                 if snapshot.window.is_none() {
                     // Nothing is granted without a window; release is idempotent.
-                    if self
-                        .shared
-                        .commit_scope(snapshot.epoch, None, None, None)
-                        .is_some()
-                    {
+                    if self.shared.commit_scope(snapshot.epoch, None) {
                         SessionOutcome::ScopeReleased
                     } else {
                         failed(SessionFailure::ServiceRestarted)
@@ -1281,11 +1182,7 @@ impl Worker {
                         }
                     }) {
                         Ok(ControlResponse::WindowScopeReleased {}) => {
-                            if self
-                                .shared
-                                .commit_scope(snapshot.epoch, None, None, None)
-                                .is_some()
-                            {
+                            if self.shared.commit_scope(snapshot.epoch, None) {
                                 SessionOutcome::ScopeReleased
                             } else {
                                 failed(SessionFailure::ServiceRestarted)
@@ -1351,6 +1248,44 @@ impl Worker {
                     effects.restart_suspected |= code == "service_instance_changed";
                 }
                 SessionOutcome::Control { response }
+            }
+            Err(line) => failure(&line.code),
+        }
+    }
+
+    /// One relayed evidence read. A reply the service cut off is a failure of
+    /// the pipe client, so it never arrives as a shorter reply. Only the reply
+    /// of this read, its refusal or its retry reaches the window.
+    fn read(
+        &self,
+        snapshot: &Snapshot,
+        read: read::Relayed,
+        effects: &mut Effects,
+        context: &super::InvocationReadContext,
+    ) -> SessionOutcome {
+        let failure = |code: &str| SessionOutcome::Control {
+            response: ControlResponse::Failure { code: code.into() },
+        };
+        let (Some(service), Some(instance)) = (&self.service, snapshot.instance) else {
+            return failure("service_unavailable");
+        };
+        let restarted = |code: &str| code == "service_instance_changed";
+        let (method, answers) = match context.live_budget() {
+            Ok(live) => read.attempt(live),
+            Err(_) if context.cancelled() => return SessionOutcome::Cancelled,
+            Err(line) => return failure(&line.code),
+        };
+        match service.read(method, instance, &|| context.cancelled()) {
+            Ok(None) => SessionOutcome::Cancelled,
+            Ok(Some(ControlResponse::Failure { code })) if restarted(&code) => {
+                effects.restart_suspected = true;
+                failed(SessionFailure::ServiceRestarted)
+            }
+            Ok(Some(response)) if answers(&response) => SessionOutcome::Control { response },
+            Ok(Some(_)) => failure("unexpected_response"),
+            Err(line) if restarted(&line.code) => {
+                effects.restart_suspected = true;
+                failed(SessionFailure::ServiceRestarted)
             }
             Err(line) => failure(&line.code),
         }
@@ -1466,56 +1401,15 @@ impl Worker {
         }
         arguments.extend(argv.into_iter().map(OsString::from));
         let stdin = stdin.unwrap_or_default();
-        // With a W4 grant, a read that names no explicit selection calls M3
-        // with `ToolSelection::Window`, fenced to the snapshot's instance
-        // (window_plane.json `scope_select_in_memory_grant`).
-        let mut route = window_route(snapshot);
-        let mut ran = self.command(arguments.clone(), &stdin, route.as_mut(), read_context);
-        // U99 Q4: on `scoped_read_unavailable` caused by a catalog revision
-        // change, re-select once at the current revision and retry the read
-        // once. The retry's outcome, refused or not, is returned unchanged.
-        let scope_refused = route
-            .as_ref()
-            .is_some_and(|route| route.refused.as_deref() == Some(SCOPE_UNAVAILABLE));
-        if scope_refused
-            && let Some(context) = read_context
-            && context.live_budget().is_err()
-        {
-            return if context.cancelled() {
-                SessionOutcome::Cancelled
-            } else {
-                failed(SessionFailure::SessionDeadlineExceeded)
-            };
-        }
-        if scope_refused
-            && let Some(generation) = self.reselect(snapshot, effects)
-            && self.shared.scope_current(snapshot.epoch, generation)
-        {
-            if let Some(context) = read_context
-                && context.live_budget().is_err()
-            {
-                return if context.cancelled() {
-                    SessionOutcome::Cancelled
-                } else {
-                    failed(SessionFailure::SessionDeadlineExceeded)
-                };
-            }
-            let mut retry = window_route(snapshot);
-            let retried = self.command(arguments, &stdin, retry.as_mut(), read_context);
-            if self.shared.scope_current(snapshot.epoch, generation) {
-                ran = retried;
-            }
-        }
-        let (exit_code, stdout, stderr) = ran;
+        let (exit_code, stdout, stderr) =
+            self.command(arguments, &stdin, snapshot.scope.is_some(), read_context);
         if stdout.overflow {
             return failed(SessionFailure::SessionResponseOversize);
         }
-        // TODO(3f.3): `error` is filled only when the caller passed
-        // `--output json` (the error line is then stderr's last line). A text
-        // run has no structured line; filling `error` for it needs a cli.rs
-        // seam that hands the `ErrorLine` to the caller as well.
+        // A text run has no structured failure, so its `error` stays empty.
         let (stderr, error) = split_error_line(stderr.finish());
         let class = ExitClass::from_code(exit_code).unwrap_or(ExitClass::Internal);
+        let error = error.or_else(|| envelope_error(class, &stdout.bytes));
         if let Some(line) = &error
             && restart_code(&line.code)
         {
@@ -1542,7 +1436,7 @@ impl Worker {
         &self,
         arguments: Vec<OsString>,
         stdin: &str,
-        window: Option<&mut crate::cli::WindowRoute>,
+        window_scope: bool,
         read_context: Option<&super::InvocationReadContext>,
     ) -> (u8, Bounded, Tail) {
         let mut input = std::io::Cursor::new(stdin.as_bytes());
@@ -1558,7 +1452,7 @@ impl Worker {
                 stdout: &mut stdout,
                 stderr: &mut stderr,
                 full_responses: self.shared.full_responses,
-                window,
+                window_scope,
             };
             let invoker = &self.shared.invoker;
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1567,71 +1461,6 @@ impl Worker {
             .unwrap_or(ExitClass::Internal.code())
         };
         (exit_code, stdout, stderr)
-    }
-
-    /// U99 Q4: whether the held grant's catalog moved to another revision
-    /// in the same namespace, and a re-select of the same indexes and
-    /// projects at the current revision was granted. Returns that committed
-    /// generation. Called at most once per read; a refused or superseded
-    /// re-select leaves the first outcome in place.
-    fn reselect(&self, snapshot: &Snapshot, effects: &mut Effects) -> Option<u64> {
-        let (Some(service), Some(instance), Some(held)) =
-            (&self.service, snapshot.instance, &snapshot.scope)
-        else {
-            return None;
-        };
-        if !self
-            .shared
-            .scope_current(snapshot.epoch, snapshot.scope_generation)
-        {
-            return None;
-        }
-        let index = held.index_ids.first()?;
-        let observed = service.request(
-            ControlMethod::CatalogDetail {
-                entity: airk_core::catalog_management::CatalogEntity::Index { id: *index },
-                expected_catalog_revision: None,
-            },
-            instance,
-        );
-        let current = match observed {
-            Ok(ControlResponse::CatalogDetail { detail, .. })
-                if detail.namespace == held.namespace
-                    && detail.revision != held.expected_catalog_revision =>
-            {
-                WindowScopeSelection {
-                    expected_catalog_revision: detail.revision,
-                    ..held.clone()
-                }
-            }
-            _ => return None,
-        };
-        // Catalog lookup may have overlapped a newer choice. Check again while
-        // holding the same gate as every explicit grant/release, before W4.
-        let _mutation = self.shared.scope_mutation.lock().ok()?;
-        if !self
-            .shared
-            .scope_current(snapshot.epoch, snapshot.scope_generation)
-        {
-            return None;
-        }
-        match self.plane(snapshot, effects, |window| {
-            ControlMethod::WindowScopeGrant {
-                window_id: window.id,
-                lease: window.lease.clone(),
-                selection: current.clone(),
-            }
-        }) {
-            Ok(ControlResponse::WindowScopeGranted { scope_identity, .. }) => {
-                self.shared.commit_scope(
-                    snapshot.epoch,
-                    Some(current),
-                    Some(scope_identity),
-                    snapshot.grant_anchor,
-                )
-            }
-            _ => None,
-        }
     }
 
     fn maintain_window(&self, snapshot: &Snapshot, suspect: bool) -> Effects {
@@ -1726,6 +1555,9 @@ struct SubscriptionPoll {
 
 struct Entry {
     deadline_ms: Option<u64>,
+    /// A relayed evidence read. It ends when the window learns that its
+    /// service is gone.
+    evidence: bool,
     cancel_requested: bool,
     answered: bool,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
@@ -1761,12 +1593,6 @@ struct Session {
     closing: Option<u64>,
     window_closing: bool,
     admin_closing: usize,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    workbench_pending: Option<Incarnation>,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    workbench_feedback_pending: Option<Incarnation>,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    workbench_renew_pending: Option<Incarnation>,
 }
 
 impl Session {
@@ -1845,19 +1671,6 @@ impl Session {
                     self.polling = false;
                     self.apply(*effects, false);
                 }
-                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-                Some(Event::WorkbenchFinished(reply)) => {
-                    if self.workbench_renew_pending == Some(reply.id) {
-                        self.workbench_renew_pending = None;
-                    } else if self.workbench_feedback_pending == Some(reply.id) {
-                        self.workbench_feedback_pending = None;
-                    } else if self.workbench_pending == Some(reply.id) {
-                        self.workbench_pending = None;
-                    }
-                    if self.closing.is_none() {
-                        self.workbench_reply(*reply);
-                    }
-                }
                 Some(Event::WindowClosed) => self.window_closing = false,
                 Some(Event::AdminClosed) => {
                     self.admin_closing = self.admin_closing.saturating_sub(1)
@@ -1866,14 +1679,9 @@ impl Session {
         }
     }
 
-    fn in_flight(&self) -> usize {
-        let count = self.entries.len();
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        let count = count
-            + usize::from(self.workbench_pending.is_some())
-            + usize::from(self.workbench_feedback_pending.is_some())
-            + usize::from(self.workbench_renew_pending.is_some());
-        count
+    /// Whether `id` names a request in flight, of either decoder.
+    fn in_use(&self, id: Incarnation) -> bool {
+        self.entries.contains_key(&id)
     }
 
     fn next_due(&self) -> Option<u64> {
@@ -1961,8 +1769,6 @@ impl Session {
             instance: self.instance,
             window: self.window.clone(),
             scope: scope.held.clone(),
-            grant_anchor: scope.grant_anchor,
-            scope_generation: scope.generation,
         }
     }
 
@@ -1990,22 +1796,32 @@ impl Session {
         encode_event(event).is_some_and(|bytes| self.outbox.event(bytes))
     }
 
+    /// End every relayed read of the service that is gone, and say so now. Its
+    /// worker may still hold the pipe, so the entry stays until that returns.
+    /// A read that the window cancelled keeps that answer.
+    fn restart_reads(&mut self) {
+        let ended: Vec<Incarnation> = (self.entries.iter_mut())
+            .filter(|(_, entry)| entry.evidence && !entry.answered && !entry.cancel_requested)
+            .map(|(id, entry)| {
+                entry.answered = true;
+                entry.cancelled.store(true, Ordering::SeqCst);
+                *id
+            })
+            .collect();
+        for id in ended {
+            self.respond(id, failed(SessionFailure::ServiceRestarted));
+        }
+    }
+
     /// The window's grant ends with its window or instance.
     fn reset_plane(&mut self) {
         self.close_admin_owner(false);
+        self.restart_reads();
         {
             let mut scope = self.shared.scope();
             self.shared.epoch.fetch_add(1, Ordering::SeqCst);
-            scope.generation = scope.generation.wrapping_add(1);
             scope.held = None;
-            scope.grant_anchor = None;
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            {
-                scope.identity = None;
-            }
         }
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        self.close_workbench();
         self.shared.admin.verified_context();
         if let Some(subscription) = self.subscription.as_mut() {
             subscription.native = None;
@@ -2151,17 +1967,9 @@ impl Session {
         self.close_admin_owner(true);
         {
             let mut scope = self.shared.scope();
-            scope.generation = scope.generation.wrapping_add(1);
             scope.held = None;
-            scope.grant_anchor = None;
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            {
-                scope.identity = None;
-            }
             scope.closing = true;
         }
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        self.close_workbench();
         if self.subscription.take().is_some() {
             self.emit(SessionEvent::Closing);
         }
@@ -2205,14 +2013,6 @@ impl Session {
         } else {
             Vec::new()
         };
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        let capabilities = {
-            let mut capabilities = capabilities;
-            if self.owner.is_some() && self.window.is_some() {
-                capabilities.push(workbench::CAPABILITY.into());
-            }
-            capabilities
-        };
         let outcome = SessionOutcome::Hello {
             protocol: SESSION_PROTOCOL,
             version: self.shared.version.clone(),
@@ -2252,11 +2052,12 @@ impl Session {
             .and_then(|hello| serde_json::from_str::<Hello>(hello.get()).ok())
             .is_some_and(|hello| hello.protocol != u64::from(SESSION_PROTOCOL));
         let Ok(request) = serde_json::from_str::<SessionRequest>(raw.get()) else {
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             if self.greeted
-                && let Some((id, request)) = workbench::decode(raw)
+                && let Some((id, work)) = read::decode(raw.get())
+                && !self.in_use(id)
             {
-                self.start_workbench(id, request);
+                let deadline = matches!(work, Work::Expression(_)).then_some(5_000);
+                self.start(id, deadline, work);
                 return;
             }
             match id {
@@ -2270,14 +2071,7 @@ impl Session {
             return;
         };
         let id = request.id;
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        if self.workbench_pending == Some(id)
-            || self.workbench_feedback_pending == Some(id)
-            || self.workbench_renew_pending == Some(id)
-        {
-            return self.respond(id, failed(SessionFailure::SessionInvalidRequest));
-        }
-        if self.entries.contains_key(&id) {
+        if self.in_use(id) {
             return self.respond(id, failed(SessionFailure::SessionInvalidRequest));
         }
         match request.request {
@@ -2326,6 +2120,7 @@ impl Session {
             }
             SessionMethod::Control { method } => match relay_rule(&method) {
                 Relay::Forward => self.start(id, None, Work::Control(Box::new(method))),
+                Relay::Read => self.respond(id, failed(SessionFailure::SessionInvalidRequest)),
                 Relay::Refuse => self.respond(id, failed(SessionFailure::SessionCommandRefused)),
                 Relay::Brokerage => self.respond(
                     id,
@@ -2350,7 +2145,7 @@ impl Session {
             }
             SessionMethod::AdminCancel { target } => self.admin_cancel_request(id, target),
             SessionMethod::AdminClose {} => {
-                if self.in_flight() >= MAX_IN_FLIGHT {
+                if self.entries.len() >= MAX_IN_FLIGHT {
                     return self.respond(id, failed(SessionFailure::SessionBusy));
                 }
                 let ticket = self.shared.admin.invalidate(false);
@@ -2385,11 +2180,11 @@ impl Session {
         if deadline_ms.is_some_and(|at| at <= self.now()) {
             return self.respond(id, failed(SessionFailure::SessionDeadlineExceeded));
         }
-        if self.entries.contains_key(&id) {
+        if self.in_use(id) {
             // Ids name exactly one in-flight request; a reuse is malformed.
             return self.respond(id, failed(SessionFailure::SessionInvalidRequest));
         }
-        if self.in_flight() >= MAX_IN_FLIGHT {
+        if self.entries.len() >= MAX_IN_FLIGHT {
             return self.respond(id, failed(SessionFailure::SessionBusy));
         }
         let (worker, snapshot, sender) = (self.worker(), self.snapshot(), self.sender.clone());
@@ -2397,11 +2192,17 @@ impl Session {
         let before_dispatch = cancelled.clone();
         // Clock failure is retained lazily: nonread Invoke keeps its existing
         // foreground/effect semantics and does not need a canonical read budget.
-        let read_context = matches!(&work, Work::Invoke { .. }).then(|| {
+        let allowance_ms = match &work {
+            Work::Invoke { .. } => Some(duration_ms.unwrap_or(0)),
+            Work::Read(read) => Some(read.allowance_ms()),
+            _ => None,
+        };
+        let evidence = matches!(work, Work::Read(_) | Work::Expression(_));
+        let read_context = allowance_ms.map(|allowance_ms| {
             super::InvocationReadContext::new(
                 id,
                 self.received.ns,
-                duration_ms.unwrap_or(0),
+                allowance_ms,
                 cancelled.clone(),
                 self.shared.clock.clone(),
             )
@@ -2442,6 +2243,7 @@ impl Session {
             id,
             Entry {
                 deadline_ms,
+                evidence,
                 cancel_requested: false,
                 answered: false,
                 cancelled,

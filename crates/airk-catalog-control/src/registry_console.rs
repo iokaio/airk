@@ -91,15 +91,12 @@ pub fn console_page_role(
                 )
                 .flatten()?;
                 use airk_core::service_configuration::ProjectConfiguration;
-                let (vectors_enabled, detail) = match work.request.configuration {
-                    ProjectConfiguration::Vectors { enabled } => (Some(enabled), None),
-                    ProjectConfiguration::Detail { level } => (None, Some(level)),
-                    _ => return None,
+                let ProjectConfiguration::Detail { level } = work.request.configuration else {
+                    return None;
                 };
                 Some(airk_core::service_console::IndexingPreference {
                     job: job.id,
-                    vectors_enabled,
-                    detail,
+                    detail: Some(level),
                 })
             });
         let row = ProjectObservation {

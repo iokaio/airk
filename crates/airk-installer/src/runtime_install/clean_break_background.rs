@@ -39,17 +39,18 @@ pub(crate) fn installed_root(executable: &Path) -> Option<PathBuf> {
 pub struct Continuation {
     root: Option<PathBuf>,
     next: Instant,
-    pending: bool,
+    pending: Option<bool>,
 }
 impl Continuation {
     pub fn new(executable: Option<PathBuf>, now: Instant) -> Self {
         Self {
             root: executable.as_deref().and_then(installed_root),
             next: now,
-            pending: false,
+            pending: Some(false),
         }
     }
-    pub fn pending(&self) -> bool {
+    /// `None` while it cannot be read whether a cleanup is unfinished.
+    pub fn pending(&self) -> Option<bool> {
         self.pending
     }
     pub fn tick(
@@ -70,22 +71,21 @@ impl Continuation {
         observe: impl FnOnce(&Path, &Path) -> anyhow::Result<bool>,
     ) -> anyhow::Result<bool> {
         if now < self.next {
-            return Ok(self.pending);
+            return Ok(self.pending.unwrap_or(true));
         }
         self.next = now + Duration::from_secs(1);
         if let Some(root) = &self.root {
             // Native admission rechecks the exact selected executable, control,
             // state contract and reset operation under a nonblocking install lock.
             match observe(root, control) {
-                Ok(pending) => self.pending = pending,
+                Ok(pending) => self.pending = Some(pending),
                 Err(error) => {
-                    self.pending =
-                        super::clean_break_continuation_pending(root, control).unwrap_or(true);
+                    self.pending = super::clean_break_continuation_pending(root, control).ok();
                     return Err(error);
                 }
             }
         }
-        Ok(self.pending)
+        Ok(self.pending.unwrap_or(true))
     }
 }
 

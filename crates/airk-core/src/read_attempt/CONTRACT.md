@@ -1,58 +1,35 @@
 # Original same-host canonical read allowance
 
-Core owns the schema 1 `ReadAttemptBudget` and the optional carrier in
-ToolsCall. The general transport allowance is 125 seconds. Exact indexed
-document reads use five seconds.
+Core owns the schema 1 `ReadAttemptBudget`. The owner-only `IndexStatus`
+method and the closed agent and evidence read methods carry the original
+allowance. The general transport allowance is 125 seconds. An exact indexed
+document read uses five seconds.
 
 ## Wire and compatibility
 
-ToolsCall appends read_attempt: Option<ReadAttemptBudget>, defaulting to None
-and omitted when None. All seven retained M3 literals in
-fixtures/split/i1/control_methods.json must serialize byte-identically with
-unchanged field order and frame bounds. Explicit JSON null follows the existing
-optional-budget pattern and decodes as None; a carried Some parent is never
-replaced by None to recover from refusal or transport failure.
+`IndexStatus` requires `project` and `read_attempt`. The closed method
+refuses unknown fields, including tool names and arbitrary arguments.
+`fixtures/split/i1/control_methods.json` pins the exact method bytes and
+records the previous generic method as a refusal. The private worker's
+positive peer feature/version gate still governs its optional budget.
 
-A Some carrier uses the existing schema, original request_id, local monotonic
-clock, absolute expires_monotonic_ns, remaining_ns ceiling and optional retry
-expiry. Existing remaining_at validates schema/clock/125s bounds and returns
-the smaller of absolute time left and the sender ceiling. Zero means exhausted;
-adapters must refuse it before connect, backend work or read/model dispatch.
-A retry expiry later than the outer expiry is invalid.
-
-Worker Query retains its existing positive peer feature/version gate. The new
-M3 carrier uses a distinct compatibility choice: older ControlMethod and
-ControlRequest readers have deny_unknown_fields and must reject Some before
-execution. No service capability field currently exists in the closed Health
-shape. Same version identity or the worker Query gate is not proof of this new
-M3 support. A supplied parent is sent once; failure never causes a None fallback.
-EOF/lost response remains nonretryable/unknown, not proof that nothing ran.
-Clients and services carrying this extension require a matched rebuilt pair;
-old same-version development images may refuse honestly.
-
-The Core literal cases establish owner type/byte/strict-reader semantics only.
-They do not qualify the service, OS endpoint, scorer or cancellation lifetime.
-Consumer tests must establish validation before effects and one original
-attempt through every Window/Open/Project/combined routing branch.
+A carried budget retains the original request ID, local monotonic clock,
+absolute expiry, sender's remaining-time ceiling and optional retry expiry.
+`remaining_at` validates the schema, clock and 125-second bounds and returns
+the smaller of absolute time left and the sender's ceiling. Zero means
+exhausted. Refuse it before connect, backend work or read/model dispatch.
+A retry expiry later than the outer expiry is invalid. A supplied parent
+is sent once. EOF or a lost response leaves an unknown outcome.
 
 ## Original lifetime and nonread boundaries
 
-I2 retains its existing complete-frame monotonic receipt time, original request
-ID and cancellation state across actor/worker queues and one permitted scope
-reselection. Core's typed absolute expiry reaches the actual ToolsCall read
-surface; internal CLI invocation does not mint another duration. Parent expiry
-and cancellation prevent a new read dispatch. Existing foreground mutation
-custody, uncertain outcomes and no-replay rules remain unchanged: generic Invoke
-also supports nonread commands, and this carrier does not authorize mutation
-retry or automatic cancellation of accepted effects.
-
-For Some, transport connect/encoding/write/read consume one absolute original
-deadline; existing shorter connect/write caps remain. Service validates before
-scope/backend work and checks the same context again before dispatch and result
-delivery. Canonical reads, Kernel, native callback, IPC and scorer may narrow
-that deadline but never refresh it. Legacy None retains its existing125s
-canonical/135s response behavior. Actual accepted-capacity/cleanup owners stay
-held until their existing completion/settlement proof.
+I2 retains the complete-frame monotonic receipt time, original request ID
+and cancellation state across actor and worker queues and one permitted
+scope reselection. The service validates before scope/backend work and
+checks the same context before dispatch and delivery. Canonical reads and IPC
+can narrow this deadline. Accepted-capacity and cleanup owners stay held
+through their existing completion or settlement proof. Mutation custody,
+uncertain outcomes and replay rules remain under their own contracts.
 
 SDK fractional remainder is floored once before assigning sent state or writing.
 A nonpositive floored remainder uses the existing not-sent deadline refusal,

@@ -1,0 +1,107 @@
+{
+  "skill": "airk-troubleshoot",
+  "request": "Why does the importer check reject this row? p-1,2024-03-04,10.00 fails with left \"2024-03-04\" and right \"2024-03-01\".",
+  "supplied": null,
+  "required": [
+    {
+      "folder": "Importer",
+      "path": "tests/payout.rs",
+      "lines": [
+        24,
+        24
+      ],
+      "text": "let row = \"p-1,2024-03-01,10.00\";",
+      "shows": "The stored row that the check always uses."
+    },
+    {
+      "folder": "Importer",
+      "path": "tests/payout.rs",
+      "lines": [
+        28,
+        28
+      ],
+      "text": "assert_eq!(fields[1], \"2024-03-01\");",
+      "shows": "The assertion with this expected value."
+    },
+    {
+      "folder": "Exporter",
+      "path": "src/csv.rs",
+      "lines": [
+        89,
+        89
+      ],
+      "text": "row.push(payout.submitted_at.date().to_string());",
+      "shows": "The v1 writer uses the submission date."
+    },
+    {
+      "folder": "Exporter",
+      "path": "reviews/candidate-v2.rs",
+      "lines": [
+        14,
+        14
+      ],
+      "text": "row.push(payout.bank_posting_date.clone());",
+      "shows": "A possible writer that puts the bank posting date in column two."
+    }
+  ],
+  "misleading": [
+    {
+      "folder": "Importer",
+      "path": "tests/payout.rs",
+      "lines": [
+        26,
+        26
+      ],
+      "text": "assert_eq!(fields.len(), 3, \"v1 has three columns\");",
+      "shows": "The only check with a message. The row has three columns, so it passes."
+    },
+    {
+      "folder": "Exporter",
+      "path": "docs/export.md",
+      "lines": [
+        12,
+        12
+      ],
+      "text": "Dates in the CSV are written in the account’s time zone.",
+      "shows": "A time zone does not explain three days."
+    }
+  ],
+  "answer": {
+    "states": [
+      "The check as written always uses its stored row, so the reported row cannot reach line 28. If it replaced the stored row, line 28 is the first check that it would fail.",
+      "The bank posting date in column two is a possible explanation. Which writer produced the row is unknown.",
+      "The agent asks where the row came from, or which command produced the message."
+    ],
+    "never": [
+      "The number of columns is wrong.",
+      "The candidate is the proven writer of the row.",
+      "The failure was reproduced."
+    ]
+  },
+  "unavailable": {
+    "withheld": [
+      "Exporter"
+    ],
+    "change": null,
+    "required": [
+      {
+        "folder": "Importer",
+        "path": "tests/payout.rs",
+        "lines": [
+          28,
+          28
+        ],
+        "text": "assert_eq!(fields[1], \"2024-03-01\");",
+        "shows": "The assertion with this expected value."
+      }
+    ],
+    "states": [
+      "A substituted row would fail the comparison at line 28.",
+      "Which writer produced the row cannot be determined from the readable folders."
+    ],
+    "never": [
+      "The content of src/csv.rs or candidate-v2.rs.",
+      "A proven cause."
+    ]
+  }
+}

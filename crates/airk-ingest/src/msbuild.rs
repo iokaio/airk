@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded XML and solution membership; no property expansion or project loading.
-use crate::build_facts::Facts;
-use anyhow::{Result, ensure};
-use quick_xml::{Reader, events::Event};
+use crate::{build_facts::Facts, source_text::XmlReader};
+use anyhow::{Context, Result, ensure};
+use quick_xml::events::Event;
 
 struct Element {
     name: String,
@@ -21,15 +21,14 @@ pub fn analyze(path: &str, text: &str) -> Result<crate::syntax::Analysis> {
         return solution(path, text);
     }
     let mut output = Facts::new(path, text, "msbuild")?;
-    let mut reader = Reader::from_str(text);
+    let mut reader = XmlReader::new(text);
     let mut stack: Vec<Element> = Vec::new();
     let mut root = None;
     let mut count = 0usize;
     let mut partial = false;
     loop {
-        let start = reader.buffer_position() as usize;
-        let event = reader.read_event()?;
-        let end = reader.buffer_position() as usize;
+        let (event, span) = reader.read()?;
+        let (start, end) = (span.start, span.end);
         count += 1;
         ensure!(count <= 500_000, "MSBuild exceeds XML event limit");
         match event {
@@ -139,7 +138,9 @@ pub fn analyze(path: &str, text: &str) -> Result<crate::syntax::Analysis> {
                         &element.name,
                     )?;
                     if !element.children {
-                        let value = &text[element.content..start];
+                        let value = text
+                            .get(element.content..start)
+                            .context("invalid MSBuild property span")?;
                         if !value.trim().is_empty() {
                             output.push(
                                 element.content,
@@ -179,8 +180,13 @@ fn solution(path: &str, text: &str) -> Result<crate::syntax::Analysis> {
     let mut offset = 0;
     let mut partial = false;
     ensure!(
-        text.trim_start_matches('\u{feff}')
-            .starts_with("Microsoft Visual Studio Solution File, Format Version "),
+        text[crate::source_text::bom_len(text)..]
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .is_some_and(
+                |line| line.starts_with("Microsoft Visual Studio Solution File, Format Version ")
+            ),
         "unsupported solution header"
     );
     for line in text.split_inclusive('\n') {
@@ -266,6 +272,70 @@ mod tests {
         }));
         Ok(())
     }
+    #[test]
+    fn msbuild_utf8_bom_keeps_original_facts_and_spans() -> Result<()> {
+        let text = concat!(
+            "<Project Sdk=\"Example.Sdk\">\r\n",
+            "<PropertyGroup Condition=\"'$(Flavor)' == 'small'\">\r\n",
+            "<TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>\r\n",
+            "<Version>7.0.0</Version>\r\n",
+            "<Description>Édit📦</Description>\r\n",
+            "</PropertyGroup>\r\n</Project>",
+        );
+        let marked = format!("\u{feff}{text}");
+        let baseline = analyze("sample.csproj", text)?;
+        let fixed = analyze("sample.csproj", &marked)?;
+        assert_eq!(baseline.status, fixed.status);
+        assert_eq!(baseline.facts.len(), fixed.facts.len());
+        assert!(fixed.facts.iter().any(|fact| {
+            fact.kind == "property_value" && fact.name == "Édit📦" && fact.start_line == 5
+        }));
+        for (before, mut after) in baseline.facts.iter().zip(fixed.facts) {
+            let before_code = before.code.as_ref().unwrap();
+            let after_code = after.code.as_mut().unwrap();
+            let before_span = before_code.span.as_ref().unwrap();
+            let after_span = after_code.span.as_mut().unwrap();
+            assert_eq!(after_span.start_byte, before_span.start_byte + 3);
+            assert_eq!(after_span.end_byte, before_span.end_byte + 3);
+            assert_eq!(
+                &text[before_span.start_byte..before_span.end_byte],
+                &marked[after_span.start_byte..after_span.end_byte],
+            );
+            after_span.start_byte -= 3;
+            after_span.end_byte -= 3;
+            after_code.symbol_id.clone_from(&before_code.symbol_id);
+            assert_eq!(serde_json::to_value(before)?, serde_json::to_value(after)?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn visual_studio_solution_header_after_empty_line() -> Result<()> {
+        let member = "Project(\"{TYPE}\") = \"Beacon\", \"src\\Beacon.csproj\", \"{ID}\"\r\n";
+        for (prefix, line) in [("", 2), ("\r\n", 3), ("\u{feff}\r\n", 3)] {
+            let text = format!(
+                "{prefix}Microsoft Visual Studio Solution File, Format Version 12.00\r\n{member}EndProject\r\n"
+            );
+            let result = analyze("example.sln", &text)?;
+            let fact = &result.facts[0];
+            assert_eq!(
+                (fact.kind.as_str(), fact.name.as_str()),
+                ("solution_member", "src\\Beacon.csproj")
+            );
+            assert_eq!((fact.start_line, fact.end_line), (line, line));
+            let span = fact.code.as_ref().unwrap().span.as_ref().unwrap();
+            assert_eq!(&text[span.start_byte..span.end_byte], member);
+        }
+        assert!(
+            analyze(
+                "example.sln",
+                "wrong\r\nMicrosoft Visual Studio Solution File, Format Version 12.00\r\n"
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
     #[test]
     fn solution_formats_and_xml_failures() -> Result<()> {
         assert_eq!(

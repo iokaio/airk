@@ -13,14 +13,26 @@ import re
 import shlex
 import subprocess
 from collections import Counter, defaultdict
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from urllib.parse import quote
-
-from agent_cost_run import hook_path
 
 HERE = Path(__file__).resolve().parent
 PRIVATE = HERE.parents[1] / "artifacts"
 ARMS = ("small-map", "default-map", "cover-only", "edit-only", "study-no4b", "study-4b", "plain")
+def hook_path(path):
+    """Render a path for Git Bash without exposing the Windows verbatim namespace to MSYS."""
+    value = str(path)
+    if os.name == "nt" or value.startswith(("\\\\?\\", "//?/")):
+        value = PureWindowsPath(value).as_posix()
+        if value.startswith("//?/UNC/"):
+            return "//" + value[len("//?/UNC/"):]
+        if value.startswith("//?/"):
+            value = value[len("//?/"):]
+            if not (len(value) >= 3 and value[0].isascii() and value[0].isalpha() and value[1:3] == ":/"):
+                raise ValueError("unsupported Windows hook path namespace")
+    return value
+
+
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 

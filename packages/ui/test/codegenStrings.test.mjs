@@ -9,7 +9,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {JAVASCRIPT_SUPPORTED as adminSyntax} from '../../admin/build.mjs';
 const require=createRequire(new URL('../../vscode/package.json',import.meta.url));
 const {build}=require('esbuild');
-const {JAVASCRIPT_SUPPORTED:editorSyntax}=require('./scripts/build-explorer.cjs');
+const {JAVASCRIPT_SUPPORTED:editorSyntax}=require('./scripts/build-views.cjs');
 const native=JSON.parse(await readFile(new URL('../../../crates/airk-mcp/src/help/content.json',import.meta.url),'utf8'));
 const manifest=JSON.parse(await readFile(new URL('../generated/help-manifest.json',import.meta.url),'utf8'));
 const whitespace=/[\t ]+$/m;

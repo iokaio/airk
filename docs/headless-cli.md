@@ -1,20 +1,16 @@
 # Running AIRK headless
 
-P7 adds explicit reviewed combined sessions, unique-index execution, shared
-budgets and complete member-qualified results. [Combined-read contracts](product/interfaces/combined-reads.md)
-record selectors, discovery, publication vectors, plan verification and the
-current qualification boundary. Legacy source bindings retain their one-index
-meaning. Use the actual connection catalog for supported inputs.
+For headless use, install AIRK with the [standalone installer](product/setup/service-installation.md). Run `airk doctor` and `airk service status` to check the installation.
 
-Since split Phase 4, `airksvc` is the service only and `airk` is the command-line client. Run `airksvc` with no arguments to start the installed service in the background, or to see that it is already running. Install the native service separately from the optional VS Code extension.
+Add folders with `airk folder add <path> --name <name>` and approve the review. Check each index with `airk index status --in <name>`. Use `airk overview`, `airk search`, `airk read`, `airk map` and `airk verify` for evidence. Add `--json` for the CLI JSON envelope. The [CLI reference](cli-reference.md) describes each command and selector.
 
-Examples use the `rk` shortcut for `airk`. See [platform and portable invocation](cli.md#run-commands-with-rk) for Windows, macOS and Linux PATH prerequisites.
+Connect a coding agent with `airk mcp connect <client> --in <folder-or-group>` once you have shared the folder with agents. Use `airk mcp test <client>` to test the reviewed entry against AIRK. [Agent setup](product/setup/agent-integration.md)
 
-Everything AIRK indexes and answers is available without VS Code. This page maps each extension feature to its CLI equivalent and lists the places where the CLI still needs raw JSON. See the [CLI guide](cli.md) and the generated [CLI reference](cli-reference.md), which documents every command. Run `rk --help` for the command list and `airk <command> --help` for each command. The same help text is available to agents through `rk tools call airk_help`.
+The portable ZIP opens the browser pages and offers `open`, `doctor`, `service stop`, `skills list`, `skills show NAME` and `skills guide CLIENT` through `.\rk.cmd` on Windows or `./rk` on Linux and macOS. [Use the portable ZIP](../installers/guide/installation.md#use-the-portable-zip)
 
-To experiment without any installation, build with `build.ps1` or `build.sh` at the repository root. Each build writes `builds/<UTC timestamp>-<platform>/` with the runtime and a README that walks through starting the service and registering a project.
+## Earlier headless feature map
 
-For command purpose, implementation ownership, effects and catalog differences, use the [CLI developer guide](product/interfaces/cli-developer-guide.md). The companion [MCP developer guide](product/interfaces/mcp-developer-guide.md) explains the agent tool interface and links back to CLI commands.
+The following tables document earlier AIRK command-line and editor features. For current work, use the commands above and the parser reference.
 
 ## Feature map
 
@@ -24,12 +20,10 @@ For command purpose, implementation ownership, effects and catalog differences, 
 | Set up a new index and query Project | Use `service rpc` with native catalog draft, review, apply and receipt methods; see [current headless setup](cli.md#reviewed-index-and-project-setup-in-188). Legacy `init`/`service register` cannot create new indexes in an authority-1 catalog. |
 | List projects | `rk projects` (installed runtime) or `rk projects --runtime-dir <control>` |
 | Index, pause, resume, watch | `rk <scope> index`, `pause`, `resume`, `watch on`/`watch off`, `inspect` |
-| Vector search setup | `rk <scope> setup-model`, then `rk <scope> configure --stdin` with `{"operation":"vectors","enabled":true}` |
 | Project settings | `rk <scope> settings <view>` to read; `configure --file`/`--stdin` to change |
 | Search and navigation | `search`, `files`, `read`, `info`, `outline`, `symbol`, `imports`, `facts`, `refs`, `context`, `code-facts`, `relationships`, or any tool through `tools call` |
 | Workbench evidence plans | `rk <scope> parse "<request>"` (plan only) and `--execute` |
 | Agent connection | `rk agents connect --client claude` (or `codex`, `vscode`) writes AIRK's entry; use `rk scope default` to set a workspace default (see [agent integration](product/setup/agent-integration.md#connect-from-a-terminal)); `airk agents list`, `airk agents repair` and `airk agents remove` manage entries. Check a scoped read over the loopback HTTP connection |
-| Usage reports | `rk <scope> usage report`, `policy`, `configure`, `clear`, `feedback`, `import` |
 | Management status and logs | `rk service status`, `service health`, `service logs`, `service rpc`, `tools call airk_status` and `airk_diagnostics` |
 | Retire an index | Prepare `catalog_source_mutation_draft` with `change: {"operation":"retire_index"}`, then explicitly apply its exact native request and preview digest through `catalog_apply`; inspect the exact receipt. [Retirement and physical cleanup](product/setup/service-project-retirement.md) are separate. |
 | Inspect, install or remove AIRK | [`airk service inventory`](cli-reference.md#airk-service-inventory) lists locations. [`airk service setup`](cli-reference.md#airk-service-setup) supports portable installation. [`airk service uninstall`](cli-reference.md#airk-service-uninstall) describes removal options. |

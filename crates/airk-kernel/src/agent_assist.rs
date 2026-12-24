@@ -15,134 +15,35 @@
 use super::*;
 use airk_core::agent_assist::{
     CommandTrust, Confidence, CoveringTests, FileRole, LinkEvidence, MAX_LINKS, TESTS_SCHEMA,
-    TestCommand, TestLink, TestWitness, TestsTarget, settings,
+    TestCommand, TestLink, TestsTarget, settings,
     test_catalog::{self, CatalogEntry},
 };
 use airk_store::current::{CurrentRead, postings::Lookup};
 use std::collections::{BTreeMap, BTreeSet};
 
 // The two agent tools (Phase 4, decisions A9 to A12).
-mod combined;
 mod document;
+mod evidence;
 mod find;
-mod live;
-mod map;
-mod python;
-mod related;
-
-#[cfg(all(debug_assertions, feature = "test-support"))]
-pub mod fixture_clock {
-    use std::{sync::OnceLock, time::Instant};
-
-    pub const ENV: &str = "AIRK_TEST_FROZEN_AGENT_CODE_CLOCK";
-
-    static FROZEN: OnceLock<Instant> = OnceLock::new();
-
-    /// Called only by the foreground service after full I4 fixture admission.
-    #[cfg(windows)]
-    pub fn enable_for_admitted_i4() {
-        if std::env::var_os(ENV).as_deref() == Some(std::ffi::OsStr::new("1")) {
-            FROZEN.get_or_init(Instant::now);
-        }
-    }
-
-    /// The admitted service and its in-process workers share this time origin.
-    pub fn frozen_now() -> Option<Instant> {
-        FROZEN.get().copied()
-    }
-}
-
-#[derive(Clone, Copy)]
-struct CodeDeadline {
-    wall: std::time::Instant,
-    #[cfg(all(debug_assertions, feature = "test-support"))]
-    fixture: Option<(std::time::Instant, std::time::Instant)>,
-}
-
-impl CodeDeadline {
-    fn real(wall: std::time::Instant) -> Self {
-        Self {
-            wall,
-            #[cfg(all(debug_assertions, feature = "test-support"))]
-            fixture: None,
-        }
-    }
-
-    fn member(wall: std::time::Instant, allocation_ms: u64) -> Self {
-        #[cfg(all(debug_assertions, feature = "test-support"))]
-        if let Some(now) = fixture_clock::frozen_now() {
-            // On the fixture path the member request carries the narrowed
-            // logical allowance and the ordinary read context carries its watchdog.
-            return Self {
-                wall,
-                fixture: Some((now, now + std::time::Duration::from_millis(allocation_ms))),
-            };
-        }
-        Self::member_at(std::time::Instant::now(), wall, allocation_ms)
-    }
-
-    fn member_at(
-        ready: std::time::Instant,
-        parent: std::time::Instant,
-        allocation_ms: u64,
-    ) -> Self {
-        let cap = std::time::Duration::from_millis(allocation_ms);
-        Self::real(
-            ready
-                .checked_add(cap)
-                .map_or(parent, |deadline| parent.min(deadline)),
-        )
-    }
-
-    fn narrow(self, allowance: std::time::Duration) -> Self {
-        #[cfg(all(debug_assertions, feature = "test-support"))]
-        if let Some((now, until)) = self.fixture {
-            return Self {
-                fixture: Some((now, until.min(now + allowance))),
-                ..self
-            };
-        }
-        Self::real(self.wall.min(std::time::Instant::now() + allowance))
-    }
-
-    fn expired(self) -> bool {
-        std::time::Instant::now() >= self.wall || self.fixture_expired()
-    }
-
-    fn fixture_expired(self) -> bool {
-        #[cfg(all(debug_assertions, feature = "test-support"))]
-        if let Some((now, until)) = self.fixture {
-            return now >= until;
-        }
-        false
-    }
-}
 
 /// Bytes of one test file's extracted text that are scanned.
 const MAX_TEST_BYTES: usize = 512 * 1024;
 
 // The bounds below are settings (`airk-core/src/agent_assist/settings.rs`, decision A14).
 thread_local! {
-    static ASSIST: std::cell::RefCell<Option<(settings::Resolved, Caller)>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Who asked: a tool call through MCP or the CLI, or a hook requesting source witnesses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Caller {
-    Tool,
-    Hook,
+    static ASSIST: std::cell::RefCell<Option<settings::Resolved>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Run `work` with `resolved` as the settings of every agent evidence read it makes.
-pub fn with_assist<T>(resolved: settings::Resolved, caller: Caller, work: impl FnOnce() -> T) -> T {
-    struct Restore(Option<(settings::Resolved, Caller)>);
+pub fn with_assist<T>(resolved: settings::Resolved, work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<settings::Resolved>);
     impl Drop for Restore {
         fn drop(&mut self) {
             let previous = self.0.take();
             ASSIST.with(|cell| *cell.borrow_mut() = previous);
         }
     }
-    let previous = ASSIST.with(|cell| cell.borrow_mut().replace((resolved, caller)));
+    let previous = ASSIST.with(|cell| cell.borrow_mut().replace(resolved));
     let _restore = Restore(previous);
     work()
 }
@@ -150,7 +51,7 @@ pub fn with_assist<T>(resolved: settings::Resolved, caller: Caller, work: impl F
 /// The settings in force for this read: those given to [`with_assist`], else the global ones.
 pub(crate) fn resolved() -> settings::Resolved {
     ASSIST
-        .with(|cell| cell.borrow().as_ref().map(|(resolved, _)| resolved.clone()))
+        .with(|cell| cell.borrow().clone())
         .unwrap_or_else(|| settings::resolve(None, None))
 }
 
@@ -158,16 +59,8 @@ pub(crate) fn assist() -> std::sync::Arc<settings::AssistSettings> {
     resolved().settings
 }
 
-pub(crate) fn caller() -> Caller {
-    ASSIST.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .map_or(Caller::Tool, |(_, caller)| *caller)
-    })
-}
-
-pub(crate) fn stamp() -> Option<airk_core::agent_assist::hook::SettingsStamp> {
-    Some(airk_core::agent_assist::hook::SettingsStamp::of(&resolved()))
+pub(crate) fn stamp() -> Option<settings::SettingsStamp> {
+    Some(settings::SettingsStamp::of(&resolved()))
 }
 
 fn max_examined() -> usize {
@@ -212,13 +105,7 @@ impl Kernel {
         let catalog = test_catalog::catalog();
         let mut reply = CoveringTests {
             schema: TESTS_SCHEMA.into(),
-            hook_publication: if matches!(caller(), Caller::Hook) {
-                Some(find::revision(&read)?)
-            } else {
-                None
-            },
             target: target.clone(),
-            target_hash: matches!(caller(), Caller::Hook).then(|| compact.content_hash.clone()),
             role,
             language: language.clone(),
             catalog_entry: String::new(),
@@ -263,7 +150,7 @@ impl Kernel {
 
         // Test files of the same catalog entry. Only those that pair with the target by name, or in
         // which the lexical index or the fact postings find a target name, are loaded: reading every
-        // test file of a large repository does not fit the hook's time limit (Phase 1 step 1.7).
+        // test file of a large repository does not fit the read's time limit.
         let mut tests = BTreeSet::new();
         for member in &entry.languages {
             for path in all_paths(&read, Lookup::Language(member))? {
@@ -358,13 +245,6 @@ impl Kernel {
             reply.more_links = links.len() - MAX_LINKS;
             links.truncate(MAX_LINKS);
         }
-        if matches!(caller(), Caller::Hook) && !links.is_empty() {
-            match entry.id.as_str() {
-                "dotnet" => self.verify_csharp_calls(&read, &compact, &symbols, &mut links)?,
-                "python" => python::verify(&read, &compact, &symbols, &mut links)?,
-                _ => {}
-            }
-        }
         reply.commands = self.commands(&read, entry, &links)?;
         if links.is_empty() {
             reply.note = Some(if symbols.is_empty() {
@@ -431,9 +311,7 @@ impl Kernel {
             .collect();
         let mut tests = Vec::new();
         let mut inside = false;
-        let mut witnesses = Vec::new();
-        let include_witnesses = matches!(caller(), Caller::Hook);
-        for (line, names) in &lines_using {
+        for line in lines_using.keys() {
             let innermost = definitions
                 .iter()
                 .filter(|fact| fact.start_line <= *line && *line <= fact.end_line)
@@ -442,15 +320,6 @@ impl Kernel {
                 inside = true;
                 if !tests.contains(&fact.name) && tests.len() < max_tests_per_link() {
                     tests.push(fact.name.clone());
-                }
-                if include_witnesses && tests.contains(&fact.name) {
-                    for name in names.iter().take(32usize.saturating_sub(witnesses.len())) {
-                        witnesses.push(TestWitness {
-                            test: fact.name.clone(),
-                            symbol: name.clone(),
-                            line: *line,
-                        });
-                    }
                 }
             }
         }
@@ -467,62 +336,9 @@ impl Kernel {
             evidence,
             confidence,
             uses: uses.into_iter().collect(),
-            content_hash: include_witnesses.then_some(artifact.content_hash),
             tests,
-            witnesses,
-            verified_references: Vec::new(),
             framework: entry.framework_in(&framework_text).map(|f| f.id.clone()),
         }))
-    }
-
-    fn verify_csharp_calls(
-        &self,
-        read: &CurrentRead,
-        source: &airk_core::Artifact,
-        symbols: &BTreeSet<String>,
-        links: &mut [TestLink],
-    ) -> Result<()> {
-        use airk_ingest::syntax::csharp_references::{static_members, verified_calls};
-        let Some(text) = retained_text(read, source)? else {
-            return Ok(());
-        };
-        let mut members = static_members(&text);
-        members.retain(|m| symbols.contains(&m.name));
-        let classes: BTreeSet<_> = members.iter().map(|m| m.class.clone()).collect();
-        for class in classes {
-            // An incomplete posting list or another declaration of the receiver's name cannot
-            // establish a unique indexed class. Keep the check bounded on common identifiers.
-            let page = read.lookup_paths(Lookup::FactName(&class), "", None, 16)?;
-            let mut unique = page.next_after.is_none() && page.paths.contains(&source.path);
-            for path in page.paths.iter().filter(|path| **path != source.path) {
-                if !unique {
-                    break;
-                }
-                let other = self.current_artifact(read, path, false)?;
-                unique = !other
-                    .facts
-                    .iter()
-                    .any(|f| f.kind == "definition" && f.name == class);
-            }
-            if !unique {
-                members.retain(|m| m.class != class);
-            }
-        }
-        if members.is_empty() {
-            return Ok(());
-        }
-        for link in links {
-            if link.framework.as_deref() != Some("xunit") || link.tests.is_empty() {
-                continue;
-            }
-            let Some(file) = read.artifact(&link.path)? else {
-                continue;
-            };
-            if let Some(text) = retained_text(read, &file)? {
-                link.verified_references = verified_calls(&text, &members, &link.tests);
-            }
-        }
-        Ok(())
     }
 
     /// One command per linked test file, from the catalog, filled with what the repository holds.
@@ -538,21 +354,6 @@ impl Kernel {
         let mut out: Vec<TestCommand> = Vec::new();
         for link in links {
             let project = self.project_for(read, entry, &link.path)?;
-            if matches!(caller(), Caller::Hook) {
-                if let Some(project) = &project
-                    && entry.id == "dotnet"
-                    && link.framework.as_deref() == Some("xunit")
-                    && !link.witnesses.is_empty()
-                {
-                    let artifact = self.current_artifact(read, &link.path, true)?;
-                    out.extend(xunit_commands(link, &project.path, &artifact));
-                } else if entry.id == "python" && !link.verified_references.is_empty() {
-                    out.extend(python::commands(link, entry, project.as_ref()));
-                } else if let Some(command) = file_command(entry, link, project.as_ref()) {
-                    out.push(command);
-                }
-                continue;
-            }
             let (stem, _) = test_catalog::stem_and_extension(&link.path);
             let mut values = BTreeMap::new();
             values.insert("file", link.path.clone());
@@ -594,8 +395,6 @@ impl Kernel {
             out.push(TestCommand {
                 command,
                 trust,
-                method: None,
-                whole_file: false,
                 project: project.map(|p| p.path),
                 selects: vec![link.path.clone()],
                 preconditions: Vec::new(),
@@ -666,112 +465,6 @@ impl Kernel {
     }
 }
 
-/// Commands shown by an edit hook have an exact method manifest. A class or
-/// project selector can run unrelated tests in the same fixture.
-fn xunit_commands(
-    link: &TestLink,
-    project: &str,
-    artifact: &airk_core::Artifact,
-) -> Vec<TestCommand> {
-    use sha2::{Digest, Sha256};
-
-    let Some(shell_path) = shell_argument(project) else {
-        return Vec::new();
-    };
-    if !project.ends_with(".csproj")
-        || artifact.chunks.iter().map(|c| c.text.len()).sum::<usize>() > MAX_TEST_BYTES
-    {
-        return Vec::new();
-    }
-    let source: String = artifact.chunks.iter().map(|c| c.text.as_str()).collect();
-    if format!("{:x}", Sha256::digest(source.as_bytes())) != artifact.content_hash {
-        return Vec::new();
-    }
-    airk_ingest::syntax::xunit_method_selectors(&source, &link.tests)
-        .into_iter()
-        .map(|(method, selector)| TestCommand {
-            command: format!("dotnet test {shell_path} --filter FullyQualifiedName={selector}"),
-            method: Some(method),
-            whole_file: false,
-            project: Some(project.to_owned()),
-            selects: vec![link.path.clone()],
-            trust: CommandTrust::Consistent,
-            preconditions: Vec::new(),
-        })
-        .collect()
-}
-
-/// Runner options that select the literal test file. A directory, target name or
-/// module root (such as Zig's test build) can select additional test files.
-fn file_command(
-    entry: &CatalogEntry,
-    link: &TestLink,
-    project: Option<&Project>,
-) -> Option<TestCommand> {
-    if !link.tests.is_empty()
-        || !matches!(
-            entry.id.as_str(),
-            "python"
-                | "ruby"
-                | "php"
-                | "dart"
-                | "beam"
-                | "perl"
-                | "lua"
-                | "powershell"
-                | "shell"
-                | "solidity"
-        )
-    {
-        return None;
-    }
-    let template = entry.commands.as_ref()?.file.as_ref()?;
-    let prefix = template.strip_suffix(" {file}")?;
-    if prefix.contains(['{', '}']) {
-        return None;
-    }
-    let file = shell_argument(&link.path)?;
-    Some(TestCommand {
-        command: format!("{prefix} {file}"),
-        method: None,
-        whole_file: true,
-        project: project.map(|p| p.path.clone()),
-        selects: vec![link.path.clone()],
-        trust: if project.is_some() {
-            entry.trust().min(CommandTrust::Consistent)
-        } else {
-            CommandTrust::Catalog
-        },
-        preconditions: Vec::new(),
-    })
-}
-
-/// The hook prints a command for use across shells. Keep wildcard, option and
-/// shell expansion syntax out of every path; quote paths containing spaces.
-fn shell_argument(path: &str) -> Option<String> {
-    if path.starts_with('-')
-        || path.split('/').any(|part| matches!(part, "" | "." | ".."))
-        || !path
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b" /_.-".contains(&b))
-    {
-        return None;
-    }
-    Some(if path.contains(' ') {
-        format!("\"{path}\"")
-    } else {
-        path.to_owned()
-    })
-}
-
-fn retained_text(read: &CurrentRead, artifact: &airk_core::Artifact) -> Result<Option<String>> {
-    if artifact.bytes > MAX_TEST_BYTES || !read.retained_source_available(artifact) {
-        return Ok(None);
-    }
-    let bytes = read.read_retained_source_bounded(artifact, MAX_TEST_BYTES as u64)?;
-    Ok(String::from_utf8(bytes).ok())
-}
-
 struct Project {
     path: String,
     package: Option<String>,
@@ -779,6 +472,7 @@ struct Project {
 
 /// A Cargo `[package]` name, the one placeholder a project file supplies.
 fn package_name(text: &str) -> Option<String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut in_package = false;
     for line in text.lines() {
         let line = line.trim();
@@ -833,33 +527,13 @@ mod tests {
     use super::{identifiers, package_name, usable_name};
 
     #[test]
-    fn member_execution_starts_at_publication_readiness_and_keeps_the_parent_deadline() {
-        use std::time::{Duration, Instant};
-        let start = Instant::now();
-        let parent = start + Duration::from_millis(5000);
-        let at = |ms| start + Duration::from_millis(ms);
-        assert_eq!(
-            super::CodeDeadline::member_at(at(3000), parent, 100).wall,
-            at(3100)
-        );
-        assert_eq!(
-            super::CodeDeadline::member_at(at(3000), parent, 2500).wall,
-            parent
-        );
-        assert_eq!(
-            super::CodeDeadline::member_at(at(5001), parent, 100).wall,
-            parent
-        );
-        assert_eq!(
-            super::CodeDeadline::member_at(at(2500), parent, 0).wall,
-            at(2500)
-        );
-    }
-
-    #[test]
     fn package_names_come_from_the_package_table_only() {
         assert_eq!(
             package_name("[package]\nname = \"core-x\"\nversion = \"1\"\n").as_deref(),
+            Some("core-x")
+        );
+        assert_eq!(
+            package_name("\u{feff}[package]\r\nname = \"core-x\"\r\n").as_deref(),
             Some("core-x")
         );
         assert_eq!(package_name("[workspace]\nname = \"no\"\n"), None);

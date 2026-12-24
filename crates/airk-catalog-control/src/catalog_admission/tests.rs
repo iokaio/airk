@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use airk_core::{index_catalog::*, scoped_reads::SourceDescriptor, service::ProjectBinding};
+use airk_core::{
+    index_catalog::*,
+    scoped_reads::{MemberSelection, ReadArm, SourceDescriptor},
+    service::ProjectBinding,
+};
 
 fn trim_request(namespace: Incarnation, authority: &Base) -> Result<CatalogRequest> {
     use airk_core::{
@@ -64,7 +68,7 @@ fn trim_request(namespace: Incarnation, authority: &Base) -> Result<CatalogReque
 }
 
 #[test]
-fn permanent_trim_requires_unscoped_worker_census_and_provider_drain_before_commit() -> Result<()> {
+fn permanent_trim_requires_unscoped_worker_census_and_exit_before_commit() -> Result<()> {
     let directory = airk_host::test_support::tempdir()?;
     let (gate, worker, authority, namespace) = fixture(directory.path().to_str().unwrap());
     gate.register_worker(worker)?;
@@ -80,12 +84,7 @@ fn permanent_trim_requires_unscoped_worker_census_and_provider_drain_before_comm
             .is_err()
     );
     assert!(gate.require_commit_ready(&plan.ticket).is_err());
-    let plan = gate.capture_retirement_workers(
-        &plan.ticket,
-        worker.project,
-        vec![worker],
-        vec![native_provider_obligation(worker, vec![])],
-    )?;
+    let plan = gate.capture_retirement_workers(&plan.ticket, worker.project, vec![worker])?;
     assert_eq!(plan.drain_workers, vec![worker]);
     gate.begin_worker_drain(&plan.ticket, worker)?;
     gate.observe_worker_reaped(worker)?;
@@ -259,12 +258,7 @@ fn retirement_captures_unscoped_worker_and_reopens_only_after_exact_reap_proof()
     assert!(gate.require_commit_ready(&closed.ticket).is_err());
     assert!(gate.require_worker_start(worker.project).is_err());
     gate.bind_retirement_backing(&closed.ticket, authority.index_id, worker.project)?;
-    let captured = gate.capture_retirement_workers(
-        &closed.ticket,
-        worker.project,
-        vec![worker],
-        vec![native_provider_obligation(worker, Vec::new())],
-    )?;
+    let captured = gate.capture_retirement_workers(&closed.ticket, worker.project, vec![worker])?;
     assert_eq!(captured.drain_workers, vec![worker]);
     assert_eq!(
         captured.durable.worker_obligation.as_ref().unwrap().workers,
@@ -322,14 +316,8 @@ fn retirement_restart_keeps_exact_census_and_cannot_replace_old_worker_with_empt
     };
     let closed = gate.close_request_admission(&request)?;
     gate.bind_retirement_backing(&closed.ticket, authority.index_id, worker.project)?;
-    let captured = gate.capture_retirement_workers(
-        &closed.ticket,
-        worker.project,
-        vec![worker],
-        vec![native_provider_obligation(worker, Vec::new())],
-    )?;
-    let repeated =
-        gate.capture_retirement_workers(&closed.ticket, worker.project, vec![], vec![])?;
+    let captured = gate.capture_retirement_workers(&closed.ticket, worker.project, vec![worker])?;
+    let repeated = gate.capture_retirement_workers(&closed.ticket, worker.project, vec![])?;
     assert_eq!(
         repeated.durable, captured.durable,
         "uncertain census retry must reuse original obligation"
@@ -413,7 +401,7 @@ struct Base {
     index_id: IndexId,
     project_ids: Vec<QueryProjectId>,
     project_id: QueryProjectId,
-    atoms: Vec<ScopeAtom>,
+    arms: Vec<ReadArm>,
     sources: Vec<SourceDescriptor>,
 }
 fn fixture(root: &str) -> (NativeCatalogAdmission, WorkerIdentity, Base, Incarnation) {
@@ -432,11 +420,7 @@ fn fixture(root: &str) -> (NativeCatalogAdmission, WorkerIdentity, Base, Incarna
         index_id,
         project_ids: vec![project_id],
         project_id,
-        atoms: vec![ScopeAtom {
-            source_root_id: source,
-            kind: PathScope::Subtree,
-            path: String::new(),
-        }],
+        arms: MemberSelection::whole(index_id, [source]).arms,
         sources: vec![SourceDescriptor {
             source_root_id: source,
             original_root: root.into(),
@@ -480,16 +464,20 @@ fn selection_ref(service: Incarnation, nonce: u8) -> SelectionScopeRef {
 /// The selection authority over the catalog fixture's current membership.
 fn selection_authority(authority: &Base, selection: SelectionScopeRef) -> SelectionReadAuthority {
     SelectionReadAuthority {
-        schema: 1,
+        schema: 2,
         backing: authority.backing,
         index_id: authority.index_id,
         project_ids: authority.project_ids.clone(),
         selection,
-        atoms: authority
-            .atoms
+        arms: authority
+            .arms
             .iter()
-            .map(|atom| (authority.project_id, atom.clone()))
+            .map(|arm| (authority.project_id, arm.clone()))
             .collect(),
+        exclude: Vec::new(),
+        withheld: Vec::new(),
+        availability_revision: None,
+        scope: Sha256Digest::from_bytes([0x34; 32]),
         sources: authority.sources.clone(),
         membership_revisions: vec![(authority.project_id, CatalogRevision::INITIAL)],
         source_revision: CatalogRevision::INITIAL,
@@ -864,10 +852,17 @@ fn agent_ref(service: Incarnation, nonce: u8) -> SelectionScopeRef {
 /// U105: the open authority of the catalog fixture's whole index.
 fn open_authority(authority: &Base, selection: SelectionScopeRef) -> OpenReadAuthority {
     OpenReadAuthority {
-        schema: 1,
+        schema: OpenReadAuthority::SCHEMA,
         backing: authority.backing,
         index_id: authority.index_id,
         selection,
+        member: MemberSelection {
+            index_id: authority.index_id,
+            arms: authority.arms.clone(),
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+        },
+        scope: Sha256Digest::from_bytes([0x34; 32]),
         sources: authority.sources.clone(),
         source_revision: CatalogRevision::INITIAL,
         policy_epoch: 0,
@@ -997,5 +992,276 @@ fn agent_installations_do_not_consume_window_selection_capacity() -> Result<()> 
         .is_err(),
         "the window bound is unchanged by agent entries"
     );
+    Ok(())
+}
+
+/// Availability of one folder can withhold a directory of another, so its edit
+/// ends every agent read. An edit of a group ends only the reads of that group.
+#[test]
+fn availability_ends_every_agent_read_and_group_rules_end_their_own() -> Result<()> {
+    use airk_core::{
+        group_rules::{GroupRuleDraft, RuleMode},
+        location_selection::Location,
+    };
+    let other = 0x66;
+    let availability = CatalogOperation::SetAgentAvailability {
+        id: IndexId::from_identity(Incarnation::from_bytes([other; 16])),
+        expected_revision: None,
+        enabled: false,
+        exclusions: vec![],
+    };
+    let rules = |group| CatalogOperation::SetGroupRules {
+        id: group,
+        expected_scope_revision: CatalogRevision::INITIAL,
+        rules: vec![GroupRuleDraft {
+            at: Location {
+                index_id: IndexId::from_identity(Incarnation::from_bytes([other; 16])),
+                source_root_id: SourceRootId::from_identity(Incarnation::from_bytes([other; 16])),
+                path: String::new(),
+            },
+            mode: RuleMode::Subtree,
+        }],
+    };
+    let root = airk_host::test_support::tempdir()?;
+    let group = fixture("unused").2.project_id;
+    for (operation, window_ends, agent_ends) in [
+        (availability, false, true),
+        (rules(group), true, false),
+        (
+            rules(QueryProjectId::from_identity(Incarnation::from_bytes(
+                [other; 16],
+            ))),
+            false,
+            false,
+        ),
+    ] {
+        let (gate, worker, catalog, namespace) = fixture(root.path().to_str().unwrap());
+        let window = selection_ref(worker.service, 0x5c);
+        let agent = agent_ref(worker.service, 0x71);
+        // The owner's custody of a folder tree.
+        let owner = SelectionScopeRef {
+            owner: SelectionOwnerKind::Admin,
+            ..selection_ref(worker.service, 0x72)
+        };
+        gate.register_selection(&window)?;
+        gate.register_selection(&agent)?;
+        gate.register_selection(&owner)?;
+        let (issue, window) = install_selection(
+            &gate,
+            worker,
+            &selection_authority(&catalog, window),
+            namespace,
+        )?;
+        let agent =
+            gate.reserve_open_scope(issue, worker, &open_authority(&catalog, agent), expiry())?;
+        gate.acknowledge_install(agent, worker, agent.scope)?;
+        let mut request = request(namespace, &catalog);
+        request.operation = operation;
+        let plan = gate.close_request_admission(&request)?;
+        let ended: Vec<_> = [(window_ends, window.scope), (agent_ends, agent.scope)]
+            .into_iter()
+            .filter_map(|(ends, scope)| ends.then_some((worker, scope)))
+            .collect();
+        assert_eq!(gate.unsettled_selection_revocations(&plan.ticket)?, ended);
+        assert_eq!(selection_live(&gate, 0x5c), !window_ends);
+        assert_eq!(selection_live(&gate, 0x71), !agent_ends);
+        assert!(
+            selection_live(&gate, 0x72),
+            "no edit ends the owner's custody"
+        );
+        for (worker, scope) in ended {
+            assert!(gate.require_commit_ready(&plan.ticket).is_err());
+            gate.record_selection_revoked(worker, scope)?;
+        }
+        gate.require_commit_ready(&plan.ticket)?;
+    }
+    Ok(())
+}
+
+/// The worker of an owner's folder tree reads under an agent nonce that the
+/// owner's custody backs. An edit of agent availability ends neither that
+/// nonce nor the owner's issue. Any other catalog change ends the owner's
+/// issue, and revoking the owner revokes its reader.
+#[test]
+fn an_owner_read_survives_an_availability_edit_and_nothing_else() -> Result<()> {
+    let other = 0x67;
+    let availability = CatalogOperation::SetAgentAvailability {
+        id: IndexId::from_identity(Incarnation::from_bytes([other; 16])),
+        expected_revision: None,
+        enabled: true,
+        exclusions: vec![],
+    };
+    let rules = CatalogOperation::SetGroupRules {
+        id: QueryProjectId::from_identity(Incarnation::from_bytes([other; 16])),
+        expected_scope_revision: CatalogRevision::INITIAL,
+        rules: vec![airk_core::group_rules::GroupRuleDraft {
+            at: airk_core::location_selection::Location {
+                index_id: IndexId::from_identity(Incarnation::from_bytes([other; 16])),
+                source_root_id: SourceRootId::from_identity(Incarnation::from_bytes([other; 16])),
+                path: String::new(),
+            },
+            mode: airk_core::group_rules::RuleMode::Subtree,
+        }],
+    };
+    let root = airk_host::test_support::tempdir()?;
+    for (operation, survives) in [(availability, true), (rules, false)] {
+        let (gate, worker, catalog, namespace) = fixture(root.path().to_str().unwrap());
+        gate.register_worker(worker)?;
+        let owner = SelectionScopeRef {
+            owner: SelectionOwnerKind::Admin,
+            ..selection_ref(worker.service, 0x74)
+        };
+        gate.register_selection(&owner)?;
+        let reader = agent_ref(worker.service, 0x75);
+        // Only a live owner backs a reader, and only an agent nonce reads.
+        assert!(gate.register_owner_read(&owner, &owner).is_err());
+        gate.register_owner_read(&reader, &owner)?;
+        let plain = agent_ref(worker.service, 0x76);
+        gate.register_selection(&plain)?;
+        let clock = gate
+            .catalog_clock()
+            .ok_or_else(|| anyhow::anyhow!("catalog clock"))?;
+        let issue = gate.begin_issue(namespace, clock.revision)?;
+        let mut installed = Vec::new();
+        for agent in [reader, plain] {
+            let ticket =
+                gate.reserve_open_scope(issue, worker, &open_authority(&catalog, agent), expiry())?;
+            gate.acknowledge_install(ticket, worker, ticket.scope)?;
+            installed.push(ticket.scope);
+        }
+        gate.check_owner_issue(issue)?;
+        let mut request = request(namespace, &catalog);
+        request.operation = operation;
+        let plan = gate.close_request_admission(&request)?;
+        // An ordinary issue ends with any fence.
+        assert!(gate.check_issue(issue).is_err());
+        assert_eq!(gate.check_owner_issue(issue).is_ok(), survives);
+        assert_eq!(
+            gate.with_owner_selection(issue, &owner, || ()).is_ok(),
+            survives
+        );
+        assert!(selection_live(&gate, 0x75), "the owner's reader stays");
+        let ended = gate.unsettled_selection_revocations(&plan.ticket)?;
+        if survives {
+            // The availability edit ends the plain agent read only.
+            assert!(!selection_live(&gate, 0x76));
+            assert_eq!(ended, [(worker, installed[1])]);
+        } else {
+            assert!(selection_live(&gate, 0x76));
+            assert!(ended.is_empty());
+        }
+        // Revoking the owner revokes its reader too.
+        let pairs = gate.revoke_selection(&[owner.grant_nonce])?;
+        assert!(pairs.contains(&(worker, installed[0])));
+        assert!(!selection_live(&gate, 0x75));
+        assert!(gate.with_owner_selection(issue, &owner, || ()).is_err());
+    }
+    Ok(())
+}
+
+fn fill_agent_leases(gate: &NativeCatalogAdmission, service: Incarnation) -> Result<()> {
+    for nonce in 1..=32 {
+        gate.register_selection(&agent_ref(service, nonce))?;
+    }
+    assert!(
+        gate.register_selection(&agent_ref(service, 33))
+            .unwrap_err()
+            .is::<SelectionLeaseFull>()
+    );
+    Ok(())
+}
+
+#[test]
+fn owner_read_refuses_a_reader_at_a_different_revision() -> Result<()> {
+    let root = airk_host::test_support::tempdir()?;
+    let (gate, worker, _, _) = fixture(root.path().to_str().unwrap());
+    let owner = selection_ref(worker.service, 90);
+    let reader = SelectionScopeRef {
+        catalog_revision: CatalogRevision::INITIAL.next()?,
+        ..agent_ref(worker.service, 91)
+    };
+    gate.register_selection(&owner)?;
+    assert!(
+        gate.register_owner_read(&reader, &owner)
+            .unwrap_err()
+            .is::<ScopeReadRefused>()
+    );
+    assert!(!selection_live(&gate, 91));
+    Ok(())
+}
+
+#[test]
+fn a_stale_owner_grant_at_full_capacity_keeps_its_scope_refusal() -> Result<()> {
+    let root = airk_host::test_support::tempdir()?;
+    let (gate, worker, _, _) = fixture(root.path().to_str().unwrap());
+    let owner = selection_ref(worker.service, 90);
+    let reader = agent_ref(worker.service, 91);
+    gate.register_selection(&owner)?;
+    fill_agent_leases(&gate, worker.service)?;
+    assert!(
+        gate.register_owner_read(&reader, &owner)
+            .unwrap_err()
+            .is::<SelectionLeaseFull>()
+    );
+    gate.observe_catalog_commit(CatalogRevision::INITIAL, CatalogRevision::INITIAL.next()?)?;
+    assert!(selection_live(&gate, 90) && (1..=32).all(|nonce| selection_live(&gate, nonce)));
+    assert!(
+        gate.register_owner_read(&reader, &owner)
+            .unwrap_err()
+            .is::<ScopeReadRefused>()
+    );
+    assert!(!selection_live(&gate, 91));
+    Ok(())
+}
+
+#[test]
+fn a_pending_catalog_fence_at_full_capacity_keeps_the_scope_refusal() -> Result<()> {
+    let root = airk_host::test_support::tempdir()?;
+    let (gate, worker, catalog, namespace) = fixture(root.path().to_str().unwrap());
+    let owner = SelectionScopeRef {
+        owner: SelectionOwnerKind::Admin,
+        ..selection_ref(worker.service, 90)
+    };
+    let reader = agent_ref(worker.service, 91);
+    gate.register_selection(&owner)?;
+    fill_agent_leases(&gate, worker.service)?;
+    assert!(
+        gate.register_owner_read(&reader, &owner)
+            .unwrap_err()
+            .is::<SelectionLeaseFull>()
+    );
+    let _pending = gate.close_request_admission(&request(namespace, &catalog))?;
+    assert!(selection_live(&gate, 90) && (1..=32).all(|nonce| selection_live(&gate, nonce)));
+    assert!(
+        gate.register_owner_read(&reader, &owner)
+            .unwrap_err()
+            .is::<ScopeReadRefused>()
+    );
+    assert!(!selection_live(&gate, 91));
+    Ok(())
+}
+
+#[test]
+fn a_live_window_grant_backs_an_evidence_reader_and_takes_it_when_revoked() -> Result<()> {
+    let root = airk_host::test_support::tempdir()?;
+    let (gate, worker, _, _) = fixture(root.path().to_str().unwrap());
+    let window = selection_ref(worker.service, 0x81);
+    let reader = agent_ref(worker.service, 0x82);
+    // A window that is not live backs nothing.
+    assert!(gate.register_owner_read(&reader, &window).is_err());
+    gate.register_selection(&window)?;
+    gate.register_owner_read(&reader, &window)?;
+    assert!(selection_live(&gate, 0x82));
+    // An agent selection is never an owner.
+    let agent = agent_ref(worker.service, 0x83);
+    gate.register_selection(&agent)?;
+    assert!(
+        gate.register_owner_read(&agent_ref(worker.service, 0x84), &agent)
+            .is_err()
+    );
+    // Revoking the window revokes its reader.
+    gate.revoke_selection(&[window.grant_nonce])?;
+    assert!(!selection_live(&gate, 0x81) && !selection_live(&gate, 0x82));
+    assert!(selection_live(&gate, 0x83));
     Ok(())
 }

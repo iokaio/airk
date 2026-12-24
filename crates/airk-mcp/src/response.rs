@@ -7,10 +7,6 @@ use serde_json::{Map, Value, json};
 
 #[cfg(test)]
 mod identity_tests;
-mod open_status;
-pub use open_status::OpenStatusSession;
-#[cfg(test)]
-mod open_status_tests;
 use std::sync::Mutex;
 
 /// The scoped reply ceiling of one materialized result. A Parse result follows
@@ -36,7 +32,22 @@ pub fn reply_limit_for(
         })
 }
 
-pub(crate) const GUIDANCE: &str = "airk_find_code returns where a name or phrase is defined, used and tested, as ranges to read. airk_related_code returns what belongs with a target or a described change: callers, callees, configuration, covering tests and the command that runs only those; purpose=trace gives the call path. Both are checked against the working files. airk_help answers how AIRK works: pass question in plain words. Typed retries are safe; never replay uncertain work.";
+pub(crate) const GUIDANCE: &str = "airk_find_code returns where a name or phrase is defined and used, as ranges to read. airk_related_code returns what belongs with a target or a described change: edit sites, requirements, tests, possible consumers and what is not proved; purpose=trace gives the call path. Both name the state of each cited file on disk. airk_help answers how AIRK works: pass question in plain words. Typed retries are safe; never replay uncertain work.";
+
+/// A refusal of the evidence executor in the tool shape, with every field of
+/// the typed error.
+pub fn evidence_failure(error: &airk_core::evidence_read::EvidenceReadError) -> Value {
+    let mut value = json!({ "error": error });
+    if error.code == airk_core::service_resources::WORKER_START_EXHAUSTED {
+        // The worker never started, so it never saw the query.
+        value["error"]["query_submitted"] = false.into();
+    }
+    json!({
+        "content": [{"type": "text", "text": value.to_string()}],
+        "structuredContent": value,
+        "isError": true,
+    })
+}
 
 pub fn error_result(error: &anyhow::Error) -> rmcp::model::CallToolResult {
     typed_error_result(error).unwrap_or_else(|| {
@@ -190,8 +201,7 @@ fn with_scope_observation(
     serde_json::from_value(wire).unwrap_or_else(|_| failure(required_bytes))
 }
 fn typed_bare_error_result(error: &anyhow::Error) -> Option<rmcp::model::CallToolResult> {
-    if let Some(refusal) = error.downcast_ref::<airk_core::readiness::VectorEngineReindexRequired>()
-    {
+    if let Some(refusal) = error.downcast_ref::<airk_core::readiness::IncompatibleIndex>() {
         return Some(rmcp::model::CallToolResult::structured_error(
             refusal.receipt(),
         ));
@@ -222,16 +232,18 @@ fn typed_bare_error_result(error: &anyhow::Error) -> Option<rmcp::model::CallToo
             rmcp::model::ContentBlock::text(budget.receipt().to_string()),
         ]));
     }
+    if let Some(refused) = error.downcast_ref::<airk_core::evidence_read::EvidenceRefused>() {
+        return Some(rmcp::model::CallToolResult::error(vec![
+            rmcp::model::ContentBlock::text(
+                serde_json::json!({"error":refused.error()}).to_string(),
+            ),
+        ]));
+    }
     if let Some(refusal) = error.downcast_ref::<airk_core::scoped_reads::ScopeReadRefused>() {
         return Some(rmcp::model::CallToolResult::error(vec![
             rmcp::model::ContentBlock::text(
                 serde_json::json!({"error":refusal.receipt()}).to_string(),
             ),
-        ]));
-    }
-    if let Some(receipt) = airk_core::search_execution::helper_unavailable_receipt(error) {
-        return Some(rmcp::model::CallToolResult::error(vec![
-            rmcp::model::ContentBlock::text(receipt.to_string()),
         ]));
     }
     if error
@@ -349,7 +361,7 @@ pub struct VerificationArgs {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "airk_core::verification::present_value"
+        deserialize_with = "airk_core::read_arguments::present_value"
     )]
     #[schemars(schema_with = "verification_mode_schema")]
     pub verification: Option<airk_core::verification::VerificationMode>,
@@ -357,7 +369,7 @@ pub struct VerificationArgs {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "airk_core::verification::present_value"
+        deserialize_with = "airk_core::read_arguments::present_value"
     )]
     #[schemars(schema_with = "verification_sources_schema")]
     pub verification_max_sources: Option<usize>,
@@ -365,7 +377,7 @@ pub struct VerificationArgs {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "airk_core::verification::present_value"
+        deserialize_with = "airk_core::read_arguments::present_value"
     )]
     #[schemars(schema_with = "verification_bytes_schema")]
     pub verification_max_bytes: Option<u64>,
@@ -373,7 +385,7 @@ pub struct VerificationArgs {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "airk_core::verification::present_value"
+        deserialize_with = "airk_core::read_arguments::present_value"
     )]
     #[schemars(schema_with = "verification_deadline_schema")]
     pub verification_deadline_ms: Option<u64>,
@@ -416,6 +428,7 @@ pub(crate) struct Session {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StatusReceipt {
+    schema: StatusReceiptSchema,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     read_scope: Option<airk_core::identity::Sha256Digest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -423,18 +436,22 @@ pub struct StatusReceipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     discovery_readiness: Option<airk_core::identity::Sha256Digest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    semantic_readiness: Option<airk_core::identity::Sha256Digest>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     discovery_observation: Option<airk_core::identity::Sha256Digest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     indexing: Option<airk_core::identity::Sha256Digest>,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+enum StatusReceiptSchema {
+    #[default]
+    #[serde(rename = "airk.status.receipt/2")]
+    V2,
+}
+
 impl StatusReceipt {
     fn field(&mut self, name: &str) -> &mut Option<airk_core::identity::Sha256Digest> {
         match name {
             "freshness" => &mut self.freshness,
             "discovery_readiness" => &mut self.discovery_readiness,
-            "semantic_readiness" => &mut self.semantic_readiness,
             "discovery_observation" => &mut self.discovery_observation,
             "indexing" => &mut self.indexing,
             _ => unreachable!("fixed response status field"),
@@ -554,18 +571,12 @@ impl Session {
             if !object.contains_key("discovery_readiness") {
                 observed.discovery_readiness = None;
             }
-            if !object.contains_key("semantic_readiness") {
-                observed.semantic_readiness = None;
-            }
-        } else if object.contains_key("discovery_readiness")
-            || object.contains_key("semantic_readiness")
-        {
+        } else if object.contains_key("discovery_readiness") {
             observed.discovery_observation = None;
         }
         for field in [
             "freshness",
             "discovery_readiness",
-            "semantic_readiness",
             "discovery_observation",
             "indexing",
         ] {
@@ -574,11 +585,12 @@ impl Session {
             };
             let mut substantive = value.clone();
             if let Some(state) = substantive.as_object_mut() {
-                // Observation timestamps are not transitions. Failure text,
-                // completion watermarks, counts and pipeline identity remain.
+                // Observation time can vary within the same status. The date of
+                // a current index is the check itself, so a new one is news.
                 state.remove("observed_unix_ms");
-                state.remove("first_ready_unix_ms");
-                state.remove("fully_ready_unix_ms");
+                if field == "freshness" && state.get("state") != Some(&"current".into()) {
+                    state.remove("checked_unix_ms");
+                }
             }
             let Ok(bytes) = serde_json::to_vec(&substantive) else {
                 continue;
@@ -766,29 +778,6 @@ mod tests {
         }
     }
     #[test]
-    fn helper_failure_uses_complete_canonical_receipt_without_replay_or_private_details() {
-        let error = anyhow::anyhow!("private transport path and request details").context(
-            airk_core::search_execution::SearchUnavailable {
-                requested_mode: airk_core::search_execution::RequestedMode::Vector,
-                publication: None,
-                semantic_readiness: None,
-                discovery_readiness: None,
-            },
-        );
-        let expected = airk_core::search_execution::helper_unavailable_receipt(&error).unwrap();
-        let result = error_result(&error);
-        assert_eq!(result.is_error, Some(true));
-        let actual: Value =
-            serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
-        assert_eq!(actual, expected);
-        assert_eq!(actual["error"]["retryable"], false);
-        assert_eq!(actual["error"]["action"], "retry_later_without_replay");
-        assert!(actual.get("retry_after_ms").is_none());
-        assert!(!actual.to_string().contains("private transport"));
-        assert!(airk_kernel::retrieval_retry::read_retry_hint(&error).is_none());
-    }
-
-    #[test]
     fn structured_retry_is_an_error_without_fabricated_evidence() {
         let error =
             anyhow::anyhow!("read admission").context(airk_kernel::CurrentGateContention::Applying);
@@ -808,8 +797,8 @@ mod tests {
     }
     fn response() -> Value {
         serde_json::json!({"collection":"one", "publication":{"incarnation":"a","token":"exact-token"},
-            "freshness":{"observed_unix_ms":1,"state":"idle","live_source_verified":false},
-            "semantic_readiness":{"state":"partial","failure":null,"completed_units":1},
+            "freshness":{"state":"unknown","reason":"watch_gap","checked_unix_ms":1},
+            "discovery_readiness":{"state":"partial","failure":null,"committed_artifacts":1},
             "facts":[{"name":"call","code":{"basis":"syntax","target":"x.work","producer":"tree-sitter","producer_version":"1","coverage":"candidate"}}]})
     }
     #[test]
@@ -826,17 +815,23 @@ mod tests {
         first.display(&mut value, ResponseMode::Terse, false);
         assert!(value.get("freshness").is_some());
         let mut later = response();
-        later["freshness"]["observed_unix_ms"] = 999.into();
+        later["freshness"]["checked_unix_ms"] = 999.into();
         first.display(&mut later, ResponseMode::Terse, false);
         assert!(later.get("freshness").is_none());
-        assert!(later.get("semantic_readiness").is_none());
+        assert!(later.get("discovery_readiness").is_none());
+        for checked in [10, 11] {
+            let mut current = response();
+            current["freshness"] = serde_json::json!({"state":"current","checked_unix_ms":checked});
+            first.display(&mut current, ResponseMode::Terse, false);
+            assert_eq!(current["freshness"]["checked_unix_ms"], checked);
+        }
         let mut other = response();
         second.display(&mut other, ResponseMode::Terse, false);
         assert!(other.get("freshness").is_some());
         let mut failure = response();
-        failure["semantic_readiness"]["failure"] = "new failure".into();
+        failure["discovery_readiness"]["failure"] = "new failure".into();
         first.display(&mut failure, ResponseMode::Terse, false);
-        assert_eq!(failure["semantic_readiness"]["failure"], "new failure");
+        assert_eq!(failure["discovery_readiness"]["failure"], "new failure");
         let mut requested = response();
         first.display(&mut requested, ResponseMode::Terse, true);
         assert!(requested.get("freshness").is_some());
@@ -867,10 +862,10 @@ mod tests {
         assert!(rebuilt.get("freshness").is_some());
         renewed.restore(receipt);
         let mut failed = response();
-        failed["semantic_readiness"]["failure"] = "new failure after renewal".into();
+        failed["discovery_readiness"]["failure"] = "new failure after renewal".into();
         renewed.display(&mut failed, ResponseMode::Terse, false);
         assert_eq!(
-            failed["semantic_readiness"]["failure"],
+            failed["discovery_readiness"]["failure"],
             "new failure after renewal"
         );
     }
@@ -889,7 +884,7 @@ mod tests {
         assert!(lost.get("discovery_observation").is_some());
         let mut restored = response();
         session.display(&mut restored, ResponseMode::Terse, false);
-        assert!(restored.get("semantic_readiness").is_some());
+        assert!(restored.get("discovery_readiness").is_some());
     }
     #[test]
     fn shared_provenance_preserves_candidate_and_imported_distinctions() {

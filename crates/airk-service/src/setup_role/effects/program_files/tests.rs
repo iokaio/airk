@@ -82,6 +82,27 @@ fn unix_payload_removal_stays_in_original_root_and_refuses_symlinked_ancestors()
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn unix_removal_clears_installer_mode_folders_but_preserves_writable_folders() -> Result<()> {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let owner = airk_host::test_support::tempdir()?;
+    let program = owner.path().canonicalize()?.join("program");
+    airk_ipc::endpoint::prepare_root(&program)?;
+    for (folder, mode) in [("lib", 0o755), ("foreign-writable", 0o775)] {
+        let path = program.join(folder);
+        fs::create_dir(&path)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode))?;
+    }
+    let root = OpenedDirectory::open(&program)?;
+    empty_folder(&root, "lib")?;
+    assert!(!program.join("lib").exists());
+    assert!(empty_folder(&root, "foreign-writable").is_err());
+    assert!(program.join("foreign-writable").is_dir());
+    Ok(())
+}
+
 #[cfg(windows)]
 #[test]
 fn owned_payload_with_foreign_alternate_stream_is_preserved() -> Result<()> {

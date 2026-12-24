@@ -24,6 +24,8 @@ service.
 
 ### Build the harness
 
+These commands document the pre-1.10 `vector_performance` harness.
+
 Provision the offline model cache below, then build the harness.
 
 ```console
@@ -40,7 +42,7 @@ python scripts/indexing-plan/baseline.py run --harness <vector_performance.exe> 
 python scripts/indexing-plan/baseline.py run ... --label munarium-rescan --operation index --output <receipt.json>
 python scripts/indexing-plan/baseline.py run ... --label munarium-edit --operation edit --edit-file README.md --marker <unique-token> --output <receipt.json>
 python scripts/indexing-plan/baseline.py run ... --operation install-model --model-dir <profile-folder> --output <receipt.json>
-python scripts/indexing-plan/baseline.py run ... --operation search --query "<text>" --mode vector --output <receipt.json>
+python scripts/indexing-plan/baseline.py run ... --operation search --query "<text>" --mode lexical --output <receipt.json>
 python scripts/indexing-plan/baseline.py summary <receipt.json> <receipt.json>
 ```
 
@@ -121,29 +123,12 @@ python -I -B -m unittest discover -s scripts/indexing-plan
 
 The tests cover the script's own logic and run no harness.
 
-## Offline model cache
+## Historical model cache conversion
 
-Hosted builds fetch the original FP32 checkpoints from the two pinned Hugging Face
-revisions. The fetch command uses the Python standard library and public HTTPS.
-It checks the size and SHA-256 of each publisher's `model.safetensors`,
-`tokenizer.json` and `config.json` before placing them under `<inputs>/minilm/`
-and `<inputs>/gte/`. Use a destination whose path contains no symbolic links
-or Windows reparse points. A rerun verifies and reuses existing files. The converter
-takes both license texts from the repository.
+The December 2026 publisher checkpoint conversion was for the AIRK 1.9 release.
+Current builds use the [model-free service and CLI procedure](../../docs/development/ci-and-builds.md).
+The conversion below records the format and hashes of the earlier assets.
 
-```console
-python -I -B scripts/model-build-inputs.py fetch --destination <inputs>
-python -I -B scripts/provision-local-model.py --source-directory <inputs> --destination <cache>
-python -I -B scripts/provision-local-model.py --destination <cache>
-```
-
-Conversion runs offline with CPython 3.13.7 and NumPy 2.3.2. It produces one
-`model.fp16.safetensors` per model and verifies both cache directories.
-The last command verifies an existing cache. Set `AIRK_BUNDLED_MODEL_DIR` to
-`<cache>` for the service build.
-
-For a receipt with the full tensor index, run
-`python -I -B scripts/indexing-plan/convert_checkpoints.py <minilm|gte> <publisher-directory> <empty-directory> --receipt <new-json-file>`.
 Integer buffers precede floating buffers. Names are sorted within each group.
 The compact ASCII JSON header lists dtype, shape and offsets in that order and
 ends with spaces to the next eight-byte boundary. An eight-byte little-endian

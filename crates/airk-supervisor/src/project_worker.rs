@@ -9,7 +9,7 @@ use crate::{
 };
 use airk_core::service::{ConnectionGrant, JobKind, JobOutcome, MAX_FRAME_BYTES, WorkerIdentity};
 use airk_kernel::{
-    Kernel,
+    Kernel, RefreshRequest,
     service_broker::{Broker, BrokerLimits, SessionPurpose},
 };
 use airk_store::service::{ProjectLease, registry::ServiceRegistry};
@@ -28,69 +28,6 @@ use std::{
 // An in-process owner instead holds it until its last thread and runtime exit.
 static PROCESS_LEASE: OnceLock<Arc<ProjectLease>> = OnceLock::new();
 
-fn retry_semantic_turn<T>(mut turn: impl FnMut() -> Result<T>, budget: Duration) -> Result<T> {
-    let deadline = Instant::now() + budget;
-    loop {
-        if let Err(error) = airk_kernel::service_execution::checkpoint() {
-            airk_kernel::service_execution::progress_waiting(None);
-            return Err(error);
-        }
-        match turn() {
-            Err(error)
-                if Kernel::service_enrichment_contention(&error) && Instant::now() < deadline =>
-            {
-                airk_kernel::service_execution::progress_waiting(
-                    Kernel::service_enrichment_wait_reason(&error),
-                );
-                // Retained work is fenced/idempotent. Keep the same accepted job
-                // and charged grant through temporary read/publication exclusion.
-                std::thread::sleep(
-                    Duration::from_millis(25)
-                        .min(deadline.saturating_duration_since(Instant::now())),
-                );
-            }
-            result => {
-                airk_kernel::service_execution::progress_waiting(None);
-                return result;
-            }
-        }
-    }
-}
-
-fn semantic_publication<T: PartialEq, R>(
-    mut turn: impl FnMut() -> Result<()>,
-    mut observe: impl FnMut() -> Result<(T, R)>,
-    budget: Duration,
-) -> Result<R> {
-    let before = retry_semantic_turn(&mut observe, budget)?.0;
-    let mut inspect = false;
-    let mut contention = None;
-    retry_semantic_turn(
-        || {
-            if !inspect {
-                match turn() {
-                    Ok(()) => {}
-                    Err(error) if Kernel::service_enrichment_contention(&error) => {
-                        contention = Some(error)
-                    }
-                    Err(error) => return Err(error),
-                }
-                inspect = true;
-            }
-            // Once publication advanced, no mutation is repeated. This worker is
-            // the sole writer, and temporary exclusion never publishes a failure.
-            let (publication, result) = observe()?;
-            if publication == before
-                && let Some(error) = contention.take()
-            {
-                inspect = false;
-                return Err(error);
-            }
-            Ok(result)
-        },
-        budget,
-    )
-}
 struct StopOnDrop(Arc<AtomicBool>);
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
@@ -106,34 +43,25 @@ mod admin;
 mod admission;
 mod scopes;
 
-/// A boxed observation future returned by a [`Hooks`] observer.
-pub(crate) type Observation<'a> =
-    std::pin::Pin<Box<dyn std::future::Future<Output = serde_json::Value> + Send + 'a>>;
-
 /// Service functions the project owner calls but does not own. The service
 /// composition root supplies them (split plan G5), so this module depends on
 /// neither runtime metadata, installation nor reference-refresh control.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Hooks {
-    /// Runtime bundle for an unscoped `airk_diagnostics` call.
-    pub(crate) runtime_bundle: for<'a> fn(
-        &'a Path,
-        WorkerIdentity,
-        Option<airk_core::service::RuntimeProcess>,
-    ) -> Observation<'a>,
-    /// Work summary for an unscoped `airk_diagnostics` call.
-    pub(crate) runtime_work: for<'a> fn(&'a Path, WorkerIdentity) -> Observation<'a>,
     /// Rebuild observation bound to the project's kernel.
     pub(crate) rebuild_observation: fn(
         &Path,
         airk_core::service::ProjectBinding,
     )
         -> Result<Option<airk_core::rebuild::RebuildObservation>>,
+    /// The running watcher's reports, which a reader compares with its sample at
+    /// delivery. The project supervisor puts its own board here. A worker in a
+    /// process of its own has an empty one, so it never extends a dated check.
+    pub(crate) watch: crate::source_supervisor::ContinuityBoard,
 }
 struct State {
     control: std::path::PathBuf,
     identity: WorkerIdentity,
-    hooks: Hooks,
     storage: airk_store::service::data_scope::BoundDataRoot,
     broker: Mutex<Broker>,
     tools: airk_mcp::local::LocalTools,
@@ -169,6 +97,26 @@ struct WorkState {
     integrity_observation_failure: Option<String>,
 }
 
+fn work_status_reply(
+    status: &mut WorkState,
+    progress: Option<Box<airk_core::service_progress::WorkProgress>>,
+) -> Reply {
+    Reply::WorkStatus {
+        observation: protocol::WorkObservation {
+            schema: protocol::WorkObservationSchema::V2,
+            active: status.active,
+            finished: status.finished,
+            maintenance: status.maintenance.clone(),
+            failure: status.failure.clone(),
+            integrity_observation_failure: status.integrity_observation_failure.take(),
+            progress,
+            waiting_for: status
+                .active
+                .and_then(|_| airk_kernel::service_execution::waiting_for()),
+        },
+    }
+}
+
 fn integrity_observation_code(error: &anyhow::Error) -> &'static str {
     if error.is::<airk_store::service::collection::integrity::native_owner::NativeOwnerRecoveryRequired>() {
         "native_owner_recovery_required"
@@ -179,19 +127,25 @@ fn integrity_observation_code(error: &anyhow::Error) -> &'static str {
     }
 }
 
+/// One granted job, and how the folder was watched before its dispatch.
+type Dispatch = (
+    airk_core::service_resources::WorkAllowance,
+    Option<airk_core::index_freshness::WatchOpening>,
+);
+
 enum WorkTurn {
-    Run(airk_core::service_resources::WorkAllowance),
+    Run(Box<Dispatch>),
     ArmLexicalAudit,
     Closed,
 }
 
 async fn next_work_turn(
-    receiver: &mut mpsc::Receiver<airk_core::service_resources::WorkAllowance>,
+    receiver: &mut mpsc::Receiver<Dispatch>,
     lexical_audit: &Notify,
 ) -> WorkTurn {
     tokio::select! {
         biased;
-        work = receiver.recv() => work.map_or(WorkTurn::Closed, WorkTurn::Run),
+        work = receiver.recv() => work.map_or(WorkTurn::Closed, |work| WorkTurn::Run(Box::new(work))),
         _ = lexical_audit.notified() => WorkTurn::ArmLexicalAudit,
         _ = tokio::time::sleep(Duration::from_millis(200)) => WorkTurn::ArmLexicalAudit,
     }
@@ -208,11 +162,113 @@ fn verify_turn_bytes(blocked_large: bool, working_memory_bytes: u64) -> u64 {
     }
 }
 
-fn previous_vector_publication(kernel: &Kernel) -> Result<bool> {
+fn incompatible_publication(kernel: &Kernel) -> Result<bool> {
     let selected = kernel.refresh_service_snapshot()?;
     Ok(selected
-        .require_current_vector_engine()
-        .is_err_and(|error| error.is::<airk_core::readiness::VectorEngineReindexRequired>()))
+        .require_service_current_format()
+        .is_err_and(|error| error.is::<airk_store::index::IncompatibleIndex>()))
+}
+
+/// Someone else holds the collection, so a new owner could not learn what it
+/// opens. The owner left without settling or starting anything, and its start
+/// is repeated without a charge for as long as that lasts.
+#[derive(Debug)]
+pub(crate) struct CollectionHeld;
+impl std::fmt::Display for CollectionHeld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the collection is in use; its owner starts again shortly")
+    }
+}
+impl std::error::Error for CollectionHeld {}
+
+fn collection_contention(error: &anyhow::Error) -> bool {
+    use airk_store::current::{
+        CurrentGateContention, CurrentOpenContention, CurrentReadContention,
+    };
+    error.is::<airk_store::service::collection::SelectionContention>()
+        || error.is::<CurrentGateContention>()
+        || error.is::<CurrentReadContention>()
+        || error.is::<CurrentOpenContention>()
+}
+
+fn held(error: anyhow::Error) -> anyhow::Error {
+    if collection_contention(&error) {
+        error.context(CollectionHeld)
+    } else {
+        error
+    }
+}
+
+/// What a new owner must know before it settles a departed one's jobs: whether
+/// the index has an old format, and which rebuild it last selected.
+fn read_collection(
+    kernel: &Kernel,
+) -> Result<(
+    bool,
+    Option<airk_store::service::collection::RebuildReceipt>,
+)> {
+    let format = kernel
+        .refresh_service_snapshot()?
+        .require_service_current_format();
+    let incompatible = match format {
+        Err(error) if collection_contention(&error) => return Err(error),
+        format => format.is_err_and(|error| error.is::<airk_store::index::IncompatibleIndex>()),
+    };
+    Ok((incompatible, kernel.service_rebuild_receipt()?))
+}
+
+/// Settle what a departed owner left behind. A scan is committed together with
+/// its proof, so `stored` is asked before an interrupted scan job can run again.
+/// While it cannot answer, that job stays unsettled, and the returned time says
+/// when to call again. The folder's ordinary work budget limits those calls.
+fn recover_jobs(
+    runtime: &Path,
+    registry: &mut ServiceRegistry,
+    lease: &ProjectLease,
+    receipt: Option<&airk_store::service::collection::RebuildReceipt>,
+    stored: impl FnOnce() -> Result<Option<airk_core::index_freshness::Reconciliation>>,
+) -> Result<Option<Instant>> {
+    use airk_store::service::registry::CommittedScan;
+    let read = if registry.interrupted_scan(lease)? {
+        stored()
+    } else {
+        Ok(None)
+    };
+    let error = match read {
+        Ok(proof) => {
+            registry.recover_committed_jobs(lease, receipt, CommittedScan::Read(proof.as_ref()))?;
+            return Ok(None);
+        }
+        Err(error) => error,
+    };
+    let code = if error.is::<airk_store::current::CurrentReadContention>()
+        || error.is::<airk_store::current::CurrentOpenContention>()
+    {
+        "current_database_admission_busy".into()
+    } else {
+        airk_kernel::diagnostics::indexing_failure_code(&error)
+            .unwrap_or_else(|| "committed_scan_unreadable".into())
+    };
+    let _ = airk_host::service_logs::record_service_error(
+        runtime,
+        "committed_scan_recovery",
+        &code,
+        &error,
+    );
+    let now: u64 = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis()
+        .try_into()?;
+    let next = registry.defer_committed_scan(lease, now)?;
+    registry.recover_committed_jobs(
+        lease,
+        receipt,
+        match next {
+            Some(_) => CommittedScan::Unread,
+            None => CommittedScan::Unreadable { code: &code },
+        },
+    )?;
+    Ok(next.map(|next| Instant::now() + Duration::from_millis(next.saturating_sub(now))))
 }
 
 fn observe_native_integrity(
@@ -223,7 +279,7 @@ fn observe_native_integrity(
     identity: WorkerIdentity,
     max_verify_bytes: Option<u64>,
 ) -> Result<bool> {
-    if previous_vector_publication(kernel)? {
+    if incompatible_publication(kernel)? {
         return Ok(false);
     }
     kernel.require_service_current_format()?;
@@ -236,7 +292,7 @@ fn observe_native_integrity(
     kernel.try_arm_native_owner(registry, lease, bound, identity)
 }
 fn record_watch_roots(kernel: &Kernel, registry: &mut ServiceRegistry, lease: &ProjectLease) {
-    if previous_vector_publication(kernel).unwrap_or(false) {
+    if incompatible_publication(kernel).unwrap_or(false) {
         return;
     }
     let roots = kernel
@@ -490,38 +546,16 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
                 if let Some(observer) = &status {
                     context = context.with_status_observer(observer.clone());
                 }
-                if state.execution.is_some()
-                    && purpose == SessionPurpose::Evidence
-                    && request.native.is_none()
-                    && let (Some(wire), Some(scope)) = (wire_attempt, grant.scope)
-                    && let Some(capture) = airk_host::read_attempt::member::claim(wire, member_channel, state.identity, scope, &request.tool)
-                {
-                    return context.with_member_capture(capture);
-                }
-                if state.execution.is_some()
-                    && purpose == SessionPurpose::Evidence
-                    && request.native.is_none()
-                    && airk_core::tool_names::operation(&request.tool) == "search"
-                    && let (Some(wire), Some(scope)) = (wire_attempt, grant.scope)
-                    && let Some(origin) = airk_host::read_attempt::claim_lexical_repair(
-                        wire,
-                        airk_host::read_attempt::LexicalRepairConsumer { worker: state.identity, scope },
-                    )
-                {
-                    context.with_claimed_lexical_repair(origin)
-                } else {
-                    context
-                }
+                context
             });
             tools.restore_status_receipt(request.status_receipt);
             // The permit and revision materialization survive transport cancellation.
             let native_read = request.native.is_some();
             // An Answer reply needs the Answer frame (change-log entry 53).
-            let reply_frame = if native_read {
-                MAX_FRAME_BYTES
-            } else {
-                airk_core::service::query_reply_frame(&request.tool)
-            };
+            let reply_frame = request.native.as_ref().map_or_else(
+                || airk_core::service::query_reply_frame(&request.tool),
+                airk_core::service::native_reply_frame,
+            );
             let response = match tokio::time::timeout_at(query_deadline, async {
                 match request.native {
                     Some(native) => match &read_context {
@@ -529,15 +563,8 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
                         None => tools.read_native(native, state.identity.project).await,
                     },
                     None => {
-                        if request.tool == "airk_diagnostics" && grant.scope.is_none() {
-                            tools.set_runtime((state.hooks.runtime_bundle)(&state.control, state.identity, request.frontend).await);
-                            tools.set_work((state.hooks.runtime_work)(&state.control, state.identity).await);
-                        }
                         mark("worker_status_handler_started");
-                        let result = match &read_context {
-                            Some(context) => tools.call_with_read_context(request.tool, request.arguments, context.clone()).await?,
-                            None => tools.call(request.tool, request.arguments).await?,
-                        };
+                        let result = tools.index_status(request.arguments, read_context.clone()).await?;
                         mark("worker_status_handler_finished");
                         Ok(serde_json::to_value(result)?)
                     },
@@ -754,15 +781,42 @@ fn admission_rejection_observed(
     Ok(reply)
 }
 
+/// Whether `attempted` is an automatic check that waits for its folder's
+/// startup delay after the service started. Its job is then left pending until
+/// the delay has passed, and nothing else may settle it: nothing ran and
+/// nothing failed, so the wait charges no failure or attempt and records no
+/// failure.
+fn defer_startup_wait(
+    registry: &mut ServiceRegistry,
+    lease: &ProjectLease,
+    job: airk_core::identity::Sha256Digest,
+    attempted: &Result<JobOutcome>,
+) -> Result<bool> {
+    let Some(ready_unix_ms) = attempted
+        .as_ref()
+        .err()
+        .and_then(|error| error.downcast_ref::<airk_kernel::current::StartupWait>())
+        .map(|wait| wait.ready_unix_ms)
+    else {
+        return Ok(false);
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis()
+        .try_into()?;
+    registry.defer_startup_check(lease, job, ready_unix_ms, now_ms)?;
+    Ok(true)
+}
+
 fn execute(
     kernel: &Kernel,
     kind: JobKind,
     job: airk_core::identity::Sha256Digest,
+    request: RefreshRequest,
 ) -> Result<JobOutcome> {
     use airk_core::service_progress::WorkPhase;
     airk_kernel::service_execution::progress_phase(match kind {
         JobKind::Index | JobKind::Reconcile | JobKind::Rebuild => WorkPhase::Discovering,
-        JobKind::Vectors | JobKind::ModelSetup => WorkPhase::Embedding,
         JobKind::Configure => WorkPhase::Starting,
         JobKind::Inspect | JobKind::PlanInspect | JobKind::Repair | JobKind::Verify => {
             WorkPhase::Verifying
@@ -778,24 +832,6 @@ fn execute(
     if kind == JobKind::Maintain {
         return Ok(JobOutcome::Succeeded { revision: None });
     }
-    if kind == JobKind::Vectors {
-        let selected = retry_semantic_turn(
-            || kernel.refresh_service_snapshot(),
-            Duration::from_secs(30),
-        )?;
-        return semantic_publication(
-            || selected.service_enrichment_turn().map(|_| ()),
-            || {
-                let status = selected.status()?;
-                let outcome = vector_turn_outcome(
-                    status.publication.as_ref().map(|value| value.token),
-                    status.semantic_readiness.failure.as_deref(),
-                );
-                Ok((status.publication, outcome))
-            },
-            Duration::from_secs(30),
-        );
-    }
     let selected =
         kernel
             .refresh_service_snapshot()
@@ -805,16 +841,12 @@ fn execute(
     let kernel = &selected;
     match kind {
         JobKind::Index | JobKind::Reconcile => {
-            kernel.index_service_sources()?;
-        }
-        JobKind::Vectors => unreachable!("vector turns use publication-aware retry"),
-        JobKind::ModelSetup => {
-            // Upgrade existing semantic state from retained evidence without a
-            // source rescan. Disabled projects retire vectors and stay text-only.
-            let replacement = kernel.upgrade_service_semantics()?;
-            return Ok(JobOutcome::Succeeded {
-                revision: replacement.revision,
-            });
+            // Committed. Reading the publication back could only turn this
+            // success into a failure.
+            let (_, receipt) = kernel.refresh_service_sources(request)?;
+            Ok(JobOutcome::Succeeded {
+                revision: Some(receipt.proof.publication),
+            })
         }
         JobKind::Verify => unreachable!("service Verify owns its durable continuation"),
         JobKind::Recover
@@ -825,56 +857,10 @@ fn execute(
         | JobKind::Repair => {
             unreachable!("handled outside ordinary execution")
         }
-        JobKind::Rebuild => {
-            return Ok(JobOutcome::Succeeded {
-                revision: Some(kernel.rebuild_service(job)?),
-            });
-        }
+        JobKind::Rebuild => Ok(JobOutcome::Succeeded {
+            revision: Some(kernel.rebuild_service_for(job, request)?),
+        }),
     }
-    Ok(JobOutcome::Succeeded {
-        revision: kernel
-            .status()?
-            .publication
-            .map(|publication| publication.token),
-    })
-}
-
-fn vector_turn_outcome(
-    revision: Option<airk_core::identity::RevisionToken>,
-    failure: Option<&str>,
-) -> JobOutcome {
-    let incomplete =
-        failure.and_then(airk_store::current::semantic_work::incomplete_regeneration_count);
-    if let Some(count) = incomplete {
-        JobOutcome::Failed {
-            code: format!("vector_repair_incomplete_{count}_shared_items_outside_selection"),
-        }
-    } else {
-        JobOutcome::Succeeded { revision }
-    }
-}
-
-fn reconcile_semantic_setup(
-    kernel: &Kernel,
-    registry: &mut airk_store::service::registry::ServiceRegistry,
-    lease: &airk_store::service::ProjectLease,
-    engine: airk_core::identity::Sha256Digest,
-) -> Result<()> {
-    if previous_vector_publication(kernel)? || registry.semantic_setup_canceled(lease)? {
-        return Ok(());
-    }
-    let project = lease.identity().0;
-    let snapshot = kernel.inspect_service(project)?;
-    if snapshot.vectors_enabled == Some(true)
-        && snapshot
-            .semantic
-            .as_ref()
-            .is_some_and(|s| s.state == airk_core::readiness::SemanticState::Disabled)
-        && let Some(settings) = snapshot.settings_digest
-    {
-        registry.reconcile_semantic_setup(lease, &format!("{engine}:{settings}"))?;
-    }
-    Ok(())
 }
 
 pub async fn run(hooks: Hooks) -> Result<()> {
@@ -943,8 +929,6 @@ pub(crate) async fn serve(
     let Some(Command::Activate {
         identity: accepted,
         allowance,
-        pool,
-        pool_pending,
     }) = commands.recv()?
     else {
         anyhow::bail!("project owner was not activated")
@@ -959,36 +943,17 @@ pub(crate) async fn serve(
     // drain, which exists before `install`) is observed at each phase
     // boundary below; leaving there settles nothing and replays nothing.
     airk_kernel::service_execution::checkpoint()?;
-    let helper = airk_inference::embedding_pool_client::PoolHandle::new(
-        &init.runtime,
-        identity,
-        pool.map(|access| *access),
-        pool_pending,
-    )?;
-    match residency.scope() {
-        None => helper.install_process()?,
-        Some(scope) => scope.connector.install(helper.connector())?,
-    }
     let storage = airk_store::service::data_scope::bind(
         Path::new(&registration.data_root),
         &init.runtime,
         registry.incarnation()?,
     )?;
-    #[cfg(unix)]
-    if residency.scope().is_none() {
-        airk_inference::unix_guardian::install(
-            &init.runtime,
-            registry.incarnation()?,
-            identity,
-            &lease,
-            &std::env::current_exe()?,
-        )?;
-    }
     let kernel = Kernel::open_service_collection_for_diagnostics(
         Path::new(&registration.root),
         Some((&registration.data_root).into()),
         &registration.collection,
-    )?
+    )
+    .map_err(held)?
     .with_expected_source_policy(if scopes_required {
         registry
             .catalog_index_for_binding(init.project)?
@@ -998,17 +963,20 @@ pub(crate) async fn serve(
     } else {
         None
     })?
-    .with_service_freshness(identity)?;
-    // Bind immutable bundled model descriptors only. This creates no model,
-    // reserves no quota and grants no staged evidence access. Keeping this
-    // metadata on the ordinary Kernel also supports reads after activation.
+    .with_service_freshness(identity, {
+        let (watch, project) = (hooks.watch.clone(), init.project);
+        Arc::new(move || watch.reading(project))
+    })?
+    .with_retired_runtime_models(&init.runtime);
+    if scopes_required {
+        kernel.observe_catalog_sources(registry.catalog_index_sources(init.project)?)?;
+    }
     let rebuild_control = init.runtime.clone();
     let rebuild_project = init.project;
     let rebuild = hooks.rebuild_observation;
-    let kernel = airk_host::bundled_assets::bind_service_models(kernel, &init.runtime)?
-        .with_rebuild_observer(rebuild_project, move || {
-            rebuild(&rebuild_control, rebuild_project)
-        });
+    let kernel = kernel.with_rebuild_observer(rebuild_project, move || {
+        rebuild(&rebuild_control, rebuild_project)
+    });
     match residency.scope() {
         None => {
             airk_kernel::service_execution::install(Path::new(&registration.data_root), identity)?
@@ -1018,13 +986,22 @@ pub(crate) async fn serve(
             .install(Path::new(&registration.data_root), identity)?,
     }
     airk_kernel::service_execution::checkpoint()?;
-    let previous_vectors = previous_vector_publication(&kernel)?;
-    if previous_vectors {
-        registry.refuse_previous_vector_jobs(&lease)?;
-    }
-    let receipt = kernel.service_rebuild_receipt()?;
-    registry.recover_jobs_with_rebuild_receipt(&lease, receipt.as_ref())?;
-    if !previous_vectors {
+    let (incompatible_index, receipt) = read_collection(&kernel).map_err(held)?;
+    // An index in an old format cannot hold the record of a scan.
+    let mut unread_scan = recover_jobs(
+        &init.runtime,
+        &mut registry,
+        &lease,
+        receipt.as_ref(),
+        || {
+            if incompatible_index {
+                Ok(None)
+            } else {
+                kernel.stored_reconciliation()
+            }
+        },
+    )?;
+    if !incompatible_index {
         source_configuration::recover(&kernel, &mut registry, &lease, init.engine)?;
     }
     // A crash after the accepted Configure result settles but before catalog
@@ -1057,11 +1034,10 @@ pub(crate) async fn serve(
         Err(error) => Some(integrity_observation_code(&error).to_owned()),
     };
     record_watch_roots(&kernel, &mut registry, &lease);
-    let _ = reconcile_semantic_setup(&kernel, &mut registry, &lease, init.engine);
     airk_kernel::service_execution::checkpoint()?;
     // Recovery is durable desired work, admitted by the service rather than an
     // unaccounted startup replay. Failed recovery leaves the owner reachable.
-    if !previous_vectors
+    if !incompatible_index
         && kernel.service_recovery_required().unwrap_or(false)
         && !registry.source_failure_blocked(init.project)?
     {
@@ -1074,7 +1050,7 @@ pub(crate) async fn serve(
     }
     let pending_retirements = kernel.pending_service_retirements()?;
     let previous_maintenance = registry.maintenance_observation(init.project)?;
-    if !previous_vectors
+    if !incompatible_index
         && (pending_retirements > 0
             || previous_maintenance
                 .as_ref()
@@ -1122,7 +1098,6 @@ pub(crate) async fn serve(
     let state = Arc::new(State {
         control: init.runtime.clone(),
         identity,
-        hooks,
         storage,
         broker: Mutex::new(broker),
         tools: airk_mcp::local::LocalTools::with_client(
@@ -1142,7 +1117,6 @@ pub(crate) async fn serve(
     let control_activity = activity.clone();
     let control_admission = state.admission.clone();
     let control_scopes = state.scopes.clone();
-    let control_helper = helper.clone();
     std::thread::Builder::new()
         .name("airk-project-control".into())
         .spawn(move || {
@@ -1151,7 +1125,6 @@ pub(crate) async fn serve(
                     break;
                 }
             }
-            control_helper.close();
             control_closing.store(true, Ordering::Release);
             if let Ok(mut scopes) = control_scopes.lock() {
                 scopes.close();
@@ -1174,9 +1147,15 @@ pub(crate) async fn serve(
     let jobs = tokio::task::spawn_blocking(move || -> Result<ServiceRegistry> {
         let mut last_integrity_failure = initial_integrity_failure;
         while !job_closing.load(Ordering::Acquire) {
-            let allowance =
+            // Until then no other job of this folder can be claimed.
+            if unread_scan.is_some_and(|at| Instant::now() >= at) {
+                unread_scan = recover_jobs(&init.runtime, &mut registry, &job_lease, None, || {
+                    kernel.stored_reconciliation()
+                })?;
+            }
+            let (allowance, watch) =
                 match work_runtime.block_on(next_work_turn(&mut work_receiver, &lexical_audit)) {
-                    WorkTurn::Run(allowance) => allowance,
+                    WorkTurn::Run(dispatch) => *dispatch,
                     WorkTurn::ArmLexicalAudit => {
                         let _ = kernel.arm_pending_lexical_audit(&mut registry, &job_lease);
                         continue;
@@ -1220,11 +1199,10 @@ pub(crate) async fn serve(
                                 | JobKind::Inspect
                                 | JobKind::PlanInspect
                                 | JobKind::Configure
-                        ) && previous_vector_publication(&kernel)?
+                        ) && incompatible_publication(&kernel)?
                         {
                             return Ok(JobOutcome::Failed {
-                                code: airk_core::readiness::VectorEngineReindexRequired::CODE
-                                    .into(),
+                                code: "index_old_format".into(),
                             });
                         }
                         let warned = std::rc::Rc::new(std::cell::Cell::new(false));
@@ -1315,19 +1293,6 @@ pub(crate) async fn serve(
                                     .require_service_sources()
                                     .map_err(|_| PlanError::SourceUnavailable)?;
                             }
-                            if approved.operation == RepairOperation::Vectors {
-                                // The approved regeneration supersedes an older
-                                // continuation. A crash/failure before its success
-                                // must not silently resume that old chain.
-                                registry.set_background_pending(
-                                    &job_lease,
-                                    JobKind::Vectors,
-                                    false,
-                                )?;
-                                kernel
-                                    .refresh_service_snapshot()?
-                                    .begin_service_vector_regeneration(job.id)?;
-                            }
                             approved
                                 .operation
                                 .job_kind()
@@ -1343,6 +1308,11 @@ pub(crate) async fn serve(
                                 .into_values()
                                 .collect::<Vec<_>>();
                             registry.record_watch_roots(&job_lease, &roots)?;
+                            if scopes_required {
+                                kernel.observe_catalog_sources(
+                                    registry.catalog_index_sources(identity.project)?,
+                                )?;
+                            }
                         }
                         if matches!(kind, JobKind::Inspect | JobKind::PlanInspect) {
                             airk_kernel::service_execution::progress_phase(
@@ -1497,69 +1467,96 @@ pub(crate) async fn serve(
                                 std::thread::yield_now();
                             }
                         }
+                        let request = RefreshRequest {
+                            refresh: Some(airk_core::index_freshness::RefreshAttempt {
+                                job_id: job.id,
+                                attempt: job.attempts,
+                            }),
+                            explicit: registry.explicitly_requested(job.id, init.service)?,
+                            watch,
+                        };
                         let outcome = with_private_maintenance_log(&init.runtime, &warned, || {
-                            execute(&kernel, kind, job.id)
+                            execute(&kernel, kind, job.id, request)
                         })?;
-                        // Successful changes refresh console metadata while this exact job
-                        // still owns its fenced lease. Refreshing the UI must not require
-                        // a second Inspect job to see new counts or semantic readiness.
-                        if matches!(
+                        // What follows only describes a finished result. It cannot turn a
+                        // committed one into a failure.
+                        let committed = matches!(
                             kind,
                             JobKind::Index
                                 | JobKind::Reconcile
-                                | JobKind::Vectors
-                                | JobKind::ModelSetup
                                 | JobKind::Rebuild
                                 | JobKind::Repair
                                 | JobKind::Recover
-                        ) && matches!(outcome, JobOutcome::Succeeded { .. })
-                            && let Ok(snapshot) = kernel.inspect_service(identity.project)
-                        {
-                            let observed = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)?
-                                .as_millis()
-                                .try_into()?;
-                            let _ = registry.record_inspection(
-                                &job_lease, identity, job.id, observed, &snapshot,
+                        ) && matches!(outcome, JobOutcome::Succeeded { .. });
+                        let described = (|| -> Result<bool> {
+                            // Successful changes refresh console metadata while this exact job
+                            // still owns its fenced lease. Refreshing the UI must not require
+                            // a second Inspect job to see new counts or semantic readiness.
+                            if matches!(
+                                kind,
+                                JobKind::Index
+                                    | JobKind::Reconcile
+                                    | JobKind::Rebuild
+                                    | JobKind::Repair
+                                    | JobKind::Recover
+                            ) && matches!(outcome, JobOutcome::Succeeded { .. })
+                                && let Ok(snapshot) = kernel.inspect_service(identity.project)
+                            {
+                                let observed = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)?
+                                    .as_millis()
+                                    .try_into()?;
+                                let _ = registry.record_inspection(
+                                    &job_lease, identity, job.id, observed, &snapshot,
+                                );
+                            }
+                            // Inspection and plan preview must not turn a status
+                            // request into a complete current-object census. A
+                            // dedicated admitted maintenance job continues cleanup.
+                            if !matches!(
+                                kind,
+                                JobKind::Maintain
+                                    | JobKind::Index
+                                    | JobKind::Reconcile
+                                    | JobKind::Rebuild
+                                    | JobKind::Repair
+                                    | JobKind::Recover
+                            ) {
+                                return Ok(false);
+                            }
+                            airk_kernel::service_execution::progress_phase(
+                                airk_core::service_progress::WorkPhase::Retiring,
                             );
-                        }
-                        // Inspection and plan preview must not turn a status
-                        // request into a complete current-object census. A
-                        // dedicated admitted maintenance job continues cleanup.
-                        if !matches!(
-                            kind,
-                            JobKind::Maintain
-                                | JobKind::Index
-                                | JobKind::Reconcile
-                                | JobKind::Rebuild
-                                | JobKind::Repair
-                                | JobKind::Recover
-                                | JobKind::Vectors
-                                | JobKind::ModelSetup
-                        ) {
-                            return Ok(outcome);
-                        }
-                        airk_kernel::service_execution::progress_phase(
-                            airk_core::service_progress::WorkPhase::Retiring,
-                        );
-                        let (mut maintenance, maintenance_detail) = observe_maintenance(&kernel)?;
-                        maintenance.failed |= warned.get();
-                        let _ = registry.record_maintenance(&job_lease, &maintenance);
-                        let failed = kind == JobKind::Maintain && maintenance.failed;
-                        if failed {
-                            failure_detail = maintenance_detail;
-                        }
-                        completed_maintenance = Some(maintenance.clone());
-                        job_status
-                            .lock()
-                            .map_err(|_| anyhow::anyhow!("work status unavailable"))?
-                            .maintenance = Some(maintenance);
-                        if failed {
-                            Ok(JobOutcome::Failed {
+                            let (mut maintenance, maintenance_detail) =
+                                observe_maintenance(&kernel)?;
+                            maintenance.failed |= warned.get();
+                            let _ = registry.record_maintenance(&job_lease, &maintenance);
+                            let failed = kind == JobKind::Maintain && maintenance.failed;
+                            if failed {
+                                failure_detail = maintenance_detail;
+                            }
+                            completed_maintenance = Some(maintenance.clone());
+                            job_status
+                                .lock()
+                                .map_err(|_| anyhow::anyhow!("work status unavailable"))?
+                                .maintenance = Some(maintenance);
+                            Ok(failed)
+                        })();
+                        match described {
+                            Ok(true) => Ok(JobOutcome::Failed {
                                 code: "owned_retirement_failed".into(),
-                            })
-                        } else {
-                            Ok(outcome)
+                            }),
+                            Ok(false) => Ok(outcome),
+                            Err(error) if committed => {
+                                let _ = airk_host::service_logs::record_service_error(
+                                    &init.runtime,
+                                    "committed_job_description",
+                                    "committed_job_description_failed",
+                                    &error,
+                                );
+                                Ok(outcome)
+                            }
+                            Err(error) => Err(error),
                         }
                     })
                 };
@@ -1571,6 +1568,13 @@ pub(crate) async fn serve(
                 {
                     anyhow::bail!(airk_kernel::service_execution::Draining);
                 }
+                let attempted =
+                    if defer_startup_wait(&mut registry, &job_lease, job.id, &attempted)? {
+                        automatic_settled = true;
+                        Ok(JobOutcome::Canceled)
+                    } else {
+                        attempted
+                    };
                 let mut outcome = attempted.unwrap_or_else(|error| {
                     audit_drain =
                         airk_store::service::registry::AuditDrainProof::from_error(&error);
@@ -1612,9 +1616,6 @@ pub(crate) async fn serve(
                     }
                     if error.is::<airk_kernel::service_projects::SourceUnavailable>() {
                         recovery_condition = RecoveryCondition::Source;
-                    } else if error.is::<airk_inference::embedding_pool_client::HelperUnavailable>()
-                    {
-                        recovery_condition = RecoveryCondition::Helper;
                     } else if matches!(
                         airk_store::capacity::storage_pressure_code(&error),
                         Some("filesystem_storage_full" | "sqlite_storage_full")
@@ -1642,14 +1643,6 @@ pub(crate) async fn serve(
                                 airk_store::capacity::storage_pressure_code(&error)
                             {
                                 code
-                            } else if error
-                                .is::<airk_inference::embedding_pool_client::HelperUnavailable>()
-                            {
-                                "helper_unavailable"
-                            } else if job.kind == JobKind::Vectors
-                                && Kernel::service_enrichment_contention(&error)
-                            {
-                                "semantic_contention_retry_exhausted"
                             } else if error.is::<airk_store::current::CurrentReadContention>()
                                 || error.is::<airk_store::current::CurrentOpenContention>()
                             {
@@ -1661,6 +1654,8 @@ pub(crate) async fn serve(
                             } else if error.is::<airk_kernel::service_projects::SourceUnavailable>()
                             {
                                 "source_unavailable"
+                            } else if error.is::<airk_kernel::SourceRootChanged>() {
+                                "source_root_changed"
                             } else if error.is::<airk_store::service::registry::SourceBoundary>() {
                                 "protected_source_boundary"
                             } else if error
@@ -1715,73 +1710,6 @@ pub(crate) async fn serve(
                         detail,
                     });
                 }
-                // Persist the next phase before acknowledging this one. These
-                // bounded flags survive public queue saturation and owner exit.
-                if matches!(outcome, JobOutcome::Succeeded { .. }) {
-                    if job.kind == JobKind::ModelSetup {
-                        let readiness =
-                            if matches!(outcome, JobOutcome::Succeeded { revision: Some(_) }) {
-                                Some(airk_kernel::service_execution::with_database_admission(
-                                    || kernel.refresh_service_snapshot()?.status(),
-                                )?)
-                            } else {
-                                None
-                            };
-                        if readiness.is_none() {
-                            registry.set_background_pending(&job_lease, JobKind::Index, true)?;
-                        }
-                        registry.set_background_pending(
-                            &job_lease,
-                            JobKind::Vectors,
-                            readiness.is_some_and(|s| {
-                                matches!(
-                                    s.semantic_readiness.state,
-                                    airk_core::readiness::SemanticState::Pending
-                                        | airk_core::readiness::SemanticState::Partial
-                                )
-                            }),
-                        )?;
-                    } else if matches!(
-                        job.kind,
-                        JobKind::Index
-                            | JobKind::Reconcile
-                            | JobKind::Rebuild
-                            | JobKind::Repair
-                            | JobKind::Recover
-                            | JobKind::Vectors
-                    ) {
-                        let readiness =
-                            airk_kernel::service_execution::with_database_admission(|| {
-                                Ok(kernel
-                                    .refresh_service_snapshot()?
-                                    .status()?
-                                    .semantic_readiness)
-                            })?;
-                        registry.set_background_pending(
-                            &job_lease,
-                            JobKind::Vectors,
-                            matches!(
-                                readiness.state,
-                                airk_core::readiness::SemanticState::Pending
-                                    | airk_core::readiness::SemanticState::Partial
-                            ),
-                        )?;
-                    }
-                } else if job.kind == JobKind::Vectors
-                    || matches!(outcome, JobOutcome::Canceled)
-                        && matches!(
-                            job.kind,
-                            JobKind::Index
-                                | JobKind::Reconcile
-                                | JobKind::Rebuild
-                                | JobKind::Repair
-                                | JobKind::Recover
-                        )
-                {
-                    // A failed/canceled semantic phase requires explicit retry.
-                    // Source failures leave independent older enrichment intact.
-                    registry.set_background_pending(&job_lease, JobKind::Vectors, false)?;
-                }
                 record_watch_roots(&kernel, &mut registry, &job_lease);
                 let now_ms = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)?
@@ -1790,12 +1718,7 @@ pub(crate) async fn serve(
                 if matches!(outcome, JobOutcome::Failed { .. })
                     && matches!(
                         job.kind,
-                        JobKind::Index
-                            | JobKind::Reconcile
-                            | JobKind::Rebuild
-                            | JobKind::Repair
-                            | JobKind::Vectors
-                            | JobKind::ModelSetup
+                        JobKind::Index | JobKind::Reconcile | JobKind::Rebuild | JobKind::Repair
                     )
                 {
                     // Failed captures can leave unreferenced objects even if
@@ -1859,19 +1782,12 @@ pub(crate) async fn serve(
                         prepared.complete(&mut registry)?;
                     }
                     drop(source_completion.take());
-                    if job.kind == JobKind::Configure {
-                        if matches!(outcome, JobOutcome::Succeeded { .. })
-                            && let Some(work) = registry.configuration_work(job.id)?
-                            && let airk_core::service_configuration::ProjectConfiguration::ApplySourcePolicy { policy, operation_id } = work.request.configuration
-                        {
-                            registry.catalog_record_policy_job(policy.index_id, operation_id)?;
-                        }
-                        let _ = reconcile_semantic_setup(
-                            &kernel,
-                            &mut registry,
-                            &job_lease,
-                            init.engine,
-                        );
+                    if job.kind == JobKind::Configure
+                        && matches!(outcome, JobOutcome::Succeeded { .. })
+                        && let Some(work) = registry.configuration_work(job.id)?
+                        && let airk_core::service_configuration::ProjectConfiguration::ApplySourcePolicy { policy, operation_id } = work.request.configuration
+                    {
+                        registry.catalog_record_policy_job(policy.index_id, operation_id)?;
                     }
                 }
                 let integrity_failure = match observe_native_integrity(
@@ -1897,11 +1813,6 @@ pub(crate) async fn serve(
                 if matches!(outcome, JobOutcome::Succeeded { revision: Some(_) }) {
                     registry.reset_recovery_budget(&identity.project.to_string())?;
                     registry.reset_recovery_budget(&format!("work:{}", identity.project))?;
-                    if job.kind == JobKind::Vectors {
-                        registry.reset_recovery_budget("helper")?;
-                    }
-                    let _ =
-                        reconcile_semantic_setup(&kernel, &mut registry, &job_lease, init.engine);
                 }
                 airk_kernel::service_execution::progress_phase(
                     airk_core::service_progress::WorkPhase::Finished,
@@ -1952,7 +1863,6 @@ pub(crate) async fn serve(
                         let durable_boundary = !busy.load(Ordering::Acquire) && status.active.is_none() && active_queries == 0;
                         if seal && durable_boundary {
                             checkpoint_sealed = true;
-                            helper.close();
                         }
                         let observation = protocol::WorkerCheckpointObservation {
                             schema:1, identity, operation_id, engine_sha256:init.engine,
@@ -2042,19 +1952,13 @@ pub(crate) async fn serve(
                         let renewed=expected==identity&&airk_kernel::service_execution::renew(identity).is_ok()&&state.broker.lock().map_err(|_|anyhow::anyhow!("query policy unavailable"))?.renew(identity,Instant::now(),Duration::from_secs(300)).is_ok();
                         replies.send(if renewed{Reply::Renewed}else{Reply::Failed})?;
                     },
-                    Some(Command::ConfigurePool{identity:expected,pool,pool_pending})=>{
-                        let accepted=expected==identity && (if pool_pending{
-                            helper.update_pending(pool.map(|access| *access),true)
-                        }else{helper.update(pool.map(|access| *access))}).is_ok();
-                        replies.send(if accepted{Reply::PoolConfigured}else{Reply::Failed})?;
-                    },
-                    Some(Command::RunJob{identity:expected, allowance})=>{
+                    Some(Command::RunJob{identity:expected, allowance, watch})=>{
                         let accepted=!checkpoint_sealed && !state.quarantined() && expected==identity && allowance.identity==identity && allowance.validate().is_ok()
                             && !busy.swap(true, Ordering::AcqRel);
                         let accepted=if accepted {
                             airk_kernel::service_execution::activate(&allowance)?;
                             {let mut status=work_status.lock().map_err(|_|anyhow::anyhow!("work status unavailable"))?;status.active=Some(allowance.id);status.finished=None;status.failure=None;}
-                            work_sender.try_send(allowance).is_ok()
+                            work_sender.try_send((allowance, watch)).is_ok()
                         }else{false};
                         replies.send(if accepted{Reply::WorkAccepted}else{Reply::Failed})?;
                         idle=Instant::now();
@@ -2062,9 +1966,14 @@ pub(crate) async fn serve(
                     Some(Command::WorkStatus{identity:expected,control,keep_for_maintenance,freshness})=>{
                         if expected==identity {freshness_kernel.observe_service_freshness(identity, freshness.map(|sample| *sample))?;}
                         if expected==identity {maintenance_waiting.store(keep_for_maintenance,Ordering::Release);}
-                        if expected==identity && let Some(control)=control {airk_kernel::service_execution::control(identity,control.grant,control.paused,control.canceled,control.yield_to_source)?;}
+                        if expected==identity && let Some(control)=control {airk_kernel::service_execution::control(identity,control.grant,control.paused,control.canceled)?;}
                         let mut status=work_status.lock().map_err(|_|anyhow::anyhow!("work status unavailable"))?;
-                        let reply=if expected==identity{Reply::WorkStatus{observation:protocol::WorkObservation{active:status.active,finished:status.finished,maintenance:status.maintenance.clone(),failure:status.failure.clone(),integrity_observation_failure:status.integrity_observation_failure.take(),progress:airk_kernel::service_execution::progress().map(Box::new),waiting_for:status.active.and_then(|_|airk_kernel::service_execution::waiting_for())}}}else{Reply::Failed};
+                        let reply = if expected == identity {
+                            let progress = airk_kernel::service_execution::progress().map(Box::new);
+                            work_status_reply(&mut status, progress)
+                        } else {
+                            Reply::Failed
+                        };
                         replies.send(reply)?;
                     },
                     Some(Command::Grant{caller})=>{
@@ -2108,7 +2017,6 @@ pub(crate) async fn serve(
             }
         }
     }
-    helper.close();
     closing.store(true, Ordering::Release);
     state
         .scopes
@@ -2145,7 +2053,54 @@ pub(crate) async fn serve(
 mod response_tests;
 
 #[cfg(test)]
+mod vector_progress_tests {
+    use super::*;
+
+    #[test]
+    fn private_work_status_carries_current_grant() {
+        let grant = airk_core::identity::Incarnation::from_bytes([9; 16]);
+        let progress = airk_core::service_progress::WorkProgress {
+            job: airk_core::identity::Sha256Digest::from_bytes([8; 32]),
+            grant,
+            sequence: 1,
+            phase: airk_core::service_progress::WorkPhase::Publishing,
+            paused: false,
+            stalled: false,
+            elapsed_ms: 10,
+            phase_elapsed_ms: 5,
+            phase_totals_ms: Default::default(),
+            last_advance_age_ms: Some(0),
+            unpaused_idle_ms: 0,
+            captured_files: 0,
+            extracted_files: 0,
+            prepared_changes: 0,
+            committed_changes: 0,
+            publications: 1,
+            verified_objects: 0,
+            indexed_files: None,
+            total_files: None,
+            completed_semantic_units: Some(19),
+            publication: None,
+        };
+        let mut state = WorkState {
+            active: Some(grant),
+            ..Default::default()
+        };
+        let reply = work_status_reply(&mut state, Some(Box::new(progress)));
+        let Reply::WorkStatus { observation } = reply else {
+            panic!("unexpected service worker reply");
+        };
+        assert_eq!(
+            observation.progress.as_ref().map(|value| value.grant),
+            Some(grant)
+        );
+    }
+}
+
+#[cfg(test)]
 mod diagnostic_tests;
+#[cfg(test)]
+mod recovery_tests;
 
 mod source_configuration;
 
@@ -2252,93 +2207,6 @@ mod admission_tests {
         assert_eq!(super::verify_turn_bytes(true, 4 << 30), 512 << 20);
     }
 
-    #[test]
-    fn semantic_retry_after_commit_only_repeats_observation() -> anyhow::Result<()> {
-        let turns = std::cell::Cell::new(0);
-        let reads = std::cell::Cell::new(0);
-        let result = super::semantic_publication(
-            || {
-                turns.set(turns.get() + 1);
-                // The batch committed, but its follow-up report was excluded.
-                Err(airk_store::current::CurrentReadContention.into())
-            },
-            || {
-                reads.set(reads.get() + 1);
-                match reads.get() {
-                    1 => Ok((0, 0)),
-                    2 => Err(airk_store::current::CurrentReadContention.into()),
-                    _ => Ok((1, 42)),
-                }
-            },
-            std::time::Duration::from_secs(1),
-        )?;
-        assert_eq!(result, 42);
-        assert_eq!(turns.get(), 1);
-        assert_eq!(reads.get(), 3);
-        Ok(())
-    }
-    #[test]
-    fn semantic_turn_waits_for_native_lock_release_and_bounds_persistent_contention()
-    -> anyhow::Result<()> {
-        use std::{
-            fs::OpenOptions,
-            time::{Duration, Instant},
-        };
-        let owner = airk_host::test_support::tempdir()?;
-        let path = owner.path().join("owned-semantic-turn.lock");
-        let held = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
-        held.try_lock()?;
-        let (seen, waiting) = std::sync::mpsc::sync_channel(1);
-        let release = std::thread::spawn(move || {
-            let _ = waiting.recv();
-            std::thread::sleep(Duration::from_millis(100));
-            drop(held);
-        });
-        let mut attempts = 0;
-        let result = super::retry_semantic_turn(
-            || {
-                attempts += 1;
-                let lock = OpenOptions::new().read(true).write(true).open(&path)?;
-                if let Err(error) = lock.try_lock() {
-                    let _ = seen.try_send(());
-                    return Err(error.into());
-                }
-                Ok(42)
-            },
-            Duration::from_secs(2),
-        )?;
-        release.join().unwrap();
-        assert_eq!(result, 42);
-        assert!(attempts >= 2);
-        let held = OpenOptions::new().read(true).write(true).open(&path)?;
-        held.try_lock()?;
-        let started = Instant::now();
-        let result = super::retry_semantic_turn(
-            || {
-                let lock = OpenOptions::new().read(true).write(true).open(&path)?;
-                lock.try_lock()?;
-                Ok(())
-            },
-            Duration::from_millis(50),
-        );
-        assert!(result.unwrap_err().is::<std::fs::TryLockError>());
-        assert!(started.elapsed() < Duration::from_secs(2));
-        let mut failed = 0;
-        let result: anyhow::Result<()> = super::retry_semantic_turn(
-            || {
-                failed += 1;
-                Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into())
-            },
-            Duration::from_secs(1),
-        );
-        assert!(result.is_err());
-        assert_eq!(failed, 1);
-        Ok(())
-    }
     #[test]
     fn temporary_admission_keeps_the_session_and_expired_authority_requires_rebinding() {
         use airk_core::service::AdmissionError;

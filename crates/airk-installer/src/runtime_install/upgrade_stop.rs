@@ -216,16 +216,15 @@ pub(super) fn stop_paths(paths: &[PathBuf]) -> Result<()> {
     {
         // Audit, capture, signal and retirement consume the same finite budget.
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let roster: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
+        within_deadline(deadline, "before audit")?;
+        let audits = crate::legacy_processes::audit_images(&roster);
+        within_deadline(deadline, "after audit")?;
+        for audit in &audits {
+            require_complete_stop_audit(audit)?;
+        }
         let mut owners = Vec::new();
-        for path in paths {
-            within_deadline(deadline, "before audit")?;
-            let audit = crate::legacy_processes::audit(path);
-            within_deadline(deadline, "after audit")?;
-            ensure!(
-                audit.failure.is_none(),
-                "AIRK process audit failed: {:?}",
-                audit.failure
-            );
+        for (path, audit) in paths.iter().zip(audits) {
             for pid in audit.matching_executable_pids {
                 within_deadline(deadline, "before capture")?;
                 if let Some(owner) = capture(pid, path, deadline)? {
@@ -247,6 +246,17 @@ pub(super) fn stop_paths(paths: &[PathBuf]) -> Result<()> {
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let _ = paths;
+    Ok(())
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn require_complete_stop_audit(audit: &crate::legacy_processes::Audit) -> Result<()> {
+    ensure!(
+        audit.complete && audit.failure.is_none(),
+        "AIRK process audit incomplete: {} unobserved processes; failure: {:?}",
+        audit.unobserved,
+        audit.failure
+    );
     Ok(())
 }
 
@@ -386,6 +396,27 @@ mod tests {
         let (_owner, root, identity) = super::super::tests::unselected_fixture()?;
         let (main, _) = verify_runtime(&root, &identity)?;
         assert_eq!(predecessor_images(&root, &main)?, vec![main]);
+        Ok(())
+    }
+
+    #[test]
+    fn stop_refuses_an_incomplete_census_without_a_failure_code() -> Result<()> {
+        let mut audit = crate::legacy_processes::Audit {
+            matching_executable_pids: vec![71],
+            scanned: 12,
+            complete: false,
+            unobserved: 3,
+            failure: None,
+        };
+        let error = require_complete_stop_audit(&audit).expect_err("an incomplete census passed");
+        assert!(error.to_string().contains("3 unobserved processes"));
+
+        audit.complete = true;
+        audit.unobserved = 0;
+        require_complete_stop_audit(&audit)?;
+        audit.failure = Some("failed census".into());
+        let error = require_complete_stop_audit(&audit).expect_err("a failed census passed");
+        assert!(error.to_string().contains("failed census"));
         Ok(())
     }
 

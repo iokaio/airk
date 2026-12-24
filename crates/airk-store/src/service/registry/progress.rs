@@ -10,11 +10,6 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 #[cfg(test)]
 mod tests;
 
-pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS service_progress(
-    project TEXT PRIMARY KEY REFERENCES projects(binding),
-    job TEXT NOT NULL REFERENCES service_jobs(id) ON DELETE CASCADE,
-    observation BLOB NOT NULL CHECK(length(observation)<=4096)) WITHOUT ROWID;";
-
 impl ServiceRegistry {
     /// The fenced owner or its private supervisor records these observations.
     /// The supervisor first matches the reply to its current resource grant.

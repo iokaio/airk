@@ -51,6 +51,15 @@ pub(crate) fn remove(
     digest: Sha256Digest,
     bytes: Option<u64>,
 ) -> Result<Removal> {
+    remove_where(root, relative, |file| matches(file, digest, bytes))
+}
+
+/// Remove one private file if `ours` recognizes its content.
+pub(crate) fn remove_where(
+    root: &OpenedDirectory,
+    relative: &str,
+    ours: impl FnOnce(&mut File) -> io::Result<bool>,
+) -> Result<Removal> {
     let (parent, name) = match parent(root, relative) {
         Ok(parent) => parent,
         Err(error)
@@ -67,10 +76,10 @@ pub(crate) fn remove(
         airk_ipc::endpoint::require_private_pending_metadata_handle(file, proof)
             .map_err(|error| io::Error::other(format!("{error:#}")))?;
         parent.require_default_stream(OsStr::new(&name), file)?;
-        matches(file, digest, bytes)
+        ours(file)
     });
     #[cfg(unix)]
-    let outcome = unix(&parent, &name, digest, bytes);
+    let outcome = unix(&parent, &name, ours);
     match outcome {
         Ok(true) => Ok(Removal::Removed),
         Ok(false) => Ok(Removal::Changed),
@@ -83,8 +92,7 @@ pub(crate) fn remove(
 fn unix(
     parent: &OpenedDirectory,
     name: &str,
-    digest: Sha256Digest,
-    bytes: Option<u64>,
+    ours: impl FnOnce(&mut File) -> io::Result<bool>,
 ) -> io::Result<bool> {
     use std::{
         ffi::CString,
@@ -108,7 +116,7 @@ fn unix(
     // SAFETY: successful openat returned an unowned fresh descriptor.
     let mut file = unsafe { File::from_raw_fd(fd) };
     let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.nlink() != 1 || !matches(&mut file, digest, bytes)? {
+    if !metadata.is_file() || metadata.nlink() != 1 || !ours(&mut file)? {
         return Ok(false);
     }
     // Approved tracked name inside the original parent object; not an atomic
@@ -121,26 +129,105 @@ fn unix(
     Ok(true)
 }
 
-#[cfg(windows)]
 pub(crate) fn open_folder(root: &OpenedDirectory, relative: &str) -> Result<OpenedDirectory> {
     let (parent, name) = parent(root, relative)?;
     let child = parent.open_child(OsStr::new(&name))?;
-    airk_ipc::endpoint::require_private_directory_handle(child.as_file())?;
+    require_program_folder(child.as_file())?;
     Ok(child)
 }
 
-#[cfg(windows)]
+fn require_program_folder(file: &File) -> Result<()> {
+    #[cfg(windows)]
+    airk_ipc::endpoint::require_private_directory_handle(file)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = file.metadata()?;
+        // SAFETY: geteuid reads the ownership class of the calling process.
+        let owner = unsafe { libc::geteuid() };
+        ensure!(
+            metadata.is_dir() && metadata.uid() == owner && metadata.mode() & 0o022 == 0,
+            "program directory is not protected by its owner"
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn remove_folder(
     root: &OpenedDirectory,
     relative: &str,
     expected: airk_process::directory::ObjectIdentity,
 ) -> Result<()> {
     let (parent, name) = parent(root, relative)?;
-    parent.remove_child_if_matches(OsStr::new(&name), expected)?;
+    #[cfg(windows)]
+    {
+        remove_verified_empty_child(&parent, OsStr::new(&name), expected)
+    }
+    #[cfg(unix)]
+    remove_unix_empty_child(&parent, OsStr::new(&name), expected, require_program_folder)
+}
+
+/// The caller owns setup exclusion and the parent. On Unix, recheck the
+/// live child identity and remove only an empty directory relative to that
+/// parent. POSIX does not provide atomic directory disposition by handle.
+pub(crate) fn remove_verified_empty_child(
+    parent: &OpenedDirectory,
+    name: &OsStr,
+    expected: airk_process::directory::ObjectIdentity,
+) -> Result<()> {
+    #[cfg(windows)]
+    {
+        parent
+            .remove_child_if_matches(name, expected)
+            .map_err(Into::into)
+    }
+    #[cfg(unix)]
+    remove_unix_empty_child(
+        parent,
+        name,
+        expected,
+        airk_ipc::endpoint::require_private_directory_handle,
+    )
+}
+
+#[cfg(unix)]
+fn remove_unix_empty_child(
+    parent: &OpenedDirectory,
+    name: &OsStr,
+    expected: airk_process::directory::ObjectIdentity,
+    require_child: fn(&File) -> Result<()>,
+) -> Result<()> {
+    use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};
+    airk_ipc::endpoint::require_protected_parent_handle(parent.as_file())?;
+    let child = parent.open_child(name)?;
+    require_child(child.as_file())?;
+    let actual = child.identity()?;
+    let airk_process::directory::ObjectIdentity::Unix { device, .. } = actual else {
+        anyhow::bail!("unrecognized Unix directory identity");
+    };
+    ensure!(
+        actual == expected
+            && matches!(parent.identity()?, airk_process::directory::ObjectIdentity::Unix { device: parent_device, .. } if parent_device == device),
+        "directory removal identity changed"
+    );
+    let name = std::ffi::CString::new(name.as_bytes())?;
+    // SAFETY: the parent and child descriptors are live, and name is a
+    // validated single component. AT_REMOVEDIR refuses files, links and
+    // nonempty directories without traversing any of them.
+    if unsafe {
+        libc::unlinkat(
+            parent.as_file().as_raw_fd(),
+            name.as_ptr(),
+            libc::AT_REMOVEDIR,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error().into());
+    }
+    parent.sync_all()?;
     Ok(())
 }
 
-#[cfg(windows)]
 pub(crate) fn empty_folder(root: &OpenedDirectory, relative: &str) -> Result<()> {
     let expected = open_folder(root, relative)?.identity()?;
     remove_folder(root, relative, expected)

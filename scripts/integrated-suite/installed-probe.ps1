@@ -2,7 +2,7 @@
 # Read-only observations. The suite bounds the lifetime of this process.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('modules','rollback','wal','program','forced-exit')][string]$Probe,
+    [Parameter(Mandatory)][ValidateSet('modules','wal','program','forced-exit')][string]$Probe,
     [Parameter(Mandatory)][string]$Location,
     [Parameter(Mandatory)][string]$ExpectedSid,
     [int]$ServiceProcessId,
@@ -14,6 +14,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../dev/assert-human-execution.ps1')
+. (Join-Path $PSScriptRoot 'SuiteBinding.ps1')
+$PSNativeCommandUseErrorActionPreference = $false
 $identity = Assert-AirkHumanExecution $ExpectedSid
 function Check([bool]$Condition, [string]$Code, [string]$Detail) {
     if (!$Condition) { throw "${Code}: $Detail" }
@@ -38,12 +40,9 @@ function Read-Registry {
         $stream.ReadExactly($header)
     } finally { $stream.Dispose() }
     Check ([Text.Encoding]::ASCII.GetString($header,0,16) -ceq "SQLite format 3`0") 'registry_header_invalid' $database
-    $mode = if ($Probe -eq 'wal') { 2 } else { 1 }
-    Check ($header[18] -eq $mode -and $header[19] -eq $mode) 'registry_journal_mode' "expected $Probe, got $($header[18])/$($header[19])"
+    Check ($header[18] -eq 2 -and $header[19] -eq 2) 'registry_journal_mode' "expected $Probe, got $($header[18])/$($header[19])"
     $files = @($file.FullName)
-    if ($Probe -eq 'wal') {
-        foreach ($suffix in '-wal','-shm') { $files += (OwnedFile ($database + $suffix)).FullName }
-    }
+    foreach ($suffix in '-wal','-shm') { $files += (OwnedFile ($database + $suffix)).FullName }
     @{ journal = $Probe; files = $files; owner_sid = $identity.UserSid }
 }
 
@@ -60,8 +59,11 @@ function Read-Modules {
         $started = $process.StartTime.ToUniversalTime().ToString('o')
         if ($Probe -eq 'forced-exit') {
             $airk = (OwnedFile (Join-Path $image.Directory.Parent.FullName 'bin/airk.exe')).FullName
-            $health = (& $airk service health --output json | ConvertFrom-Json).observation
-            Check ($LASTEXITCODE -eq 0 -and $Instance -cmatch '^[a-f0-9]{32}$' -and $health.instance -ceq $Instance -and
+            $printed = @(& $airk service status --json 2>&1)
+            $exit = $LASTEXITCODE
+            $complaint = @($printed | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
+            $health = Read-ServiceHealth (@($printed | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] }) -join "`n") ($complaint -join "`n") $exit
+            Check ($Instance -cmatch '^[a-f0-9]{32}$' -and $health.instance -ceq $Instance -and
                 $health.user -eq $ExpectedSid -and $health.process_id -eq $process.Id -and $health.executable_sha256 -ieq $ImageSha256 -and
                 !$process.HasExited) 'forced_stop_identity_changed' $Instance
             $process.Kill()
@@ -74,6 +76,45 @@ function Read-Modules {
         Check (!$accelerators.Count) 'accelerator_module_loaded' ($accelerators -join ', ')
         @{ pid = $ServiceProcessId; image = $image.FullName; sha256 = $ImageSha256; created_utc = $started; modules = $modules }
     } finally { $process.Dispose() }
+}
+
+function Read-GeneratedProgramFiles($Record) {
+    $target = Get-AirkCheckedPath (Join-Path $locationPath $Record.executables.airkctl.path) $locationPath
+    $notePath = Join-Path $locationPath 'airkctl-aliases.txt'
+    $noteOwnerPath = Join-Path $locationPath 'cli-alias-note-owner.json'
+    $aliasOwnerPath = Join-Path $locationPath 'cli-alias-owner.json'
+    $note = OwnedFile $notePath
+    $owner = OwnedFile $noteOwnerPath
+    Check ($note.Length -le 32768 -and $owner.Length -le 32768) 'alias_note_size' $locationPath
+    $receipt = Get-Content -LiteralPath $owner.FullName -Raw | ConvertFrom-Json -AsHashtable
+    Check ($receipt.schema -ceq 'airk-cli-alias-note/1' -and $receipt.install_id -ceq $InstallId -and
+        $receipt.target -ieq $target -and $receipt.note_sha256 -cmatch '^[a-f0-9]{64}$' -and
+        (Get-FileHash -LiteralPath $note.FullName).Hash -ieq $receipt.note_sha256) 'alias_note_binding' $locationPath
+    'airkctl-aliases.txt'
+    'cli-alias-note-owner.json'
+    if ($null -ne $receipt.alias) {
+        Check ($receipt.alias -cmatch '^[A-Za-z][A-Za-z0-9_-]{0,31}$') 'alias_note_name' $locationPath
+        $launcher = OwnedFile (Join-Path (Split-Path $target) ($receipt.alias + '.cmd'))
+        $aliasOwner = OwnedFile $aliasOwnerPath
+        Check ($launcher.Length -le 32768 -and $aliasOwner.Length -le 32768) 'alias_launcher_size' $locationPath
+        $alias = Get-Content -LiteralPath $aliasOwner.FullName -Raw | ConvertFrom-Json -AsHashtable
+        Check ($alias.schema -ceq 'airk-cli-alias-owner/1' -and $alias.install_id -ceq $InstallId -and
+            $alias.alias -ceq $receipt.alias -and $alias.target -ieq $target -and $alias.launcher_path -ieq $launcher.FullName -and
+            $alias.launcher_sha256 -cmatch '^[a-f0-9]{64}$' -and
+            (Get-FileHash -LiteralPath $launcher.FullName).Hash -ieq $alias.launcher_sha256) 'alias_launcher_binding' $locationPath
+        'cli-alias-owner.json'
+        [IO.Path]::GetRelativePath($locationPath, $launcher.FullName).Replace('\','/')
+    }
+    $pathReceipt = Join-Path $locationPath 'user-path-owner.txt'
+    if (Test-Path -LiteralPath $pathReceipt) {
+        $file = OwnedFile $pathReceipt
+        Check ($file.Length -le 262144) 'path_receipt_size' $locationPath
+        $lines = [IO.File]::ReadAllLines($file.FullName)
+        Check ($lines.Count -eq 6 -and $lines[0] -ceq 'airk-user-path/1' -and
+            $lines[1] -ceq 'owned' -and $lines[2] -ieq (Split-Path $target) -and $lines[3] -cin '0','1' -and
+            $lines[5] -ceq ($lines[2] + $(if ($lines[4]) { ';' + $lines[4] }))) 'path_receipt_binding' $locationPath
+        'user-path-owner.txt'
+    }
 }
 
 function Read-Program {
@@ -91,6 +132,8 @@ function Read-Program {
     foreach ($name in @($inventory.files.Keys) + @('payload-inventory.json','install-record.json','wrapper-handoff.json',$handoff.uninstaller.path,$handoff.data.path)) {
         Check ($expected.Add($name)) 'duplicate_program_entry' $name
     }
+    $generated = @(Read-GeneratedProgramFiles $record)
+    foreach ($name in $generated) { Check ($expected.Add($name)) 'duplicate_program_entry' $name }
     $messages = [IO.Path]::ChangeExtension($handoff.uninstaller.path,'msg')
     $found = @()
     foreach ($entry in Get-ChildItem -LiteralPath $locationPath -Recurse -Force) {
@@ -99,10 +142,11 @@ function Read-Program {
         if ($entry.PSIsContainer) {
             Check ([bool](Get-ChildItem -Force -LiteralPath $entry.FullName | Select-Object -First 1)) 'empty_program_directory' $name
         } else {
-            if ($name -ceq $messages) {
+            if ($name -ceq $messages -or $name -cin $generated) {
                 $null = OwnedFile $entry.FullName
                 $streams = @(Get-Item -LiteralPath $entry.FullName -Stream '*')
-                Check ($entry.LinkType -ne 'HardLink' -and $streams.Count -eq 1 -and $streams[0].Stream -ceq ':$DATA') 'unsafe_uninstaller_messages' $name
+                Check ($entry.LinkType -ne 'HardLink' -and $streams.Count -eq 1 -and $streams[0].Stream -ceq ':$DATA') 'unsafe_generated_program_file' $name
+                if ($name -cin $generated) { Check ($expected.Remove($name)) 'unlisted_program_file' $name }
             } else {
                 Check ($expected.Remove($name)) 'unlisted_program_file' $name
             }

@@ -70,7 +70,7 @@
         "id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
         "request": {
           "admin_call": {
-            "operation": "usage.document",
+            "operation": "logs.recent",
             "body": {
               "future_body": "retained"
             },
@@ -86,7 +86,7 @@
         "id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
         "request": {
           "admin_call": {
-            "operation": "usage.document",
+            "operation": "logs.recent",
             "body": {
               "future_body": "retained"
             },
@@ -102,7 +102,7 @@
         "id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
         "request": {
           "admin_call": {
-            "operation": "usage.document",
+            "operation": "logs.recent",
             "body": {
               "future_body": "retained"
             },
@@ -118,7 +118,7 @@
         "id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
         "request": {
           "admin_call": {
-            "operation": "usage.document",
+            "operation": "logs.recent",
             "body": {
               "future_body": "retained"
             },

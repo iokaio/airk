@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A query client obtains one grant, then communicates only with the project worker.
 use crate::{
-    combined_status_timing as status_timing, control_client,
+    control_client,
     local_ipc::{self, Stream},
     project_protocol::{self as protocol, Accepted, Query},
 };
@@ -202,11 +202,13 @@ where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T>>,
 {
+    let mut last_retryable = None;
     tokio::time::timeout(budget, async {
         for attempt in 0..attempts {
             match connect().await {
                 Ok(connection) => return Ok(connection),
                 Err(error) if attempt + 1 < attempts && retryable(&error) => {
+                    last_retryable = Some(error);
                     tokio::time::sleep(
                         backoff
                             .saturating_mul(1u32 << attempt.min(6))
@@ -220,7 +222,29 @@ where
         anyhow::bail!("direct setup attempt budget exhausted")
     })
     .await
-    .map_err(|_| anyhow::Error::new(RetrySetup::Deadline))?
+    .unwrap_or_else(|_| {
+        Err(match last_retryable {
+            Some(cause) => cause.context(RetrySetup::Deadline),
+            None => RetrySetup::Deadline.into(),
+        })
+    })
+}
+
+/// Setup has not submitted a query. It is safe to drop its future and return
+/// the channel when the read ends, including while waiting for a channel.
+async fn during_read_setup<T>(
+    context: &airk_mcp::read_attempt::ReadAttemptContext,
+    setup: impl Future<Output = T>,
+) -> Option<T> {
+    if Instant::now() >= context.deadline() {
+        return None;
+    }
+    tokio::select! {
+        biased;
+        _ = context.cancellation().cancelled() => None,
+        _ = tokio::time::sleep_until(context.deadline().into()) => None,
+        result = setup => Some(result),
+    }
 }
 
 fn restart_exhausted_rejection(
@@ -262,7 +286,6 @@ pub struct Connection {
     authorized_until: Instant,
     last_finished: Instant,
     healthy: bool,
-    scoped: bool,
     read_scope: Option<airk_core::service::ScopedReadRef>,
     read_attempt_supported: bool,
     status_receipt: airk_mcp::response::StatusReceipt,
@@ -293,11 +316,7 @@ impl Connection {
         client: airk_core::usage::ClientFamily,
         owner: &StatusOwner,
         ticket: RequestTicket,
-        once: bool,
     ) -> Result<Self> {
-        if once {
-            return Self::connect_once_checked(root, project, client, Some((owner, &ticket))).await;
-        }
         retry_setup(
             || Self::connect_once_checked(root, project, client, Some((owner, &ticket))),
             Duration::from_secs(30),
@@ -415,15 +434,7 @@ impl Connection {
         // stopped while idle reports `previous_workers_draining` until it exits;
         // each attempt takes a fresh in-process grant and submits no query.
         retry_setup(
-            || async {
-                let result =
-                    Self::connect_selection_once(root, project, client, owner, ticket, session)
-                        .await;
-                if let Err(error) = &result {
-                    status_timing::setup_error(session.index_id, || setup_log_code(error));
-                }
-                result
-            },
+            || Self::connect_selection_once(root, project, client, owner, ticket, session),
             Duration::from_secs(30),
             8,
             Duration::from_millis(100),
@@ -445,9 +456,7 @@ impl Connection {
         let _admitted = owner
             .after_evidence_wait(ticket)
             .and_then(|fresh| owner.admit_ticket(&fresh))?;
-        status_timing::mark("member_grant_started", Some(session.index_id));
         let grant = (session.connect)().await?;
-        status_timing::mark("member_grant_received", Some(session.index_id));
         let scope = grant
             .scope
             .context("selection connection omitted its native authority")?;
@@ -466,17 +475,14 @@ impl Connection {
             "brokered worker identity mismatch"
         );
         let role = protocol::role(grant.identity.worker);
-        status_timing::mark("member_attach_started", Some(session.index_id));
-        let result = Self::attach(
+        Self::attach(
             root,
             &role,
             grant,
             client,
             airk_host::read_attempt::supported(env!("CARGO_PKG_VERSION")),
         )
-        .await;
-        status_timing::mark("member_attach_finished", Some(session.index_id));
-        result
+        .await
     }
     /// Hand an admitted grant to its worker over the private host-worker
     /// endpoint (the only serialized carrier of a selection scope, N3).
@@ -511,7 +517,6 @@ impl Connection {
             authorized_until: setup_started + Duration::from_secs(55),
             last_finished: Instant::now(),
             healthy: true,
-            scoped: grant.scope.is_some(),
             read_scope: grant.scope,
             read_attempt_supported,
             status_receipt: Default::default(),
@@ -559,11 +564,7 @@ impl Connection {
     ) -> Result<serde_json::Value> {
         self.exchange(
             Query {
-                frontend: if tool == "airk_diagnostics" && !self.scoped {
-                    Some(airk_supervisor::runtime_metadata::observe_process())
-                } else {
-                    None
-                },
+                frontend: None,
                 tool,
                 arguments,
                 native: None,
@@ -594,7 +595,8 @@ impl Connection {
     ) -> Result<serde_json::Value> {
         let context = if matches!(
             &request,
-            airk_mcp::local::NativeRead::AgentCode(_)
+            airk_mcp::local::NativeRead::LocationTree(_)
+                | airk_mcp::local::NativeRead::EvidenceRead(_)
                 | airk_mcp::local::NativeRead::SourceProjection { .. }
                 | airk_mcp::local::NativeRead::VerifyProjection { .. }
         ) {
@@ -632,25 +634,6 @@ impl Connection {
                 },
             )?);
         }
-        let _lexical_repair_offer = if query.native.is_none()
-            && airk_core::tool_names::operation(&query.tool) == "search"
-        {
-            query
-                .read_attempt
-                .zip(self.read_scope)
-                .and_then(|(wire, scope)| {
-                    airk_host::read_attempt::offer_lexical_repair(
-                        &context,
-                        wire,
-                        airk_host::read_attempt::LexicalRepairConsumer {
-                            worker: self.identity,
-                            scope,
-                        },
-                    )
-                })
-        } else {
-            None
-        };
         loop {
             ensure!(
                 !context.cancellation().is_cancelled() && Instant::now() < context.deadline(),
@@ -667,27 +650,6 @@ impl Connection {
                 )?,
                 _ => None,
             };
-            let (status_observer, _status_offer) = match (
-                status_timing::current(),
-                query.read_attempt,
-                self.read_scope,
-            ) {
-                (Some(timing), Some(wire), Some(scope))
-                    if query.native.is_none()
-                        && airk_core::tool_names::operation(&query.tool) == "status" =>
-                {
-                    let observer = timing.member_observer(scope.index_id);
-                    let offer = airk_host::read_attempt::member::offer_status(
-                        wire,
-                        self.member_channel,
-                        self.identity,
-                        scope,
-                        observer.clone(),
-                    );
-                    (Some(observer), offer)
-                }
-                _ => (None, None),
-            };
             // A dropped async caller may leave an unread result on this stream. Mark
             // it unusable before the first write; restore only after a complete reply.
             self.healthy = false;
@@ -697,15 +659,14 @@ impl Connection {
                 .context("native query stream unavailable")?;
             // Detaching a canceled outer future must not drop the native stream
             // or accepted capacity while the worker still owns this operation.
-            let exchange = tokio::spawn(read_lifetime::submit(
+            let (result, stream) = read_lifetime::exchange(
                 stream,
                 query.clone(),
                 self.identity,
                 self.read_scope,
                 context.clone(),
-                status_observer,
-            ));
-            let (result, stream) = exchange.await.context("native read owner failed")?;
+            )
+            .await?;
             self.stream = stream;
             let result = result?;
             require_original_read_delivery(&context, Instant::now())?;
@@ -991,35 +952,7 @@ fn status_scope(
 /// after acquiring the publication reader.
 enum ChildOperation {
     Tool,
-    CombinedTool(Duration),
     Native(airk_core::native_reads::NativeRead),
-}
-
-#[derive(Debug)]
-pub(crate) struct MemberExecutionExpired;
-impl std::fmt::Display for MemberExecutionExpired {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.write_str("combined member execution deadline exhausted")
-    }
-}
-impl std::error::Error for MemberExecutionExpired {}
-
-async fn execute_ready_member<T, F: Future<Output = Result<T>>>(
-    context: airk_mcp::read_attempt::ReadAttemptContext,
-    allowance: Duration,
-    execute: impl FnOnce(airk_mcp::read_attempt::ReadAttemptContext) -> F,
-) -> Result<T> {
-    let ready = tokio::time::Instant::now();
-    let deadline = (ready + allowance).min(context.deadline().into());
-    anyhow::ensure!(ready < deadline, MemberExecutionExpired);
-    let result = tokio::time::timeout_at(deadline, execute(context.narrowed(deadline.into_std())))
-        .await
-        .map_err(|_| MemberExecutionExpired)?;
-    anyhow::ensure!(
-        tokio::time::Instant::now() < deadline,
-        MemberExecutionExpired
-    );
-    result
 }
 
 impl airk_mcp::remote::RemoteTools for Backend {
@@ -1103,8 +1036,8 @@ impl Backend {
             airk_mcp::remote::StatusDispatch::record(identity.service);
         }
     }
-    /// A catalog or selection session: help, status and diagnostics go to
-    /// the restricted worker, never to the local or pinned paths.
+    /// A catalog or selection session uses the restricted worker instead of
+    /// performing an unrestricted pinned status read.
     fn scoped(&self) -> bool {
         self.selection_session.is_some()
     }
@@ -1172,23 +1105,6 @@ impl Backend {
             None,
         )
     }
-    pub(crate) fn call_observed_with_context(
-        &self,
-        tool: String,
-        arguments: serde_json::Map<String, serde_json::Value>,
-        fence: SourceFence,
-        expires: Instant,
-        context: airk_mcp::read_attempt::ReadAttemptContext,
-    ) -> airk_mcp::remote::RemoteFuture<'_> {
-        self.call_bound(
-            tool,
-            arguments,
-            Some(fence),
-            Some(expires),
-            ChildOperation::Tool,
-            Some(context),
-        )
-    }
     /// Typed native reads retain the caller's pool, budget and delivery tickets;
     /// no internal native operation becomes a callable MCP tool name.
     pub(crate) fn call_native_with_context(
@@ -1205,23 +1121,30 @@ impl Backend {
             Some(context),
         )
     }
-    pub(crate) fn call_member(
+    /// One page of the folder tree of this session's one folder. The worker
+    /// answers with a `LocationTreeMemberReply`, or a setup refusal envelope.
+    pub fn location_tree(
         &self,
-        tool: String,
-        arguments: serde_json::Map<String, serde_json::Value>,
-        allowance: Duration,
+        member: airk_core::location_tree::LocationTreeMember,
         context: airk_mcp::read_attempt::ReadAttemptContext,
     ) -> airk_mcp::remote::RemoteFuture<'_> {
-        self.call_bound(
-            tool,
-            arguments,
-            None,
-            None,
-            ChildOperation::CombinedTool(allowance),
-            Some(context),
+        self.call_native_with_context(
+            airk_core::native_reads::NativeRead::LocationTree(Box::new(member)),
+            context,
         )
     }
-
+    /// One member of an evidence read in this session's one folder. The
+    /// worker answers with an EvidenceMemberReply, or a setup refusal envelope.
+    pub fn evidence_member(
+        &self,
+        member: airk_core::evidence_read::EvidenceMember,
+        context: airk_mcp::read_attempt::ReadAttemptContext,
+    ) -> airk_mcp::remote::RemoteFuture<'_> {
+        self.call_native_with_context(
+            airk_core::native_reads::NativeRead::EvidenceRead(Box::new(member)),
+            context,
+        )
+    }
     fn call_bound(
         &self,
         tool: String,
@@ -1237,12 +1160,7 @@ impl Backend {
         let context =
             source_expires.map_or_else(|| context.clone(), |expires| context.narrowed(expires));
         Box::pin(async move {
-            if tool == "airk_help" && !self.scoped() {
-                return Ok(serde_json::to_value(airk_mcp::help::call(
-                    serde_json::Value::Object(arguments),
-                ))?);
-            }
-            if matches!(tool.as_str(), "airk_status" | "airk_diagnostics")
+            if tool == "airk_status"
                 && serde_json::from_value::<airk_mcp::StatusArgs>(serde_json::Value::Object(
                     arguments.clone(),
                 ))
@@ -1280,20 +1198,11 @@ impl Backend {
                     })
                     .await;
             }
-            if tool == "airk_diagnostics" {
-                self.status.invalidate();
-                airk_supervisor::runtime_metadata::observe_process();
-            }
             if observed.is_none() && !self.scoped() {
                 self.status
                     .bind_initial_pinned_scope(self.root.clone(), self.project, &context)
                     .await?;
             }
-            let index = self
-                .selection_session
-                .as_ref()
-                .map(|session| session.index_id);
-            status_timing::mark("member_broker_started", index);
             // Capture logical receipt and actual-authority generation before any
             // evidence-channel wait. A later grant returns its own fresh ticket.
             let mut ticket = self.status.request_ticket(self.project, source_expires);
@@ -1303,6 +1212,21 @@ impl Backend {
             if self.status.accepting().is_err() {
                 return Ok(query_admission_closed());
             }
+            let setup_expired = || {
+                use airk_core::evidence_read::EvidenceRefused::ReadAttemptExpired;
+                if source_expires.is_some_and(|until| Instant::now() >= until) {
+                    return source_scope_superseded();
+                }
+                match &self.selection_session {
+                    Some(session) => airk_mcp::remote::scoped_scope_setup_failure(
+                        &session.scope(),
+                        ReadAttemptExpired.code(),
+                        true,
+                        None,
+                    ),
+                    None => airk_mcp::response::evidence_failure(&ReadAttemptExpired.error()),
+                }
+            };
             let waiting = match self.state_waiters.clone().try_acquire_owned() {
                 Ok(waiting) => waiting,
                 Err(tokio::sync::TryAcquireError::Closed) => return Ok(query_admission_closed()),
@@ -1311,18 +1235,18 @@ impl Backend {
             let queue_expires = source_expires
                 .unwrap_or_else(|| Instant::now() + Duration::from_secs(2))
                 .min(Instant::now() + Duration::from_secs(2));
-            status_timing::mark("member_channel_wait_started", index);
             let waited = tokio::select! {
                 biased;
                 _ = self.status.when_closed() => return Ok(query_admission_closed()),
-                state = tokio::time::timeout_at(
-                    tokio::time::Instant::from_std(queue_expires), self.state.acquire(airk_host::service_resource_policy::query_concurrency(&self.root)),
-                ) => state,
+                state = during_read_setup(&context, tokio::time::timeout_at(
+                    tokio::time::Instant::from_std(queue_expires),
+                    self.state.acquire(airk_host::service_resource_policy::query_concurrency(&self.root)),
+                )) => state,
             };
-            status_timing::mark("member_channel_wait_finished", index);
             let mut state = match waited {
-                Ok(state) => state,
-                Err(_) => {
+                None => return Ok(setup_expired()),
+                Some(Ok(state)) => state,
+                Some(Err(_)) => {
                     return Ok(
                         if source_expires.is_some_and(|until| Instant::now() >= until) {
                             source_scope_superseded()
@@ -1367,27 +1291,31 @@ impl Backend {
                     .unwrap_or(airk_core::usage::ClientFamily::Unknown);
                 let single_index_status =
                     tool == "airk_status" && matches!(operation, ChildOperation::Tool);
-                let connected = if let Some(session) = &self.selection_session {
-                    Connection::connect_selection(
-                        &self.root,
-                        self.project,
-                        client,
-                        &self.status,
-                        ticket,
-                        session,
-                        single_index_status,
-                    )
-                    .await
-                } else {
-                    Connection::connect_frontend(
-                        &self.root,
-                        self.project,
-                        client,
-                        &self.status,
-                        ticket,
-                        tool == "airk_diagnostics",
-                    )
-                    .await
+                let connect = async {
+                    if let Some(session) = &self.selection_session {
+                        Connection::connect_selection(
+                            &self.root,
+                            self.project,
+                            client,
+                            &self.status,
+                            ticket,
+                            session,
+                            single_index_status,
+                        )
+                        .await
+                    } else {
+                        Connection::connect_frontend(
+                            &self.root,
+                            self.project,
+                            client,
+                            &self.status,
+                            ticket,
+                        )
+                        .await
+                    }
+                };
+                let Some(connected) = during_read_setup(&context, connect).await else {
+                    return Ok(setup_expired());
                 };
                 if source_expires.is_some_and(|until| Instant::now() >= until)
                     || observed
@@ -1400,13 +1328,6 @@ impl Backend {
                     Ok(connection) => connection,
                     Err(error) if error.is::<RetiredRequest>() => {
                         return Ok(source_scope_superseded());
-                    }
-                    Err(_) if tool == "airk_diagnostics" && !self.scoped() => {
-                        return Ok(airk_supervisor::runtime_metadata::unavailable(
-                            &self.root,
-                            self.project,
-                        )
-                        .await);
                     }
                     Err(error) => {
                         if let Some(session) = &self.selection_session {
@@ -1487,7 +1408,6 @@ impl Backend {
                 Ok(permit) => permit,
                 Err(_) => return Ok(source_scope_superseded()),
             };
-            status_timing::mark("member_query_started", index);
             let result = match operation {
                 ChildOperation::Native(request) => {
                     connection.read_native_with_context(request, context).await
@@ -1497,14 +1417,7 @@ impl Backend {
                         .call_with_read_context(tool, arguments, context)
                         .await
                 }
-                ChildOperation::CombinedTool(allowance) => {
-                    execute_ready_member(context, allowance, |ctx| {
-                        connection.call_with_read_context(tool, arguments, ctx)
-                    })
-                    .await
-                }
             };
-            status_timing::mark("member_query_finished", index);
             if result.is_ok() {
                 let receipt = connection.status_receipt();
                 state.status_receipt = receipt;
@@ -1537,40 +1450,6 @@ pub(crate) fn source_tools(root: PathBuf, project: ProjectBinding) -> Arc<Backen
         latest_source: std::sync::Mutex::new(None),
         status: Arc::new(StatusOwner::default()),
         client: std::sync::Mutex::new(airk_core::usage::ClientFamily::Cli),
-        selection_session: None,
-    })
-}
-
-/// Installed frontends use the elected broker and direct project transport.
-/// They never initialize a local Kernel if installation, policy or health fails.
-pub async fn bridge_installed(
-    root: &Path,
-    project: airk_core::service::ProjectBinding,
-) -> Result<()> {
-    bridge(
-        airk_installer::runtime_install::installed_control(root).await?,
-        project,
-    )
-    .await
-}
-
-pub async fn bridge(root: PathBuf, project: ProjectBinding) -> Result<()> {
-    airk_mcp::remote::serve(tools(root, project)).await
-}
-
-pub(crate) fn source_tools_owned(
-    root: PathBuf,
-    project: ProjectBinding,
-    status: Arc<StatusOwner>,
-) -> Arc<Backend> {
-    Arc::new(Backend {
-        root,
-        project,
-        state: ChannelPool::default(),
-        state_waiters: Arc::new(tokio::sync::Semaphore::new(128)),
-        client: std::sync::Mutex::new(airk_core::usage::ClientFamily::Unknown),
-        latest_source: std::sync::Mutex::new(None),
-        status,
         selection_session: None,
     })
 }
@@ -1611,47 +1490,6 @@ pub fn selection_tools(
 
 #[cfg(test)]
 mod tests {
-    #[tokio::test(start_paused = true)]
-    async fn ready_member_charges_execution_after_waiting_and_times_out_at_the_parent() -> Result<()>
-    {
-        use airk_mcp::read_attempt::ReadAttemptContext;
-        use tokio::time::Instant as Timer;
-        let start = Timer::now();
-        let parent = start + Duration::from_secs(5);
-        let context = ReadAttemptContext::new(parent.into_std(), Default::default());
-        tokio::time::advance(Duration::from_secs(3)).await;
-        let result = execute_ready_member(
-            context.clone(),
-            Duration::from_millis(100),
-            |ctx| async move {
-                assert_eq!(
-                    ctx.deadline(),
-                    (start + Duration::from_millis(3100)).into_std()
-                );
-                Ok(17)
-            },
-        )
-        .await?;
-        assert_eq!(result, 17);
-        let held =
-            execute_ready_member(context.clone(), Duration::from_secs(3), |ctx| async move {
-                assert_eq!(ctx.deadline(), parent.into_std());
-                std::future::pending::<Result<usize>>().await
-            })
-            .await
-            .unwrap_err();
-        assert!(held.is::<MemberExecutionExpired>());
-        let later = execute_ready_member(
-            context,
-            Duration::from_secs(1),
-            |_| -> std::future::Ready<Result<usize>> { panic!("late member must not start") },
-        )
-        .await
-        .unwrap_err();
-        assert!(later.is::<MemberExecutionExpired>());
-        Ok(())
-    }
-
     #[test]
     fn status_cache_is_success_only_expires_at_five_seconds_and_fences_recreated_registries() {
         let scope = airk_core::identity::Incarnation::from_bytes([1; 16]);
@@ -1714,32 +1552,17 @@ mod tests {
         );
     }
     #[tokio::test]
-    async fn status_without_a_service_returns_unknown_counts_and_never_creates_an_index()
-    -> anyhow::Result<()> {
+    async fn status_without_a_registered_scope_never_creates_an_index() -> anyhow::Result<()> {
         let control = airk_host::test_support::tempdir()?;
         let project = "ab".repeat(32).parse()?;
         let backend = super::tools(control.path().into(), project);
-        let reply = backend
-            .call(
-                "airk_diagnostics".into(),
-                serde_json::json!({"response_mode":"full"})
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-            )
-            .await?;
-        assert_ne!(reply["isError"], true);
-        let status: serde_json::Value =
-            serde_json::from_str(reply["content"][0]["text"].as_str().unwrap())?;
-        assert_eq!(status["index_state"], "unavailable");
-        assert!(status["publication"].is_null());
-        assert!(status["files"].is_null());
-        assert!(status["runtime"]["service"].is_null());
-        assert!(
-            !status["work"]["failed_observations"]
-                .as_array()
-                .unwrap()
-                .is_empty()
+        let error = backend
+            .call("airk_status".into(), Default::default())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.root_cause().to_string(),
+            "registered status scope unavailable"
         );
         assert!(std::fs::read_dir(control.path())?.next().is_none());
         let invalid = backend
@@ -1961,7 +1784,6 @@ mod tests {
             authorized_until: now + Duration::from_secs(55),
             last_finished: now,
             healthy: true,
-            scoped: false,
             read_scope: None,
             read_attempt_supported: false,
             status_receipt: Default::default(),
@@ -2029,7 +1851,7 @@ mod selection_session_tests {
         )?;
         let body = backend
             .call(
-                "airk_search".into(),
+                "fixture_worker_query".into(),
                 json!({"query":"pin"}).as_object().unwrap().clone(),
             )
             .await?;
@@ -2076,11 +1898,13 @@ mod selection_session_tests {
                 }),
             },
         )?;
-        let unified = crate::tool_call::project_backend(backend, project.to_string(), "fixture")?;
         let started = tokio::time::Instant::now();
-        let reply = unified
-            .call("airk_status".into(), Default::default())
-            .await?;
+        let reply = airk_mcp::unified::observe_index_status(
+            backend.clone(),
+            project,
+            airk_mcp::read_attempt::ReadAttemptContext::for_tool("airk_status", Default::default()),
+        )
+        .await?;
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(tokio::time::Instant::now(), started);
         assert_eq!(reply["isError"], false);
@@ -2104,10 +1928,14 @@ mod selection_session_tests {
             })
         );
 
-        let search = unified
-            .call(
-                "airk_search".into(),
-                json!({"query":"pin"}).as_object().unwrap().clone(),
+        let evidence = backend
+            .call_native_with_context(
+                airk_core::native_reads::NativeRead::Settings {
+                    view: airk_core::native_reads::SettingsView::Roots,
+                    cursor: None,
+                    max_bytes: 20 << 10,
+                },
+                airk_mcp::read_attempt::ReadAttemptContext::for_tool("", Default::default()),
             )
             .await?;
         assert_eq!(
@@ -2115,9 +1943,9 @@ mod selection_session_tests {
             3,
             "evidence still retries memory admission"
         );
-        assert_eq!(search["isError"], true);
+        assert_eq!(evidence["isError"], true);
         assert_eq!(
-            search["structuredContent"]["error"]["code"],
+            evidence["structuredContent"]["error"]["code"],
             "scoped_connection_unavailable"
         );
         Ok(())
@@ -2159,13 +1987,12 @@ mod selection_session_tests {
             JobKind::Index,
             Instant::now(),
         )?;
-        let reserved = resources.snapshot().memory_reserved_bytes;
         resources.reconfigure(ResourceConfiguration {
-            memory_bytes: Some(reserved),
+            memory_bytes: Some(1 << 30),
             ..config.clone()
         })?;
         let full = resources.snapshot();
-        assert_eq!(full.memory_limit_bytes, full.memory_reserved_bytes);
+        assert_eq!(full.memory_limit_bytes, 1 << 30);
         assert_eq!(
             (
                 full.resident_workers,
@@ -2228,11 +2055,17 @@ mod selection_session_tests {
                 }),
             },
         )?;
-        let unified =
-            crate::tool_call::project_backend(backend, identity.project.to_string(), "fixture")?;
-        let waiting = unified
-            .call("airk_status".into(), Default::default())
-            .await?;
+        let status = || {
+            airk_mcp::unified::observe_index_status(
+                backend.clone(),
+                identity.project,
+                airk_mcp::read_attempt::ReadAttemptContext::for_tool(
+                    "airk_status",
+                    Default::default(),
+                ),
+            )
+        };
+        let waiting = status().await?;
         assert_eq!(waiting["isError"], false);
         assert_eq!(waiting["structuredContent"]["index_state"], "unknown");
         assert_eq!(
@@ -2276,10 +2109,7 @@ mod selection_session_tests {
         };
         resources.lock().unwrap().reconfigure(config)?;
         let (response, ()) = tokio::time::timeout(Duration::from_secs(3), async {
-            tokio::try_join!(
-                unified.call("airk_status".into(), Default::default()),
-                worker
-            )
+            tokio::try_join!(status(), worker)
         })
         .await??;
         assert_eq!(response["isError"], false);
@@ -2293,7 +2123,186 @@ mod selection_session_tests {
         Ok(())
     }
 
-    async fn selection_unified_setup_case(tool: &str) -> Result<()> {
+    /// The selected connector is the only part of setup that this fixture holds.
+    /// An ended read returns the real channel before a query can be submitted.
+    #[tokio::test(start_paused = true)]
+    async fn scoped_connection_setup_releases_its_channel_at_read_end() -> Result<()> {
+        use airk_mcp::read_attempt::ReadAttemptContext;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::time::Instant as Timer;
+
+        let root = airk_host::test_support::tempdir()?;
+        for cancel in [false, true] {
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let started = entered.clone();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let counted = calls.clone();
+            let index_id = "idx_01010101010101010101010101010101"
+                .parse::<airk_core::index_catalog::IndexId>()?;
+            let backend = selection_tools(
+                root.path().into(),
+                "44".repeat(32).parse()?,
+                SelectionSession {
+                    log_setup_failure: Arc::new(|_| {}),
+                    window_selection: serde_json::from_value(json!({
+                        "namespace": "0a".repeat(16), "expected_catalog_revision": 12,
+                        "index_ids": [index_id], "project_ids": [],
+                    }))?,
+                    scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
+                    index_id,
+                    connect: Arc::new(move || {
+                        let attempt = counted.fetch_add(1, Ordering::SeqCst);
+                        started.notify_one();
+                        Box::pin(async move {
+                            if attempt == 0 {
+                                std::future::pending().await
+                            } else {
+                                Err(ConnectionSetupPending::ResidentMemoryBudget.into())
+                            }
+                        })
+                    }),
+                },
+            )?;
+            let start = Timer::now();
+            let context = ReadAttemptContext::new(
+                (start + Duration::from_secs(3)).into_std(),
+                Default::default(),
+            );
+            let call = backend.call_bound(
+                "airk_status".into(),
+                Default::default(),
+                None,
+                None,
+                ChildOperation::Tool,
+                Some(context.clone()),
+            );
+            let end = async {
+                entered.notified().await;
+                if cancel {
+                    context.cancellation().cancel();
+                }
+            };
+            let (reply, ()) = tokio::join!(call, end);
+            let reply = reply?;
+            assert_eq!(
+                reply["structuredContent"]["error"]["code"],
+                "read_attempt_expired"
+            );
+            assert_eq!(
+                reply["structuredContent"]["error"]["query_submitted"],
+                false
+            );
+            assert_eq!(reply["structuredContent"]["error"]["retryable"], true);
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            let elapsed = Timer::now() - start;
+            if cancel {
+                assert_eq!(elapsed, Duration::ZERO);
+            } else {
+                assert!((Duration::from_secs(3)..Duration::from_millis(3010)).contains(&elapsed));
+            }
+
+            // A capacity of one proves that the first call returned its permit,
+            // even though the pool has spare physical slots.
+            drop(tokio::time::timeout(Duration::from_secs(1), backend.state.acquire(1)).await?);
+            let next = backend
+                .call("airk_status".into(), Default::default())
+                .await?;
+            assert_eq!(next["isError"], false);
+            assert_eq!(
+                next["structuredContent"]["index_error"]["code"],
+                "memory_budget"
+            );
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
+        }
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_setup_budget_expiry_distinguishes_registry_and_other_setup_causes() -> Result<()> {
+        use airk_mcp::read_attempt::ReadAttemptContext;
+        use airk_store::service::registry::SavedScopeExpired;
+        use tokio::time::Instant as Timer;
+
+        let root = airk_host::test_support::tempdir()?;
+        for (registry, expected_code, expected_log) in [
+            (
+                Some(true),
+                "registry_busy",
+                "scoped_connect_registry_observation_expired_os_none",
+            ),
+            (
+                Some(false),
+                "scoped_connection_unavailable",
+                "scoped_connect_catalog_connection_busy_os_none",
+            ),
+            (
+                None,
+                "scoped_connection_unavailable",
+                "scoped_connect_setup_deadline_os_none",
+            ),
+        ] {
+            let index_id = "idx_01010101010101010101010101010101"
+                .parse::<airk_core::index_catalog::IndexId>()?;
+            let logged = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let captured = logged.clone();
+            let backend = selection_tools(
+                root.path().into(),
+                "44".repeat(32).parse()?,
+                SelectionSession {
+                    log_setup_failure: Arc::new(move |code| {
+                        captured.lock().unwrap().push(code.to_owned())
+                    }),
+                    window_selection: serde_json::from_value(json!({
+                        "namespace": "0a".repeat(16), "expected_catalog_revision": 12,
+                        "index_ids": [index_id], "project_ids": [],
+                    }))?,
+                    scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
+                    index_id,
+                    connect: Arc::new(move || {
+                        Box::pin(async move {
+                            let Some(registry) = registry else {
+                                return std::future::pending().await;
+                            };
+                            tokio::time::sleep(Duration::from_secs(15)).await;
+                            if registry {
+                                Err(SavedScopeExpired.into())
+                            } else {
+                                Err(ConnectionSetupPending::Queue.into())
+                            }
+                        })
+                    }),
+                },
+            )?;
+            let start = Timer::now();
+            let context = ReadAttemptContext::new(
+                (start + Duration::from_secs(60)).into_std(),
+                Default::default(),
+            );
+            let reply = backend
+                .call_bound(
+                    "airk_status".into(),
+                    Default::default(),
+                    None,
+                    None,
+                    ChildOperation::Tool,
+                    Some(context),
+                )
+                .await?;
+            let error = &reply["structuredContent"]["error"];
+            assert_eq!(error["code"], expected_code);
+            assert_eq!(error["retryable"], true);
+            assert_eq!(error["query_submitted"], false);
+            assert_eq!(logged.lock().unwrap().as_slice(), [expected_log]);
+            assert!(
+                (Duration::from_secs(30)..Duration::from_millis(30010))
+                    .contains(&(Timer::now() - start))
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn private_index_status_preserves_native_setup_refusal() -> Result<()> {
         let root = airk_host::test_support::tempdir()?;
         let selection = serde_json::from_value(json!({
             "namespace": "0a".repeat(16), "expected_catalog_revision": 12,
@@ -2317,33 +2326,25 @@ mod selection_session_tests {
                 }),
             },
         )?;
-        let arguments = if tool.ends_with("help") {
-            json!({"tool":"airk_search"})
-        } else {
-            json!({})
-        };
         let expected = backend
-            .call(tool.into(), arguments.as_object().unwrap().clone())
+            .call(
+                "airk_status".into(),
+                json!({"response_mode":"full"}).as_object().unwrap().clone(),
+            )
             .await?;
         assert_eq!(expected["isError"], true, "{expected}");
         let requested = expected["structuredContent"]["requested_scope"]["selection"].clone();
         assert_eq!(requested["scope_identity"], "5c".repeat(32));
         assert!(requested.get("window_scope_selection").is_some());
-        let unified = airk_mcp::unified::Unified::new(
-            vec![airk_mcp::unified::Project {
-                binding: project.to_string(),
-                name: "selected".into(),
-                collection: "fixture".into(),
-                backend,
-            }],
-            Some(project.to_string()),
-        )?;
-        let actual = unified
-            .call(tool.into(), arguments.as_object().unwrap().clone())
-            .await?;
+        let actual = airk_mcp::unified::observe_index_status(
+            backend.clone(),
+            project,
+            airk_mcp::read_attempt::ReadAttemptContext::for_tool("airk_status", Default::default()),
+        )
+        .await?;
         assert_eq!(
             actual, expected,
-            "single-index selection must preserve the complete native result for {tool}"
+            "single-index selection must preserve the complete private status refusal"
         );
         assert_eq!(
             calls.load(std::sync::atomic::Ordering::SeqCst),
@@ -2351,23 +2352,6 @@ mod selection_session_tests {
             "one connector invocation per native call; no static help or replay"
         );
         Ok(())
-    }
-
-    #[tokio::test]
-    async fn selection_unified_help_preserves_native_setup_refusal() -> Result<()> {
-        selection_unified_setup_case("airk_help").await
-    }
-    #[tokio::test]
-    async fn selection_unified_status_preserves_native_setup_refusal() -> Result<()> {
-        selection_unified_setup_case("airk_status").await
-    }
-    #[tokio::test]
-    async fn selection_unified_diagnostics_preserves_native_setup_refusal() -> Result<()> {
-        selection_unified_setup_case("airk_diagnostics").await
-    }
-    #[tokio::test]
-    async fn selection_unified_parse_preserves_native_setup_refusal() -> Result<()> {
-        selection_unified_setup_case("airk_parse").await
     }
 
     #[test]
@@ -2460,7 +2444,7 @@ mod selection_session_tests {
             refusal["structuredContent"]["error"],
             json!({
                 "code": "worker_start_exhausted",
-                "message": "Review the project worker startup log, then use Restart project to retry.",
+                "message": "Restore access to the folder and its index storage, then use Restart project to retry. If the worker still fails to start, review its startup log.",
                 "retryable": false,
                 "query_submitted": false,
             })
@@ -2690,7 +2674,11 @@ mod source_observation_tests {
         }
         let mut pending: Vec<_> = (0..128)
             .map(|_| {
-                Box::pin(backend.call_observed("airk_read_file".into(), Default::default(), scope))
+                Box::pin(backend.call_observed(
+                    "fixture_worker_query".into(),
+                    Default::default(),
+                    scope,
+                ))
             })
             .collect();
         let mut context = std::task::Context::from_waker(std::task::Waker::noop());
@@ -2699,7 +2687,7 @@ mod source_observation_tests {
         }
         assert_eq!(backend.state_waiters.available_permits(), 0);
         let refused = backend
-            .call_observed("airk_read_file".into(), Default::default(), scope)
+            .call_observed("fixture_worker_query".into(), Default::default(), scope)
             .await?;
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(
@@ -2910,8 +2898,9 @@ mod source_brokerage_ipc_tests {
         let counted = queries.clone();
         let began = query_began.clone();
         let release = query_release.clone();
-        let receipt: airk_mcp::response::StatusReceipt =
-            serde_json::from_value(serde_json::json!({"freshness":"ef".repeat(32)}))?;
+        let receipt: airk_mcp::response::StatusReceipt = serde_json::from_value(
+            serde_json::json!({"schema":"airk.status.receipt/2","freshness":"ef".repeat(32)}),
+        )?;
         let received_receipts = Arc::new(std::sync::Mutex::new(Vec::new()));
         let recorded_receipts = received_receipts.clone();
         let received_options = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -2943,7 +2932,8 @@ mod source_brokerage_ipc_tests {
                 }
                 // Distinct wire fixtures exercise the owner's rendering key;
                 // native response-policy tests establish the real generation rule.
-                let mut rendered = serde_json::json!({"index_state":"available","publication":{"token":"original-query"}});
+                let mut rendered = serde_json::json!({"index_state":"available","publication":{"token":"original-query"},
+                    "freshness":{"describes":"folder","state":"unknown","reason":"watch_gap","checked_unix_ms":1}});
                 if render_options
                     && query
                         .arguments
@@ -3030,7 +3020,7 @@ mod source_brokerage_ipc_tests {
         let backend = source_tools(root.clone(), old.project);
         backend.status.source_scope(old); // actual RootNative selector binds the shared owner before dispatch
         let first = backend
-            .call_observed("airk_diagnostics".into(), Default::default(), old)
+            .call_observed("fixture_worker_query".into(), Default::default(), old)
             .await?;
         assert_eq!(body(&first)?["index_state"], "available");
         peer.broker.await??; // No broker remains; a known stale channel must not hide that fact.
@@ -3044,11 +3034,20 @@ mod source_brokerage_ipc_tests {
         }
         backend.status.source_scope(fence(3, 11));
         let second = backend
-            .call_observed("airk_diagnostics".into(), Default::default(), fence(3, 11))
+            .call_observed(
+                "fixture_worker_query".into(),
+                Default::default(),
+                fence(3, 11),
+            )
             .await?;
+        assert_eq!(second["isError"], true, "{second}");
+        let refused = body(&second)?;
+        assert_eq!(refused["error"]["code"], "direct_query_setup");
+        assert_eq!(refused["error"]["query_submitted"], false);
         assert!(
-            body(&second)?["publication"].is_null(),
-            "fresh brokerage failure must not report retained old publication"
+            !refused
+                .as_object()
+                .is_some_and(|body| body.contains_key("publication"))
         );
         assert_eq!(
             backend.state.lock().await.status_receipt,
@@ -3073,7 +3072,8 @@ mod source_brokerage_ipc_tests {
         let peer = peer(&root, old, 1, false, true)?;
         let backend = source_tools(root.clone(), old.project);
         backend.status.source_scope(old); // actual RootNative selector binds the shared owner before dispatch
-        let mut request = backend.call_observed("airk_read_file".into(), Default::default(), old);
+        let mut request =
+            backend.call_observed("fixture_worker_query".into(), Default::default(), old);
         tokio::select! { _=peer.query_began.notified()=>{}, result=&mut request=>anyhow::bail!("query did not block: {result:?}") }
         assert!(backend.accept_source_fence(fence(2, 10)));
         backend.status.source_scope(fence(2, 10));
@@ -3458,7 +3458,7 @@ mod source_brokerage_ipc_tests {
                 .await?;
             } else {
                 backend
-                    .call_observed("airk_read_file".into(), Default::default(), old)
+                    .call_observed("fixture_worker_query".into(), Default::default(), old)
                     .await?;
             }
             peer.broker.await??;
@@ -3486,13 +3486,13 @@ mod source_brokerage_ipc_tests {
             let _result = if pinned {
                 airk_mcp::remote::RemoteTools::call(
                     &*backend,
-                    "airk_diagnostics".into(),
+                    "fixture_worker_query".into(),
                     Default::default(),
                 )
                 .await
             } else {
                 backend
-                    .call_observed("airk_read_file".into(), Default::default(), old)
+                    .call_observed("fixture_worker_query".into(), Default::default(), old)
                     .await
             };
             assert_eq!(

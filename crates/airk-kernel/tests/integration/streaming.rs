@@ -84,21 +84,14 @@ fn catalogs_are_compact_sources_deduplicate_and_file_reads_are_lazy() -> Result<
 }
 
 #[test]
-fn quota_failure_preserves_published_evidence_and_orphans_are_reclaimed() -> Result<()> {
+fn quota_failure_preserves_published_evidence_until_update_can_resume() -> Result<()> {
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     fs::write(root.path().join("a.rs"), "fn previous_fact() {}\n")?;
     let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
-    // This fixture exercises explicit orphan reclamation after a manual failure.
     kernel.index()?;
     let generation = kernel.status()?.generation;
     let quota = Quota::open(data.path())?;
-    let orphan = data
-        .path()
-        .join("collections-1.2/default/objects/models")
-        .join("f".repeat(64));
-    fs::create_dir_all(orphan.parent().unwrap())?;
-    fs::write(&orphan, b"abandoned model fixture")?;
     let before = quota.status()?;
     let mut policy = QuotaPolicy::default();
     let existing = &before.collections["default"];
@@ -129,8 +122,6 @@ fn quota_failure_preserves_published_evidence_and_orphans_are_reclaimed() -> Res
     let after = quota.status()?;
     assert!(after.active_reservations >= before.active_reservations);
     assert!(after.collections["default"].used_bytes <= collection_limit);
-    assert_eq!(kernel.maintain_current()?.removed_files, 1);
-    assert!(!orphan.exists());
     quota.configure(QuotaPolicy::default())?;
     kernel.index()?;
     assert!(kernel.status()?.generation > generation);

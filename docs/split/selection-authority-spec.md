@@ -585,8 +585,8 @@ These maps are in memory [V `:288-290`, built in `new` `:417-419`].
 
 ### 3.5 Read restriction (Q1 decided: at least one project, F5)
 
-(1.8.34, U103) Q1 is unchanged. Index setup now creates an index set for
-every new index, so a lone index is selectable through that set.
+(1.10) Index setup creates no group. The one evidence interface reads a folder
+by itself. A read of a saved selection, described here, still needs a group.
 
 - Reads require at least one selected project. This fails closed, consistent
   with `Membership.scope`'s "Empty means no authority, never all sources"

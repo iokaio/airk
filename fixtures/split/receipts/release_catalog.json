@@ -1,16 +1,27 @@
 {
  "schema": "airk.split-fixture.receipts/1",
  "validator": "release_catalog",
- "contract": "docs/split/contracts.md §9: 4 native targets + 1 universal VSIX + installers; counts are reviewed from this fixture",
+ "contract": "docs/drastically-simplify/installation-and-migration.md: per target one pair, VSIX, installer and portable ZIP; counts are reviewed from this fixture",
  "base": {
   "schema": "airk-release-catalog/1",
-  "package_version": "1.9.0",
+  "package_version": "1.10.0",
   "channel": "stable",
   "commit": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
   "tree": "7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e",
-  "producer": {"run_id": "1001", "attempt": "1"},
-  "release": {"run_id": "2002", "attempt": "1"},
-  "native_targets": ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"],
+  "producer": {
+   "run_id": "1001",
+   "attempt": "1"
+  },
+  "release": {
+   "run_id": "2002",
+   "attempt": "1"
+  },
+  "native_targets": [
+   "aarch64-apple-darwin",
+   "x86_64-apple-darwin",
+   "x86_64-pc-windows-msvc",
+   "x86_64-unknown-linux-gnu"
+  ],
   "producer_artifacts": [
    "airk-native-aarch64-apple-darwin-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-1001-1",
    "airk-native-x86_64-apple-darwin-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-1001-1",
@@ -20,64 +31,338 @@
   ],
   "release_inputs": [
    "airk-signed-native-aarch64-apple-darwin-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
-   "airk-signed-native-x86_64-apple-darwin-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
-   "airk-signed-native-x86_64-pc-windows-msvc-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
-   "airk-native-x86_64-unknown-linux-gnu-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
    "airk-source-aarch64-apple-darwin-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
+   "airk-installer-aarch64-apple-darwin-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
+   "airk-vsix-aarch64-apple-darwin-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
+   "airk-portable-aarch64-apple-darwin-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
+   "airk-signed-native-x86_64-apple-darwin-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
    "airk-source-x86_64-apple-darwin-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
+   "airk-installer-x86_64-apple-darwin-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
+   "airk-vsix-x86_64-apple-darwin-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
+   "airk-portable-x86_64-apple-darwin-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
+   "airk-signed-native-x86_64-pc-windows-msvc-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
    "airk-source-x86_64-pc-windows-msvc-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
+   "airk-installer-x86_64-pc-windows-msvc-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
+   "airk-vsix-x86_64-pc-windows-msvc-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
+   "airk-portable-x86_64-pc-windows-msvc-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
+   "airk-native-x86_64-unknown-linux-gnu-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
    "airk-source-x86_64-unknown-linux-gnu-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
-   "airk-vsix-universal-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002"
+   "airk-installer-x86_64-unknown-linux-gnu-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
+   "airk-vsix-x86_64-unknown-linux-gnu-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002",
+   "airk-portable-x86_64-unknown-linux-gnu-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002"
   ],
   "assets": {
-   "airk-1.9.0-aarch64-apple-darwin.zip": "1111111111111111111111111111111111111111111111111111111111111111",
-   "airk-1.9.0-aarch64-apple-darwin.native-manifest.json": "2222222222222222222222222222222222222222222222222222222222222222",
-   "airk-1.9.0-x86_64-apple-darwin.zip": "3333333333333333333333333333333333333333333333333333333333333333",
-   "airk-1.9.0-x86_64-apple-darwin.native-manifest.json": "4444444444444444444444444444444444444444444444444444444444444444",
-   "airk-1.9.0-x86_64-pc-windows-msvc.zip": "5555555555555555555555555555555555555555555555555555555555555555",
-   "airk-1.9.0-x86_64-pc-windows-msvc.native-manifest.json": "6666666666666666666666666666666666666666666666666666666666666666",
-   "airk-1.9.0-x86_64-unknown-linux-gnu.zip": "7777777777777777777777777777777777777777777777777777777777777777",
-   "airk-1.9.0-x86_64-unknown-linux-gnu.native-manifest.json": "8888888888888888888888888888888888888888888888888888888888888888",
-   "airk-1.9.0.vsix": "9999999999999999999999999999999999999999999999999999999999999999",
-   "airk-1.9.0.vsix-manifest.json": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-   "airk-1.9.0-aarch64-apple-darwin-installer.dmg": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-   "airk-1.9.0-aarch64-apple-darwin-installer.manifest.json": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-   "airk-1.9.0-x86_64-apple-darwin-installer.dmg": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-   "airk-1.9.0-x86_64-apple-darwin-installer.manifest.json": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-   "airk-1.9.0-x86_64-pc-windows-msvc-installer.exe": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-   "airk-1.9.0-x86_64-pc-windows-msvc-installer.manifest.json": "0101010101010101010101010101010101010101010101010101010101010101",
-   "airk-1.9.0-x86_64-unknown-linux-gnu-installer.tar.gz": "0202020202020202020202020202020202020202020202020202020202020202",
-   "airk-1.9.0-x86_64-unknown-linux-gnu-installer.manifest.json": "0303030303030303030303030303030303030303030303030303030303030303"
+   "airk-1.10.0-aarch64-apple-darwin.zip": "1111111111111111111111111111111111111111111111111111111111111110",
+   "airk-1.10.0-aarch64-apple-darwin.native-manifest.json": "1111111111111111111111111111111111111111111111111111111111111111",
+   "airk-1.10.0-darwin-arm64.vsix": "1111111111111111111111111111111111111111111111111111111111111112",
+   "airk-1.10.0-darwin-arm64.vsix-manifest.json": "1111111111111111111111111111111111111111111111111111111111111113",
+   "airk-1.10.0-aarch64-apple-darwin-installer.dmg": "1111111111111111111111111111111111111111111111111111111111111114",
+   "airk-1.10.0-aarch64-apple-darwin-installer.manifest.json": "1111111111111111111111111111111111111111111111111111111111111115",
+   "airk-1.10.0-aarch64-apple-darwin-portable.zip": "1111111111111111111111111111111111111111111111111111111111111116",
+   "airk-1.10.0-aarch64-apple-darwin-portable.manifest.json": "1111111111111111111111111111111111111111111111111111111111111117",
+   "airk-1.10.0-x86_64-apple-darwin.zip": "2222222222222222222222222222222222222222222222222222222222222220",
+   "airk-1.10.0-x86_64-apple-darwin.native-manifest.json": "2222222222222222222222222222222222222222222222222222222222222221",
+   "airk-1.10.0-darwin-x64.vsix": "2222222222222222222222222222222222222222222222222222222222222222",
+   "airk-1.10.0-darwin-x64.vsix-manifest.json": "2222222222222222222222222222222222222222222222222222222222222223",
+   "airk-1.10.0-x86_64-apple-darwin-installer.dmg": "2222222222222222222222222222222222222222222222222222222222222224",
+   "airk-1.10.0-x86_64-apple-darwin-installer.manifest.json": "2222222222222222222222222222222222222222222222222222222222222225",
+   "airk-1.10.0-x86_64-apple-darwin-portable.zip": "2222222222222222222222222222222222222222222222222222222222222226",
+   "airk-1.10.0-x86_64-apple-darwin-portable.manifest.json": "2222222222222222222222222222222222222222222222222222222222222227",
+   "airk-1.10.0-x86_64-pc-windows-msvc.zip": "3333333333333333333333333333333333333333333333333333333333333330",
+   "airk-1.10.0-x86_64-pc-windows-msvc.native-manifest.json": "3333333333333333333333333333333333333333333333333333333333333331",
+   "airk-1.10.0-win32-x64.vsix": "3333333333333333333333333333333333333333333333333333333333333332",
+   "airk-1.10.0-win32-x64.vsix-manifest.json": "3333333333333333333333333333333333333333333333333333333333333333",
+   "airk-1.10.0-x86_64-pc-windows-msvc-installer.exe": "3333333333333333333333333333333333333333333333333333333333333334",
+   "airk-1.10.0-x86_64-pc-windows-msvc-installer.manifest.json": "3333333333333333333333333333333333333333333333333333333333333335",
+   "airk-1.10.0-x86_64-pc-windows-msvc-portable.zip": "3333333333333333333333333333333333333333333333333333333333333336",
+   "airk-1.10.0-x86_64-pc-windows-msvc-portable.manifest.json": "3333333333333333333333333333333333333333333333333333333333333337",
+   "airk-1.10.0-x86_64-unknown-linux-gnu.zip": "4444444444444444444444444444444444444444444444444444444444444440",
+   "airk-1.10.0-x86_64-unknown-linux-gnu.native-manifest.json": "4444444444444444444444444444444444444444444444444444444444444441",
+   "airk-1.10.0-linux-x64.vsix": "4444444444444444444444444444444444444444444444444444444444444442",
+   "airk-1.10.0-linux-x64.vsix-manifest.json": "4444444444444444444444444444444444444444444444444444444444444443",
+   "airk-1.10.0-x86_64-unknown-linux-gnu-installer.tar.gz": "4444444444444444444444444444444444444444444444444444444444444444",
+   "airk-1.10.0-x86_64-unknown-linux-gnu-installer.manifest.json": "4444444444444444444444444444444444444444444444444444444444444445",
+   "airk-1.10.0-x86_64-unknown-linux-gnu-portable.zip": "4444444444444444444444444444444444444444444444444444444444444446",
+   "airk-1.10.0-x86_64-unknown-linux-gnu-portable.manifest.json": "4444444444444444444444444444444444444444444444444444444444444447"
   }
  },
  "cases": [
-  {"name": "valid stable release", "expect": "ok"},
-  {"name": "valid preview release without installers", "set": [[["channel"], "preview"], [["assets"], {
-   "airk-1.9.0-aarch64-apple-darwin.zip": "1111111111111111111111111111111111111111111111111111111111111111",
-   "airk-1.9.0-aarch64-apple-darwin.native-manifest.json": "2222222222222222222222222222222222222222222222222222222222222222",
-   "airk-1.9.0-x86_64-apple-darwin.zip": "3333333333333333333333333333333333333333333333333333333333333333",
-   "airk-1.9.0-x86_64-apple-darwin.native-manifest.json": "4444444444444444444444444444444444444444444444444444444444444444",
-   "airk-1.9.0-x86_64-pc-windows-msvc.zip": "5555555555555555555555555555555555555555555555555555555555555555",
-   "airk-1.9.0-x86_64-pc-windows-msvc.native-manifest.json": "6666666666666666666666666666666666666666666666666666666666666666",
-   "airk-1.9.0-x86_64-unknown-linux-gnu.zip": "7777777777777777777777777777777777777777777777777777777777777777",
-   "airk-1.9.0-x86_64-unknown-linux-gnu.native-manifest.json": "8888888888888888888888888888888888888888888888888888888888888888",
-   "airk-1.9.0.vsix": "9999999999999999999999999999999999999999999999999999999999999999",
-   "airk-1.9.0.vsix-manifest.json": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]], "expect": "ok"},
-  {"name": "preview release with installers", "set": [[["channel"], "preview"]], "expect": "inventory_mismatch"},
-  {"name": "pre-split release record schema", "set": [[["schema"], "airk-github-release/1"]], "expect": "schema_mismatch"},
-  {"name": "unknown key", "set": [[["vsix_targets"], ["win32-x64"]]], "expect": "unknown_field"},
-  {"name": "unknown release-run key", "set": [[["release", "workflow_id"], 7]], "expect": "unknown_field"},
-  {"name": "missing release inputs", "delete": [["release_inputs"]], "expect": "missing_field"},
-  {"name": "uppercase asset digest", "set": [[["assets", "airk-1.9.0.vsix"], "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]], "expect": "digest_invalid"},
-  {"name": "uppercase commit", "set": [[["commit"], "C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0"]], "expect": "digest_invalid"},
-  {"name": "extra per-platform VSIX asset", "set": [[["assets", "airk-1.9.0-win32-x64.vsix"], "9999999999999999999999999999999999999999999999999999999999999999"]], "expect": "inventory_mismatch"},
-  {"name": "missing Windows installer", "delete": [["assets", "airk-1.9.0-x86_64-pc-windows-msvc-installer.exe"]], "expect": "inventory_mismatch"},
-  {"name": "only three native targets", "delete": [["native_targets", 3]], "expect": "inventory_mismatch"},
-  {"name": "per-target VSIX producer artifact", "set": [[["producer_artifacts", 4], "airk-vsix-x86_64-pc-windows-msvc-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-1001-1"]], "expect": "inventory_mismatch"},
-  {"name": "signed Linux release input", "set": [[["release_inputs", 3], "airk-signed-native-x86_64-unknown-linux-gnu-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002"]], "expect": "inventory_mismatch"},
-  {"name": "release input from another run", "set": [[["release_inputs", 8], "airk-vsix-universal-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2003"]], "expect": "inventory_mismatch"},
-  {"name": "duplicate release input", "set": [[["release_inputs", 8], "airk-source-x86_64-unknown-linux-gnu-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002"]], "expect": "value_invalid"},
-  {"name": "zero producer run id", "set": [[["producer", "run_id"], "0"]], "expect": "value_invalid"},
-  {"name": "unknown channel", "set": [[["channel"], "beta"]], "expect": "value_invalid"}
+  {
+   "name": "valid stable release",
+   "expect": "ok"
+  },
+  {
+   "name": "valid preview release",
+   "set": [
+    [
+     [
+      "channel"
+     ],
+     "preview"
+    ]
+   ],
+   "expect": "ok"
+  },
+  {
+   "name": "preview release without installers",
+   "set": [
+    [
+     [
+      "channel"
+     ],
+     "preview"
+    ]
+   ],
+   "expect": "inventory_mismatch",
+   "delete": [
+    [
+     "assets",
+     "airk-1.10.0-aarch64-apple-darwin-installer.dmg"
+    ],
+    [
+     "assets",
+     "airk-1.10.0-aarch64-apple-darwin-installer.manifest.json"
+    ],
+    [
+     "assets",
+     "airk-1.10.0-x86_64-apple-darwin-installer.dmg"
+    ],
+    [
+     "assets",
+     "airk-1.10.0-x86_64-apple-darwin-installer.manifest.json"
+    ],
+    [
+     "assets",
+     "airk-1.10.0-x86_64-pc-windows-msvc-installer.exe"
+    ],
+    [
+     "assets",
+     "airk-1.10.0-x86_64-pc-windows-msvc-installer.manifest.json"
+    ],
+    [
+     "assets",
+     "airk-1.10.0-x86_64-unknown-linux-gnu-installer.tar.gz"
+    ],
+    [
+     "assets",
+     "airk-1.10.0-x86_64-unknown-linux-gnu-installer.manifest.json"
+    ]
+   ]
+  },
+  {
+   "name": "pre-split release record schema",
+   "set": [
+    [
+     [
+      "schema"
+     ],
+     "airk-github-release/1"
+    ]
+   ],
+   "expect": "schema_mismatch"
+  },
+  {
+   "name": "unknown key",
+   "set": [
+    [
+     [
+      "vsix_targets"
+     ],
+     [
+      "win32-x64"
+     ]
+    ]
+   ],
+   "expect": "unknown_field"
+  },
+  {
+   "name": "unknown release-run key",
+   "set": [
+    [
+     [
+      "release",
+      "workflow_id"
+     ],
+     7
+    ]
+   ],
+   "expect": "unknown_field"
+  },
+  {
+   "name": "missing release inputs",
+   "delete": [
+    [
+     "release_inputs"
+    ]
+   ],
+   "expect": "missing_field"
+  },
+  {
+   "name": "uppercase asset digest",
+   "set": [
+    [
+     [
+      "assets",
+      "airk-1.10.0-win32-x64.vsix"
+     ],
+     "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    ]
+   ],
+   "expect": "digest_invalid"
+  },
+  {
+   "name": "uppercase commit",
+   "set": [
+    [
+     [
+      "commit"
+     ],
+     "C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0"
+    ]
+   ],
+   "expect": "digest_invalid"
+  },
+  {
+   "name": "platform independent VSIX asset",
+   "set": [
+    [
+     [
+      "assets",
+      "airk-1.10.0.vsix"
+     ],
+     "9999999999999999999999999999999999999999999999999999999999999999"
+    ]
+   ],
+   "expect": "inventory_mismatch"
+  },
+  {
+   "name": "missing Windows installer",
+   "delete": [
+    [
+     "assets",
+     "airk-1.10.0-x86_64-pc-windows-msvc-installer.exe"
+    ]
+   ],
+   "expect": "inventory_mismatch"
+  },
+  {
+   "name": "missing Linux VSIX",
+   "delete": [
+    [
+     "assets",
+     "airk-1.10.0-linux-x64.vsix"
+    ]
+   ],
+   "expect": "inventory_mismatch"
+  },
+  {
+   "name": "missing Intel portable ZIP",
+   "delete": [
+    [
+     "assets",
+     "airk-1.10.0-x86_64-apple-darwin-portable.zip"
+    ]
+   ],
+   "expect": "inventory_mismatch"
+  },
+  {
+   "name": "version before the twelve packages",
+   "set": [
+    [
+     [
+      "package_version"
+     ],
+     "1.9.200"
+    ]
+   ],
+   "expect": "value_invalid"
+  },
+  {
+   "name": "only three native targets",
+   "delete": [
+    [
+     "native_targets",
+     3
+    ]
+   ],
+   "expect": "inventory_mismatch"
+  },
+  {
+   "name": "per-target VSIX producer artifact",
+   "set": [
+    [
+     [
+      "producer_artifacts",
+      4
+     ],
+     "airk-vsix-x86_64-pc-windows-msvc-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-1001-1"
+    ]
+   ],
+   "expect": "inventory_mismatch"
+  },
+  {
+   "name": "signed Linux release input",
+   "set": [
+    [
+     [
+      "release_inputs",
+      15
+     ],
+     "airk-signed-native-x86_64-unknown-linux-gnu-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002"
+    ]
+   ],
+   "expect": "inventory_mismatch"
+  },
+  {
+   "name": "release input from another run",
+   "set": [
+    [
+     [
+      "release_inputs",
+      13
+     ],
+     "airk-vsix-x86_64-pc-windows-msvc-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2003"
+    ]
+   ],
+   "expect": "inventory_mismatch"
+  },
+  {
+   "name": "duplicate release input",
+   "set": [
+    [
+     [
+      "release_inputs",
+      13
+     ],
+     "airk-source-x86_64-unknown-linux-gnu-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0-2002"
+    ]
+   ],
+   "expect": "value_invalid"
+  },
+  {
+   "name": "zero producer run id",
+   "set": [
+    [
+     [
+      "producer",
+      "run_id"
+     ],
+     "0"
+    ]
+   ],
+   "expect": "value_invalid"
+  },
+  {
+   "name": "unknown channel",
+   "set": [
+    [
+     [
+      "channel"
+     ],
+     "beta"
+    ]
+   ],
+   "expect": "value_invalid"
+  }
  ]
 }

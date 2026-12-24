@@ -41,7 +41,7 @@ The public signing identities live in one reviewed file, `scripts/signing-identi
 
 ## Current split runtime signing contract
 
-The build receipt (schema 3) binds the `airksvc` service, the lightweight `airk` CLI, the sealed Admin assets and the embedded model smoke. On Mac both images stay under `AIRK.app/Contents/MacOS/`. Sign the tested runtime through `--runtime-dir`. Release signing verifies both images and their enclosing app, including the Developer ID, team, hardened runtime and timestamp. It then notarizes and staples the app and reseals the complete external inventories. The native payload includes the publisher licenses and provenance for MiniLM and gte. [Mac build guide](macos-build.md)
+The build receipt (schema 4) binds the `airksvc` service, the `airk` CLI and the sealed Admin assets. On Mac both images stay under `AIRK.app/Contents/MacOS/`. Sign the tested runtime through `--runtime-dir`. Release signing verifies both images and their enclosing app, including the Developer ID, team, hardened runtime and timestamp. It then notarizes and staples the app and reseals the complete external inventories. The payload includes the reviewed dependency notices. [Mac build guide](macos-build.md)
 
 ### Historical schema-1 layouts
 

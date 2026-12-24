@@ -1,18 +1,18 @@
 # AIRK command-line guide
 
-P7 adds explicit reviewed combined sessions, unique-index execution, shared
-budgets and complete member-qualified results. [Combined-read contracts](product/interfaces/combined-reads.md)
-record selectors, discovery, publication vectors, plan verification and the
-current qualification boundary. Legacy source bindings retain their one-index
-meaning. Use the actual connection catalog for supported inputs.
+`airk` is the command-line client for AIRK Service. Use it to add folders, build indexes, read evidence and configure MCP clients. The [CLI reference](cli-reference.md) is generated from the same parser as `airk <command> --help`.
 
-The 1.8.8 working build supplies optional [evidence guidance](product/interfaces/evidence-guidance.md)
-from returned metadata. Advice is bounded and inert; CLI/MCP/Workbench and
-complete/selected exports retain applicable reasons without additional reads.
+1. Install AIRK for your platform. [Installation](product/setup/service-installation.md)
+2. Verify the installation with `airk doctor`. Add one source folder with `airk folder add <path> --name <name>` and approve the review.
+3. Check readiness with `airk index status --in <name>`. Use `airk search <query> --in <name>` to find a known term in that folder.
+4. Use `airk read <path> --lines 10:24 --in <name>` to read a source range. A prior result's citation reference can be reopened with `airk read --ref <reference>` or checked with `airk verify <reference>`.
 
-Since split Phase 4, `airksvc` is the service only and `airk` is the command-line client. `airksvc` with no arguments starts the installed service in the background (through the `airk` installed beside it) or says it is already running; with any other arguments it says that `airksvc` takes no commands and reports whether the service is running. This guide explains how the `airk` commands fit together. The [CLI reference](cli-reference.md) documents every public command and option exactly as `airk <command> --help` prints them; it is generated from the parser, and a test keeps it current. [Running AIRK headless](headless-cli.md) maps each VS Code feature to its command.
+For search expressions, a 1.10 preview, pass the expression as one argument.
+For example, use `airk search --expr "'settlement date' NOT ext:.md" --in group:Payments`.
+Use either an expression or the plain query and its match, kind and filter
+options. See `airk help searching` for the expression syntax.
 
-`airk tools list` shows the wider native catalog. Standalone MCP clients use six read tools over loopback HTTP: `find_code`, `related_code`, `read_document`, `trail_query`, `read_work` and `airk_help`. Both interfaces respect the selected scope. The 1.8.14 client used HTTPS and historical `airk_<operation>` aliases. [CLI developer guide](product/interfaces/cli-developer-guide.md) · [MCP developer guide](product/interfaces/mcp-developer-guide.md)
+Use `airk group` to name scopes over folders and paths. Open the browser Workbench with `airk open workbench`. For agent setup, `airk mcp status` shows the endpoint and `airk mcp tools` lists the six agent tools over loopback HTTP. `airk mcp call` uses the same catalog under the named scope. `airk search` and `airk index status` use the service's typed owner reads. [Agent setup](product/setup/agent-integration.md) · [Running AIRK headless](headless-cli.md)
 
 ## Run commands with rk
 
@@ -60,26 +60,11 @@ To make that PATH change persistent, add the export to the startup file used by
 your shell. Setup preserves existing commands when it selects another alias
 or you choose no alias.
 
-Portable packages do not register PATH. From the extracted package's root:
+Portable packages leave PATH unchanged. From the extracted folder, run `.\rk.cmd` on Windows or `./rk` on Linux and macOS with `open`, `doctor`, `service stop`, `skills list`, `skills show NAME` or `skills guide CLIENT`. The launcher's `--help` displays the full CLI reference. Commands outside this list need an installed AIRK. [Use the portable ZIP](../installers/guide/installation.md#use-the-portable-zip)
 
-```powershell
-.\rk.cmd --help
-.\rk.cmd service status
-```
+## Earlier CLI contracts
 
-```sh
-# macOS or Linux
-./rk --help
-./rk service status
-```
-
-The portable shortcut selects its packaged matching client, including the app
-bundle layout on macOS. You can also invoke the canonical client directly:
-`.\runtime\airk.exe --help` on Windows, `./runtime/airk --help` on Linux,
-or `./runtime/AIRK.app/Contents/MacOS/airk --help` on macOS. CLI help works
-without starting the service; service commands still need their normal setup
-and runtime prerequisites. See [native installation](product/setup/service-installation.md)
-for setup, portable registration and recovery.
+The following sections describe the command line of earlier builds. For scripts moving to 1.10, use `airk help moving-to-1-10` and the [current reference](cli-reference.md).
 
 ## Complete read results in 1.8.7
 
@@ -136,7 +121,7 @@ P11a qualification and primary review passed. P11a is accepted for unpublished l
 
 For a known type/function, use compact `rk symbol` first, scoped `rk refs` for textual uses, and `rk read`/`context` to inspect a selected location. `rk outline` reads one file's structure in source order. Search remains useful for concepts and supplementary passages, with bounded same-publication definition pointers where available.
 
-`symbol` and `code-facts` keep exact matching by default; `--name-match suffix|contains` explicitly expands simple/qualified names case-sensitively. `--include-count` requests a qualified count, whose total can remain unknown under bounded scanning. `code-facts --path <file> --start-line N --end-line M` returns the facts whose own lines overlap that inclusive range (the definition containing a line, the calls inside a body); `--minimal` returns small rows with each fact's enclosing scope (`owner`) and states the file's path, content hash and provenance once. Search and refs accept indexed `--language`, `--evidence-kind code|document|configuration|unknown` and literal `--exclude-path-prefix`, applied before candidate ranking rather than to a tiny returned top-k.
+`symbol` and `code-facts` keep exact matching by default; `--name-match suffix|contains` explicitly expands simple/qualified names case-sensitively. `--include-count` requests a qualified count, whose total can remain unknown under bounded scanning. `code-facts --path <file> --start-line N --end-line M` returns the facts whose own lines overlap that inclusive range (the definition containing a line, the calls inside a body); `--minimal` returns small rows with each fact's enclosing scope (`owner`) and states the file's path, content hash and provenance once. Search and refs accept indexed `--language` and `--evidence-kind code|document|configuration|unknown`, applied before candidate ranking rather than to a tiny returned top-k.
 
 References add `--order index|path|code_first`, `--include-files`, `--include-count`, `--cursor`, `--limit` and `--max-bytes`. New selectors opt into a paged response; omitted selectors preserve the preceding response contract. Continue with the same identifier, scope, filters and ordering. File summaries count matching lines returned on this page, not every occurrence or every matching file. A too-small byte budget can produce an empty page with required bytes and a resumable cursor; terminal scan/absolute-record limits instead remain explicit coverage gaps. See the [developer guide](product/interfaces/cli-developer-guide.md#identifier-investigations-and-bounded-discovery) for the full contract and examples.
 
@@ -151,7 +136,7 @@ References add `--order index|path|code_first`, `--include-files`, `--include-co
 
 One **service** owns a control directory: its registry, job queue and worker
 processes. In the current catalog, an **index** has an independent native backing
-registration; a query **Project** groups reviewed source/path memberships from
+registration; a query **Project** is a saved group of reviewed folder rules from
 one or more indexes. A legacy lowercase **project** is the source/data/collection
 registration with a 64-character hexadecimal **binding**. These identities are
 not interchangeable.
@@ -165,7 +150,7 @@ There are two ways to reach a service:
 
 The working build activates authority-1 catalogs through the qualified native
 installer. New indexes require the catalog setup flow; `init` and `service register`
-cannot bypass it. Query Project membership and evidence grants are separate from
+cannot bypass it. Query Project rules are separate from
 creating an index. [Reviewed setup](product/setup/service-project-setup.md) describes those
 boundaries; [combined reads](product/interfaces/combined-reads.md) describes evidence selection.
 
@@ -195,10 +180,10 @@ complete library from one page. Current setup follows these separate steps:
    `{"catalog_index_setup_apply":{"draft":<exact returned draft>}}`.
    Keep the original draft and its request caller/key for
    `catalog_index_setup_receipt`; uncertain outcomes do not permit a new key.
-3. Create a query Project and its memberships using `catalog_preview` and
-   explicit `catalog_apply` of the same request/preview digest. Use
-   `catalog_host_context` and `catalog_grant_draft` for a reviewed grant, then
-   explicitly apply that grant. The complete method and request shapes are in
+3. Create a query Project with its folder rules in one `create_group` operation,
+   using `catalog_preview` and explicit `catalog_apply` of the same
+   request/preview digest. Change the rules later with `set_group_rules`, which
+   replaces the whole set at `expected_scope_revision`. The complete method and request shapes are in
    [native metadata methods](../crates/airk-core/src/service.rs),
    [index setup](../crates/airk-core/src/catalog_setup.rs) and
    [catalog operations](../crates/airk-core/src/catalog_management.rs).
@@ -265,12 +250,11 @@ source/index state; blocked cleanup leaves a resumable incomplete transaction.
 | Family | Commands | Purpose |
 |---|---|---|
 | Service | `service start`, `stop`, `restart`, `status`, `health`, `shutdown`, `logs`, `abandon-lifecycle`, `register`, `prepare-registration`, `prepare-configuration`, `prepare-storage`, `record-error`, `rpc`, `requests …` | Run and manage the service and its registry |
-| Projects | `projects`, `init`, `index`, `inspect`, `pause`, `resume`, `watch`, `setup-model`, `settings`, `configure`, `status` | Register, index and configure projects |
+| Projects | `projects`, `init`, `index`, `inspect`, `pause`, `resume`, `watch`, `settings`, `configure`, `status` | Register, index and configure projects |
 | Evidence | `search`, `files`, `read`, `info`, `outline`, `symbol`, `imports`, `facts`, `refs`, `context`, `changes`, `code-facts`, `relationships`, `parse` | Read-only, cited queries; `parse` plans or runs multi-step requests |
 | MCP tools | `tools list`, `tools help`, `tools call`, `tools shell` | Canonical tool discovery and reads from the terminal; current agent transport is native HTTPS |
 | Agents | `agents endpoint`, `info`, `list`, `connect`, `repair`, `remove`, `verify`, `credential`, `launch`, `revoke` | Agent connections and their configuration entries for Codex, Claude Code and VS Code |
-| Other | `version`, `model-catalog`, `session` | Version document, model catalog, and the per-window framed session |
-| Usage | `usage report`, `policy`, `configure`, `clear`, `feedback`, `import`, `calibrate` | Local usage reporting |
+| Other | `version`, `session` | Version document and the per-window framed session |
 
 The pre-split `runtime …`, `setup`, `uninstall`, `host` and `service legacy …` operations are not `airk` commands. Until the Phase 7 setup role and installer replace them (U93, a non-shippable interim), they are reachable only as `airksvc __airk_role setup-interim <arguments>`. Some were renamed: `runtime http-*` became `airk agents …` (`runtime http-trust` and `http-issuer-rotation`, and their later `airk service trust|issuer-rotation`, were removed with loopback TLS by local trust plan C on 23 November 2026), `setup` enrollment became `agents connect`, `runtime lifecycle` became `service stop|restart`, and `runtime inspect|diagnose` became `service status`. `mcp`, `bridge`, `service session`, `service console` and `runtime launch` are retired.
 

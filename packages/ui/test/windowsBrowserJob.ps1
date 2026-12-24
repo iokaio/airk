@@ -227,19 +227,26 @@ public static class BrowserProfileJob
     private static void WaitForProfileRelease(string path, string relative, Stopwatch time)
     {
         if (!WaitForProfileEntryRelease(path, relative, time)) return;
-        var attributes = File.GetAttributes(path);
-        var directory = (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;
-        if (relative == "." && !directory)
-            throw new InvalidOperationException("Refusing a replaced browser profile");
-        if (!directory) return;
-
-        // Only the owned profile tree is traversed. Every entry, including
-        // directories with open handles, spends the same job drain budget.
-        foreach (var child in Directory.EnumerateFileSystemEntries(path))
+        try
         {
-            var name = Path.GetFileName(child);
-            WaitForProfileRelease(child, relative == "." ? name : relative + "/" + name, time);
+            var attributes = File.GetAttributes(path);
+            var directory = (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;
+            if (relative == "." && !directory)
+                throw new InvalidOperationException("Refusing a replaced browser profile");
+            if (!directory) return;
+
+            // Only the owned profile tree is traversed. Every entry, including
+            // directories with open handles, spends the same job drain budget.
+            foreach (var child in Directory.EnumerateFileSystemEntries(path))
+            {
+                var name = Path.GetFileName(child);
+                WaitForProfileRelease(child, relative == "." ? name : relative + "/" + name, time);
+            }
         }
+        // An entry can disappear after the probe, including while the
+        // directory enumerator advances. Its handles no longer block cleanup.
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { }
     }
 
 
@@ -479,9 +486,24 @@ if (!$Marker) {
 # a running launcher's handle excludes rename until its entire job has closed.
 $lease = [IO.File]::Open($Marker, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
 try {
-    # Edge can leave component archives in TEMP when its helpers are stopped.
-    # Keep their scratch files under the same lease and removal boundary.
-    $env:TEMP = [IO.Path]::Combine([IO.Path]::GetDirectoryName($Marker), ('airk-shared-ui-dom-' + $Id.ToString('D')))
-    $env:TMP = $env:TEMP
-    [BrowserProfileJob]::Run([string[]]$arguments, $Id, $env:TEMP, $false)
+    # Keep scratch files and the fixed profile leaf under the same lease.
+    # Drain checks cover the whole directory, including component archives in TEMP.
+    $scratch = [IO.Path]::Combine([IO.Path]::GetDirectoryName($Marker), ('airk-shared-ui-dom-' + $Id.ToString('D')))
+    $profile = [IO.Path]::Combine($scratch, 'profile')
+    foreach ($directory in @($scratch, $profile)) {
+        $item = Get-Item -LiteralPath $directory -Force
+        if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Refusing a replaced browser profile directory'
+        }
+    }
+    $profileArgument = '--user-data-dir=' + $profile
+    foreach ($argument in $arguments) {
+        if ($argument -ceq '--user-data-dir' -or
+            ($argument.StartsWith('--user-data-dir=', [StringComparison]::Ordinal) -and $argument -cne $profileArgument)) {
+            throw 'Browser user-data directory is outside the leased profile leaf'
+        }
+    }
+    $env:TEMP = $scratch
+    $env:TMP = $scratch
+    [BrowserProfileJob]::Run([string[]]$arguments, $Id, $scratch, $false)
 } finally { $lease.Dispose() }

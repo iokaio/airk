@@ -32,8 +32,8 @@ pub struct OwnerObserver(Owner);
 
 impl OwnerObserver {
     /// The direct launcher image, queried through the retained native process.
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    pub fn windows_fixture_launcher_image(&self) -> Result<std::path::PathBuf> {
+    #[cfg(windows)]
+    pub fn windows_direct_launcher_image(&self) -> Result<std::path::PathBuf> {
         use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
         use windows_sys::Win32::System::Threading::QueryFullProcessImageNameW;
 
@@ -41,8 +41,8 @@ impl OwnerObserver {
             .0
             .0
             .first()
-            .ok_or_else(|| anyhow::anyhow!("fixture launcher missing"))?;
-        anyhow::ensure!(!self.exited(), "fixture launcher exited");
+            .ok_or_else(|| anyhow::anyhow!("launcher missing"))?;
+        anyhow::ensure!(!self.exited(), "launcher exited");
         let mut path = vec![0u16; 32_768];
         let mut length = path.len() as u32;
         // SAFETY: the retained process object and bounded writable UTF-16 buffer are live.
@@ -55,26 +55,30 @@ impl OwnerObserver {
                     &mut length,
                 )
             } != 0,
-            "fixture launcher image unavailable"
+            "launcher image unavailable"
         );
-        anyhow::ensure!(!self.exited(), "fixture launcher exited");
+        anyhow::ensure!(!self.exited(), "launcher exited");
         Ok(std::ffi::OsString::from_wide(&path[..length as usize]).into())
+    }
+
+    /// Open the captured direct launcher for read-only handle inspection.
+    #[cfg(windows)]
+    pub fn windows_direct_launcher_for_inspection(
+        &self,
+    ) -> Result<std::os::windows::io::OwnedHandle> {
+        use windows_sys::Win32::System::Threading::{PROCESS_QUERY_INFORMATION, PROCESS_VM_READ};
+
+        anyhow::ensure!(!self.exited(), "launcher already exited");
+        let original = self
+            .0
+            .0
+            .first()
+            .ok_or_else(|| anyhow::anyhow!("launcher handle missing"))?;
+        open_captured_launcher(original, PROCESS_QUERY_INFORMATION | PROCESS_VM_READ)
     }
 
     pub fn exited(&self) -> bool {
         self.0.exited()
-    }
-
-    /// Borrow the retained launcher process if the live native peer matches it.
-    #[cfg(windows)]
-    pub fn windows_launcher(&self, peer: u32) -> Option<std::os::windows::io::BorrowedHandle<'_>> {
-        use std::os::windows::io::{AsHandle, AsRawHandle};
-        use windows_sys::Win32::System::Threading::GetProcessId;
-
-        let launcher = self.0.0.last()?;
-        // SAFETY: the process handle was retained and checked at capture.
-        let launcher_pid = unsafe { GetProcessId(launcher.as_raw_handle()) };
-        (peer != 0 && launcher_pid == peer && !self.exited()).then(|| launcher.as_handle())
     }
 }
 
@@ -219,39 +223,16 @@ pub fn duplicate_to_launcher(
     handle: std::os::windows::io::BorrowedHandle<'_>,
     access: u32,
 ) -> Result<usize> {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::DuplicateHandle;
-    use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, GetProcessId, OpenProcess, PROCESS_DUP_HANDLE,
-        PROCESS_QUERY_LIMITED_INFORMATION,
-    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
     let owner = Owner::capture()?;
     anyhow::ensure!(!owner.exited(), "launcher already exited");
     let original = owner
         .0
         .last()
         .ok_or_else(|| anyhow::anyhow!("launcher handle missing"))?;
-    // SAFETY: original is an owned captured live process object.
-    let pid = unsafe { GetProcessId(original.as_raw_handle()) };
-    // SAFETY: scalar rights/PID; successful handle becomes owned below.
-    let raw = unsafe {
-        OpenProcess(
-            PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION,
-            0,
-            pid,
-        )
-    };
-    anyhow::ensure!(
-        !raw.is_null(),
-        "launcher handle transfer unavailable: {}",
-        std::io::Error::last_os_error()
-    );
-    // SAFETY: successful OpenProcess returned this new owned handle.
-    let target = unsafe { OwnedHandle::from_raw_handle(raw) };
-    anyhow::ensure!(
-        windows_created(target.as_raw_handle())? == windows_created(original.as_raw_handle())?,
-        "launcher process identity changed"
-    );
+    let target = open_captured_launcher(original, 0)?;
     let mut remote = std::ptr::null_mut();
     // SAFETY: live source/current and exact target process handles; no inheritance.
     anyhow::ensure!(
@@ -270,6 +251,41 @@ pub fn duplicate_to_launcher(
         std::io::Error::last_os_error()
     );
     Ok(remote as usize)
+}
+
+#[cfg(windows)]
+fn open_captured_launcher(
+    original: &std::os::windows::io::OwnedHandle,
+    access: u32,
+) -> Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::{
+        GetProcessId, OpenProcess, PROCESS_DUP_HANDLE, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    // SAFETY: original is an owned, kernel-captured process handle.
+    let pid = unsafe { GetProcessId(original.as_raw_handle()) };
+    // SAFETY: scalar PID and process access mask. A successful handle is
+    // owned below and checked against the captured process creation time.
+    let raw = unsafe {
+        OpenProcess(
+            PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | access,
+            0,
+            pid,
+        )
+    };
+    anyhow::ensure!(
+        !raw.is_null(),
+        "launcher handle transfer unavailable: {}",
+        std::io::Error::last_os_error()
+    );
+    // SAFETY: successful OpenProcess returned this new owned handle.
+    let target = unsafe { OwnedHandle::from_raw_handle(raw) };
+    anyhow::ensure!(
+        windows_created(target.as_raw_handle())? == windows_created(original.as_raw_handle())?,
+        "launcher process identity changed"
+    );
+    Ok(target)
 }
 
 #[cfg(test)]

@@ -8,6 +8,38 @@ use airk_core::{
     service::{ProjectRegistration, RequestKey},
 };
 
+#[cfg(windows)]
+#[test]
+fn plain_directory_accepts_a_directory_and_refuses_its_junction_as_redirected() -> Result<()> {
+    let temporary = airk_host::test_support::tempdir()?;
+    let plain = temporary.path().join("plain");
+    let junction = temporary.path().join("junction");
+    fs::create_dir(&plain)?;
+    plain_directory(&fs::symlink_metadata(&plain)?)?;
+
+    let created = std::process::Command::new("cmd.exe")
+        .args(["/D", "/C", "mklink", "/J"])
+        .arg(&junction)
+        .arg(&plain)
+        .output()?;
+    ensure!(
+        created.status.success(),
+        "test junction creation failed: {}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let check = (|| -> Result<_> {
+        assert_eq!(junction.canonicalize()?, plain.canonicalize()?);
+        Ok(plain_directory(&fs::symlink_metadata(&junction)?))
+    })();
+    fs::remove_dir(&junction)?;
+    let refusal = check?.expect_err("junction accepted as a plain directory");
+    assert_eq!(
+        refusal.to_string(),
+        "native setup refuses redirected directories"
+    );
+    Ok(())
+}
+
 fn fixture() -> Result<(tempfile::TempDir, PathBuf, IndexSetupRequest)> {
     let temp = airk_host::test_support::tempdir()?;
     let base = temp.path().canonicalize()?;
@@ -42,6 +74,8 @@ fn fixture() -> Result<(tempfile::TempDir, PathBuf, IndexSetupRequest)> {
             },
         ],
         setup_watch: false,
+        exclusions: vec![],
+        moves: None,
     };
     Ok((temp, base.join("control"), request))
 }
@@ -265,6 +299,16 @@ fn control_setup_draft(
     control: &Path,
     nonce: u8,
 ) -> Result<airk_core::catalog_setup::IndexSetupDraft> {
+    control_setup_draft_without(registry, control, nonce, vec![])
+}
+
+/// A draft that leaves these parts of the source out.
+fn control_setup_draft_without(
+    registry: &mut ServiceRegistry,
+    control: &Path,
+    nonce: u8,
+    exclusions: Vec<airk_core::catalog_setup::SetupExclusionSelection>,
+) -> Result<airk_core::catalog_setup::IndexSetupDraft> {
     use airk_core::{
         catalog_setup::IndexSetupSelection,
         service::{ControlMethod, ControlResponse},
@@ -285,6 +329,7 @@ fn control_setup_draft(
         collection: "fixture".into(),
         additional_roots: vec![],
         setup_watch: false,
+        exclusions,
     };
     let Some(ControlResponse::CatalogIndexSetupDraft { draft, .. }) =
         crate::catalog_index_setup_control::execute(
@@ -520,5 +565,252 @@ fn setup_apply_accepted_request_keeps_matching_receipt_when_review_fails() -> Re
         }) if code == "catalog_index_setup_outcome_unknown" && *receipt == reserved
     ));
     assert_eq!(fs::read(data.join("foreign.txt"))?, b"keep");
+    Ok(())
+}
+
+#[test]
+fn a_folder_starts_with_its_reviewed_exclusions() -> Result<()> {
+    use crate::catalog_index_setup_control::{IndexSetupRefused, execute};
+    use airk_core::{
+        catalog_setup::SetupExclusionSelection,
+        index_catalog::PathScope,
+        service::{ControlMethod, ControlResponse},
+    };
+
+    let (_temp, control, mut registry) = control_setup_fixture()?;
+    let source = control.parent().unwrap().join("source");
+    fs::create_dir_all(source.join("docs/drafts"))?;
+    fs::write(source.join("docs/plan.md"), b"plan")?;
+    let exclude = |kind, path: &str| SetupExclusionSelection {
+        root: None,
+        kind,
+        path: path.into(),
+    };
+    let subtree = |path: &str| exclude(PathScope::Subtree, path);
+    let long = "x".repeat(200);
+    for (code, exclusions) in [
+        ("index_setup_exclusion_kind", vec![subtree("docs/plan.md")]),
+        (
+            "index_setup_exclusion_kind",
+            vec![exclude(PathScope::Exact, "docs/drafts")],
+        ),
+        ("index_setup_exclusion_invalid", vec![subtree("")]),
+        ("index_setup_exclusion_invalid", vec![subtree("../source")]),
+        (
+            "index_setup_exclusion_invalid",
+            vec![subtree("docs//drafts")],
+        ),
+        (
+            "index_setup_exclusion_invalid",
+            vec![exclude(PathScope::Exact, "*.pdf")],
+        ),
+        (
+            "index_setup_exclusion_invalid",
+            vec![SetupExclusionSelection {
+                root: Some("unknown".into()),
+                ..subtree("docs")
+            }],
+        ),
+        (
+            "index_setup_too_many_exclusions",
+            (0..65).map(|n| subtree(&format!("d{n}"))).collect(),
+        ),
+        (
+            "index_setup_too_many_exclusions",
+            (0..64).map(|n| subtree(&format!("{n:02}{long}"))).collect(),
+        ),
+    ] {
+        let error = control_setup_draft_without(&mut registry, &control, 30, exclusions)
+            .expect_err("an exclusion that the user must correct");
+        assert_eq!(
+            error.downcast_ref::<IndexSetupRefused>(),
+            Some(&IndexSetupRefused(code)),
+            "{error:#}"
+        );
+    }
+
+    let draft = control_setup_draft_without(
+        &mut registry,
+        &control,
+        31,
+        vec![
+            subtree("target"),
+            exclude(PathScope::Exact, "docs/plan.md"),
+            subtree("docs/drafts"),
+            subtree("target"),
+        ],
+    )?;
+    let root = draft.request.registration.root.clone();
+    assert_eq!(
+        serde_json::to_value(&draft.request.exclusions)?,
+        serde_json::json!([
+            {"source": root, "kind": "subtree", "path": "docs/drafts"},
+            {"source": root, "kind": "exact", "path": "docs/plan.md"},
+            {"source": root, "kind": "subtree", "path": "target"},
+        ])
+    );
+
+    // What the review showed as a file is a directory when it is approved.
+    fs::remove_file(source.join("docs/plan.md"))?;
+    fs::create_dir(source.join("docs/plan.md"))?;
+    assert!(review(&control, &draft.request).is_err());
+    fs::remove_dir(source.join("docs/plan.md"))?;
+    fs::write(source.join("docs/plan.md"), b"plan")?;
+
+    let apply = ControlMethod::CatalogIndexSetupApply { draft };
+    let Some(ControlResponse::CatalogIndexSetupApplied { receipt }) =
+        execute(&mut registry, &control, &apply)?
+    else {
+        anyhow::bail!("setup with exclusions did not succeed");
+    };
+    let admission = receipt
+        .completion
+        .as_ref()
+        .and_then(|completion| completion.exclusions.clone())
+        .context("the receipt names the policy job")?;
+    let status = registry
+        .catalog_policy_status(receipt.index_id)?
+        .context("the folder has a policy")?;
+    assert_eq!(status.job, admission.job);
+    assert_eq!(status.policy.identity()?, admission.policy_digest);
+    assert_eq!(status.policy.denies.len(), 3);
+    // The job names the storage as the worker will observe it.
+    let work = registry
+        .configuration_work(admission.job)?
+        .context("the policy job has its configuration")?;
+    let registration = &receipt.request.registration;
+    let selected = Collection::existing(
+        Path::new(&registration.data_root),
+        &registration.root,
+        &registration.collection,
+    )?
+    .select()?;
+    assert_eq!(
+        selected.store.service_incarnation()?,
+        Some(work.request.incarnation)
+    );
+    assert_eq!(
+        airk_store::service::collection::settings_digest(&selected.store, &registration.root)?,
+        work.request.settings
+    );
+    assert!(matches!(
+        execute(&mut registry, &control, &apply)?,
+        Some(ControlResponse::CatalogIndexSetupApplied { receipt: replay }) if replay == receipt
+    ));
+    assert_eq!(fs::read(source.join("docs/plan.md"))?, b"plan");
+    Ok(())
+}
+
+#[test]
+fn an_index_moves_to_other_storage_after_a_review_and_only_once() -> Result<()> {
+    use crate::catalog_index_setup_control::{IndexSetupRefused, execute};
+    use airk_core::{
+        catalog_management::{CatalogEntity, CatalogItem},
+        catalog_setup::IndexMoveSelection,
+        service::{ControlMethod, ControlResponse},
+    };
+
+    let (_temp, control, mut registry) = control_setup_fixture()?;
+    let base = control.parent().context("base")?.to_path_buf();
+    let setup = control_setup_draft(&mut registry, &control, 41)?;
+    let Some(ControlResponse::CatalogIndexSetupApplied { receipt: first }) = execute(
+        &mut registry,
+        &control,
+        &ControlMethod::CatalogIndexSetupApply { draft: setup },
+    )?
+    else {
+        anyhow::bail!("setup did not succeed");
+    };
+    let review = |registry: &mut ServiceRegistry, data: &Path, nonce: u8| {
+        let (namespace, epoch) = registry.request_epoch()?;
+        let method = ControlMethod::CatalogIndexMoveDraft {
+            selection: IndexMoveSelection {
+                key: RequestKey {
+                    namespace,
+                    epoch,
+                    nonce: Incarnation::from_bytes([nonce; 16]),
+                },
+                expected_catalog_revision: registry.catalog_state()?.context("catalog")?.revision,
+                index_id: first.index_id,
+                data_root: data.to_str().context("UTF-8")?.into(),
+            },
+        };
+        match execute(registry, &control, &method)? {
+            Some(ControlResponse::CatalogIndexSetupDraft { draft, .. }) => Ok(draft),
+            other => anyhow::bail!("expected a draft: {}", serde_json::to_string(&other)?),
+        }
+    };
+    let occupied = base.join("occupied");
+    fs::create_dir(&occupied)?;
+    fs::write(occupied.join("foreign.txt"), b"keep")?;
+    for (data, code) in [
+        (base.join("data"), "index_move_same_storage"),
+        (occupied.clone(), "index_setup_storage_occupied"),
+        (base.join("missing/leaf"), "index_setup_path_missing"),
+        (base.join("source/index"), "index_setup_paths_overlap"),
+    ] {
+        let error = review(&mut registry, &data, 42).expect_err(code);
+        assert_eq!(
+            error.downcast_ref::<IndexSetupRefused>(),
+            Some(&IndexSetupRefused(code)),
+            "{error:#}"
+        );
+    }
+    assert_eq!(fs::read(occupied.join("foreign.txt"))?, b"keep");
+
+    let target = base.join("elsewhere");
+    let draft = review(&mut registry, &target, 43)?;
+    assert_eq!(draft.storage_action, SetupStorageAction::CreateMissingLeaf);
+    assert!(!target.exists(), "a review creates nothing");
+    assert_eq!(draft.request.name, first.request.name);
+    assert_eq!(draft.request.sources, first.request.sources);
+    let late = review(&mut registry, &base.join("late"), 44)?;
+
+    let apply = ControlMethod::CatalogIndexSetupApply { draft };
+    let Some(ControlResponse::CatalogIndexSetupApplied { receipt }) =
+        execute(&mut registry, &control, &apply)?
+    else {
+        anyhow::bail!("the move did not succeed");
+    };
+    assert_eq!(
+        (receipt.index_id, &receipt.source_ids),
+        (first.index_id, &first.source_ids)
+    );
+    assert!(matches!(
+        execute(&mut registry, &control, &apply)?,
+        Some(ControlResponse::CatalogIndexSetupApplied { receipt: replay }) if replay == receipt
+    ));
+    let collection = |data: &Path| {
+        data.join("collections-1.4")
+            .join("fixture")
+            .join("service-owner.json")
+    };
+    assert!(collection(&target).is_file());
+    assert!(collection(&base.join("data")).is_file());
+    // A review from before the move no longer describes the index, and the move
+    // ended its request keys. It changes nothing.
+    let revision = registry.catalog_state()?.context("catalog")?.revision;
+    let _ = execute(
+        &mut registry,
+        &control,
+        &ControlMethod::CatalogIndexSetupApply { draft: late },
+    );
+    assert_eq!(
+        registry.catalog_state()?.context("catalog")?.revision,
+        revision
+    );
+    assert!(!base.join("late").exists());
+    let entity = CatalogEntity::Index { id: first.index_id };
+    let Some(CatalogItem::Index(listed)) = registry.catalog_detail(&entity, None)?.item else {
+        anyhow::bail!("the index is gone");
+    };
+    assert_eq!(listed.backing, receipt.request.registration);
+    let error = review(&mut registry, &base.join("data"), 45)
+        .expect_err("the old storage still waits for its deletion");
+    assert_eq!(
+        error.downcast_ref::<IndexSetupRefused>(),
+        Some(&IndexSetupRefused("index_move_busy")),
+        "{error:#}"
+    );
     Ok(())
 }

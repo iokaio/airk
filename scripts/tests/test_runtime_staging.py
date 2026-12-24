@@ -26,7 +26,7 @@ class LocalStagingTests(unittest.TestCase):
     def run_driver(self, drift=None, *, consume=False, signed=False):
         runtime = load("build-service-runtime")
         local = load("build-local-service-installer")
-        base = json.loads((ROOT / "fixtures/split/receipts/build_receipt_3.json").read_text())["base"]
+        base = json.loads((ROOT / "fixtures/split/receipts/build_receipt_4.json").read_text())["base"]
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
             root = Path(temporary)
             (root / "Cargo.toml").write_text('[workspace.package]\nversion="1.8.35"\n')
@@ -103,18 +103,14 @@ class LocalStagingTests(unittest.TestCase):
                 return Path(command[0]).stem + " 1.8.35"
             def seal(staging, *args):
                 (staging / "notices").mkdir()
+                for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"):
+                    (staging / name).write_bytes((root / name).read_bytes())
                 (staging / "notices/fixture-LICENSE").write_text("retained dependency notice")
                 if drift == "seal-admin":
                     observations["admin"]["bundle_sha256"] = "f" * 64
                 elif drift == "seal-image":
                     (staging / "airksvc.exe").write_bytes(b"changed during sealing")
                 return "sealed fixture"
-            def embedded(*args):
-                calls.append(("embedded",))
-                if drift == "source":
-                    observations["source"]["sha256"] = "f" * 64
-                elif drift == "probe-image":
-                    (args[0] / "airksvc.exe").write_bytes(b"changed during model probe")
             def compile_installer(steps, iscc, layout, output, artifact, uninstallers=None, name="iscc", allow_failure=False):
                 calls.append(("iscc",))
                 if allow_failure:
@@ -146,26 +142,30 @@ class LocalStagingTests(unittest.TestCase):
                 if drift == "admin":
                     observations["admin"]["bundle_sha256"] = "f" * 64
                 elif drift == "cli-imports":
-                    raise RuntimeError("CLI inference dependency refused")
+                    raise RuntimeError("CLI retired dependency refused")
                 return base["airkctl_static_imports"]
-            def model_smoke(staging, *args):
-                calls.append(("model-smoke",))
+            def runtime_self_test(staging, *args):
+                calls.append(("runtime-self-test",))
                 metadata = json.loads((staging / "airk-runtime.json").read_text())
                 self.assertEqual(metadata["schema"], 4, "smoke observes the actual split receipt")
                 self.assertEqual(metadata["airk_sha256"], hashlib.sha256((staging / "airksvc.exe").read_bytes()).hexdigest())
-                return base["embedded_model_smoke"]
+                if drift == "source":
+                    observations["source"]["sha256"] = "f" * 64
+                elif drift == "probe-image":
+                    (staging / "airksvc.exe").write_bytes(b"changed during runtime self-test")
+                return {"self_test": "passed", "version": "1.8.35"}
             compiler = SimpleNamespace(compiler_identity=lambda path: {"sha256": "c" * 64})
             # Like the compiler, the compiled-installer audit is the Inno
             # extractor's job and is exercised in test_standalone_windows. Here
             # record what the driver asks it to prove about the fixture output.
             windows = load("package-standalone-windows")
             audits = []
-            def verify_compiled_model(installer, iscc, version, *, expected=None):
+            def verify_compiled_payload(installer, iscc, version, *, expected=None):
                 calls.append(("compiled-model",))
                 audits.append({"installer": installer, "iscc": iscc, "version": version,
                                "installer_sha256": hashlib.sha256(installer.read_bytes()).hexdigest(),
                                "expected": dict(expected)})
-            stack.enter_context(mock.patch.object(windows, "verify_compiled_model", verify_compiled_model))
+            stack.enter_context(mock.patch.object(windows, "verify_compiled_payload", verify_compiled_payload))
             # The retained 1.8.35 pair uses the historical installer layout.
             # Keep the production version gate and compiled-model check in the driver.
 
@@ -186,11 +186,10 @@ class LocalStagingTests(unittest.TestCase):
                 (runtime, "source_identity", lambda: dict(observations["source"])),
 
                 (runtime, "cargo_pair", native_pair),
-                (runtime, "check_lightweight_dependencies", lambda **kwargs: calls.append(("dependency-proof",))),
-                (runtime, "verify_embedded_models", embedded),
+                (runtime, "check_runtime_dependencies", lambda **kwargs: calls.append(("dependency-proof",))),
                 (runtime, "verify_static_imports", lambda *args: base["static_imports"]),
-                (runtime, "verify_cli_imports", imports),
-                (runtime, "verify_model_smoke", model_smoke),
+                (runtime, "verify_runtime_imports", imports),
+                (runtime, "verify_runtime_self_test", runtime_self_test),
 
                 (runtime, "interface_versions", lambda: (1, 1)),
                 (runtime, "seal_install_payload", seal),
@@ -214,7 +213,11 @@ class LocalStagingTests(unittest.TestCase):
                         {name: original_files[name] for name in ("airksvc.exe", "airk.exe")})
                     self.assertEqual(receipt["runtime_build"]["profile"], "release")
                 layout = receipt_path.parent / "layout"
-                self.assertEqual((layout / "notices/dependencies/fixture-LICENSE").read_text(), "retained dependency notice")
+                self.assertEqual((layout / "notices/fixture-LICENSE").read_text(), "retained dependency notice")
+                # package-local.py accepts only an installer with exactly the files of its pair, in the release layout.
+                pair = package.inventory(receipt_path.parent / "qualified-runtime")
+                windows.layouts.service_roster({"payload/" + name: row["sha256"] for name, row in receipt["files"].items()},
+                                               pair, "windows")
                 for name, key in [("service/airksvc.exe", "airk_sha256"), ("bin/airk.exe", "airkctl_sha256")]:
                     actual = hashlib.sha256((layout / name).read_bytes()).hexdigest()
                     self.assertEqual(actual, receipt["runtime_build"]["runtime"][key])
@@ -231,11 +234,11 @@ class LocalStagingTests(unittest.TestCase):
     def test_actual_local_driver_qualifies_staged_pair_with_one_cargo_invocation(self):
         result, receipt, calls = self.run_driver()
         self.assertEqual(result, 0, receipt.get("error"))
-        self.assertEqual(receipt["runtime_build"]["schema"], 3)
+        self.assertEqual(receipt["runtime_build"]["schema"], 4)
         self.assertEqual(receipt["runtime_build"]["runtime"]["schema"], 4)
         self.assertEqual(calls.count(("cargo", "release-local")), 1)
         self.assertLess(calls.index(("cli-imports",)), calls.index(("iscc",)))
-        self.assertLess(calls.index(("model-smoke",)), calls.index(("iscc",)))
+        self.assertLess(calls.index(("runtime-self-test",)), calls.index(("iscc",)))
 
     def test_actual_driver_refuses_native_admin_static_import_and_packaging_drift(self):
         for drift in ("source", "admin", "cli-imports", "probe-image", "metadata-image",
@@ -257,7 +260,7 @@ class LocalStagingTests(unittest.TestCase):
                 self.assertEqual(result, 0, receipt.get("error"))
                 self.assertFalse(any(row[0] in ("cargo", "npm", "dependency-proof") for row in calls), calls)
                 self.assertLess(calls.index(("cli-imports",)), calls.index(("iscc",)))
-                self.assertLess(calls.index(("model-smoke",)), calls.index(("iscc",)))
+                self.assertLess(calls.index(("runtime-self-test",)), calls.index(("iscc",)))
                 if signed:
                     self.assertEqual([row[1] for row in calls if row[0] == "sign"],
                         ["airk", "airkctl", "uninstaller", "installer"])
@@ -293,7 +296,7 @@ class ContainerDriverTests(unittest.TestCase):
     def run_driver(self, drift=False):
         container = load("build-service-container")
         runtime = container.builder
-        base = json.loads((ROOT / "fixtures/split/receipts/build_receipt_3.json").read_text())["base"]
+        base = json.loads((ROOT / "fixtures/split/receipts/build_receipt_4.json").read_text())["base"]
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
             root = Path(temporary)
             (root / "Cargo.toml").write_text('[workspace.package]\nversion="1.8.35"\n')
@@ -316,9 +319,6 @@ class ContainerDriverTests(unittest.TestCase):
                 "build-admin-assets": Admin,
 
             }
-            def embedded(*args):
-                if drift:
-                    source["sha256"] = "f" * 64
             def pair(profile):
                 calls.append(["cargo-pair", profile])
                 return images / "airksvc", images / "airk"
@@ -332,11 +332,14 @@ class ContainerDriverTests(unittest.TestCase):
                 return Path(command[0]).stem + " 1.8.35"
             def seal(staging, *args):
                 return "fixed approved inventory fixture"
-            def model_smoke(staging, *args):
+            def runtime_self_test(staging, *args):
                 metadata = json.loads((staging / "airk-runtime.json").read_text())
                 self.assertEqual(metadata["schema"], 4)
                 self.assertEqual(metadata["airkctl_sha256"], hashlib.sha256((staging / "airk").read_bytes()).hexdigest())
-                return base["embedded_model_smoke"]
+                if drift:
+                    source["sha256"] = "f" * 64
+                calls.append([str(staging / "airksvc"), "__airk_role", "setup-interim", "runtime", "self-test"])
+                return {"self_test": "passed", "version": "1.8.35"}
             for owner, key, value in [
                 (container, "ROOT", root),
                 (container, "container_source_identity", lambda: dict(source)),
@@ -345,12 +348,11 @@ class ContainerDriverTests(unittest.TestCase):
 
                 (runtime, "cargo_pair", pair),
                 (runtime, "cargo_binary", lambda *args: self.fail("split driver must build a matched pair")),
-                (runtime, "check_lightweight_dependencies", lambda **kwargs: calls.append(["cli-closure", kwargs])),
+                (runtime, "check_runtime_dependencies", lambda **kwargs: calls.append(["cli-closure", kwargs])),
                 (runtime, "load_script", lambda name: runtime_scripts[name]),
-                (runtime, "verify_embedded_models", embedded),
                 (runtime, "verify_static_imports", lambda *args: base["static_imports"]),
-                (runtime, "verify_cli_imports", lambda *args: base["airkctl_static_imports"]),
-                (runtime, "verify_model_smoke", model_smoke),
+                (runtime, "verify_runtime_imports", lambda *args: base["airkctl_static_imports"]),
+                (runtime, "verify_runtime_self_test", runtime_self_test),
 
                 (runtime, "interface_versions", lambda: (1, 1)),
                 (runtime, "seal_install_payload", seal),
@@ -367,7 +369,7 @@ class ContainerDriverTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()):
                 container.main()
             self.assertIn(["cargo-pair", "release"], calls)
-            self.assertIn(["cli-closure", {"unified": True}], calls)
+            self.assertIn(["cli-closure", {}], calls)
             staged = output / "runtime"
             self.assertEqual((staged / "airk").read_bytes(), b"Linux image fixture airk")
             self.assertEqual((staged / "airksvc").read_bytes(), b"Linux image fixture airksvc")
@@ -375,7 +377,7 @@ class ContainerDriverTests(unittest.TestCase):
             self.assertEqual(metadata["schema"], 4)
             self.assertEqual(metadata["airkctl_sha256"], hashlib.sha256((staged / "airk").read_bytes()).hexdigest())
             build = json.loads((staged / "airk-build.json").read_text())
-            self.assertEqual(build["schema"], 3)
+            self.assertEqual(build["schema"], 4)
             self.assertEqual(build["runtime"], metadata)
             pin = hashlib.sha256((staged / "airk-install.json").read_bytes()).hexdigest()
             self.assertEqual((output / "airk-container").read_text(), '#!/bin/sh\nexec /usr/lib/airk/airksvc __airk_role setup-interim runtime container-host --source /usr/lib/airk --approved-sha256 ' + pin + ' "$@"\n')

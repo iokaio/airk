@@ -531,16 +531,13 @@ mod tests {
         assert!(reader.file_info("visible.rs").is_ok());
         let session_id = Incarnation::from_bytes([14; 16]);
         scopes.attach(scope, session_id, reader.clone())?;
-        let before = session
-            .call(
-                "airk_file_info".into(),
-                serde_json::json!({"path":"visible.rs"})
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-            )
-            .await?;
-        assert_ne!(before.is_error, Some(true));
+        let request = || airk_core::native_reads::NativeRead::Settings {
+            view: airk_core::native_reads::SettingsView::Roots,
+            cursor: None,
+            max_bytes: 20 << 10,
+        };
+        let before = session.read_native(request(), identity.project).await?;
+        assert!(before.get("scope_observation").is_some(), "{before}");
         // A completed/serialized reply is still fenced at native delivery.
         let serialized = serde_json::to_vec(&before)?;
         scopes.revoke(identity, scope)?;
@@ -561,16 +558,12 @@ mod tests {
             "serialized protected response escaped its delivery fence"
         );
         assert!(reader.file_info("visible.rs").is_err());
-        let after = session
-            .call(
-                "airk_file_info".into(),
-                serde_json::json!({"path":"visible.rs"})
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-            )
-            .await?;
-        assert_eq!(after.is_error, Some(true));
+        assert!(
+            session
+                .read_native(request(), identity.project)
+                .await
+                .is_err()
+        );
         scopes.detach(Some(scope), session_id);
         session.close().await?;
         base.close().await?;
@@ -588,7 +581,7 @@ mod tests {
         let project = QueryProjectId::from_identity(Incarnation::from_bytes([5; 16]));
         let source = SourceRootId::from_identity(Incarnation::from_bytes([6; 16]));
         let authority = SelectionReadAuthority {
-            schema: 1,
+            schema: 2,
             backing: identity.project,
             index_id,
             project_ids: vec![project],
@@ -599,14 +592,18 @@ mod tests {
                 scope_identity: Sha256Digest::from_bytes([0x33; 32]),
                 catalog_revision: CatalogRevision::INITIAL,
             },
-            atoms: vec![(
+            arms: vec![(
                 project,
-                ScopeAtom {
+                airk_core::scoped_reads::ReadArm::below(airk_core::location_selection::Location {
+                    index_id,
                     source_root_id: source,
-                    kind: PathScope::Subtree,
                     path: String::new(),
-                },
+                }),
             )],
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+            availability_revision: None,
+            scope: airk_core::identity::Sha256Digest::from_bytes([13; 32]),
             sources: vec![SourceDescriptor {
                 source_root_id: source,
                 original_root: root.into(),
@@ -659,10 +656,12 @@ mod tests {
         let mut scope = selection.selection;
         scope.owner = airk_core::scoped_reads::SelectionOwnerKind::Agent;
         let authority = OpenReadAuthority {
-            schema: 1,
+            schema: OpenReadAuthority::SCHEMA,
             backing: identity.project,
             index_id: selection.index_id,
             selection: scope,
+            member: selection.member().expect("a valid selection member"),
+            scope: selection.scope,
             sources: selection.sources,
             source_revision: CatalogRevision::INITIAL,
             policy_epoch: 0,

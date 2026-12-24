@@ -3,7 +3,7 @@
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
     service::{ProjectBinding, ProjectRegistration},
-    service_watch::{WatchBackend, WatchFailure, WatchTraversal},
+    service_watch::{WatchBackend, WatchContinuity, WatchFailure, WatchTraversal},
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -54,6 +54,12 @@ pub enum Command {
         project: ProjectBinding,
         configuration_epoch: u64,
         sequence: u64,
+    },
+    /// The job has ended. The folder's next continuity report that names it
+    /// follows every notice the watcher had received by then.
+    Close {
+        project: ProjectBinding,
+        job: Sha256Digest,
     },
     FencePolicy {
         service: Incarnation,
@@ -132,10 +138,21 @@ pub enum Reply {
         configuration_epoch: u64,
         sequence: u64,
     },
+    /// Sent whenever a folder's continuity changes, and before the pulse of the
+    /// same turn.
+    Continuity {
+        project: ProjectBinding,
+        configuration_epoch: u64,
+        continuity: WatchContinuity,
+    },
+    /// Sent at the end of every turn.
     Pulse {
         watched_directories: u16,
         projects: u16,
         pending_events: u16,
+        /// When the watcher last found its queue empty, on the monotonic clock
+        /// of the service process. Absent while notices for any folder wait in it.
+        emptied_ms: Option<u64>,
     },
 }
 

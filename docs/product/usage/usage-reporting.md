@@ -1,4 +1,14 @@
-# Local usage, performance and estimated context reduction
+# Agent tool usage
+
+Open **Usage** in browser Admin or VS Code Management. Choose **7 days** or **30 days**. Expand an agent row to see its indexed folders, or filter to one folder. The table shows calls and failures by tool. **Copy as CSV** copies the selected view.
+
+AIRK counts MCP calls locally by UTC day using a fixed set of client labels. Calls with an unrecognized client are grouped under **Other**. Folder rows attribute calls to the folders they reached, so one call can appear under more than one folder. Use the agent total when you want the number of calls. Purging an index deletes that folder's breakdown and keeps the agent totals.
+
+Counts expire after 30 UTC days. The recorder keeps counts and classifications, without storing questions, results or visited paths from these calls. [Decision 191](../../campaigns/workbench-v2/decisions.md#decision-191--usage-by-agent-tool-and-indexed-folder)
+
+## Earlier usage recorder
+
+The rest of this page documents the predecessor recorder, which was retired in 1.10. AIRK leaves those files in place during ordinary use. A confirmed collection purge deletes the retired recorder files it owns. The commands, estimates, imports and calibration below apply to earlier AIRK versions.
 
 AIRK records content-free local daily aggregates by default. CLI and MCP adapters measure one outer request, including serialized response bytes, and write a separate bounded ledger under the selected collection. Native scheduler jobs record their actual indexing work once under the job collection. Recording failure never changes a retrieval result. There is no network telemetry, provider credential, remote analytics service or external database.
 
@@ -176,7 +186,7 @@ Schema 2 uses the offline Hugging Face `tokenizers/0.23.2` pipeline, supporting 
 }
 ```
 
-Replace the fictional digests with those of the exact model/tokenizer being measured. `scripts/check-tokenizer-calibration.py` compares 12 fixed original multilingual/code/document cases with an independent Python pipeline, including inputs beyond the inference window. These test exact counting and byte-heuristic error, not representative client billing or causal task savings.
+Replace the fictional digests with those of the exact model/tokenizer being measured.
 
 Schema 2 admits explicitly supported stages with at most 32 stages, depth four and 16 children per sequence. Opaque precompiled normalizers, regex/expanding replacements and templates that duplicate an input sequence are rejected before loading. A conservative per-input expansion estimate must fit 4 MiB of intermediate work; some inputs below the 256 KiB source limit can therefore be refused. Standard BERT/MiniLM pipelines are covered by fixtures. These are admission bounds, not a hard process-RSS or wall-clock guarantee. Unused decoder, padding and truncation configurations are removed before loading the counting pipeline.
 

@@ -7,9 +7,7 @@ exception text.
 
 Index and Reconcile call the same native Kernel entry point. Corrupt plain
 scope metadata yields `index_current_scope_metadata_incomplete` at the scope
-read. Corrupt saved vector policy yields
-`index_vector_settings_metadata_incomplete` at vector-settings admission.
-Both failures occur before model admission or publication. The exact private
+read before publication. The exact private
 cause, typed recovery markers, SourceUnavailable recovery and Repair's
 approved-source mapping remain with their existing owners.
 
@@ -18,20 +16,44 @@ indexing and both worker execution paths, then restore the original bytes.
 They check the exact public code and private cause, preserved source bytes,
 and unchanged committed publication.
 
-A post-publication object sweep can fail after the index or semantic job has
+A post-publication object sweep can fail after the index job has
 committed. That job retains its successful outcome and reported revision.
 The maintenance observation records the failure and the private diagnostic
-ring receives the raw cause under `current_object_cleanup_failed`.
+ring receives the raw cause under `current_object_cleanup_failed`. The same
+holds for the committed index's description: a failure to read it is logged as
+`committed_job_description_failed` and changes no outcome.
 
-Forced vector repair leaves shared rows readable when any reference is outside
-the active selection. A settled partial repair reports the exact number of
-deferred keys as `vector_repair_incomplete_<count>_shared_items_outside_selection`.
-Index status carries the same count in the semantic readiness explanation.
-A later approved repair evaluates the current complete selection.
+## A job interrupted around its commit
 
-A semantic batch releases its quota reservation before emitting its committed
-progress event. A pause requested through that event ends the turn at the
-batch boundary. A later turn still observes the active pause.
+A complete scan commits its reconciliation record with its final batch, and the
+registry settles the job afterwards. A worker that starts with an unsettled full
+scan reads that record before any new claim. There are three outcomes:
+
+- The record names this job and attempt: the job is settled as succeeded, with
+  the publication of the record.
+- The record was read and is absent or names another job or attempt: the job
+  gets its ordinary retry.
+- The record could not be read: the job stays unsettled and no other job of the
+  project starts. The worker reads again after about two and four seconds. Each
+  failed read is charged to the project's existing work budget, and the third
+  ends the job as failed with the reason of the read. Once the job is settled,
+  whatever its outcome, these charges are cleared. Other failed work in that
+  budget stays. They are kept as `scan:<project>` beside `work:<project>`.
+
+Before any of this a worker opens the collection, checks its format and reads
+the receipt of its last rebuild. If someone else holds the collection then, the
+worker leaves without settling or claiming anything. The supervisor starts it
+again after the first ordinary delay, two seconds, for as long as the lock is
+held, and charges no failed start. Nothing else in that folder could run
+without that lock. Every other error at that point keeps its charge.
+
+## A check that waits after the service starts
+
+An automatic check whose kernel call returns `StartupWait` ran nothing and
+failed nothing. `defer_startup_wait` returns its job to pending through the
+registry's `defer_startup_check` and settles it no other way (Decision 186).
+The [registry contract](../../../airk-store/src/service/registry/CONTRACT.md)
+defines the wait.
 
 ## Project startup and recovery accounting
 
@@ -41,6 +63,8 @@ failed accounting write leaves the last confirmed count in force. The
 supervisor records the full error chain privately and never treats a failed
 write as a charge. A registry contention error reported by the new owner
 during startup is a pre-query transient and carries no worker failure charge.
+So is contention on the collection during activation. Its wait leaves the
+count as it was and ends when a saved count differs from it.
 
 A catalog control carrier can disconnect as its idle owner closes. When the
 supervisor observes that exact owner exit successfully, connection setup reports
@@ -63,12 +87,6 @@ selection admission. After inspecting its log, an operator can request a
 project worker restart to clear the saved count. A
 service restart reloads the durable budget and clears a volatile circuit for
 a project whose durable count is zero.
-
-### Change log
-
-The plain base pass in `3f3baa75a` removed the early semantic preflight.
-A damaged scope now surfaces at the explicit scope read. The later
-vector-policy check still owns errors from the saved vector settings.
 
 ## Synchronous optional-control callbacks and async IO
 
@@ -131,7 +149,6 @@ injected broker time to prove an accepted query can settle after admission
 expiry while a new one is refused. These establish clock ownership and no-replay
 behavior; they do not qualify a model, live service or real R154 outcome.
 
-Before acknowledging activation, the project worker asks the registry whether its own project already has a terminal canceled job. That receipt vetoes semantic setup, so the worker can return from setup reconciliation without inspecting the complete publication. All other projects retain the existing semantic inspection and transactional enrollment checks.
 
 ## Parse reply frame (26 November 2026)
 
@@ -139,7 +156,15 @@ A worker query for `airk_parse`/`parse` writes, and the frontend reads, its
 reply under `service::MAX_PARSE_REPLY_FRAME_BYTES` (524,288 plus 16 KiB),
 because a Parse reply follows its plan's validated output allowance (at most
 524,288; `airk-mcp` `response/CONTRACT.md`). Native reads and every other tool
-keep `MAX_FRAME_BYTES`. Apply the same admission and closed envelope rules.
+keep `MAX_FRAME_BYTES`, except the two reads below. Apply the same admission
+and closed envelope rules.
+
+One folder's part of an evidence read or of a folder tree has its own frame,
+`evidence_read::MEMBER_REPLY_FRAME_BYTES`: a payload of at most 1 MiB and 64 KiB
+for the envelope. `service::native_reply_frame` chooses it for the worker that
+writes the reply and the client that reads it. The worker ends the payload at
+the bytes that the request names, so a full page is a stated cut and never an
+oversized frame.
 
 ## Retired project cleanup
 

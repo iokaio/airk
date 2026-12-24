@@ -249,7 +249,7 @@ def parity_envelope(envelope, transport):
 
 def modern_client_lifecycle(invoke, binary, installed_main, install, control, source, data, health, evidence_file,
                             *, stopped_probe=None, cli=None):
-    """Explicit-index reads and two independent tokenless service-owned TLS sessions.
+    """Explicit-index reads and two independent tokenless service-owned HTTP sessions.
 
     With a split pair's `cli` (airk), user commands run there and the
     pre-split runtime operations run on `binary` (airk) behind the U93 selector.
@@ -272,8 +272,24 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
     # the predecessor fixture needs to create a persistent catalog grant.
     project, selected = reviewed.reviewed_fixture(
         rpc, source, data, collection="install-lifetime", persistent_grant=cli is None)
-    job = user("--service-runtime-dir", control, "--service-project", project["binding"],
-                 "--root", project["root"], "--data-dir", project["data_root"], "--collection", project["collection"], "index")["job"]
+    if cli is not None:
+        index_id = selected["index_id"]
+
+        def public(*arguments):
+            document = user("--service-runtime-dir", control, *arguments, "--json")
+            if (document.get("schema") != "airk.cli/1" or document.get("ok") is not True or "error" in document
+                    or document.get("command") != reads.public_command(arguments)
+                    or not isinstance(document.get("data"), dict) or not document["data"]):
+                raise RuntimeError("Public command did not answer with its data: " + json.dumps(document)[:4096])
+            return document["data"]
+        folder, = public("index", "refresh", "--in", index_id)["folders"]
+        if folder["index_id"] != index_id:
+            raise RuntimeError("Index refresh queued another folder")
+        job = folder["job"]
+    else:
+        # A pre-split runtime runs its own binary, so it keeps that binary's command.
+        job = user("--service-runtime-dir", control, "--service-project", project["binding"],
+                   "--root", project["root"], "--data-dir", project["data_root"], "--collection", project["collection"], "index")["job"]
     deadline = time.monotonic() + 180
     while True:
         observed = rpc({"job": {"id": job["id"]}})["job"]
@@ -289,15 +305,23 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
     proof = {"project": project, "selection": selected, "index_job": observed, "connections": [], "responses": []}
     def retain():
         evidence_file.write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
+    if cli is not None:
+        # Selecting a folder in the HTTP header does not grant access to it.
+        # Review and enable sharing only for the fictional folder we set up.
+        proof["agent_availability"] = reads.approve_fixture_agent_access(public, index_id)
+        retain()
+
     def open_client():
         endpoint = transport.read_endpoint(control)
         native = rpc("health")["observation"]
         transport.validate_native_identity(endpoint, native)
         if native["instance"] != health["instance"]:
             raise RuntimeError("Opening a client replaced the installed service")
-        scope = {"index_ids": [selected["index_id"]]}
-        proof["connections"].append({"endpoint": endpoint, "scope": scope}); retain()
-        return transport.McpClient(endpoint, control, scope=scope)
+        # An agent's folder is part of its configuration; a pre-T15 service took it per call.
+        selection = ({"configured": selected["index_id"]} if cli is not None
+                     else {"scope": {"index_ids": [selected["index_id"]]}})
+        proof["connections"].append({"endpoint": endpoint, **selection}); retain()
+        return transport.McpClient(endpoint, control, **selection)
     first, second = None, None
     try:
         first = open_client()
@@ -318,17 +342,16 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
         ping = second.receive(2)
         if ping.get("error") or ping.get("result") != {}:
             raise RuntimeError("Closing one HTTP client interrupted another session")
-        # read_document is the advertised MCP read (decision 64); read_file is not.
-        arguments = {"path":"sentinel.md"}
+        tool, arguments = "read_source" if cli is not None else "read_document", {"path":"sentinel.md"}
         proof["responses"].append({"surviving_ping":ping}); retain()
         def read(method):
             deadline = time.monotonic() + 60
             for attempt in range(41):
                 if method == "mcp":
-                    second.send({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_document","arguments":arguments}})
+                    second.send({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":tool,"arguments":arguments}})
                     result = second.receive(3)["result"]
                 else:
-                    result = second.api_read("read_document", arguments)
+                    result = second.api_read(tool, arguments)
                 proof["responses"].append({"transport":method,"attempt":attempt,"result":result}); retain()
                 delay = reads.read_retry_delay(result)
                 if delay is None:
@@ -337,16 +360,23 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
                     raise RuntimeError("Owned HTTPS typed read retry deadline exhausted")
                 time.sleep(delay)
         envelope = read("mcp")
-        if envelope.get("isError") is True:
-            raise RuntimeError("Surviving HTTPS client failed its source read")
+        original = (source / "sentinel.md").read_bytes().decode().strip()
+        if envelope.get("isError") is not False:
+            raise RuntimeError("The sentinel source read failed: " + json.dumps(envelope)[:4096])
         body = json.loads(envelope["content"][0]["text"])
-        original = (source / "sentinel.md").read_bytes()
-        if (body.get("schema") != "airk.agent.document/1" or body.get("path") != "sentinel.md"
-                or not any(original.decode().strip() in (row.get("text") or "") for row in body.get("locations") or [])):
-            raise RuntimeError("Surviving HTTPS client lost exact original source evidence")
+        if cli is not None:
+            # The agent's read and the owner's own read are two answers from the same file.
+            agent = transport.agent_reply(envelope)
+            reads.assert_agent_evidence(agent, index_id)
+            if agent["result"]["op"] != "read" or original not in json.dumps(agent["result"]["output"], ensure_ascii=False):
+                raise RuntimeError("The agent's sentinel read lost exact original source evidence")
+            body = public("read", "sentinel.md", "--in", index_id)
+            proof["responses"].append({"transport":"cli","result":body}); retain()
+        if (body.get("schema") != "airk.agent.document/2" or body.get("path") != "sentinel.md"
+                or not any(original in (row.get("text") or "") for row in body.get("locations") or [])):
+            raise RuntimeError("The sentinel source read lost exact original source evidence")
         api = read("json_api")
-        if (api.get("isError") or parity_envelope(envelope, transport) != parity_envelope(api, transport)
-                or transport.parity_value(body) != transport.parity_value(json.loads(api["content"][0]["text"]))):
+        if parity_envelope(envelope, transport) != parity_envelope(api, transport):
             raise RuntimeError("Installed HTTPS MCP/JSON API full read parity changed")
     finally:
         if first is not None: first.close()

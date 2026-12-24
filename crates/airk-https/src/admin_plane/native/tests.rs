@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::admin_plane::secrets::SESSION_IDLE_MS;
-use anyhow::Context as _;
 use serde_json::json;
 
 fn plane() -> AdminPlane {
@@ -99,13 +98,15 @@ async fn native_admin_retains_complete_unicode_response_and_refuses_replay() {
     let session = open(&plane);
     let document = "é日本語🙂\\\"".repeat(50_000);
     let expected = json!({"schema":"airk-admin/1", "ok":true, "operation":"service.health",
-        "result":{"status":"tools_catalog", "document":document}});
+        "result":{"status":"tool_result", "result":document}});
     let copy = document.clone();
     let dispatch: NativeDispatch = Arc::new(move |_, check| {
         let document = copy.clone();
         Box::pin(async move {
             check().map_err(anyhow::Error::msg)?;
-            Ok(ControlResponse::ToolsCatalog { document })
+            Ok(ControlResponse::ToolResult {
+                result: document.into(),
+            })
         })
     });
     let mut response = plane
@@ -156,6 +157,52 @@ async fn native_admin_retains_complete_unicode_response_and_refuses_replay() {
             .await,
         "admin_native_outcome_unknown",
     );
+}
+
+/// Key refusals of the owner's Admin route: a key that does not exist comes
+/// first, then a key that this route does not change.
+#[tokio::test]
+async fn native_admin_settings_refuse_unknown_keys_before_owner_keys() {
+    let plane = plane();
+    let session = open(&plane);
+    let count = Arc::new(AtomicUsize::new(0));
+    let owner = "settings_owner_required";
+    let unknown = "settings_unknown_key";
+    let related = json!({"key":"tools.related.enabled","value":true});
+    let records = json!({"key":"workbench.records.activity.capture","value":"full_text"});
+    let child_limit = json!({"key":"workbench.childLimit","value":8});
+    let accepted = json!({"key":"workbench.childLimitCautionAcceptedFor","value":8});
+    let permission = json!({"key":"workbench.permissions.unlisted","value":"automatic"});
+    for (request, (changes, code)) in (1..).zip([
+        (json!([related]), owner),
+        (json!([records]), unknown),
+        (json!([permission]), unknown),
+        (json!([child_limit]), unknown),
+        (json!([accepted]), unknown),
+        (json!([related, child_limit]), unknown),
+    ]) {
+        let input = json!({"agent_settings_apply":{"request":{
+            "expected_revision":"absent", "changes":changes,
+        }}});
+        let reply = plane
+            .native_call(
+                session.clone(),
+                id(request),
+                "agents.settings_apply".into(),
+                body(&input.to_string()),
+                deadline(),
+                observed(count.clone()),
+                Arc::new(|| true),
+            )
+            .await;
+        let ControlResponse::AdminNativeChunk { chunk } = reply else {
+            panic!("missing chunk");
+        };
+        assert_eq!(chunk.http_status, 409);
+        let reply: Value = serde_json::from_slice(&chunk.data).unwrap();
+        assert_eq!(reply["error"]["code"], code, "{changes}");
+    }
+    assert_eq!(count.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
@@ -569,9 +616,7 @@ async fn native_original_delivery_custody_survives_final_chunk_and_fences_late_p
         let guarded = guarded.clone();
         Box::pin(async move {
             check().map_err(anyhow::Error::msg)?;
-            let context = owner
-                .native_delivery_context(&credential, request_id)?
-                .context("original native read custody")?;
+            let context = owner.native_delivery(&credential, request_id)?;
             context.retain_delivery_guard(Arc::new(NativePolicyGuard(guarded)))?;
             Ok(ControlResponse::ClientErrorRecorded {})
         })
@@ -588,10 +633,7 @@ async fn native_original_delivery_custody_survives_final_chunk_and_fences_late_p
         )
         .await;
     assert!(matches!(response,ControlResponse::AdminNativeChunk{chunk} if chunk.done));
-    let context = plane
-        .native_delivery_context(&session, request_id)
-        .unwrap()
-        .expect("last chunk retained original context");
+    let context = plane.native_delivery(&session, request_id).unwrap();
     let writes = AtomicUsize::new(0);
     assert!(matches!(
         context.poll_delivery(&mut || {
@@ -614,9 +656,232 @@ async fn native_original_delivery_custody_survives_final_chunk_and_fences_late_p
         "last chunk cannot bypass the retained actual IO policy guard"
     );
     assert!(
-        plane.native_delivery_context(&session, id(45)).is_err(),
+        plane.native_delivery(&session, id(45)).is_err(),
         "missing custody must not mint a new context"
     );
     plane.native_cancel(session.clone(), request_id);
-    assert!(plane.native_delivery_context(&session, request_id).is_err());
+    assert!(plane.native_delivery(&session, request_id).is_err());
+}
+
+fn numbered(value: u16) -> Incarnation {
+    let mut bytes = [0x7a; 16];
+    bytes[..2].copy_from_slice(&value.to_be_bytes());
+    Incarnation::from_bytes(bytes)
+}
+async fn health(
+    plane: &AdminPlane,
+    session: &NativeAdminSessionSecret,
+    request: Incarnation,
+    deadline_ns: u64,
+    count: &Arc<AtomicUsize>,
+) -> ControlResponse {
+    plane
+        .native_call(
+            session.clone(),
+            request,
+            "service.health".into(),
+            body("\"health\""),
+            deadline_ns,
+            observed(count.clone()),
+            Arc::new(|| true),
+        )
+        .await
+}
+fn assert_complete(response: ControlResponse) {
+    assert!(
+        matches!(response, ControlResponse::AdminNativeChunk { chunk } if chunk.done && chunk.http_status == 200)
+    );
+}
+
+#[tokio::test]
+async fn native_admin_serves_200_finished_reads_inside_one_deadline() {
+    let plane = plane();
+    let session = open(&plane);
+    let count = Arc::new(AtomicUsize::new(0));
+    let shared_deadline = deadline();
+    for request in 0..200 {
+        assert_complete(health(&plane, &session, numbered(request), shared_deadline, &count).await);
+    }
+    assert_eq!(count.load(Ordering::SeqCst), 200);
+    {
+        let requests = plane.native.lock().unwrap();
+        assert_eq!(requests.entries.len(), 200);
+        assert_eq!(requests.charged.load(Ordering::SeqCst), 0);
+        assert!(requests.entries.values().all(|entry| {
+            entry.body.is_none()
+                && entry.reservation.is_none()
+                && entry
+                    .read_context
+                    .as_ref()
+                    .is_some_and(|context| context.lifetime_guard().is_none())
+        }));
+    }
+    // A cancel that arrives before its call is remembered here too, and stops that call.
+    assert!(matches!(
+        plane.native_cancel(session.clone(), numbered(200)),
+        ControlResponse::AdminNativeCancelled {}
+    ));
+    assert_failure(
+        health(&plane, &session, numbered(200), shared_deadline, &count).await,
+        "admin_native_outcome_unknown",
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 200);
+}
+
+#[tokio::test]
+async fn native_admin_refuses_a_delivered_id_again_for_a_read_and_for_a_change() {
+    let plane = plane();
+    let session = open(&plane);
+    let count = Arc::new(AtomicUsize::new(0));
+    let cancel_job = format!("{{\"cancel\":{{\"id\":\"{}\"}}}}", "5c".repeat(32));
+    for (request, operation, text) in [
+        (1, "service.health", "\"health\""),
+        (2, "jobs.cancel", cancel_job.as_str()),
+    ] {
+        let before = count.load(Ordering::SeqCst);
+        let call = || {
+            plane.native_call(
+                session.clone(),
+                numbered(request),
+                operation.into(),
+                body(text),
+                deadline(),
+                observed(count.clone()),
+                Arc::new(|| true),
+            )
+        };
+        assert_complete(call().await);
+        // The pipe writer still finds this exact reply's original context.
+        assert!(plane.native_delivery(&session, numbered(request)).is_ok());
+        assert_failure(call().await, "admin_native_outcome_unknown");
+        assert_eq!(count.load(Ordering::SeqCst), before + 1, "{operation}");
+    }
+}
+
+#[tokio::test]
+async fn native_admin_remembers_1024_ids_until_their_deadline_and_refuses_the_next() {
+    let plane = plane();
+    let session = open(&plane);
+    let count = Arc::new(AtomicUsize::new(0));
+    let first_deadline = deadline();
+    for request in 0..1_024 {
+        assert_complete(health(&plane, &session, numbered(request), first_deadline, &count).await);
+    }
+    assert_failure(
+        health(&plane, &session, numbered(1_024), deadline(), &count).await,
+        "admin_native_busy",
+    );
+    assert_failure(
+        plane.native_cancel(session.clone(), numbered(1_025)),
+        "admin_native_busy",
+    );
+    // A remembered ID still takes its cancel, and adds no entry.
+    assert!(matches!(
+        plane.native_cancel(session.clone(), numbered(7)),
+        ControlResponse::AdminNativeCancelled {}
+    ));
+    assert_eq!(count.load(Ordering::SeqCst), 1_024);
+    {
+        let mut requests = plane.native.lock().unwrap();
+        requests.purge(first_deadline - 1);
+        assert_eq!(requests.entries.len(), 1_024);
+        requests.purge(first_deadline);
+        assert_eq!(requests.entries.len(), 0);
+    }
+    assert_complete(health(&plane, &session, numbered(1_024), deadline(), &count).await);
+    assert_eq!(count.load(Ordering::SeqCst), 1_025);
+}
+
+#[tokio::test]
+async fn native_admin_refuses_a_third_call_while_two_are_running() {
+    let plane = plane();
+    let session = open(&plane);
+    let (entered, mut running) = tokio::sync::mpsc::channel(2);
+    let released = Arc::new(tokio::sync::Notify::new());
+    let release = released.clone();
+    let dispatch: NativeDispatch = Arc::new(move |_, check| {
+        let entered = entered.clone();
+        let release = release.clone();
+        Box::pin(async move {
+            check().map_err(anyhow::Error::msg)?;
+            let finish = release.notified();
+            entered.try_send(()).unwrap();
+            finish.await;
+            Ok(ControlResponse::ClientErrorRecorded {})
+        })
+    });
+    let held = |request| {
+        plane.native_call(
+            session.clone(),
+            numbered(request),
+            "service.health".into(),
+            body("\"health\""),
+            deadline(),
+            dispatch.clone(),
+            Arc::new(|| true),
+        )
+    };
+    let count = Arc::new(AtomicUsize::new(0));
+    let control = async {
+        running.recv().await.unwrap();
+        running.recv().await.unwrap();
+        assert_failure(
+            health(&plane, &session, numbered(3), deadline(), &count).await,
+            "admin_native_busy",
+        );
+        released.notify_waiters();
+    };
+    let (first, second, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(held(1), held(2), control)
+    })
+    .await
+    .expect("two running calls were not observed");
+    assert_complete(first);
+    assert_complete(second);
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+    // The refused ID was never remembered, so the same call may now run.
+    assert_complete(health(&plane, &session, numbered(3), deadline(), &count).await);
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn agent_setup_calls_cannot_be_served_by_the_native_admin_transport() {
+    let plane = plane();
+    let session = open(&plane);
+    let count = Arc::new(AtomicUsize::new(0));
+    for (number, operation) in [
+        "agents.status",
+        "agents.config",
+        "agents.test",
+        "agents.preview",
+        "agents.apply",
+        "service.startup",
+        "service.startup_set",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let reply = plane
+            .native_call(
+                session.clone(),
+                id(number as u8 + 1),
+                operation.to_owned(),
+                body("{}"),
+                deadline(),
+                observed(count.clone()),
+                Arc::new(|| true),
+            )
+            .await;
+        let ControlResponse::AdminNativeChunk { chunk } = reply else {
+            panic!("expected the refused envelope for {operation}");
+        };
+        assert!(chunk.done);
+        let envelope: Value = serde_json::from_slice(&chunk.data).unwrap();
+        assert_eq!(envelope["ok"], false, "{operation}: {envelope}");
+        assert_eq!(
+            envelope["error"]["code"], "admin_malformed_request",
+            "{operation}"
+        );
+    }
+    assert_eq!(count.load(Ordering::SeqCst), 0);
 }

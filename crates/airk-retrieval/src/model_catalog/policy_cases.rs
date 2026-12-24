@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn emitted_model_policy_retains_approved_trained_catalog_and_refusals() -> Result<()> {
     // Retained test identity; the capture carries no platform or task qualification.
-    let catalog = inspect_catalog()?.catalog;
+    let catalog = read_catalog()?;
     catalog.validate_fp16()?;
     assert_eq!(catalog.default_profile, "minilm-l6-v2-candle-fp16-v1");
     let [profile] = catalog.profiles.as_slice() else {
@@ -76,7 +76,6 @@ fn emitted_model_policy_retains_approved_trained_catalog_and_refusals() -> Resul
             .validate_fp16()
             .is_err()
     );
-    approved_manifest(&profile.manifest)?;
     let capture = serde_json::json!({"schema":"airk.minilm.native-policy/3","catalog":catalog,"scope":"candidate build policy; human quality and installed platform qualification are not inferred"});
     let path = std::env::var_os("AIRK_EMIT_MODEL_POLICY")
         .map(std::path::PathBuf::from)

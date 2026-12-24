@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Canonical Help inputs/results, emitted by the native owner before UI adapters.
-use airk_core::service::{ControlMethod, ControlResponse, ToolResponseMode, ToolSelection};
+use airk_core::service::ControlResponse;
 use serde_json::{Value, json};
 
 #[test]
@@ -38,17 +38,8 @@ fn ui_pilot_help_native_cases() {
             result["content"][0]["text"] = body.to_string().into();
         }
         let response = ControlResponse::ToolResult { result };
-        let method = ControlMethod::ToolsCall {
-            read_attempt: None,
-            tool: "airk_help".into(),
-            arguments: args.as_object().unwrap().clone(),
-            selection: ToolSelection::Unselected,
-            response_mode: ToolResponseMode::Terse,
-            usage_client: airk_core::usage::ClientFamily::Unknown,
-        };
         cases.push(json!({"name":name,"surface":"help","request":{
-            "cli_args":["tools","call","airk_help","--args",args.to_string(),"--output","json"],
-            "admin_operation":"search.call","admin_body":serde_json::to_value(method).unwrap()},
+            "cli_args":["tools","call","airk_help","--args",args.to_string(),"--output","json"]},
             "native_response":serde_json::to_value(response).unwrap()}));
     }
     let names = cases

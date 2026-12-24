@@ -92,15 +92,6 @@ impl Fixture {
         path: &str,
         input: Option<&CapturedInput>,
     ) -> Result<plain_writer::PlainCommit> {
-        self.publish_plain_with_vectors(path, input, false)
-    }
-
-    fn publish_plain_with_vectors(
-        &self,
-        path: &str,
-        input: Option<&CapturedInput>,
-        vector_pending: bool,
-    ) -> Result<plain_writer::PlainCommit> {
         use plain_writer::{PlainChange, PlainPublication, PlainUpsert};
 
         let lock = self.store.lock()?;
@@ -114,7 +105,6 @@ impl Fixture {
                 input: input.clone(),
                 file: native_projection_tests::inventory(self, input, read.sequence() + 1)?,
                 captured: read.captured(&input.artifact)?,
-                vector_pending,
             }))
         } else {
             PlainChange::Delete(path.into())
@@ -404,8 +394,8 @@ fn semantic_body_preserves_unicode_and_rejects_invalid_or_cross_location_spans()
     let hit = materialize(&retained, &members)?;
     assert_eq!(hit.text, "alpha\nβeta\nlast");
     assert_eq!((hit.citation.start_line, hit.citation.end_line), (1, 3));
-    retained.artifact.chunks[0].location = airk_core::DocumentLocation::Page { number: 1 };
-    retained.artifact.chunks[1].location = airk_core::DocumentLocation::Page { number: 2 };
+    retained.artifact.chunks[0].location = airk_core::DocumentLocation::Slide { number: 1 };
+    retained.artifact.chunks[1].location = airk_core::DocumentLocation::Slide { number: 2 };
     assert!(materialize(&retained, &members).is_err());
     retained.artifact.chunks[0].location = airk_core::DocumentLocation::Lines { start: 1, end: 1 };
     retained.artifact.chunks[1].location = airk_core::DocumentLocation::Lines { start: 2, end: 3 };
@@ -493,190 +483,6 @@ fn plain_recent_history_explicitly_reports_unsupported_for_every_baseline() -> R
         );
     }
     assert_eq!(read.token()?, next);
-    Ok(())
-}
-
-#[test]
-fn changed_path_retires_only_its_share_of_a_plain_vector() -> Result<()> {
-    use crate::index::{FileVectors, IndexReader, UnitEntry, VectorBatch, VectorSetup};
-    use airk_core::{
-        extraction::LocalSpan,
-        index_catalog::PathScope,
-        scoped_reads::{CompiledPathAtom, CompiledReadScope, ScopeReadRefused},
-        vector_evidence::VectorMemberSpan,
-    };
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
-
-    let a = "a.txt";
-    let b = "b.txt";
-    let key = Sha256Digest::from_bytes([58; 32]);
-    let setup = VectorSetup {
-        dimensions: 2,
-        pipeline: Sha256Digest::from_bytes([59; 32]),
-    };
-    let mut fixture = Fixture::empty()?;
-    plain_tests::initialize_with_model(
-        &fixture.store,
-        &fixture.scope,
-        Some(plain_tests::word_vector_model(setup.pipeline)),
-    )?;
-    fixture.head = fixture.store.current_read(&fixture.scope)?.head().clone();
-    {
-        let lock = fixture.store.lock()?;
-        assert!(
-            fixture
-                .store
-                .plain_writer(&lock)?
-                .configure_vectors(Some(&setup))?
-        );
-    }
-    let left = retained_input_at(&fixture, a, "shared embedding")?;
-    fixture.publish_plain_with_vectors(a, Some(&left), true)?;
-    let right = retained_input_at(&fixture, b, "shared embedding")?;
-    fixture.publish_plain_with_vectors(b, Some(&right), true)?;
-    let lock = fixture.store.lock()?;
-    let mut writer = fixture.store.plain_writer(&lock)?;
-    let files = [left, right]
-        .into_iter()
-        .map(|input| -> Result<FileVectors> {
-            Ok(FileVectors {
-                path: input.artifact.path,
-                source_hash: input.artifact.content_hash.parse()?,
-                units: vec![UnitEntry {
-                    ordinal: 0,
-                    embedding_key: key,
-                    members: serde_json::to_vec(&[VectorMemberSpan {
-                        chunk_index: 0,
-                        span: LocalSpan { start: 0, end: 16 },
-                    }])?,
-                }],
-                failed: false,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let commit = writer.commit_vectors(
-        VectorBatch {
-            setup: setup.clone(),
-            files,
-            vectors: vec![(key, vec![1.0, 0.0])],
-        },
-        vec![],
-    )?;
-    assert_eq!((commit.rows_added, commit.files_done), (1, 2));
-    let row = writer
-        .vector_row(&key)?
-        .context("fixture vector row missing")?;
-    let pinned = IndexReader::open(fixture.store.directory())?;
-    let paths = |index: &IndexReader| -> Result<Vec<String>> {
-        Ok(index
-            .units_for_row(row)?
-            .into_iter()
-            .map(|unit| unit.path)
-            .collect())
-    };
-    assert_eq!(paths(&pinned)?, [a, b]);
-    drop(writer);
-    drop(lock);
-
-    let rank = |read: &CurrentRead| {
-        read.ranked_vector_units(setup.pipeline, &[1.0, 0.0], None, None, 4, 4)
-    };
-    let current = fixture.store.current_read(&fixture.scope)?;
-    let (pointers, incomplete) = rank(&current)?;
-    assert!(!incomplete);
-    assert_eq!(
-        pointers
-            .iter()
-            .map(|pointer| pointer.path.as_str())
-            .collect::<Vec<_>>(),
-        [a, b]
-    );
-    let hit = current.occurrence_hit(&fixture.store, &pointers[0])?;
-    assert_eq!(hit.text, "shared embedding");
-    assert_eq!(
-        hit.citation.content_hash,
-        pointers[0].source_hash.to_string()
-    );
-    let mut forged = pointers[0].clone();
-    forged.members[0].span.end -= 1;
-    assert!(current.occurrence_hit(&fixture.store, &forged).is_err());
-    forged = pointers[0].clone();
-    forged.payload_digest = Sha256Digest::from_bytes([99; 32]);
-    assert!(current.occurrence_hit(&fixture.store, &forged).is_err());
-
-    let scoped = fixture.store.current_read(&fixture.scope)?;
-    let revoked = Arc::new(AtomicBool::new(false));
-    scoped.attach_read_scope_fence(
-        Arc::new(CompiledReadScope {
-            fingerprint: Sha256Digest::from_bytes([87; 32]),
-            atoms: vec![CompiledPathAtom {
-                path: b.into(),
-                kind: PathScope::Exact,
-            }],
-            source_atoms: Vec::new(),
-            external_aliases: Vec::new(),
-        }),
-        revoked.clone(),
-        None,
-    )?;
-    assert_eq!(rank(&scoped)?.0, [pointers[1].clone()]);
-    revoked.store(true, Ordering::Release);
-    assert!(rank(&scoped).unwrap_err().is::<ScopeReadRefused>());
-    assert_eq!(
-        current.graph_candidate_pointers(0).unwrap_err().to_string(),
-        "the plain index has no graph candidates"
-    );
-
-    let changed = retained_input_at(&fixture, a, "changed embedding")?;
-    fixture.publish_plain_with_vectors(a, Some(&changed), true)?;
-    let next = IndexReader::open(fixture.store.directory())?;
-    assert_eq!(paths(&next)?, [b]);
-    assert_eq!(paths(&pinned)?, [a, b]);
-    assert_eq!(next.rows_for_paths(&[b.into()])?, [row]);
-    let updated = fixture.store.current_read(&fixture.scope)?;
-    assert_eq!(rank(&updated)?.0, [pointers[1].clone()]);
-    assert!(
-        updated
-            .occurrence_hit(&fixture.store, &pointers[0])
-            .is_err()
-    );
-    assert_eq!(
-        current.occurrence_hit(&fixture.store, &pointers[0])?.text,
-        "shared embedding"
-    );
-    let lock = fixture.store.lock()?;
-    let mut writer = fixture.store.plain_writer(&lock)?;
-    let stale = writer.commit_vectors(
-        VectorBatch {
-            setup: setup.clone(),
-            files: vec![FileVectors {
-                path: a.into(),
-                source_hash: pointers[0].source_hash,
-                units: vec![],
-                failed: false,
-            }],
-            vectors: vec![],
-        },
-        vec![],
-    )?;
-    assert_eq!(
-        (stale.files_done, stale.files_stale, stale.rows_added),
-        (0, 1, 0)
-    );
-    drop(writer);
-    drop(lock);
-    fixture.publish_plain(b, None)?;
-    let last = IndexReader::open(fixture.store.directory())?;
-    assert!(paths(&last)?.is_empty());
-    assert_eq!(paths(&next)?, [b]);
-    assert!(
-        rank(fixture.store.current_read(&fixture.scope)?.as_ref())?
-            .0
-            .is_empty()
-    );
     Ok(())
 }
 
@@ -1200,7 +1006,7 @@ fn plain_interrupted_publication_child() -> Result<()> {
     let transaction = database.transaction()?;
     assert_eq!(
         transaction.execute(
-            "UPDATE resources SET body=zeroblob(1048576) WHERE key='crash-fixture/initial'",
+            "UPDATE resources SET body=zeroblob(1048576) WHERE key='scan-work'",
             []
         )?,
         1
@@ -1218,8 +1024,15 @@ fn interrupted_plain_wal_rolls_back_and_large_publication_preserves_pinned_snaps
 {
     use plain_writer::{PlainPublication, PlainResource};
     use std::io::BufRead;
-    const RESOURCE_COUNT: usize = 768;
-    const RESOURCE_BYTES: usize = 96 << 10;
+    // Keys the writer accepts, with bodies that together exceed 64 MiB.
+    const RESOURCES: [&str; 4] = [
+        "legacy-adoption",
+        "semantic-work",
+        "semantic-policy",
+        "source-controls/1",
+    ];
+    const RESOURCE_BYTES: usize = 18 << 20;
+    let body = |n: usize| vec![n as u8 + 1; RESOURCE_BYTES];
 
     let fixture = Fixture::plain()?;
     let start = {
@@ -1230,7 +1043,7 @@ fn interrupted_plain_wal_rolls_back_and_large_publication_preserves_pinned_snaps
             .publish(PlainPublication {
                 changes: vec![],
                 resources: vec![PlainResource {
-                    key: "crash-fixture/initial".into(),
+                    key: "scan-work".into(),
                     body: Some(b"published before crash".to_vec()),
                 }],
                 configuration: None,
@@ -1277,7 +1090,7 @@ fn interrupted_plain_wal_rolls_back_and_large_publication_preserves_pinned_snaps
     );
     assert_eq!(pinned.token()?, start);
     assert_eq!(
-        pinned.resource_body("crash-fixture/initial")?.as_deref(),
+        pinned.resource_body("scan-work")?.as_deref(),
         Some(b"published before crash".as_slice())
     );
     drop(child);
@@ -1285,15 +1098,17 @@ fn interrupted_plain_wal_rolls_back_and_large_publication_preserves_pinned_snaps
     let recovered = fixture.store.current_read(&fixture.scope)?;
     assert_eq!(recovered.token()?, start);
     assert_eq!(
-        recovered.resource_body("crash-fixture/initial")?.as_deref(),
+        recovered.resource_body("scan-work")?.as_deref(),
         Some(b"published before crash".as_slice())
     );
     drop(recovered);
 
-    let resources = (0..RESOURCE_COUNT)
-        .map(|n| PlainResource {
-            key: format!("crash-fixture/{n:04}"),
-            body: Some(vec![(n % 251) as u8; RESOURCE_BYTES]),
+    let resources = RESOURCES
+        .iter()
+        .enumerate()
+        .map(|(n, key)| PlainResource {
+            key: (*key).into(),
+            body: Some(body(n)),
         })
         .collect();
     let lock = fixture.store.lock()?;
@@ -1310,14 +1125,11 @@ fn interrupted_plain_wal_rolls_back_and_large_publication_preserves_pinned_snaps
     assert_eq!(final_token.sequence, start.sequence + 1);
     assert!(fs::metadata(wal)?.len() > 64 << 20);
     assert_eq!(pinned.token()?, start);
-    assert!(pinned.resource_body("crash-fixture/0000")?.is_none());
+    assert!(pinned.resource_body(RESOURCES[0])?.is_none());
     let fresh = fixture.store.current_read(&fixture.scope)?;
     assert_eq!(fresh.token()?, final_token);
-    for n in 0..RESOURCE_COUNT {
-        assert_eq!(
-            fresh.resource_body(&format!("crash-fixture/{n:04}"))?,
-            Some(vec![(n % 251) as u8; RESOURCE_BYTES])
-        );
+    for (n, key) in RESOURCES.iter().enumerate() {
+        assert!(fresh.resource_body(key)? == Some(body(n)), "{key}");
     }
     Ok(())
 }

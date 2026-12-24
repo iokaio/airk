@@ -16,7 +16,6 @@ fn exit_capacity_refusal_retains_child_and_closes_all_fresh_admission() -> Resul
     let root = owner.path().join("runtime");
     local_ipc::prepare_root(&root)?;
     let instance = Incarnation::from_bytes([1; 16]);
-    let registry = ServiceRegistry::open(&root, instance)?;
     let mut command = Command::new(std::env::current_exe()?);
     command
         .arg("--exact")
@@ -54,33 +53,26 @@ fn exit_capacity_refusal_retains_child_and_closes_all_fresh_admission() -> Resul
         output: receiver,
         reader: None,
         stderr: None,
+        held: Default::default(),
         identity: Some(identity),
         role: protocol::role(identity.worker),
         runtime: root,
         last_renewal: Instant::now(),
-        pool_binding: None,
-        provider_helpers: Vec::new(),
-        provider_in_process: false,
-        #[cfg(feature = "local-inference")]
-        provider_completed: None,
-        pool_pending: false,
+        last_reading: None,
         last_status: Instant::now(),
         waiting: None,
     };
     let mut workers = BTreeMap::from([(identity.project, worker)]);
     let mut drains = WorkerResourceDrains::default();
     for n in 1..=128 {
-        drains.reserve_history(
-            WorkerIdentity {
-                service: instance,
-                worker: Incarnation::from_bytes([n; 16]),
-                project: ProjectBinding::from_bytes([n; 32]),
-                fencing_generation: 1,
-            },
-            vec![],
-        )?;
+        drains.reserve_identity(WorkerIdentity {
+            service: instance,
+            worker: Incarnation::from_bytes([n; 16]),
+            project: ProjectBinding::from_bytes([n; 32]),
+            fencing_generation: 1,
+        })?;
     }
-    assert!(begin_worker_exit(&mut workers, identity.project, &mut None, &mut drains).is_err());
+    assert!(begin_worker_exit(&mut workers, identity.project, &mut drains).is_err());
     let retained = workers
         .get_mut(&identity.project)
         .context("capacity refusal lost child owner")?;
@@ -107,29 +99,10 @@ fn exit_capacity_refusal_retains_child_and_closes_all_fresh_admission() -> Resul
     };
     assert!(
         retained
-            .run_job(allowance)
+            .run_job(allowance, None)
             .unwrap_err()
             .to_string()
             .contains("draining")
     );
-    assert!(
-        retained
-            .prepare_pool_binding(None, &registry, false)
-            .err()
-            .context("exiting worker accepted provider registration")?
-            .to_string()
-            .contains("draining")
-    );
-    for in_process in [false, true] {
-        assert!(
-            retained
-                .record_provider_delivery(Some(instance), in_process)
-                .unwrap_err()
-                .to_string()
-                .contains("draining")
-        );
-    }
-    assert!(retained.provider_helpers.is_empty());
-    assert!(!retained.provider_in_process);
     Ok(())
 }

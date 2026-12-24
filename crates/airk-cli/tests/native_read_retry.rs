@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exercise real read rejection without relying on a publication racing a caller.
 mod common;
-use airk_core::service::{ControlMethod, ControlResponse, JobKind};
-use anyhow::{Context, Result, ensure};
-use common::read_retry::{self, ReadRetry};
+use anyhow::{Context, Result};
+use common::read_retry;
 use serde_json::{Map, Value, json};
 use std::{
     fs,
@@ -12,6 +11,28 @@ use std::{
 
 fn envelope(hint: Value) -> Value {
     json!({"isError":true,"content":[{"type":"text","text":hint.to_string()}]})
+}
+
+#[test]
+fn successful_status_can_wait_for_memory_under_its_existing_read_deadline() {
+    let body = json!({"health":"unknown","index_state":"unknown","publication":null,"files":null,
+        "chunks":null,"query_concurrency":16,"index_error":{"code":"memory_budget","stage":"setup",
+        "retryable":true,"message":"Waiting for memory"}});
+    let mut reply = json!({"isError":false,"structuredContent":body,
+        "content":[{"type":"text","text":body.to_string()}]});
+    let deadline = Instant::now() + Duration::from_secs(1);
+    assert_eq!(
+        read_retry::within_tool("index_status", &reply, deadline)
+            .unwrap()
+            .delay,
+        Duration::from_millis(25)
+    );
+    assert!(read_retry::within_tool("airk_search", &reply, deadline).is_none());
+    assert!(read_retry::within_tool("index_status", &reply, Instant::now()).is_none());
+    reply["structuredContent"]["index_error"]["retryable"] = json!(false);
+    assert!(read_retry::within_tool("index_status", &reply, deadline).is_none());
+    reply["content"][0]["text"] = json!(reply["structuredContent"].to_string());
+    assert!(read_retry::within_tool("index_status", &reply, deadline).is_none());
 }
 
 fn single_required_retry(hint: Value) -> Value {
@@ -132,17 +153,11 @@ fn readiness_pair() -> Result<(Value, Value)> {
     let mut available = json!({
         "request_id":"one", "items":["x".repeat(4096)],
         "discovery_readiness":{"version":1,"state":"ready","epoch":"00".repeat(16),
-            "processed_artifacts":2,"committed_artifacts":2,"total_artifacts":2,"failure":null},
-        "semantic_readiness":{"version":1,"state":"disabled","default_search_policy":"partial_hybrid",
-            "selected_artifacts":0,"completed_artifacts":0,"selected_units":null,"completed_units":0,
-            "first_ready_unix_ms":null,"fully_ready_unix_ms":null,
-            "selection_digest":airk_core::vector_selection::VectorSelectionPolicy::default().digest()?,
-            "pipeline_digest":null,"failure":null}
+            "processed_artifacts":2,"committed_artifacts":2,"total_artifacts":2,"failure":null}
     });
     let mut unavailable = available.clone();
     let fields = unavailable.as_object_mut().unwrap();
     fields.remove("discovery_readiness");
-    fields.remove("semantic_readiness");
     fields.insert(
         "discovery_observation".into(),
         json!("unavailable_after_read"),
@@ -193,7 +208,6 @@ fn optional_readiness_normalization_checks_original_headroom_and_fixture_state()
         ("/source_verification/limits/receipt_bytes_budget", json!(1)),
         ("/discovery_readiness/committed_artifacts", json!(3)),
         ("/discovery_readiness/state", json!("partial")),
-        ("/semantic_readiness/state", json!("ready")),
     ] {
         let (mut a, mut b) = readiness_pair()?;
         *a.pointer_mut(pointer).unwrap() = value;
@@ -202,7 +216,7 @@ fn optional_readiness_normalization_checks_original_headroom_and_fixture_state()
         assert_eq!((a, b), original, "failed validation mutated the inputs");
     }
     let (mut a, mut b) = readiness_pair()?;
-    a["semantic_readiness"]["unexpected"] = json!(true);
+    a["discovery_readiness"]["unexpected"] = json!(true);
     assert!(read_retry::normalize_dated_readiness_pair(&mut a, &mut b, 2).is_err());
     let (mut a, mut b) = readiness_pair()?;
     b["discovery_readiness"] = a["discovery_readiness"].clone();
@@ -234,6 +248,37 @@ fn optional_readiness_normalization_retains_evidence_and_work_budget_differences
 
 #[test]
 fn only_complete_typed_read_rejections_authorize_replay() {
+    // A busy evidence read says so in its typed error. Only that whole error,
+    // marked retryable with its own delay, may be repeated.
+    let busy = json!({"error":{"code":"publication_busy",
+        "message":"the service is busy. Try again","retryable":true,"retry_after_ms":250}});
+    assert_eq!(
+        read_retry::classify(&envelope(busy.clone())).map(|retry| retry.delay),
+        Some(Duration::from_millis(250))
+    );
+    for (pointer, value) in [
+        ("/error/code", json!("index_unavailable")),
+        ("/error/retryable", json!(false)),
+        ("/error/retry_after_ms", Value::Null),
+        ("/error/retry_after_ms", json!(1001)),
+    ] {
+        let mut invalid = busy.clone();
+        *invalid.pointer_mut(pointer).expect("busy field") = value;
+        assert!(
+            read_retry::classify(&envelope(invalid.clone())).is_none(),
+            "{invalid}"
+        );
+    }
+    for beside in ["/results", "/error/query_submitted"] {
+        let mut invalid = busy.clone();
+        let (parent, key) = beside.rsplit_once('/').expect("pointer");
+        invalid.pointer_mut(parent).expect("parent")[key] = json!(true);
+        assert!(
+            read_retry::classify(&envelope(invalid.clone())).is_none(),
+            "{invalid}"
+        );
+    }
+
     let hint = json!({"status":"retry","code":"publication_busy","retryable":true,
         "action":"repeat_same_request","retry_after_ms":25});
     assert!(read_retry::classify(&envelope(hint.clone())).is_some());
@@ -374,122 +419,205 @@ fn native_scope_helpers_bind_all_shared_caller_cases_without_standalone_fallback
 }
 
 #[test]
-fn window_routed_cli_argv_binds_original_required_arguments_before_any_generic_retry() -> Result<()>
-{
+fn public_cli_reads_repeat_only_documents_that_say_they_are_retryable() -> Result<()> {
     use std::{
-        cell::RefCell,
-        collections::VecDeque,
-        ffi::{OsStr, OsString},
+        cell::Cell,
+        ffi::OsStr,
         process::{ExitStatus, Output},
     };
-    type WindowScope = (
-        airk_core::service::WindowScopeSelection,
-        airk_core::scoped_reads::ScopeSelectionObservation,
-    );
-    struct Transcript {
-        args: Vec<OsString>,
-        window: WindowScope,
-        replies: RefCell<VecDeque<Output>>,
-        calls: RefCell<Vec<Vec<OsString>>>,
+    const SUCCESS: &[u8] =
+        b"{\"schema\":\"airk.cli/1\",\"ok\":true,\"command\":\"folder list\",\"data\":{\"folders\":[]}}\n";
+    struct Scripted {
+        arguments: &'static [&'static str],
+        refusal: Output,
+        attempts: Cell<u32>,
     }
-    impl read_retry::Invocation for Transcript {
-        fn invocation_args(&self) -> Vec<&OsStr> {
-            self.args.iter().map(OsString::as_os_str).collect()
-        }
-        fn run_until(&self, deadline: Instant) -> std::io::Result<Output> {
-            assert!(Instant::now() < deadline);
-            self.calls.borrow_mut().push(self.args.clone());
-            Ok(self
-                .replies
-                .borrow_mut()
-                .pop_front()
-                .expect("unauthorized CLI replay"))
-        }
-        fn window_scope(&self) -> Option<WindowScope> {
-            Some(self.window.clone())
-        }
-    }
-    fn output(code: u32, value: &Value) -> Output {
+    fn exit(code: u8) -> ExitStatus {
         #[cfg(windows)]
-        let status = {
+        {
             use std::os::windows::process::ExitStatusExt;
-            ExitStatus::from_raw(code)
-        };
+            ExitStatus::from_raw(u32::from(code))
+        }
         #[cfg(unix)]
-        let status = {
+        {
             use std::os::unix::process::ExitStatusExt;
-            ExitStatus::from_raw((code as i32) << 8)
-        };
-        Output {
-            status,
-            stdout: serde_json::to_vec(value).unwrap(),
-            stderr: vec![],
+            ExitStatus::from_raw(i32::from(code) << 8)
         }
     }
-    for (name, prefix, tool, repeat) in [
-        ("active_window", vec![], "airk_symbols", true),
+    impl read_retry::Invocation for Scripted {
+        fn invocation_args(&self) -> Vec<&OsStr> {
+            self.arguments.iter().map(OsStr::new).collect()
+        }
+        fn run_until(&self, _deadline: Instant) -> std::io::Result<Output> {
+            self.attempts.set(self.attempts.get() + 1);
+            if self.attempts.get() == 1 {
+                return Ok(self.refusal.clone());
+            }
+            Ok(Output {
+                status: exit(0),
+                stdout: SUCCESS.to_vec(),
+                stderr: Vec::new(),
+            })
+        }
+    }
+    let busy = r#"{"schema":"airk.cli/1","ok":false,"command":"folder list","error":{"code":"registry_busy","retryable":true,"message":"The registry is busy.","retry_after_ms":1}}"#;
+    for (code, stdout, stderr, repeat) in [
+        (1, busy.to_owned(), "", true),
+        // Without a delay the caller waits its own default.
+        (1, busy.replace(r#","retry_after_ms":1"#, ""), "", true),
         (
-            "coherent_stale_scope_identity",
-            vec![],
-            "airk_symbols",
+            1,
+            busy.replace("\"retryable\":true", "\"retryable\":false"),
+            "",
             false,
         ),
-        // A mutation, or a read naming its own selection, is not the
-        // session's evidence read.
-        ("active_window", vec![], "airk_draft_plan", false),
+        (1, busy.replace("\"retryable\":true,", ""), "", false),
         (
-            "active_window",
-            vec!["--service-project", "airk-project"],
-            "airk_symbols",
+            1,
+            busy.replace("\"retry_after_ms\":1", "\"retry_after_ms\":0"),
+            "",
             false,
         ),
+        (
+            1,
+            busy.replace("\"retry_after_ms\":1", "\"retry_after_ms\":1001"),
+            "",
+            false,
+        ),
+        (1, busy.replace("airk.cli/1", "airk.cli/2"), "", false),
+        (1, busy.replace("\"ok\":false", "\"ok\":true"), "", false),
+        // A public command never writes to stderr with --json.
+        (1, busy.to_owned(), "airk: busy", false),
+        (0, busy.to_owned(), "", false),
+        (1, "not JSON".into(), "", false),
+        (1, String::new(), "", false),
     ] {
-        let case = caller_binding_case(name);
-        let refusal = envelope(case["input"].clone());
-        let success = json!({"isError":false,"content":[{"type":"text","text":"{}"}]});
-        let args = prefix
-            .iter()
-            .map(|value| (*value).to_owned())
-            .chain([
-                "--service-runtime-dir".to_owned(),
-                "owned-control".into(),
-                "tools".into(),
-                "call".into(),
-                tool.into(),
-                "--args".into(),
-                case["arguments"].to_string(),
-            ])
-            .map(OsString::from)
-            .collect::<Vec<_>>();
-        let mut transcript = Transcript {
-            args: args.clone(),
-            window: (
-                serde_json::from_value(case["expected_scope"].clone())?,
-                serde_json::from_value(case["expected_selection"].clone())?,
-            ),
-            replies: RefCell::new([output(1, &refusal), output(0, &success)].into()),
-            calls: RefCell::new(vec![]),
+        let refusal = Output {
+            status: exit(code),
+            stdout: stdout.clone().into_bytes(),
+            stderr: stderr.as_bytes().to_vec(),
         };
+        let command = Scripted {
+            arguments: &["folder", "list", "--json"],
+            refusal: refusal.clone(),
+            attempts: Cell::new(0),
+        };
+        let result = read_retry::public_read(&command)?;
         assert_eq!(
-            read_retry::original_cli_arguments(&transcript),
-            Some(case["arguments"].as_object().unwrap().clone())
+            command.attempts.get(),
+            if repeat { 2 } else { 1 },
+            "exit {code}, stdout {stdout}, stderr {stderr}"
         );
-        let returned =
-            read_retry::output_until(&mut transcript, Instant::now() + Duration::from_secs(5))?;
-        let actual: Value = serde_json::from_slice(&returned.stdout)?;
-        assert_eq!(
-            actual,
-            if repeat { success } else { refusal },
-            "{name} {tool} {prefix:?}"
-        );
-        let calls = transcript.calls.borrow();
-        assert_eq!(calls.len(), if repeat { 2 } else { 1 }, "{name} {tool}");
-        assert!(
-            calls.iter().all(|call| call == &args),
-            "retry keeps actual original argv exactly"
-        );
+        if repeat {
+            assert_eq!(result.stdout, SUCCESS);
+            assert_eq!(common::ctl::data(&result)?, json!({"folders":[]}));
+        } else {
+            assert_eq!(result, refusal, "a refusal is returned unchanged");
+        }
+    }
+    // A command that changes something is refused before its first run, also
+    // when its reply would say that it is retryable.
+    let refusal = Output {
+        status: exit(1),
+        stdout: busy.as_bytes().to_vec(),
+        stderr: Vec::new(),
+    };
+    for arguments in [
+        &["folder", "add", "C:/fixture", "--preview", "--json"] as &[&str],
+        &["folder", "remove", "docs", "--apply", "00", "--json"],
+        &["group", "create", "docs", "--json"],
+        &["index", "refresh", "--in", "docs", "--json"],
+        &["job", "cancel", "7", "--json"],
+        &["service", "stop", "--json"],
+        &["service", "requests", "retry", "00", "--json"],
+        &["service", "logs", "--export", "C:/fixture.zip", "--json"],
+        &["search", "word", "--refresh", "--json"],
+        &["help", "--web", "--json"],
+        &["help", "search", "--web=true", "--json"],
+        &["unknown", "--json"],
+        &["--json"],
+        &[],
+    ] {
+        let command = Scripted {
+            arguments,
+            refusal: refusal.clone(),
+            attempts: Cell::new(0),
+        };
+        let error = read_retry::public_read(&command).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(command.attempts.get(), 0, "{arguments:?}");
+    }
+    // Leading global options do not hide the command words, and help that opens
+    // no page is a read.
+    for arguments in [
+        &["--service-runtime-dir", "add", "folder", "list", "--json"] as &[&str],
+        &["help", "search", "--json"],
+    ] {
+        let command = Scripted {
+            arguments,
+            refusal: refusal.clone(),
+            attempts: Cell::new(0),
+        };
+        assert_eq!(read_retry::public_read(&command)?.stdout, SUCCESS);
+        assert_eq!(command.attempts.get(), 2, "{arguments:?}");
     }
     Ok(())
+}
+
+#[test]
+fn a_public_reply_must_name_the_command_that_was_sent() {
+    use std::{
+        ffi::OsStr,
+        process::{ExitStatus, Output},
+    };
+    let output = |document: Value| Output {
+        status: ExitStatus::default(),
+        stdout: format!("{document}\n").into_bytes(),
+        stderr: Vec::new(),
+    };
+    let success = |command: &str| {
+        output(json!({"schema":"airk.cli/1","ok":true,"command":command,"data":{"rows":[]}}))
+    };
+    let refused = |command: &str, code: &str| {
+        output(json!({"schema":"airk.cli/1","ok":false,"command":command,
+            "error":{"code":code,"retryable":false,"message":"no"}}))
+    };
+    let answers = |arguments: &[&str], output: &Output| {
+        let arguments: Vec<_> = arguments.iter().map(OsStr::new).collect();
+        common::ctl::answers(&arguments, output).is_ok()
+    };
+    let list = ["--service-runtime-dir", "group", "folder", "list", "--json"];
+    assert!(answers(&list, &success("folder list")));
+    assert!(!answers(&list, &success("group list")));
+    assert!(!answers(&list, &success("folder")));
+    assert!(!answers(&list, &success("")));
+    assert!(answers(&["search", "folder", "--json"], &success("search")));
+    assert!(!answers(&["search", "folder"], &success("search folder")));
+    // Only a usage refusal may come from `airk` itself, and only a removed
+    // command may answer with the words that were removed.
+    assert!(answers(&["storage", "--json"], &refused("airk", "usage")));
+    assert!(!answers(&["storage"], &refused("airk", "folder_not_found")));
+    assert!(!answers(&["storage", "--json"], &success("airk")));
+    assert!(answers(
+        &["scope", "default", "--json"],
+        &refused("scope default", "command_removed")
+    ));
+    assert!(!answers(
+        &["scope", "default"],
+        &refused("scope list", "command_removed")
+    ));
+    // Data must be an object with a member, so an empty success is not a
+    // document. Neither is a success that also reports an error.
+    for data in [json!(null), json!([]), json!("rows"), json!({})] {
+        let empty = output(json!({"schema":"airk.cli/1","ok":true,"command":"search","data":data}));
+        assert!(common::ctl::data(&empty).is_err(), "{data}");
+    }
+    let contradictory = output(
+        json!({"schema":"airk.cli/1","ok":true,"command":"search","data":{"rows":[]},
+        "error":{"code":"internal","retryable":false,"message":"no"}}),
+    );
+    assert!(common::ctl::data(&contradictory).is_err());
+    assert!(common::ctl::data(&success("search")).is_ok());
 }
 
 #[tokio::test]
@@ -704,6 +832,20 @@ async fn backend_retries_keep_arguments_and_never_replay_submitted_or_unknown_er
                 .all(|(name, args)| name == "airk_symbols" && args == &arguments)
         );
     }
+    // Find refuses a busy storage in its own typed error. Only a read repeats it.
+    for (tool, repeats) in [("airk_find_code", true), ("airk_draft_plan", false)] {
+        let refusal = envelope(json!({"error":{"code":"selection_busy",
+            "message":"the service is busy. Try again","retryable":true,"retry_after_ms":1}}));
+        let backend = Backend {
+            replies: Mutex::new([refusal.clone(), success.clone()].into()),
+            calls: Mutex::new(Vec::new()),
+        };
+        let until = Instant::now() + Duration::from_secs(5);
+        let result = read_retry::backend(&backend, tool, &arguments, until, |_| {}).await?;
+        assert_eq!(result, if repeats { success.clone() } else { refusal });
+        let calls = backend.calls.lock().unwrap();
+        assert_eq!(calls.len(), if repeats { 2 } else { 1 }, "{tool}");
+    }
     let (expected, source) = original_window_selection();
     for (crossed, tool, repeats) in [
         (false, "airk_symbols", true),
@@ -772,29 +914,6 @@ async fn backend_retries_keep_arguments_and_never_replay_submitted_or_unknown_er
     Ok(())
 }
 
-fn hold_gate(path: &std::path::Path) -> Result<fs::File> {
-    let file = fs::OpenOptions::new().read(true).write(true).open(path)?;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(file),
-            Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(5))
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
-}
-
-fn body(reply: Value) -> Result<Value> {
-    ensure!(reply["isError"] != true, "{reply}");
-    Ok(serde_json::from_str(
-        reply["content"][0]["text"]
-            .as_str()
-            .context("missing evidence")?,
-    )?)
-}
-
 #[test]
 #[cfg_attr(
     all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))),
@@ -804,74 +923,69 @@ fn publication_retries_keep_exact_cursor_revision_and_retained_bytes() -> Result
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     let original = "Original retained northern observation.\n";
-    for name in ["one.txt", "two.txt", "three.txt"] {
+    for name in ["one.txt", "three.txt", "two.txt"] {
         fs::write(root.path().join(name), original)?;
     }
-    let service = common::Service::start(root.path(), data.path(), "read-retry");
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
-    service.job(JobKind::Index);
-    ensure!(
-        matches!(service.request(ControlMethod::Pause { project: service.project.binding, paused:true }),
-        ControlResponse::Registered { project } if project.paused),
-        "fixture did not pause source work"
-    );
-    let collection = airk_store::service::collection::Collection::existing(
+    let service = common::Service::reviewed(root.path(), data.path(), "read-retry");
+    service.index()?;
+    service.watch_off()?;
+    let search = json!({"op":"search","input":{"query":"northern","order":"path","limit":1}});
+    let first = service
+        .evidence(search.clone(), None, None)?
+        .map_err(|error| anyhow::anyhow!("the first search page refused: {error:?}"))?;
+    let initial = serde_json::to_value(&first.result)?;
+    assert_eq!(initial["output"]["results"][0]["path"], "one.txt");
+    let token = first
+        .continuation
+        .as_deref()
+        .context("fixture must have another page")?;
+    let read = json!({"op":"read","input":{"path":"one.txt","lines":{"start":1,"end":1}}});
+    fs::write(root.path().join("one.txt"), b"LIVE_UNINDEXED_SENTINEL\n")?;
+
+    let store = airk_store::service::collection::Collection::existing(
         data.path(),
         &service.project.root,
         "read-retry",
-    )?;
-    let store = collection.selected_store()?;
-    let directory = store.directory();
-    let gate = directory
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(".current-gates")
-        .join(directory.file_name().unwrap());
-    tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
-        let mut connection = airk_cli::project_client::Connection::connect(&service.control, service.project.binding).await?;
-        let arguments = json!({"limit":1,"response_mode":"full"});
-        let first = body(connection.read_retry("airk_list_files".into(), arguments.as_object().unwrap().clone()).await?)?;
-        let token = first["publication"]["token"].as_str().context("missing publication")?;
-        let cursor = first["cursor"].as_str().context("fixture must have another page")?;
-        let mut next = arguments.clone(); next["cursor"] = json!(cursor);
-        let read = json!({"path":"one.txt","start_line":1,"end_line":1,"revision":token,"response_mode":"full"});
-        fs::write(root.path().join("one.txt"), "LIVE_UNINDEXED_SENTINEL\n")?;
-        for (name, arguments) in [("airk_list_files", next), ("airk_read_file", read)] {
-            let mut held = Some(hold_gate(&gate)?);
-            let mut rejections = 0;
-            let reply = read_retry::direct(&mut connection, name, arguments.as_object().unwrap(),
-                Instant::now() + Duration::from_secs(5), |reply| {
-                    assert!(read_retry::classify(reply).unwrap().publication);
-                    rejections += 1;
-                    // Release only after the actual native reader has observed the locked gate.
-                    drop(held.take());
-                }).await?;
-            assert_eq!(rejections, 1, "fixture did not exercise one actual publication rejection: {name}: {reply}");
-            let result = body(reply)?;
-            assert_eq!(result["publication"]["token"], token);
-            if name == "airk_list_files" {
-                assert_ne!(result["paths"][0], first["paths"][0], "retry discarded the cursor");
-            } else {
-                assert_eq!(result["hits"][0]["text"], original);
-            }
-        }
-        let mut invalid: airk_core::identity::RevisionToken = token.parse()?;
-        invalid.generation += 1;
-        let args = json!({"path":"one.txt","revision":invalid.to_string()});
-        let refused = read_retry::direct(&mut connection, "airk_file_info", args.as_object().unwrap(),
-            Instant::now() + Duration::from_secs(5), |_| panic!("permanent revision rejection was retried")).await?;
-        assert_eq!(refused["isError"], true);
-        Ok::<_, anyhow::Error>(())
-    })?;
+    )?
+    .selected_store()?;
+    let held = store.lock()?;
+    assert!(store.lock().is_err(), "the writer lock was not held");
+    let next = service
+        .evidence(search, Some(&first.context), Some(token))?
+        .map_err(|error| anyhow::anyhow!("the second search page refused: {error:?}"))?;
+    assert_eq!(next.context, first.context);
+    let page = serde_json::to_value(&next.result)?;
+    assert_eq!(page["output"]["results"][0]["path"], "three.txt");
+    assert!(next.continuation.is_some());
+    let repeated = service
+        .evidence(read.clone(), Some(&first.context), None)?
+        .map_err(|error| anyhow::anyhow!("the retained publication refused: {error:?}"))?;
+    assert_eq!(repeated.context, first.context);
+    let opened = serde_json::to_value(&repeated.result)?;
+    assert_eq!(opened["output"]["text"], original.trim_end());
+    assert_eq!(opened["output"]["verification"], "mismatch");
+    drop(held);
+
+    let mut forged = first.context.clone();
+    let revision = forged.publications[0]
+        .revision
+        .as_mut()
+        .context("first publication")?;
+    revision.generation += 1;
+    let refused = service
+        .evidence(read, Some(&forged), None)?
+        .err()
+        .context("a future publication succeeded")?;
+    assert_eq!(refused.code, "read_context_changed", "{refused:?}");
+    assert!(!refused.retryable);
+    assert_eq!(refused.context, Some(first.context));
     assert_eq!(
-        fs::read_to_string(root.path().join("one.txt"))?,
-        "LIVE_UNINDEXED_SENTINEL\n"
+        fs::read(root.path().join("one.txt"))?,
+        b"LIVE_UNINDEXED_SENTINEL\n"
     );
+    service.shutdown_reviewed()?;
     Ok(())
 }
-
 #[test]
 fn publication_observations_require_scope_health_and_complete_snapshots() -> Result<()> {
     let available = json!({"index_state":"available","collection":"fixture","publication":{"collection":"fixture","token":"revision"},"files":1});
@@ -995,7 +1109,7 @@ fn bounded_cli_unix_fixture() -> Result<()> {
         let mut descendant = unix_leaf_command("holder", &directory).spawn()?;
         let ready_deadline = Instant::now() + Duration::from_secs(5);
         while !directory.join("holder-ready").exists() {
-            ensure!(Instant::now() < ready_deadline, "descendant did not start");
+            anyhow::ensure!(Instant::now() < ready_deadline, "descendant did not start");
             std::thread::sleep(Duration::from_millis(5));
         }
         if mode == "exited-leader" {

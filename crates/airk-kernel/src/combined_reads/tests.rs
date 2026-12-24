@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use airk_core::{
-    combined_reads::{MemberAvailability, QuerySelection},
+    combined_reads::{GrantedArms, MemberAvailability, QuerySelection},
     identity::Incarnation,
-    index_catalog::{
-        CatalogRevision, GrantedMembership, Membership, PathScope, QueryProjectId, ScopeAtom,
-    },
+    index_catalog::{CatalogRevision, QueryProjectId},
+    location_selection::Location,
+    scoped_reads::{MemberSelection, ReadArm},
 };
 
 #[cfg(test)]
@@ -218,20 +218,28 @@ fn window() -> airk_core::scoped_reads::ScopeSelectionObservation {
         catalog_revision: CatalogRevision::try_from(5_u64).unwrap(),
     }
 }
+/// The same grant moved to another folder.
+fn moved(mut grant: GrantedArms, index_id: IndexId) -> GrantedArms {
+    grant.index_id = index_id;
+    for arm in &mut grant.arms {
+        arm.include.at.index_id = index_id;
+    }
+    grant
+}
 fn request() -> Result<CompositionRequest> {
-    let grant: Vec<GrantedMembership> = [(1, 1, "api"), (2, 1, "impl"), (1, 2, "api")]
+    let grant: Vec<GrantedArms> = [(1, 1, "api"), (2, 1, "impl"), (1, 2, "api")]
         .into_iter()
-        .map(|(p, i, path)| GrantedMembership {
-            membership: Membership {
-                project_id: project(p),
+        .map(|(p, i, path)| GrantedArms {
+            project_id: project(p),
+            index_id: index(i),
+            revision: CatalogRevision::INITIAL,
+            arms: vec![ReadArm::below(Location {
                 index_id: index(i),
-                revision: CatalogRevision::INITIAL,
-                scope: vec![ScopeAtom {
-                    source_root_id: root(1),
-                    kind: PathScope::Subtree,
-                    path: path.into(),
-                }],
-            },
+                source_root_id: root(1),
+                path: path.into(),
+            })],
+            exclude: Vec::new(),
+            withheld: Vec::new(),
             source_revision: CatalogRevision::INITIAL,
             policy_epoch: 0,
             policy_digest: None,
@@ -282,35 +290,6 @@ fn input(i: u8, hits: Vec<Value>) -> Result<MemberInput> {
         "hits":hits,"truncated":false,"search_execution":{"served_mode":"lexical","incomplete":false},
         "source_verification":{"full_native_receipt":{"references":[1,2],"dated":true}}}),
     })
-}
-
-#[test]
-fn combined_session_map_preserves_legacy_body_and_proves_publication() -> Result<()> {
-    let mut composition = request()?;
-    composition.selection.members.truncate(1);
-    let mut member = input(1, vec![])?;
-    let incarnation = Incarnation::from_bytes([1; 16]);
-    let digest = Sha256Digest::from_bytes([2; 32]);
-    let legacy = json!({
-        "schema":"airk.agent.map/1", "focus":"full", "text":"Indexed outline",
-        "publication":json!({"incarnation":incarnation,"sequence":7,"digest":digest}).to_string()
-    });
-    member.result = legacy.clone();
-    let result = compose_session_map(&composition, vec![member], "fictional")?;
-    assert_eq!(result.members[0].result, legacy);
-    assert_eq!(
-        result.publication_vector.members[0].publication,
-        Some(RevisionEnvelope::new(
-            "fictional".into(),
-            RevisionToken {
-                incarnation,
-                generation: 7,
-                revision: digest
-            },
-        ))
-    );
-    assert!(result.ranking.is_empty());
-    Ok(())
 }
 
 #[test]
@@ -526,17 +505,13 @@ fn forged_unknown_duplicate_out_of_scope_and_overbudget_inputs_fail_closed() -> 
 fn source_projection_preserves_external_alias_namespace_and_root_identity() -> Result<()> {
     let mut request = request()?;
     let member = &mut request.selection.members[0];
-    member.memberships[0].membership.scope.push(ScopeAtom {
+    member.memberships[0].arms.push(ReadArm::below(Location {
+        index_id: member.index_id,
         source_root_id: root(2),
-        kind: PathScope::Subtree,
         path: "api".into(),
-    });
-    member.scope = airk_core::combined_reads::canonical_scope_union(
-        member
-            .memberships
-            .iter()
-            .flat_map(|membership| membership.membership.scope.iter().cloned()),
-    )?;
+    }));
+    member.memberships[0].arms.sort();
+    member.scope = GrantedArms::union(member.index_id, &member.memberships)?;
     let mut external = input(1, vec![hit("@docs/api/one.md", "external")])?;
     external.sources.push(MemberSource {
         source_root_id: root(2),
@@ -685,13 +660,7 @@ fn exhausted_cursor_members_retain_exact_native_observations_without_false_parti
 fn thirty_two_selected_indexes_with_one_result_fit_the_unchanged_native_frame() -> Result<()> {
     let mut request = request()?;
     let first = request.selection.members[0].memberships[0].clone();
-    let grant: Vec<GrantedMembership> = (1..=32)
-        .map(|n| {
-            let mut member = first.clone();
-            member.membership.index_id = index(n);
-            member
-        })
-        .collect();
+    let grant: Vec<GrantedArms> = (1..=32).map(|n| moved(first.clone(), index(n))).collect();
     request.selection = QuerySelection {
         project_ids: vec![project(1)],
         index_ids: None,
@@ -789,12 +758,8 @@ fn capability_common_fields_roundtrip_one_two_and_thirty_two_complete_members() 
     for count in [1_u8, 2, 32] {
         let mut request = request()?;
         let first = request.selection.members[0].memberships[0].clone();
-        let grant: Vec<GrantedMembership> = (1..=count)
-            .map(|n| {
-                let mut member = first.clone();
-                member.membership.index_id = index(n);
-                member
-            })
+        let grant: Vec<GrantedArms> = (1..=count)
+            .map(|n| moved(first.clone(), index(n)))
             .collect();
         request.selection = QuerySelection {
             project_ids: vec![project(1)],
@@ -896,16 +861,11 @@ fn thirty_two_full_native_shaped_search_members_fit_and_materialize_without_drop
     let mut request = request()?;
     let seed = request.selection.members[0].memberships[0].clone();
     let mut memberships = (1..=32)
-        .map(|n| {
-            let mut member = seed.clone();
-            member.membership.index_id = index(n);
-            member
-        })
+        .map(|n| moved(seed.clone(), index(n)))
         .collect::<Vec<_>>();
     for n in [1, 3] {
-        let mut member = seed.clone();
-        member.membership.index_id = index(n);
-        member.membership.project_id = project(2);
+        let mut member = moved(seed.clone(), index(n));
+        member.project_id = project(2);
         memberships.push(member);
     }
     let grant = memberships;
@@ -924,18 +884,16 @@ fn thirty_two_full_native_shaped_search_members_fit_and_materialize_without_drop
         publication.collection = format!("combined{n}");
         let selected = request.selection.member(index(n)).unwrap();
         let mut body = json!({"collection":publication.collection,"generation":publication.generation,"publication":publication,
-            "request_id":format!("{n:032x}"),"execution":{"version":1,"requested_mode":"lexical","served_mode":"lexical","incomplete":false},
-            "freshness":{"completed_watermark":null,"error":"scoped_freshness_unavailable","last_success_unix_ms":null,"live_source_verified":false,
-                "observed_unix_ms":1793838000000_u64+u64::from(n),"requested_watermark":null,"running_watermark":null,"state":"unavailable"},
+            "request_id":format!("{n:032x}"),"execution":{"version":2,"requested_mode":"lexical","served_mode":"lexical"},
+            "freshness":{"index_id":index(n),"state":"unknown","reason":"watch_gap",
+                "checked_unix_ms":1793838000000_u64+u64::from(n),"last_reconciled_unix_ms":1793837000000_u64},
             "scope_observation":{"schema":1,"qualifier":"selected_subset","fingerprint":format!("{n:064x}"),"selection":window(),
                 "members":[{"index_id":index(n),
-                    "memberships":selected.memberships.iter().map(|member|json!({"membership_revision":member.membership.revision,"project_id":member.membership.project_id})).collect::<Vec<_>>(),
+                    "memberships":selected.memberships.iter().map(|member|json!({"membership_revision":member.revision,"project_id":member.project_id})).collect::<Vec<_>>(),
                     "policy_digest":null,"policy_epoch":0,"source_revision":1,"source_root_ids":[root(1)]}]},
             "hits":[hit("api/policy.md","# Original boundary\nKeep the saved source scope.\n")],"truncated":false});
         if n == 3 {
             body["discovery_readiness"] = json!({"committed_artifacts":4,"epoch":"a".repeat(32),"failure":null,"processed_artifacts":4,"state":"ready","total_artifacts":4,"version":1});
-            body["semantic_readiness"] = json!({"completed_artifacts":0,"completed_units":0,"default_search_policy":"partial_hybrid","failure":null,"first_ready_unix_ms":null,
-                "fully_ready_unix_ms":null,"pipeline_digest":null,"selected_artifacts":0,"selected_units":null,"selection_digest":"b".repeat(64),"state":"disabled","version":1});
         } else {
             body["discovery_observation"] = json!("unavailable_after_read");
         }
@@ -1011,8 +969,8 @@ fn open_members_qualify_whole_index_evidence_without_a_project() -> Result<()> {
         let mut composition = request()?;
         composition.selection = query.resolve_open(
             &[
-                (index(1), vec![root(1)]),
-                (index(2), vec![root(second_root)]),
+                MemberSelection::whole(index(1), [root(1)]),
+                MemberSelection::whole(index(2), [root(second_root)]),
             ],
             observation,
         )?;
@@ -1043,7 +1001,10 @@ fn open_members_qualify_whole_index_evidence_without_a_project() -> Result<()> {
         &{
             let mut composition = request()?;
             composition.selection = query.resolve_open(
-                &[(index(1), vec![root(1)]), (index(2), vec![root(1)])],
+                &[
+                    MemberSelection::whole(index(1), [root(1)]),
+                    MemberSelection::whole(index(2), [root(1)]),
+                ],
                 observation,
             )?;
             composition

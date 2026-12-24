@@ -7,7 +7,7 @@ use super::{CurrentHead, CurrentRead, CurrentScope, collection::CollectionState,
 use crate::index::{DATABASE_FILE, FORMAT, IncompatibleIndex, IndexReader, IndexWriter};
 use airk_core::{
     Artifact,
-    graph_storage::{GraphHead, GraphScope, MAX_GRAPH_RECORD_BYTES},
+    graph_storage::{GraphHead, GraphScope},
     identity::{Sha256Digest, framed_digest},
 };
 use anyhow::{Context, Result, ensure};
@@ -18,12 +18,12 @@ use std::sync::Arc;
 /// The old store's database, which the plain index never reads.
 const OLD_DATABASE: &str = "current.sqlite3";
 const MAX_RETAINED_BYTES: u64 = airk_core::extraction::MAX_PAYLOAD_BYTES as u64;
-/// The mutable graph record size today: `4 * (dimensions + degree 48 + 1)`.
-const GRAPH_DEGREE: u64 = 48;
-
 /// Caller meta keys of the plain index (mapping contract).
 pub const SCOPE_KEY: &str = "scope";
 pub const COLLECTION_STATE_KEY: &str = "collection_state";
+/// The last completed full reconciliation (`index_freshness::Reconciliation`).
+/// It names the publication it covers, so a later one cannot borrow it.
+pub const RECONCILIATION_KEY: &str = "reconciliation";
 pub const LEXICAL_COMMIT_KEY: &str = "lexical_commit";
 
 /// The digest of a publication's artifact root (contract: `airk-index/root/1`).
@@ -52,6 +52,18 @@ pub fn head_digest(scope: &CurrentScope, sequence: u64) -> Sha256Digest {
             FORMAT.as_bytes(),
         ],
     )
+}
+
+/// The stored reconciliation record. Its size is checked before it is loaded.
+pub(super) fn stored_reconciliation(
+    index: &IndexReader,
+) -> Result<Option<airk_core::index_freshness::Reconciliation>> {
+    use airk_core::index_freshness::{MAX_RECONCILIATION_BYTES, Reconciliation};
+    index
+        .bounded_meta(RECONCILIATION_KEY, MAX_RECONCILIATION_BYTES)?
+        .as_deref()
+        .map(Reconciliation::decode)
+        .transpose()
 }
 
 impl CurrentRead {
@@ -133,137 +145,17 @@ pub(super) fn decode_stored_scope(bytes: &[u8]) -> Result<CurrentScope> {
     Ok(scope)
 }
 
-#[derive(Debug)]
-pub struct SharedModelRuntimeRequired;
-impl std::fmt::Display for SharedModelRuntimeRequired {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("shared predecessor model runtime is not bound")
-    }
+pub(super) fn publication_state(index: &IndexReader) -> Result<Option<CollectionState>> {
+    index
+        .meta(COLLECTION_STATE_KEY)?
+        .as_deref()
+        .map(CollectionState::decode_plain)
+        .transpose()
 }
-impl std::error::Error for SharedModelRuntimeRequired {}
-
-/// Inspect the version and vector generation in this pinned transaction before
-/// a predecessor asset name can reach the current model reader.
-pub(super) fn publication_state(
-    index: &IndexReader,
-    scope: &CurrentScope,
-    directory: &Path,
-    runtime: Option<&Path>,
-) -> Result<Option<CollectionState>> {
-    publication_state_with_owner(index, scope, directory, || {
-        crate::service::model_files::model_scope(runtime.context(SharedModelRuntimeRequired)?)
-    })
-}
-
-pub(super) fn publication_state_with_owner(
-    index: &IndexReader,
-    scope: &CurrentScope,
-    directory: &Path,
-    shared_owner: impl FnOnce() -> Result<Sha256Digest>,
-) -> Result<Option<CollectionState>> {
-    use airk_core::model_objects::RecordedModelSet;
-    let setup = index.vector_setup()?;
-    let committed = setup.as_ref().map_or(0, |(_, _, rows)| *rows);
-    let Some(bytes) = index.meta(COLLECTION_STATE_KEY)? else {
-        ensure!(
-            committed == 0,
-            "vector publication lacks collection metadata"
-        );
-        return Ok(None);
-    };
-    ensure!(
-        bytes.len() <= super::map::MAX_VALUE_BYTES,
-        "oversized collection state"
-    );
-    #[derive(serde::Deserialize)]
-    struct Version {
-        version: u32,
-    }
-    let version: Version = serde_json::from_slice(&bytes)?;
-    let state = match version.version {
-        2 => CollectionState::decode(&bytes)?,
-        1 => {
-            let mut raw: super::collection::RawCollectionState = serde_json::from_slice(&bytes)?;
-            ensure!(
-                serde_json::to_vec(&raw)? == bytes,
-                "noncanonical predecessor collection state"
-            );
-            let model = raw.configuration.model.take();
-            let mut state = CollectionState::decode(&serde_json::to_vec(&raw)?)?;
-            if let Some(model) = model {
-                match RecordedModelSet::decode(model.get().as_bytes(), true)? {
-                    RecordedModelSet::Current(model) => {
-                        ensure!(
-                            model.version == 1,
-                            "new model set in predecessor collection state"
-                        );
-                        state.configuration.model = Some(model);
-                    }
-                    RecordedModelSet::Previous(model) => {
-                        ensure!(
-                            index.meta("vector_engine")?.is_none(),
-                            "unexpected engine marker in predecessor state"
-                        );
-                        if committed > 0 {
-                            if let Some(shared) = model.shared {
-                                ensure!(
-                                    shared.owner == shared_owner()?,
-                                    "shared model belongs to another runtime"
-                                );
-                            } else {
-                                crate::model_objects::ModelObjects::new(directory)
-                                    .verify_previous_manifest(&model)?;
-                            }
-                            let (setup, generation, _) =
-                                setup.as_ref().context("predecessor vector setup missing")?;
-                            ensure!(
-                                setup.pipeline == model.pipeline_digest,
-                                "predecessor vector pipeline differs from the model reference"
-                            );
-                            index.verify_vector_extent(setup, *generation, committed)?;
-                            let token = super::plain_writer::plain_token(scope, index.sequence());
-                            let authority = super::collection::RefusedPublicationAuthority {
-                                roots: state.configuration.roots,
-                                source_policy_digest: state.configuration.source_policy_digest,
-                            };
-                            return Err(anyhow::Error::new(authority).context(
-                                airk_core::readiness::VectorEngineReindexRequired::new(
-                                    scope.collection.clone(),
-                                    airk_core::identity::RevisionToken {
-                                        incarnation: token.incarnation,
-                                        generation: token.sequence,
-                                        revision: token.digest,
-                                    },
-                                    None,
-                                ),
-                            ));
-                        }
-                    }
-                }
-            }
-            state
-        }
-        _ => anyhow::bail!("unsupported current collection state"),
-    };
-    if committed > 0 {
-        let engine =
-            state.vector_engine(setup.as_ref().context("vector setup missing")?.0.pipeline)?;
-        let marker = index.meta("vector_engine")?;
-        ensure!(
-            marker.as_deref() == Some(engine.as_bytes())
-                || (state.version == 1 && marker.is_none()),
-            "missing or inconsistent publication engine marker"
-        );
-    }
-    Ok(Some(state))
-}
-
 /// The head a reader reports for this snapshot, and its collection state.
 pub(super) fn synthesize_head(
     index: &IndexReader,
     scope: &CurrentScope,
-    directory: &Path,
-    runtime: Option<&Path>,
 ) -> Result<(CurrentHead, Option<CollectionState>)> {
     ensure!(
         stored_scope(index)? == *scope,
@@ -279,26 +171,15 @@ pub(super) fn synthesize_head(
         // A new index before its first lexical publication.
         None => lexical_commit(scope, 0),
     };
-    let state = publication_state(index, scope, directory, runtime)?;
-    let dimensions = match index.vector_setup()? {
-        Some((setup, _, _)) => u64::from(setup.dimensions),
-        None => 1,
-    };
-    let record_bytes = (4 * (dimensions + GRAPH_DEGREE + 1)).min(MAX_GRAPH_RECORD_BYTES as u64);
-    let specification = state
-        .as_ref()
-        .and_then(|state| state.configuration.model.as_ref())
-        .map(|model| model.pipeline_digest)
-        .unwrap_or_else(|| framed_digest(b"current-lexical-only/1", &[]));
-    let mut graph_head = GraphHead::empty(GraphScope {
+    let state = publication_state(index)?;
+    let graph_head = GraphHead::empty(GraphScope {
         root: scope.root.clone(),
         collection: scope.collection.clone(),
         incarnation: scope.incarnation,
         graph_instance: scope.incarnation,
-        specification,
-        record_bytes: u32::try_from(record_bytes)?,
+        specification: framed_digest(b"current-lexical-only/1", &[]),
+        record_bytes: 200,
     })?;
-    graph_head.live_nodes = index.live_vector_rows()?;
     let head = CurrentHead {
         version: 2,
         scope: scope.clone(),
@@ -326,17 +207,16 @@ pub(super) fn open_reader(
             return Err(anyhow::Error::new(IncompatibleIndex)
                 .context("this collection holds an old-format index; rebuild the index"));
         }
-        anyhow::bail!("current index missing; run airk index");
+        anyhow::bail!("current index missing; run airk index refresh");
     }
     let index = super::database::with_wal_recovery(|| IndexReader::open_nowait(directory))?;
-    let (head, state) = synthesize_head(&index, scope, directory, store.shared_model_runtime())?;
+    let (head, state) = synthesize_head(&index, scope)?;
     Ok(CurrentRead {
         frozen_sources: Default::default(),
         source_policy_fence: Default::default(),
         source_policy: Default::default(),
         read_scope: Default::default(),
         read_scope_fence: Default::default(),
-        read_scope_cursor_fingerprint: Default::default(),
         read_scope_restricts_paths: Default::default(),
         scope_endpoints: Default::default(),
         scope_origin_budget: Default::default(),
@@ -385,6 +265,17 @@ pub(super) fn decode_retained_payload(
         "retained artifact does not match pinned inventory"
     );
     Ok((artifact, payload))
+}
+
+fn checked_retained_source(compact: &Artifact, text: String) -> Result<Vec<u8>> {
+    let bytes = text.into_bytes();
+    ensure!(
+        bytes.len() == compact.bytes
+            && format!("{:x}", Sha256::digest(&bytes)) == compact.content_hash,
+        "stored source of {:?} does not match its content hash; rebuild the index",
+        compact.path
+    );
+    Ok(bytes)
 }
 
 impl CurrentRead {
@@ -453,6 +344,24 @@ impl CurrentRead {
         Ok(self.decode_retained(compact, maximum)?.0)
     }
 
+    /// Load the artifact and any original text from the same pinned payload.
+    pub fn load_retained_and_source(
+        &self,
+        compact: &Artifact,
+    ) -> Result<(Artifact, Option<Vec<u8>>)> {
+        let (artifact, payload) = self.decode_retained(compact, MAX_RETAINED_BYTES)?;
+        let source = if self.retained_source_available(compact) {
+            // Preserve the scope and liveness check at the source-read boundary.
+            self.require_path(&compact.path)?;
+            self.live()?;
+            Some(checked_retained_source(compact, payload.text)?)
+        } else {
+            self.verify_retained_source(compact)?;
+            None
+        };
+        Ok((artifact, source))
+    }
+
     /// One decode supplies both the evidence projection and the extraction
     /// coordinates needed by semantic-unit planning.
     pub fn load_retrieval_artifact(
@@ -478,38 +387,6 @@ impl CurrentRead {
             payload,
             payload_digest: reference.object.parse()?,
         })
-    }
-
-    /// Materialize a ranked unit against the same snapshot's verified extraction.
-    pub fn vector_unit_hit(
-        &self,
-        compact: &Artifact,
-        pointer: &super::vector_map::OccurrencePointer,
-    ) -> Result<airk_core::Hit> {
-        ensure!(
-            compact.path == pointer.path && compact.content_hash == pointer.source_hash.to_string(),
-            "vector unit source differs from retained artifact"
-        );
-        self.require_path(&pointer.path)?;
-        let unit = self
-            .with_index(|index| index.unit_at(&pointer.path, pointer.path_ordinal))?
-            .context("ranked vector unit is absent from the pinned snapshot")?;
-        ensure!(
-            unit.source_hash == pointer.source_hash
-                && unit.payload == pointer.payload_digest
-                && unit.embedding_key == pointer.embedding_key
-                && unit.members == serde_json::to_vec(&pointer.members)?,
-            "ranked vector unit differs from the pinned snapshot"
-        );
-        let retained = self.load_retrieval_artifact(compact)?;
-        ensure!(
-            retained.payload_digest == pointer.payload_digest,
-            "vector unit payload differs from retained artifact"
-        );
-        let hit = airk_core::vector_evidence::materialize(&retained, &pointer.members)?;
-        self.require_path(&hit.citation.path)?;
-        self.live()?;
-        Ok(hit)
     }
 
     pub fn load_extraction_payload(
@@ -547,14 +424,7 @@ impl CurrentRead {
             compact.extraction_method
         );
         let (_, payload) = self.decode_retained(compact, maximum)?;
-        let bytes = payload.text.into_bytes();
-        ensure!(
-            bytes.len() == compact.bytes
-                && format!("{:x}", Sha256::digest(&bytes)) == compact.content_hash,
-            "stored source of {:?} does not match its content hash; rebuild the index",
-            compact.path
-        );
-        Ok(bytes)
+        checked_retained_source(compact, payload.text)
     }
 
     /// The stored record names the same source as the file row (Q5). This
@@ -575,6 +445,12 @@ impl CurrentRead {
     /// A stored resource body under its key.
     pub(crate) fn resource_body(&self, key: &str) -> Result<Option<Vec<u8>>> {
         self.with_index(|index| index.resource(key))
+    }
+
+    /// The last completed full reconciliation recorded with this snapshot.
+    /// The caller compares its publication with the one being read.
+    pub fn reconciliation(&self) -> Result<Option<airk_core::index_freshness::Reconciliation>> {
+        self.with_index(stored_reconciliation)
     }
 
     /// Selected snapshot counts for status, without decoding any record.

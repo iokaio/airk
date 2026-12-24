@@ -22,24 +22,6 @@ pub(crate) struct RootObservation {
     pub fence: Option<crate::project_client::SourceFence>,
     pub stamp: Option<airk_store::service::registry::SavedScopeStamp>,
     pub observed_unix_ms: Option<u64>,
-    root: PathBuf,
-    collection: Option<String>,
-    captured: std::time::Instant,
-}
-impl RootObservation {
-    pub(crate) fn age_ms(&self) -> u64 {
-        std::time::Instant::now()
-            .saturating_duration_since(self.captured)
-            .as_millis()
-            .try_into()
-            .unwrap_or(u64::MAX)
-    }
-    pub(crate) fn expires_at(&self) -> std::time::Instant {
-        self.captured + std::time::Duration::from_secs(5)
-    }
-    pub(crate) fn fresh_at(&self, now: std::time::Instant) -> bool {
-        now.saturating_duration_since(self.captured) < std::time::Duration::from_secs(5)
-    }
 }
 fn scope_observed_unix_ms() -> Option<u64> {
     std::time::SystemTime::now()
@@ -89,7 +71,6 @@ impl RootScope {
         control: &Path,
         deadline: Option<std::time::Instant>,
     ) -> Result<RootObservation> {
-        let captured = std::time::Instant::now();
         let observed_unix_ms = scope_observed_unix_ms();
         if !control.join("service-1.4.sqlite3").try_exists()? {
             return Ok(RootObservation {
@@ -97,86 +78,18 @@ impl RootScope {
                 fence: None,
                 stamp: None,
                 observed_unix_ms,
-                root: self.root.clone(),
-                collection: self.collection.clone(),
-                captured,
             });
         }
-        #[cfg(test)]
-        record_scope_work(|work| work.saved_open_calls += 1);
         let mut registry =
             airk_store::service::registry::ServiceRegistry::open_saved_before(control, deadline)?;
-        self.observe_registry(&mut registry, deadline, captured, observed_unix_ms)
-    }
-    pub(crate) fn observe_cached(
-        &self,
-        control: &Path,
-        cached: Option<std::sync::Arc<RootObservation>>,
-        deadline: std::time::Instant,
-    ) -> Result<std::sync::Arc<RootObservation>> {
-        #[cfg(test)]
-        record_scope_work(|work| work.lookups += 1);
-        if std::time::Instant::now() >= deadline {
-            return Err(airk_store::service::registry::SavedScopeExpired.into());
-        }
-        let captured = std::time::Instant::now();
-        let observed_unix_ms = scope_observed_unix_ms();
-        if !control.join("service-1.4.sqlite3").try_exists()? {
-            if std::time::Instant::now() >= deadline {
-                return Err(airk_store::service::registry::SavedScopeExpired.into());
-            }
-            #[cfg(test)]
-            record_scope_work(|work| work.misses += 1);
-            return Ok(std::sync::Arc::new(RootObservation {
-                resolution: RootResolution::Missing,
-                fence: None,
-                stamp: None,
-                observed_unix_ms,
-                root: self.root.clone(),
-                collection: self.collection.clone(),
-                captured,
-            }));
-        }
-        #[cfg(test)]
-        record_scope_work(|work| work.saved_open_calls += 1);
-        let mut registry = airk_store::service::registry::ServiceRegistry::open_saved_before(
-            control,
-            Some(deadline),
-        )?;
-        #[cfg(test)]
-        record_scope_work(|work| work.stamp_calls += 1);
-        let stamp = registry.source_scope_stamp(Some(deadline))?;
-        if let Some(cached) = cached
-            && cached.root == self.root
-            && cached.collection == self.collection
-            && cached.stamp == Some(stamp)
-            && cached.fresh_at(std::time::Instant::now())
-        {
-            if std::time::Instant::now() >= deadline {
-                return Err(airk_store::service::registry::SavedScopeExpired.into());
-            }
-            #[cfg(test)]
-            record_scope_work(|work| work.hits += 1);
-            return Ok(cached); // no project row decoded; original observation age retained.
-        }
-        #[cfg(test)]
-        record_scope_work(|work| work.misses += 1);
-        Ok(std::sync::Arc::new(self.observe_registry(
-            &mut registry,
-            Some(deadline),
-            captured,
-            observed_unix_ms,
-        )?))
+        self.observe_registry(&mut registry, deadline, observed_unix_ms)
     }
     fn observe_registry(
         &self,
         registry: &mut airk_store::service::registry::ServiceRegistry,
         deadline: Option<std::time::Instant>,
-        captured: std::time::Instant,
         observed_unix_ms: Option<u64>,
     ) -> Result<RootObservation> {
-        #[cfg(test)]
-        record_scope_work(|work| work.full_observation_calls += 1);
         let observed = registry.observe_source_scope_before(
             &self.root,
             self.collection.as_deref(),
@@ -209,9 +122,6 @@ impl RootScope {
             fence,
             stamp,
             observed_unix_ms,
-            root: self.root.clone(),
-            collection: self.collection.clone(),
-            captured,
         })
     }
 }
@@ -539,272 +449,6 @@ mod tests {
             )
             .is_err()
         );
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-mod root_resolution_cache_tests {
-    use super::*;
-    use airk_core::{identity::Incarnation, service::ProjectRegistration};
-    use airk_store::service::registry::ServiceRegistry;
-    use std::{
-        fs,
-        sync::Arc,
-        time::{Duration, Instant},
-    };
-    fn fixture() -> Result<(tempfile::TempDir, PathBuf, RootScope, ProjectRegistration)> {
-        let owner = airk_host::test_support::tempdir()?;
-        let base = owner.path().canonicalize()?;
-        let source = base.join("source");
-        let data = base.join("data");
-        let control = base.join("control");
-        for path in [&source, &data, &control] {
-            fs::create_dir(path)?;
-        }
-        let project = ProjectRegistration::new(
-            source.to_str().unwrap().into(),
-            data.to_str().unwrap().into(),
-            "fixture".into(),
-        )?;
-        Ok((owner, control, RootScope::new(&source, None)?, project))
-    }
-    #[test]
-    fn unchanged_authenticated_stamp_reuses_owned_scope_and_registration_invalidates_missing()
-    -> Result<()> {
-        let (_owner, control, scope, project) = fixture()?;
-        let mut registry = ServiceRegistry::open(&control, Incarnation::from_bytes([71; 16]))?;
-        let first =
-            scope.observe_cached(&control, None, Instant::now() + Duration::from_secs(2))?;
-        assert!(matches!(first.resolution, RootResolution::Missing));
-        let hit = scope.observe_cached(
-            &control,
-            Some(first.clone()),
-            Instant::now() + Duration::from_secs(2),
-        )?;
-        assert!(
-            Arc::ptr_eq(&first, &hit),
-            "hit must reuse the owned observation without full row decode"
-        );
-        assert_eq!(
-            first.captured, hit.captured,
-            "stamp polling must not rejuvenate the original observation"
-        );
-        assert_eq!(first.observed_unix_ms, hit.observed_unix_ms);
-        registry.register(&project)?;
-        let registered = scope.observe_cached(
-            &control,
-            Some(first),
-            Instant::now() + Duration::from_secs(2),
-        )?;
-        assert!(matches!(
-            registered.resolution,
-            RootResolution::Registered(_)
-        ));
-        let before = registered.stamp;
-        registry.pause(project.binding, true)?;
-        let paused = scope.observe_cached(
-            &control,
-            Some(registered),
-            Instant::now() + Duration::from_secs(2),
-        )?;
-        assert_ne!(paused.stamp, before);
-        Ok(())
-    }
-    #[test]
-    fn same_revision_replacement_namespace_never_reuses_old_scope() -> Result<()> {
-        let (owner, control, scope, project) = fixture()?;
-        let mut registry = ServiceRegistry::open(&control, Incarnation::from_bytes([72; 16]))?;
-        registry.register(&project)?;
-        let first =
-            scope.observe_cached(&control, None, Instant::now() + Duration::from_secs(2))?;
-        drop(registry);
-        fs::rename(&control, owner.path().join("old-control"))?;
-        fs::create_dir(&control)?;
-        let mut replacement = ServiceRegistry::open(&control, Incarnation::from_bytes([73; 16]))?;
-        replacement.register(&project)?;
-        let second = scope.observe_cached(
-            &control,
-            Some(first.clone()),
-            Instant::now() + Duration::from_secs(2),
-        )?;
-        assert_eq!(
-            first.stamp.unwrap().revision,
-            second.stamp.unwrap().revision
-        );
-        assert_ne!(
-            first.stamp.unwrap().namespace,
-            second.stamp.unwrap().namespace
-        );
-        assert!(!Arc::ptr_eq(&first, &second));
-        Ok(())
-    }
-    #[test]
-    fn cheap_stamp_is_not_a_fresh_row_audit_and_expiry_forces_validation() -> Result<()> {
-        let (_owner, control, scope, project) = fixture()?;
-        let mut registry = ServiceRegistry::open(&control, Incarnation::from_bytes([74; 16]))?;
-        registry.register(&project)?;
-        let mut first =
-            scope.observe_cached(&control, None, Instant::now() + Duration::from_secs(2))?;
-        let db = rusqlite::Connection::open(control.join("service-1.4.sqlite3"))?;
-        db.execute(
-            "UPDATE projects SET payload=x'7b7d' WHERE binding=?1",
-            [project.binding.to_string()],
-        )?;
-        let hit = scope.observe_cached(
-            &control,
-            Some(first.clone()),
-            Instant::now() + Duration::from_secs(2),
-        )?;
-        assert!(
-            Arc::ptr_eq(&first, &hit),
-            "same stamp fast path performs no full project decode"
-        );
-        drop(hit);
-        Arc::get_mut(&mut first)
-            .context("observation unexpectedly shared")?
-            .captured = Instant::now() - Duration::from_secs(5);
-        assert!(
-            scope
-                .observe_cached(
-                    &control,
-                    Some(first),
-                    Instant::now() + Duration::from_secs(2)
-                )
-                .is_err(),
-            "expired snapshot must detect out-of-band malformed row instead of resetting its age"
-        );
-        Ok(())
-    }
-    #[test]
-    fn expired_admission_is_known_unsubmitted_and_creates_no_registry() -> Result<()> {
-        let (_owner, control, scope, _project) = fixture()?;
-        let error = scope
-            .observe_cached(&control, None, Instant::now())
-            .err()
-            .context("expired scope admitted")?;
-        assert!(
-            error
-                .downcast_ref::<airk_store::service::registry::SavedScopeExpired>()
-                .is_some()
-        );
-        assert!(fs::read_dir(control)?.next().is_none());
-        Ok(())
-    }
-    #[test]
-    fn contended_stamp_refuses_instead_of_serving_cached_scope_and_recovers() -> Result<()> {
-        let (_owner, control, scope, project) = fixture()?;
-        let mut registry = ServiceRegistry::open(&control, Incarnation::from_bytes([75; 16]))?;
-        registry.register(&project)?;
-        let first =
-            scope.observe_cached(&control, None, Instant::now() + Duration::from_secs(2))?;
-        let db = rusqlite::Connection::open(control.join("service-1.4.sqlite3"))?;
-        db.execute_batch("BEGIN EXCLUSIVE")?;
-        let blocked = scope.observe_cached(
-            &control,
-            Some(first.clone()),
-            Instant::now() + Duration::from_millis(20),
-        );
-        db.execute_batch("ROLLBACK")?;
-        assert!(
-            blocked.is_err(),
-            "contended authentication must not substitute cached authority"
-        );
-        let recovered = scope.observe_cached(
-            &control,
-            Some(first.clone()),
-            Instant::now() + Duration::from_secs(2),
-        )?;
-        assert!(Arc::ptr_eq(&first, &recovered));
-        assert_eq!(first.captured, recovered.captured);
-        Ok(())
-    }
-}
-
-// Counts actual RootScope calls, not physical I/O or store-internal decoding.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct ScopeWork {
-    lookups: usize,
-    saved_open_calls: usize,
-    stamp_calls: usize,
-    full_observation_calls: usize,
-    hits: usize,
-    misses: usize,
-}
-#[cfg(test)]
-std::thread_local! { static SCOPE_WORK:std::cell::Cell<ScopeWork> = const { std::cell::Cell::new(ScopeWork { lookups:0,saved_open_calls:0,stamp_calls:0,full_observation_calls:0,hits:0,misses:0 }) }; }
-#[cfg(test)]
-fn record_scope_work(update: impl FnOnce(&mut ScopeWork)) {
-    SCOPE_WORK.with(|cell| {
-        let mut work = cell.get();
-        update(&mut work);
-        cell.set(work);
-    });
-}
-#[cfg(test)]
-fn take_scope_work() -> ScopeWork {
-    SCOPE_WORK.with(|cell| cell.replace(ScopeWork::default()))
-}
-#[cfg(test)]
-mod actual_scope_work_tests {
-    use super::*;
-    #[test]
-    fn cached_hit_still_authenticates_one_open_and_stamp_without_full_observation() -> Result<()> {
-        let owner = airk_host::test_support::tempdir()?;
-        let base = owner.path().canonicalize()?;
-        let source = base.join("source");
-        let data = base.join("data");
-        let control = base.join("control");
-        for path in [&source, &data, &control] {
-            std::fs::create_dir(path)?;
-        }
-        let scope = RootScope::new(&source, None)?;
-        let mut registry = airk_store::service::registry::ServiceRegistry::open(
-            &control,
-            airk_core::identity::Incarnation::from_bytes([92; 16]),
-        )?;
-        let project = ProjectRegistration::new(
-            source.to_string_lossy().into_owned(),
-            data.to_string_lossy().into_owned(),
-            "work-count".into(),
-        )?;
-        registry.register(&project)?;
-        let deadline = || std::time::Instant::now() + std::time::Duration::from_secs(2);
-        take_scope_work();
-        let first = scope.observe_cached(&control, None, deadline())?;
-        let miss = take_scope_work();
-        assert_eq!(
-            miss,
-            ScopeWork {
-                lookups: 1,
-                saved_open_calls: 1,
-                stamp_calls: 1,
-                full_observation_calls: 1,
-                hits: 0,
-                misses: 1
-            }
-        );
-        let hit = scope.observe_cached(&control, Some(first.clone()), deadline())?;
-        assert!(std::sync::Arc::ptr_eq(&first, &hit));
-        let work = take_scope_work();
-        assert_eq!(
-            work,
-            ScopeWork {
-                lookups: 1,
-                saved_open_calls: 1,
-                stamp_calls: 1,
-                full_observation_calls: 0,
-                hits: 1,
-                misses: 0
-            }
-        );
-        assert_eq!(first.captured, hit.captured);
-        eprintln!("actual root miss work: {miss:?}; hit work: {work:?}");
-        registry.pause(project.binding, true)?;
-        let changed = scope.observe_cached(&control, Some(hit), deadline())?;
-        assert!(!std::sync::Arc::ptr_eq(&first, &changed));
-        assert_eq!(take_scope_work(), miss);
         Ok(())
     }
 }

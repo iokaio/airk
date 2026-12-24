@@ -1,0 +1,39 @@
+SCR-10 installer hook cleanup control
+Baseline 88c2813e2d437e249cfc466c8f1b9b8e46c38625
+Decision 128, Windows uninstall. Log excerpts are fictional.
+
+17 · Hook cleanup before uninstall removes files
+
+TODAY
+The uninstaller runs three separate commands:
+  airk agents hooks remove --client claude
+  airk agents hooks remove --client codex
+  airk agents hooks remove --client copilot
+
+If Codex refuses, the existing log shows only the command and its exit code.
+
+FINISHED
+The uninstaller invokes the installed airk exactly once:
+  airk agents hooks remove-all --output json
+
+The native command tries every supported hook client. It adds a "skipped"
+field for each refusal. A nonzero exit, a refused client, or unreadable
+captured stdout gives one fixed setup log line. For example:
+
+  AIRK could not remove every agent hook entry (exit 1).
+
+The setup log omits both subprocess streams, including client names,
+refusal detail and recovery values. A launch or capture exception gives
+one fixed failure line and removal proceeds. A complete result with no
+refusal adds no warning.
+
+The base calls MaintainHookEntries only for remove. A source test requires
+the single native roster invocation, the fixed notice and no installer
+per-client hook maintenance.
+
+Release-stage check: use a disposable installation with one valid removable
+fixture, one locked or malformed agent settings fixture and a distinct
+recovery value. Use a private /LOG destination. Verify one invocation,
+one aggregate warning, removal of the valid hooks, and no raw output or
+recovery detail in the log. Verify original source files and unrelated
+hook entries remain. No installer or uninstaller runs on this workstation.

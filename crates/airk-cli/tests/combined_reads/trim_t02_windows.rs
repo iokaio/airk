@@ -1,0 +1,851 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Windows T02 transition proof through a disposable I4 pair.
+
+use super::super::{
+    common, fixture_child_command, http, read_retry, settle_genesis, source_fixture_owner,
+};
+use super::{agent_tools::content, evidence_delivery::attempt, fixture_changes::FixtureChanges};
+use airk_core::{
+    DocumentLocation,
+    catalog_management::{CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES},
+    catalog_setup::{IndexSetupDraft, IndexSetupReceipt, SetupStage},
+    evidence_read::{EvidenceResult, SearchResult},
+    evidence_report::CoverageState,
+    index_catalog::IndexId,
+    service::{ControlMethod, ControlResponse, JobKind, JobOutcome, JobRecord, JobState},
+    service_resources::{ResourceSnapshot, WaitReason},
+    usage::ClientFamily,
+};
+use airk_store::service::registry::ServiceRegistry;
+use anyhow::{Context, Result, ensure};
+use bytes::Bytes;
+use common::i4_fixture::{I4Fixture, I4Service};
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::client::conn::http1;
+use hyper_util::rt::TokioIo;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    mem::ManuallyDrop,
+    path::Path,
+    process::Output,
+    time::{Duration, Instant},
+};
+
+const WRITER: &str = "exporter/src/csv.rs";
+const WORKBOOK: &str = "payments/Payments.xlsx";
+const WRITER_BYTES: &[u8] =
+    include_bytes!("../../../../fixtures/workbench-v2/workspace/exporter/src/csv.rs");
+const WORKBOOK_BYTES: &[u8] =
+    include_bytes!("../../../../fixtures/workbench-v2/workspace/payments/Payments.xlsx");
+const NAME: &str = "Trim Payments";
+const UNKNOWN_TOOL: (&str, &str) = (
+    "unknown_tool",
+    "AIRK has these tools: project_overview, search, read_source, map_change, related_code, airk_help.",
+);
+/// One text for every cause, so it tells an agent nothing.
+const SCOPED_UNAVAILABLE: (&str, &str) = (
+    "scoped_read_unavailable",
+    "Nothing that agents may read is there. Check the path, or ask the user to check the default search location and Available to AI agents in Admin.",
+);
+
+fn prepare_empty_catalog(control: &Path, service_image: &Path) -> Result<()> {
+    let namespace = airk_kernel::service_broker::new_instance_id()?;
+    drop(ServiceRegistry::open(control, namespace)?);
+    // I4 uses foreground service admission, which does not settle Genesis.
+    settle_genesis(
+        control,
+        airk_cli::runtime_pair::engine_identity_at(service_image)?,
+    )?;
+    let mut registry = ServiceRegistry::open_saved(control)?;
+    for kind in [CatalogKind::Indexes, CatalogKind::Projects] {
+        let page = registry
+            .catalog_page(&CatalogPageRequest {
+                kind,
+                index_id: None,
+                project_id: None,
+                after: None,
+                expected_catalog_revision: None,
+                limit: 1,
+                max_bytes: MAX_PAGE_BYTES,
+            })
+            .context("fresh I4 catalog must admit the page read that precedes folder preview")?;
+        ensure!(
+            page.namespace == namespace && page.items.is_empty() && page.continuation.is_none(),
+            "fresh I4 catalog contains unexpected entries: {page:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn trim_t02_windows_empty_catalog_preflight() -> Result<()> {
+    let owner = source_fixture_owner()?;
+    let control = owner.path().join("control");
+    airk_cli::local_ipc::prepare_root(&control)?;
+    prepare_empty_catalog(&control, Path::new(env!("CARGO_BIN_EXE_airksvc")))
+}
+
+#[test]
+fn trim_t02_windows_isolated_cli_and_agent_refusals() -> Result<()> {
+    let client =
+        common::i4_fixture::isolated_client(std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT"))?;
+    let owner = source_fixture_owner()?;
+    let source = owner.path().join("source");
+    for (relative, bytes) in [(WRITER, WRITER_BYTES), (WORKBOOK, WORKBOOK_BYTES)] {
+        let path = source.join(relative);
+        fs::create_dir_all(path.parent().context("fixture source parent")?)?;
+        fs::write(path, bytes)?;
+    }
+    let mut fixture = I4Fixture::prepare(owner.path(), &client)?;
+    prepare_empty_catalog(&fixture.control, &fixture.airk)?;
+    fixture.set_source_git_owner(owner.path());
+    let owned_root = owner
+        .path()
+        .parent()
+        .context("private fixture container")?
+        .to_owned();
+    // The service can still hold the source, Git configuration and I4 storage
+    // after failed startup or drain. Suppress outer cleanup until native
+    // shutdown verifies process exit and releases the service lease.
+    let owner = ManuallyDrop::new(owner);
+    eprintln!("Windows journey fixture root: {}", owned_root.display());
+    let service = fixture.start().with_context(|| {
+        format!(
+            "fixture retained at {} after startup failure",
+            owned_root.display()
+        )
+    })?;
+    let result = journey(&service, owner.path(), &source);
+    let cleanup = service
+        .shutdown()
+        .with_context(|| {
+            format!(
+                "fixture retained at {} after shutdown failure",
+                owned_root.display()
+            )
+        })
+        .and_then(|()| {
+            drop(ManuallyDrop::into_inner(owner));
+            ensure!(
+                !owned_root.try_exists()?,
+                "private fixture remained at {}",
+                owned_root.display()
+            );
+            Ok(())
+        });
+    match (result, cleanup) {
+        (Ok(mut receipt), Ok(())) => {
+            receipt["fixture_clean"] = json!(true);
+            eprintln!("Trim cancellation and recovery: {receipt}");
+            Ok(())
+        }
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(test), Err(cleanup)) => {
+            Err(test.context(format!("fixture shutdown also failed: {cleanup:#}")))
+        }
+    }
+}
+
+/// One public command against an explicit control directory.
+fn cli(fixture: &I4Fixture, control: &Path, args: &[&str]) -> Result<Output> {
+    let mut command = fixture_child_command(&fixture.airkctl);
+    let scratch = fixture.root.join("tmp");
+    command
+        .current_dir(&fixture.root)
+        .env("TEMP", &scratch)
+        .env("TMP", &scratch)
+        .env_remove("AIRK_MCP_RESPONSE_MODE")
+        .arg("--service-runtime-dir")
+        .arg(control)
+        .args(args)
+        .arg("--json");
+    let until = Instant::now() + Duration::from_secs(35);
+    read_retry::once_until(&command, until).with_context(|| format!("CLI {args:?}"))
+}
+
+/// The `data` of a public command that must succeed.
+fn ok(fixture: &I4Fixture, args: &[&str]) -> Result<Value> {
+    common::ctl::data(&cli(fixture, &fixture.control, args)?)
+        .with_context(|| format!("CLI {args:?}"))
+}
+
+fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<Value> {
+    let fixture = service.installation();
+    let storage = fixture.root.join("data").join("payments-index");
+    let source_text = source.to_str().context("fixture source path")?;
+    let storage_text = storage.to_str().context("fixture storage path")?;
+    let absent = owner.join("absent-control");
+    let add = [
+        "folder",
+        "add",
+        source_text,
+        "--name",
+        NAME,
+        "--storage",
+        storage_text,
+        "--watch",
+        "off",
+    ];
+    let preview_args = [&add[..], &["--preview"]].concat();
+    let missing = cli(fixture, &absent, &preview_args)?;
+    let (exit, _, data) = common::ctl::error(&missing)?;
+    ensure!(
+        exit == 3 && data.is_null(),
+        "explicit target did not report service absence: {missing:?}"
+    );
+    ensure!(
+        !absent.try_exists()? && !storage.try_exists()?,
+        "preview against the missing service created a control or storage path"
+    );
+    let missing_storage = cli(
+        fixture,
+        &fixture.control,
+        &["folder", "add", source_text, "--name", NAME, "--preview"],
+    )?;
+    let (exit, error, _) = common::ctl::error(&missing_storage)?;
+    ensure!(
+        exit == 2 && error["code"] == "invalid_argument",
+        "{missing_storage:?}"
+    );
+    ensure!(
+        !absent.try_exists()? && !storage.try_exists()?,
+        "preview without --storage created a control or storage path"
+    );
+
+    let doctor = ok(fixture, &["doctor"])?;
+    ensure!(doctor["installation"]["state"] == "unverified", "{doctor}");
+    ensure!(
+        doctor["service"]["state"] == "running"
+            && doctor["service"]["health"]["process_id"] == json!(service.process_id()),
+        "doctor observed a different service: {doctor}"
+    );
+
+    let preview = ok(fixture, &preview_args)?;
+    let draft: IndexSetupDraft = serde_json::from_value(preview["draft"].clone())?;
+    draft.validate()?;
+    ensure!(
+        draft.request.name == NAME
+            && !draft.request.setup_watch
+            && draft.request.sources.len() == 1,
+        "the preview changed source or watch policy"
+    );
+    ensure!(Path::new(&draft.request.registration.root).canonicalize()? == source.canonicalize()?);
+    // Windows may use a verbatim spelling in the draft. Both paths name the
+    // same missing leaf under the already opened private data directory.
+    let reviewed_storage = Path::new(&draft.request.registration.data_root);
+    ensure!(
+        reviewed_storage.file_name() == storage.file_name()
+            && reviewed_storage
+                .parent()
+                .context("reviewed storage parent")?
+                .canonicalize()?
+                == storage
+                    .parent()
+                    .context("fixture storage parent")?
+                    .canonicalize()?,
+        "preview selected different storage"
+    );
+    let saved = |preview: &Value| -> Result<Value> {
+        let request = preview["request_id"]
+            .as_str()
+            .context("review request ID")?;
+        Ok(ok(fixture, &["doctor", "--request", request])?["request"].take())
+    };
+    let observe = || saved(&preview);
+    let before = observe()?;
+    ensure!(
+        before.get("receipt") == Some(&Value::Null) && !storage.try_exists()?,
+        "preview reserved or created storage: {before}"
+    );
+    // Leave this review unapplied and create a new one. A reviewed draft is
+    // not approval and must not acquire storage or an outcome when another
+    // review for the same original source is later approved.
+    let approved = ok(fixture, &preview_args)?;
+    let approved_draft: IndexSetupDraft = serde_json::from_value(approved["draft"].clone())?;
+    approved_draft.validate()?;
+    ensure!(
+        approved_draft.request.key != draft.request.key
+            && approved_draft.request.registration.root == draft.request.registration.root
+            && approved_draft.request.registration.data_root
+                == draft.request.registration.data_root
+            && !storage.try_exists()?,
+        "a fresh review must leave both the abandoned review and storage untouched"
+    );
+    let request = approved["request_id"]
+        .as_str()
+        .context("approved request ID")?;
+    let applied = ok(fixture, &[&add[..], &["--apply", request]].concat())?;
+    let receipt: IndexSetupReceipt = serde_json::from_value(applied["receipt"].clone())?;
+    receipt.validate()?;
+    let observed = saved(&approved)?;
+    ensure!(
+        receipt.stage == SetupStage::Ready
+            && receipt.request == approved_draft.request
+            && observed["receipt"] == applied["receipt"]
+            && observe()?.get("receipt") == Some(&Value::Null)
+            && storage.is_dir(),
+        "approval and exact-key observation diverged: {observed}"
+    );
+
+    let index = receipt.index_id;
+    let index_text = index.to_string();
+    let original_job = refresh(service, &index_text, &receipt)?;
+    let digest = format!("{:x}", Sha256::digest(WRITER_BYTES));
+    let first = writer_evidence(fixture, index, "submitted_at", &digest)?;
+    let sheet = scoped_search(fixture, index, "bank posts payout", "payments")?;
+    let workbook_hash = format!("{:x}", Sha256::digest(WORKBOOK_BYTES));
+    ensure!(
+        matches!(sheet.results.as_slice(), [hit] if hit.path == WORKBOOK
+            && hit.content_hash.to_string() == workbook_hash
+            && hit.citation.as_ref().is_some_and(|citation| {
+                matches!(&citation.location, DocumentLocation::WorksheetRow { sheet, row: 18 } if sheet == "Payouts")
+            })
+            && hit.text.as_deref().is_some_and(|text| text.contains("the date the bank posts the payout"))),
+        "search did not retain the tracked workbook row: {sheet:?}"
+    );
+    ensure!(
+        first == sheet.revision,
+        "writer and workbook are not from the same publication"
+    );
+    status(fixture, index, &first)?;
+    let share = ["folder", "edit", &index_text, "--mcp", "on"];
+    let preview = ok(fixture, &[&share[..], &["--preview"]].concat())?;
+    let request = preview["request_id"]
+        .as_str()
+        .context("sharing review request ID")?;
+    ok(fixture, &[&share[..], &["--apply", request]].concat())?;
+    agent_refusals(service, index)?;
+    owner_positive_control(service, index, &digest)?;
+
+    let updated = std::str::from_utf8(WRITER_BYTES)?.replace("submitted_at", "posted_at");
+    ensure!(
+        updated.as_bytes() != WRITER_BYTES,
+        "fixture no longer contains the old identifier"
+    );
+    fs::write(source.join(WRITER), updated.as_bytes())?;
+    let mut canceled = cancel_rebuild(service, &index_text, &receipt)?;
+    let after_cancel = scoped_search(fixture, index, "posted_at", "exporter")?;
+    ensure!(
+        after_cancel.revision == first && after_cancel.results.is_empty(),
+        "canceled refresh exposed the new content or changed the publication: {after_cancel:?}"
+    );
+    canceled["publication_after_cancel"] = json!(after_cancel.revision);
+    let edited_job = refresh(service, &index_text, &receipt)?;
+    ensure!(
+        canceled["job"]["id"] != json!(edited_job.id),
+        "recovery must use a fresh job after cancellation"
+    );
+    ensure!(
+        original_job.id != edited_job.id,
+        "refresh reused a terminal job"
+    );
+    let changed_hash = format!("{:x}", Sha256::digest(updated.as_bytes()));
+    let changed = writer_evidence(fixture, index, "posted_at", &changed_hash)?;
+    ensure!(
+        changed != first,
+        "saved edit did not produce a new publication: {changed}"
+    );
+    let retired = scoped_search(fixture, index, "submitted_at", "exporter")?;
+    ensure!(
+        retired.revision == changed && retired.results.is_empty(),
+        "the old identifier remained in the publication: {retired:?}"
+    );
+    status(fixture, index, &changed)?;
+    ensure!(
+        fs::read(source.join(WRITER))? == updated.as_bytes()
+            && fs::read(source.join(WORKBOOK))? == WORKBOOK_BYTES,
+        "reads or indexing modified the fixture sources"
+    );
+    canceled["recovered_job"] = serde_json::to_value(edited_job)?;
+    canceled["recovered_publication"] = json!(changed);
+    canceled["original_source"] = json!(source.join(WRITER));
+    Ok(canceled)
+}
+
+fn cancel_rebuild(service: &I4Service, index: &str, receipt: &IndexSetupReceipt) -> Result<Value> {
+    let fixture = service.installation();
+    let mut changes = FixtureChanges::watch(&fixture.control)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let idle = runtime.block_on(async {
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            let snapshot = resources(service, until).await?;
+            if snapshot.running_jobs == 0 {
+                break Ok::<_, anyhow::Error>(snapshot);
+            }
+            changes.startup_step(until).await?;
+        }
+    })?;
+    // Hold the real quota ledger after the first publication created it.
+    // Worker admission checks cancellation at this lock while the service
+    // still owns the indexing reservation.
+    let ledger = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(Path::new(&receipt.request.registration.data_root).join(".quota-1.4/ledger.lock"))?;
+    ledger.try_lock()?;
+    let until = Instant::now() + Duration::from_secs(20);
+    let reply = ok(fixture, &["index", "refresh", "--in", index])?;
+    let submitted: JobRecord = serde_json::from_value(reply["folders"][0]["job"].clone())?;
+    ensure!(
+        submitted.kind == JobKind::Index
+            && submitted.project == receipt.request.registration.binding,
+        "refresh admitted a different job: {submitted:?}"
+    );
+    let (waiting, active, settled, canceled) = runtime.block_on(async {
+        let (waiting, active) = loop {
+            let observed = job_once(service, &submitted, until).await?;
+            ensure!(
+                matches!(observed.state, JobState::Pending | JobState::Running),
+                "job settled with its quota ledger held: {observed:?}"
+            );
+            if observed.state == JobState::Running {
+                let worker = tokio::time::timeout_at(
+                    until.into(),
+                    service.request_once(ControlMethod::Worker {
+                        project: submitted.project,
+                    }),
+                )
+                .await??;
+                if let ControlResponse::Worker {
+                    waiting: Some(waiting),
+                    ..
+                } = worker
+                    && waiting.job == submitted.id
+                    && waiting.reason == WaitReason::NativeLock
+                {
+                    let snapshot = resources(service, until).await?;
+                    if snapshot.running_jobs == 1
+                        && snapshot.extraction_threads_reserved > idle.extraction_threads_reserved
+                        && snapshot.background_io_reserved_bytes_per_second
+                            > idle.background_io_reserved_bytes_per_second
+                    {
+                        break (waiting, snapshot);
+                    }
+                }
+            }
+            changes.startup_step(until).await?;
+        };
+
+        let response = tokio::time::timeout_at(
+            until.into(),
+            service.request_once(ControlMethod::Cancel { id: submitted.id }),
+        )
+        .await??;
+        ensure!(
+            matches!(response, ControlResponse::Job { job } if job.id == submitted.id),
+            "native cancellation did not acknowledge the submitted job"
+        );
+        loop {
+            let observed = job_once(service, &submitted, until).await?;
+            ensure!(
+                matches!(observed.state, JobState::Running | JobState::Canceled),
+                "canceled refresh ended unexpectedly: {observed:?}"
+            );
+            let snapshot = resources(service, until).await?;
+            if observed.state == JobState::Canceled
+                && snapshot.running_jobs == idle.running_jobs
+                && snapshot.extraction_threads_reserved == idle.extraction_threads_reserved
+                && snapshot.background_io_reserved_bytes_per_second
+                    == idle.background_io_reserved_bytes_per_second
+            {
+                ensure!(
+                    observed.outcome == Some(JobOutcome::Canceled),
+                    "cancellation did not retain a typed outcome: {observed:?}"
+                );
+                return Ok::<_, anyhow::Error>((waiting, active, snapshot, observed));
+            }
+            changes.startup_step(until).await?;
+        }
+    })?;
+    drop(ledger);
+    Ok(
+        json!({"job": canceled, "idle": idle, "waiting_before_cancel": waiting, "before_cancel": active, "after_cancel": settled}),
+    )
+}
+
+async fn job_once(service: &I4Service, submitted: &JobRecord, until: Instant) -> Result<JobRecord> {
+    let reply = tokio::time::timeout_at(
+        until.into(),
+        service.request_once(ControlMethod::Job { id: submitted.id }),
+    )
+    .await??;
+    let ControlResponse::Job { job } = reply else {
+        anyhow::bail!(
+            "native job observation refused: {}",
+            serde_json::to_string(&reply)?
+        );
+    };
+    ensure!(
+        job.id == submitted.id && job.project == submitted.project,
+        "observed an unexpected job: {job:?}"
+    );
+    Ok(job)
+}
+
+async fn resources(service: &I4Service, until: Instant) -> Result<Box<ResourceSnapshot>> {
+    let response =
+        tokio::time::timeout_at(until.into(), service.request_once(ControlMethod::Resources))
+            .await??;
+    let ControlResponse::Resources {
+        observation,
+        configuration_error: false,
+        ..
+    } = response
+    else {
+        anyhow::bail!(
+            "native resources unavailable: {}",
+            serde_json::to_string(&response)?
+        );
+    };
+    Ok(observation)
+}
+
+fn refresh(service: &I4Service, index: &str, receipt: &IndexSetupReceipt) -> Result<JobRecord> {
+    let fixture = service.installation();
+    // Watch before submitting, then use notifications only as wakeups for the
+    // native job observation. A notification never counts as publication.
+    let mut changes = FixtureChanges::watch(&fixture.control)?;
+    let reply = ok(fixture, &["index", "refresh", "--in", index])?;
+    let submitted: JobRecord = serde_json::from_value(reply["folders"][0]["job"].clone())?;
+    ensure!(
+        submitted.project == receipt.request.registration.binding
+            && submitted.kind == JobKind::Index,
+        "refresh returned a job for another scope: {reply}"
+    );
+    let until = Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(90));
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            loop {
+                let reply = tokio::time::timeout_at(
+                    until.into(),
+                    service.request_once(ControlMethod::Job { id: submitted.id }),
+                )
+                .await??;
+                let ControlResponse::Job { job } = reply else {
+                    anyhow::bail!(
+                        "refresh job observation refused: {}",
+                        serde_json::to_string(&reply)?
+                    );
+                };
+                if !matches!(job.state, JobState::Pending | JobState::Running) {
+                    ensure!(job.state == JobState::Succeeded, "refresh failed: {job:?}");
+                    return Ok(job);
+                }
+                changes
+                    .changed(until)
+                    .await
+                    .with_context(|| format!("await refresh job {}", submitted.id))?;
+            }
+        })
+}
+
+/// One complete public search page and the publication it came from.
+#[derive(Debug)]
+struct Page {
+    revision: String,
+    results: Vec<SearchResult>,
+}
+
+fn scoped_search(fixture: &I4Fixture, index: IndexId, query: &str, path: &str) -> Result<Page> {
+    let index_text = index.to_string();
+    let data = ok(
+        fixture,
+        &["search", query, "--in", &index_text, "--path", path],
+    )?;
+    let [member] = data["members"]
+        .as_array()
+        .context("scope members")?
+        .as_slice()
+    else {
+        anyhow::bail!("read escaped its only index: {data}");
+    };
+    ensure!(
+        member["index_id"] == json!(index)
+            && data["coverage"] == "complete"
+            && data["total"]["kind"] == "exact"
+            && data.get("continuation").is_none(),
+        "the read is not one complete page of its folder: {data}"
+    );
+    Ok(Page {
+        revision: member["revision"]
+            .as_str()
+            .context("member publication")?
+            .into(),
+        results: serde_json::from_value(data["results"].clone())?,
+    })
+}
+
+/// The indexed writer names `identifier` in its declaration and in the row it
+/// writes. Returns the publication that holds both.
+fn writer_evidence(
+    fixture: &I4Fixture,
+    index: IndexId,
+    identifier: &str,
+    digest: &str,
+) -> Result<String> {
+    let found = scoped_search(fixture, index, identifier, "exporter")?;
+    ensure!(
+        !found.results.is_empty()
+            && found.results.iter().all(|hit| {
+                hit.path == WRITER
+                    && hit.content_hash.to_string() == digest
+                    && hit.revision.to_string() == found.revision
+            }),
+        "search did not retain the writer alone: {found:?}"
+    );
+    let index_text = index.to_string();
+    for (line, text) in [
+        (9, format!("pub {identifier}: Submission,")),
+        (
+            89,
+            format!("row.push(payout.{identifier}.date().to_string());"),
+        ),
+    ] {
+        let span = format!("{line}:{line}");
+        let read = ok(
+            fixture,
+            &["read", WRITER, "--in", &index_text, "--lines", &span],
+        )?;
+        ensure!(
+            read["path"] == WRITER
+                && read["lines"] == json!({"start": line, "end": line})
+                && read["truncated"] == false
+                && read["text"].as_str().map(str::trim) == Some(text.as_str())
+                && read["verification"] == "matched"
+                && read["members"][0]["revision"] == json!(found.revision)
+                && read["citation"]["revision"] == json!(found.revision)
+                && read["citation"]["content_hash"] == digest
+                && serde_json::from_value::<DocumentLocation>(
+                    read["citation"]["location"].clone()
+                )? == (DocumentLocation::Lines {
+                    start: line,
+                    end: line,
+                }),
+            "indexed read did not retain writer line {line}: {read}"
+        );
+    }
+    Ok(found.revision)
+}
+
+fn status(fixture: &I4Fixture, index: IndexId, revision: &str) -> Result<()> {
+    let index_text = index.to_string();
+    for args in [
+        ["index", "status", "--in", &index_text].as_slice(),
+        ["doctor", "--in", &index_text].as_slice(),
+    ] {
+        let data = ok(fixture, args)?;
+        let result = &data["folders"][0];
+        ensure!(
+            result["index_id"] == json!(index)
+                && result["index_status"]["index_state"] == "available"
+                && result["index_status"]["files"] == 2
+                && result["index_status"]["publication"]["token"] == revision,
+            "status did not report the expected two-file publication: {data}"
+        );
+    }
+    Ok(())
+}
+
+fn agent_refusals(service: &I4Service, index: IndexId) -> Result<()> {
+    let index = index.to_string();
+    let control = &service.installation().control;
+    let mut mcp = http::HttpMcpSession::start_configured(control, &index)?;
+    let init = mcp.request(
+        1,
+        "initialize",
+        json!({
+            "protocolVersion":"2024-11-05","capabilities":{},
+            "clientInfo":{"name":"trim-t02-windows-fixture","version":"1"}
+        }),
+    )?;
+    ensure!(
+        init["result"]["protocolVersion"].is_string(),
+        "MCP initialize failed: {init}"
+    );
+    mcp.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+    let ControlResponse::HttpEndpoint {
+        endpoint: Some(endpoint),
+        ..
+    } = service.request(ControlMethod::HttpEndpoint)?
+    else {
+        anyhow::bail!("fixture endpoint unavailable");
+    };
+    let host = format!("127.0.0.1:{}", endpoint.url.port());
+    let json = |scope: Option<&str>, operation: &str, arguments: &Value| {
+        common::block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(15),
+                json_tool(&host, scope, operation, arguments),
+            )
+            .await?
+        })
+    };
+    for (id, operation, arguments) in [
+        (2, "list_scopes", json!({})),
+        (
+            3,
+            "search_passages",
+            json!({"query": "submitted_at", "mode": "lexical"}),
+        ),
+        (
+            4,
+            "find_code",
+            json!({"query": "write_payout_row", "path": "exporter/", "kind": "definition", "limit": 1}),
+        ),
+    ] {
+        let reply = mcp.request(
+            id,
+            "tools/call",
+            json!({"name": operation, "arguments": arguments}),
+        )?;
+        ensure!(
+            reply == json!({"jsonrpc": "2.0", "id": id, "result": reply["result"]}),
+            "unexpected MCP response to {operation}: {reply}"
+        );
+        assert_refusal(&reply["result"], UNKNOWN_TOOL)
+            .with_context(|| format!("MCP refusal for {operation}"))?;
+        let (status, reply) = json(Some(&index), operation, &arguments)?;
+        assert_eq!(status, hyper::StatusCode::NOT_FOUND, "{operation}: {reply}");
+        assert_refusal(&reply, UNKNOWN_TOOL)
+            .with_context(|| format!("JSON HTTP refusal for {operation}"))?;
+    }
+    // Both transports give an agent the same evidence of the configured folder.
+    let find = json!({"query": "write_payout_row", "path": ["exporter"], "kind": "definition"});
+    let reply = mcp.request(
+        5,
+        "tools/call",
+        json!({"name": "search", "arguments": find}),
+    )?;
+    let (status, found) = json(Some(&index), "search", &find)?;
+    assert_eq!(status, hyper::StatusCode::OK, "{found}");
+    let found = content(&found)?;
+    assert_eq!(content(&reply["result"])?, found);
+    let rows = found["result"]["output"]["results"]
+        .as_array()
+        .with_context(|| format!("no search output: {found}"))?;
+    ensure!(
+        !rows.is_empty(),
+        "the configured folder has no evidence: {found}"
+    );
+    for row in rows {
+        ensure!(
+            row["path"]
+                .as_str()
+                .is_some_and(|path| path.starts_with("exporter/")),
+            "a result from outside the place: {row}"
+        );
+    }
+    // Without a configured scope this route selects nothing.
+    let (status, refused) = json(None, "search", &find)?;
+    assert_eq!(status, hyper::StatusCode::OK, "{refused}");
+    assert_refusal(&refused, SCOPED_UNAVAILABLE)?;
+    mcp.close()?;
+    Ok(())
+}
+
+async fn json_tool(
+    host: &str,
+    scope: Option<&str>,
+    operation: &str,
+    arguments: &Value,
+) -> Result<(hyper::StatusCode, Value)> {
+    let stream = tokio::net::TcpStream::connect(host).await?;
+    let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
+    let mut request =
+        hyper::Request::post(format!("/api/v1/tools/{operation}")).header("host", host);
+    if let Some(scope) = scope {
+        request = request.header("x-airk-scope", scope);
+    }
+    let request = request
+        .header("content-type", "application/json")
+        .header("accept", "application/json")
+        .header("connection", "close")
+        .body(Full::new(Bytes::from(serde_json::to_vec(arguments)?)))?;
+    // Poll the connection and response under the caller's single deadline.
+    let (result, ()) = tokio::try_join!(
+        async move {
+            let response = sender.send_request(request).await?;
+            let status = response.status();
+            let bytes = Limited::new(response.into_body(), 16 * 1024)
+                .collect()
+                .await
+                .map_err(|error| anyhow::anyhow!("bounded JSON tool response: {error}"))?
+                .to_bytes();
+            Ok((status, serde_json::from_slice(&bytes)?))
+        },
+        async { connection.await.map_err(anyhow::Error::from) },
+    )?;
+    Ok(result)
+}
+
+fn assert_refusal(result: &Value, (code, message): (&str, &str)) -> Result<()> {
+    let expected = json!({"error": {"code": code, "message": message, "retryable": false}});
+    let text = result
+        .pointer("/content/0/text")
+        .and_then(Value::as_str)
+        .context("refusal text block")?;
+    ensure!(
+        serde_json::from_str::<Value>(text)? == expected,
+        "wrong refusal text: {result}"
+    );
+    // Compare the complete result, including outer keys and text-block
+    // metadata. An index path or publication cannot hide outside the error.
+    ensure!(
+        *result
+            == json!({
+                "content": [{"type": "text", "text": text}],
+                "structuredContent": expected,
+                "isError": true
+            }),
+        "unexpected tool refusal envelope: {result}"
+    );
+    Ok(())
+}
+
+fn owner_positive_control(service: &I4Service, index: IndexId, digest: &str) -> Result<()> {
+    let request = serde_json::from_value(json!({
+        "base": {"kind": "named", "name": index},
+        "locations": {"include": [{"mode": "subtree", "at": {"path": "exporter"}}]},
+        "operation": {"op": "search", "input": {"query": "submitted_at"}},
+        "usage_client": ClientFamily::Cli,
+        "read_attempt": attempt(Duration::from_secs(30))?,
+    }))?;
+    let reply = service.request(ControlMethod::EvidenceRead {
+        request: Box::new(request),
+    })?;
+    let ControlResponse::EvidenceRead { reply } = reply else {
+        anyhow::bail!(
+            "native owner read refused: {}",
+            serde_json::to_string(&reply)?
+        );
+    };
+    ensure!(
+        matches!(reply.context.publications.as_slice(), [member]
+            if member.index_id == index && member.revision.is_some())
+            && reply.status.coverage == CoverageState::Complete,
+        "owner read did not report complete coverage of its only index: {:?}",
+        reply.status
+    );
+    let EvidenceResult::Search(result) = reply.result else {
+        anyhow::bail!("native owner read returned a different operation");
+    };
+    ensure!(
+        result
+            .results
+            .iter()
+            .any(|row| row.citation.as_ref().is_some_and(|citation| {
+                citation.at.index_id == index
+                    && citation.at.path == WRITER
+                    && citation.content_hash.to_string() == digest
+            })),
+        "native owner lost indexed evidence: {result:?}"
+    );
+    Ok(())
+}

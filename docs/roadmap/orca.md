@@ -124,7 +124,7 @@ Orca can also run workspaces on other machines over SSH. AIRK is a per-user loca
 
 ### Recording agent activity
 
-AIRK already records agent work in a trail. Each recorded event names its witness: the Workbench host, a client hook, a client stream, a typed receipt or the agent, and the client it came from ([Workbench records contract](../../crates/airk-core/src/workbench_records/CONTRACT.md)). Decision 65 is strict that only the Workbench host can submit host observations.
+AIRK already records agent work in a trail. Each recorded event names its witness: the Workbench host, a client hook, a client stream, a typed receipt or the agent, and the client it came from ([Workbench records contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-core/src/workbench_records/CONTRACT.md)). Decision 65 is strict that only the Workbench host can submit host observations.
 
 The plugin can observe, for agents running in Orca terminals, each tool call after it completes and each change of agent state. Proposed handling:
 

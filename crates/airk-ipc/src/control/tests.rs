@@ -24,22 +24,13 @@ fn request() -> ControlRequest {
 }
 
 #[tokio::test(start_paused = true)]
-async fn screen_context_reply_can_arrive_at_the_scoring_limit() -> Result<()> {
-    use airk_core::workbench_scoring::{ContextScoring, ReadRefusal, Request};
-
+async fn ordinary_health_delivers_a_response_after_the_old_five_second_budget() -> Result<()> {
     let (mut client, mut peer) = tokio::io::duplex(4096);
-    let score = ControlMethod::WorkbenchScoring {
-        request: Request::ScoreScreenContext {
-            query: "source paths".into(),
-            ordinary_count: 0,
-            candidates: Vec::new(),
-        },
+    let request = ControlRequest {
+        method: ControlMethod::Health,
+        ..request()
     };
     let task = tokio::spawn(async move {
-        let request = ControlRequest {
-            method: score,
-            ..request()
-        };
         exchange_once(
             &mut client,
             &request,
@@ -50,31 +41,26 @@ async fn screen_context_reply_can_arrive_at_the_scoring_limit() -> Result<()> {
         )
         .await
     });
-    let received: Option<ControlRequest> =
-        local_ipc::read_message(&mut peer, Duration::from_secs(1)).await?;
-    assert!(received.is_some());
-    tokio::time::advance(Duration::from_millis(12_250)).await;
-    local_ipc::write_message(
+    let received: ControlRequest = local_ipc::read_message(&mut peer, Duration::from_secs(1))
+        .await?
+        .unwrap();
+    assert!(matches!(received.method, ControlMethod::Health));
+    tokio::time::advance(Duration::from_secs(6)).await;
+    // A slow peer replies only after the old frame deadline has elapsed.
+    tokio::task::yield_now().await;
+    let sent = local_ipc::write_message(
         &mut peer,
-        &ControlResponse::WorkbenchContextScoring {
-            scoring: ContextScoring::Ordinary {
-                reason: ReadRefusal::TimedOut,
-            },
+        &ControlResponse::Failure {
+            code: "slow_reply".into(),
         },
         Duration::from_secs(1),
     )
-    .await?;
+    .await;
     assert!(matches!(
         task.await??,
-        ControlResponse::WorkbenchContextScoring { .. }
+        ControlResponse::Failure { code } if code == "slow_reply"
     ));
-    assert_eq!(
-        response_budget(&ControlMethod::WorkbenchScoring {
-            request: Request::Status
-        }),
-        Duration::from_secs(5)
-    );
-    Ok(())
+    sent
 }
 
 #[tokio::test(start_paused = true)]
@@ -169,7 +155,7 @@ async fn read_expired_after_held_connect_refuses_before_writing_any_request() ->
 }
 
 #[test]
-fn tools_call_remaining_keeps_long_queries_and_never_refreshes_short_parents() -> Result<()> {
+fn index_status_remaining_never_refreshes_the_original_attempt() -> Result<()> {
     for seconds in [2u64, 90] {
         let mut original = attempt();
         original.expires_monotonic_ns = seconds * 1_000_000_000;
@@ -212,7 +198,7 @@ fn reads_enforce_the_general_transport_ceiling() -> Result<()> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn tools_call_frame_retains_original_parent_until_response_and_sends_once() -> Result<()> {
+async fn index_status_frame_retains_original_parent_until_response_and_sends_once() -> Result<()> {
     let (mut client, mut peer) = tokio::io::duplex(4096);
     let mut original = attempt();
     original.expires_monotonic_ns = 2_000_000_000;
@@ -221,13 +207,9 @@ async fn tools_call_frame_retains_original_parent_until_response_and_sends_once(
     let request = ControlRequest {
         protocol: PROTOCOL_VERSION,
         expected_instance: None,
-        method: ControlMethod::ToolsCall {
-            tool: "airk_find_code".into(),
-            arguments: serde_json::Map::new(),
-            selection: airk_core::service::ToolSelection::Unselected,
-            response_mode: airk_core::service::ToolResponseMode::Full,
-            usage_client: airk_core::usage::ClientFamily::Cli,
-            read_attempt: Some(original),
+        method: ControlMethod::IndexStatus {
+            project: airk_core::service::ProjectBinding::from_bytes([7; 32]),
+            read_attempt: original,
         },
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
@@ -245,13 +227,17 @@ async fn tools_call_frame_retains_original_parent_until_response_and_sends_once(
     let received: ControlRequest = local_ipc::read_message(&mut peer, Duration::from_secs(1))
         .await?
         .unwrap();
-    let ControlMethod::ToolsCall {
-        read_attempt: Some(observed),
-        ..
+    let ControlMethod::IndexStatus {
+        project,
+        read_attempt: observed,
     } = received.method
     else {
         anyhow::bail!("missing original parent")
     };
+    assert_eq!(
+        project,
+        airk_core::service::ProjectBinding::from_bytes([7; 32])
+    );
     assert_eq!(observed.request_id, expected.request_id);
     assert_eq!(observed.expires_monotonic_ns, expected.expires_monotonic_ns);
     assert_eq!(observed.remaining_ns, expected.remaining_ns);
@@ -291,6 +277,103 @@ fn removed_model_operations_are_rejected_at_control_decode() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn retired_embedding_controls_are_unknown_control_methods() {
+    for (name, method) in [
+        ("embedding_status", serde_json::json!("embedding_status")),
+        ("start_embedding", serde_json::json!("start_embedding")),
+        (
+            "stop_embedding",
+            serde_json::json!({"stop_embedding":{
+                "worker":"11111111111111111111111111111111", "force":false
+            }}),
+        ),
+    ] {
+        let frame = serde_json::json!({
+            "protocol": PROTOCOL_VERSION,
+            "method": method,
+        });
+        let Err(error) = serde_json::from_value::<ControlRequest>(frame) else {
+            panic!("retired {name} request decoded");
+        };
+        assert_eq!(error.classify(), serde_json::error::Category::Data);
+        let message = error.to_string();
+        assert!(
+            message.starts_with("unknown variant ") && message.contains(name),
+            "{message}"
+        );
+    }
+}
+
+/// The frames of the agent host and of hook capture, as AIRK 1.9 sent them.
+#[test]
+fn retired_agent_methods_are_unknown_control_methods() {
+    let event = serde_json::json!({
+        "schema": "airk.agent.hook/1", "client": "claude_code", "session": "fixture",
+        "cwd": "/fixture/source", "event": "session_end",
+    });
+    for (name, input) in [
+        ("agent_hook", serde_json::json!({"event": event})),
+        (
+            "agent_hook_receipt",
+            serde_json::json!({"service_sha256": "2".repeat(64), "event": event}),
+        ),
+        ("agent_hook_capabilities", serde_json::json!({})),
+        (
+            "agent_hook_prompt_context",
+            serde_json::json!({"cwd": "/fixture/source", "budget_ms": 10}),
+        ),
+        ("agent_sessions", serde_json::json!({"clear": false})),
+        (
+            "workbench_permission_apply",
+            serde_json::json!({"update": {}}),
+        ),
+        (
+            "workbench_record_disclosure",
+            serde_json::json!({"full_text": true}),
+        ),
+    ] {
+        let frame = serde_json::json!({
+            "protocol": PROTOCOL_VERSION,
+            "method": {(name): input},
+        });
+        let Err(error) = serde_json::from_value::<ControlRequest>(frame) else {
+            panic!("retired {name} request decoded");
+        };
+        assert_eq!(error.classify(), serde_json::error::Category::Data);
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("unknown variant `{name}`")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn retired_workbench_scoring_is_an_unknown_control_method() {
+    for request in [
+        serde_json::json!({"operation":"status"}),
+        serde_json::json!({"operation":"score_screen_context","query":"fixture",
+            "ordinary_count":0,"candidates":[]}),
+    ] {
+        let frame = serde_json::json!({
+            "protocol": PROTOCOL_VERSION,
+            "method":{"workbench_scoring":{"request":request}},
+        });
+        let Err(error) = serde_json::from_value::<ControlRequest>(frame) else {
+            panic!("retired scoring request decoded");
+        };
+        assert_eq!(error.classify(), serde_json::error::Category::Data);
+        assert!(
+            error
+                .to_string()
+                .contains("unknown variant `workbench_scoring`"),
+            "{error}"
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_closed_service_response_preserves_the_disconnect_class() -> Result<()> {
     let (mut client, mut peer) = tokio::io::duplex(4096);
@@ -316,5 +399,99 @@ async fn a_closed_service_response_preserves_the_disconnect_class() -> Result<()
         error.downcast_ref::<std::io::Error>().unwrap().kind(),
         std::io::ErrorKind::UnexpectedEof
     );
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn health_response_limits_and_the_original_caller_deadline_are_both_enforced() -> Result<()> {
+    for (allowance, caller, elapsed, delivered) in [
+        (STARTUP_HEALTH_RESPONSE, 90, 45, true),
+        (STARTUP_HEALTH_RESPONSE, 90, 61, false),
+        (STARTUP_HEALTH_RESPONSE, 20, 21, false),
+        (response_budget(&ControlMethod::Health), 90, 31, false),
+    ] {
+        let (mut client, mut peer) = tokio::io::duplex(4096);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(caller);
+        let task = tokio::spawn(async move {
+            let request = ControlRequest {
+                method: ControlMethod::Health,
+                ..request()
+            };
+            exchange_once(
+                &mut client,
+                &request,
+                request.method.request_frame_budget(),
+                request.method.response_frame_budget(),
+                allowance,
+                Some(deadline),
+            )
+            .await
+        });
+        let received: ControlRequest = local_ipc::read_message(&mut peer, Duration::from_secs(1))
+            .await?
+            .unwrap();
+        assert!(matches!(received.method, ControlMethod::Health));
+        tokio::time::advance(Duration::from_secs(elapsed)).await;
+        tokio::task::yield_now().await;
+        if delivered {
+            local_ipc::write_message(
+                &mut peer,
+                &ControlResponse::Failure {
+                    code: "slow_reply".into(),
+                },
+                Duration::from_secs(1),
+            )
+            .await?;
+            assert!(
+                matches!(task.await??, ControlResponse::Failure { code } if code == "slow_reply")
+            );
+        } else {
+            let Err(error) = task.await? else {
+                anyhow::bail!("Health read exceeded its response allowance");
+            };
+            assert!(
+                error
+                    .downcast_ref::<local_ipc::FrameReadTimeout>()
+                    .is_some()
+            );
+        }
+        let duplicate: Option<ControlRequest> =
+            local_ipc::read_message(&mut peer, Duration::from_secs(1)).await?;
+        assert!(duplicate.is_none());
+    }
+    assert_eq!(
+        response_budget(&ControlMethod::Health),
+        Duration::from_secs(30)
+    );
+    assert_eq!(STARTUP_HEALTH_RESPONSE, Duration::from_secs(60));
+    assert_eq!(
+        response_budget(&ControlMethod::Shutdown),
+        Duration::from_secs(5)
+    );
+    Ok(())
+}
+
+/// The folder tree keeps the caller's own deadline inside the read allowance.
+#[test]
+fn a_location_tree_is_bounded_by_the_read_attempt_it_carries() -> Result<()> {
+    let now = airk_process::monotonic::now_ns()?;
+    let remaining = 30_000_000_000;
+    let mut attempt = attempt();
+    attempt.clock = host_read_clock();
+    attempt.expires_monotonic_ns = now + remaining;
+    attempt.remaining_ns = remaining;
+    let mut request = serde_json::json!({"location_tree": {"request": {
+        "base": {"kind": "named", "name": "folder:Docs"}, "read_attempt": attempt}}});
+    let method: ControlMethod = serde_json::from_value(request.clone())?;
+    let sampled = tokio::time::Instant::now();
+    let deadline = request_deadline(&method)?;
+    assert!(deadline <= sampled + Duration::from_nanos(remaining));
+    assert!(response_budget(&method) > Duration::from_nanos(remaining));
+
+    // An attempt that has ended sends nothing.
+    attempt.expires_monotonic_ns = now;
+    request["location_tree"]["request"]["read_attempt"] = serde_json::to_value(attempt)?;
+    let method: ControlMethod = serde_json::from_value(request)?;
+    assert!(request_deadline(&method).is_err());
     Ok(())
 }

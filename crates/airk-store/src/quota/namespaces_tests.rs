@@ -80,12 +80,6 @@ fn service_policy_inventory_and_lifecycle_are_independent_of_legacy_state() -> R
     assert_eq!(service.policy()?, policy);
     assert_eq!(legacy.status()?.collections["fixture"].used_bytes, 12);
     assert_eq!(service.status()?.collections["fixture"].used_bytes, 3);
-    let destination = owner.path().join("moved");
-    assert!(crate::relocation::plan(owner.path(), &destination).is_err());
-    assert!(crate::relocation::relocate(owner.path(), &destination).is_err());
-    assert!(!destination.exists());
-    assert!(!owner.path().join(".relocation-in-progress.json").exists());
-    assert!(!owner.path().join(".relocated-to.json").exists());
     let old_exclusive = lifecycle_lease(owner.path(), true)?;
     let new_store = FileStore::new(owner.path().join("collections-1.4/fixture"));
     let new_shared = new_store

@@ -2,37 +2,18 @@
 //! A reader is one SQLite read transaction: a stable snapshot of one
 //! publication, unaffected by later commits until it is dropped.
 use super::{
-    DATABASE_FILE, FileStat, Handle, Selector, decode_payload, match_all, schema, validate_path,
-    vectors::VectorMatrix,
-    writer::{VectorSetup, vector_setup},
+    DATABASE_FILE, FileStat, Handle, MAX_REFUSALS, Refusal, Selector, decode_payload, match_all,
+    schema, validate_path,
 };
 use airk_core::identity::{ArtifactId, Sha256Digest};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub const MAX_PAGE: usize = 4096;
 pub const MAX_LEXICAL_HITS: usize = 10_000;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VectorState {
-    NotSelected,
-    Pending,
-    Done,
-    Failed,
-}
-
-impl VectorState {
-    fn from_column(value: i64) -> Result<Self> {
-        Ok(match value {
-            0 => Self::NotSelected,
-            1 => Self::Pending,
-            2 => Self::Done,
-            3 => Self::Failed,
-            _ => anyhow::bail!("unknown stored vector state"),
-        })
-    }
-}
+/// Virtual machine steps between two looks at the caller's deadline.
+const PROGRESS_OPERATIONS: std::ffi::c_int = 4096;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FtsMissIdentity {
@@ -52,7 +33,6 @@ pub struct FileRow {
     pub metadata: Vec<u8>,
     pub payload: Sha256Digest,
     pub stat: Option<FileStat>,
-    pub vector_state: VectorState,
     pub changed_sequence: u64,
 }
 
@@ -123,19 +103,8 @@ pub struct LexicalHit {
     pub rank: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UnitRow {
-    pub path: String,
-    pub source_hash: Sha256Digest,
-    pub payload: Sha256Digest,
-    pub ordinal: u32,
-    pub embedding_key: Sha256Digest,
-    pub members: Vec<u8>,
-}
-
 pub struct IndexReader {
-    directory: PathBuf,
-    connection: Connection,
+    pub(super) connection: Connection,
     sequence: u64,
 }
 
@@ -145,6 +114,21 @@ fn digest(bytes: Vec<u8>) -> Result<Sha256Digest> {
     )?))
 }
 
+/// FTS5 stores one variable-length integer per column, and `fts` has one.
+fn unit_length(size: &[u8]) -> Result<u64> {
+    let mut value = 0u64;
+    for (position, byte) in size.iter().take(9).enumerate() {
+        if position == 8 {
+            return Ok((value << 8) | u64::from(*byte));
+        }
+        value = (value << 7) | u64::from(byte & 0x7f);
+        if byte & 0x80 == 0 {
+            return Ok(value);
+        }
+    }
+    anyhow::bail!("the lexical index holds no length for a unit")
+}
+
 fn after_key(after: Option<&str>) -> &str {
     after.unwrap_or("")
 }
@@ -152,29 +136,35 @@ fn after_key(after: Option<&str>) -> &str {
 impl IndexReader {
     pub fn open(directory: &Path) -> Result<Self> {
         let connection = schema::open_reader(&directory.join(DATABASE_FILE))?;
-        Self::snapshot(directory, connection)
+        Self::snapshot(connection)
     }
 
     pub(crate) fn open_nowait(directory: &Path) -> Result<Self> {
         let connection = schema::open_reader_nowait(&directory.join(DATABASE_FILE))?;
-        Self::snapshot(directory, connection)
+        Self::snapshot(connection)
     }
 
-    fn snapshot(directory: &Path, connection: Connection) -> Result<Self> {
+    fn snapshot(connection: Connection) -> Result<Self> {
         // The first read inside BEGIN fixes the snapshot for this reader.
         connection.execute_batch("BEGIN DEFERRED")?;
+        Self::within(connection)
+    }
+
+    /// Read through a connection that already has a transaction open. A writer
+    /// reads its own uncommitted rows this way; `sequence` stays the committed
+    /// publication it started from.
+    pub(super) fn within(connection: Connection) -> Result<Self> {
         let sequence = u64::try_from(
             schema::meta_integer(&connection, "sequence")?.context("index sequence missing")?,
         )?;
         Ok(Self {
-            directory: directory.to_path_buf(),
             connection,
             sequence,
         })
     }
 
-    pub(crate) fn vector_sweep_pending(&self) -> Result<bool> {
-        super::vector_retirement::needed(&self.connection, &self.directory)
+    pub(super) fn connection(&self) -> &Connection {
+        &self.connection
     }
 
     pub fn sequence(&self) -> u64 {
@@ -190,11 +180,36 @@ impl IndexReader {
             .optional()?)
     }
 
+    /// Every resource below one `/`-terminated key prefix, in key order. More
+    /// than `limit` rows is an error, never a shortened answer.
+    pub(crate) fn resources_below(
+        &self,
+        prefix: &str,
+        limit: usize,
+    ) -> Result<Vec<(String, Vec<u8>)>> {
+        let family = prefix
+            .strip_suffix('/')
+            .context("resource prefix must end with a separator")?;
+        // `0` directly follows `/` in key order.
+        let rows = self
+            .connection
+            .prepare_cached(
+                "SELECT key,body FROM resources WHERE key>=?1 AND key<?2 ORDER BY key LIMIT ?3",
+            )?
+            .query_map(
+                params![prefix, format!("{family}0"), i64::try_from(limit)? + 1],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        ensure!(rows.len() <= limit, "too many index resources below a key");
+        Ok(rows)
+    }
+
     pub fn file(&self, path: &str) -> Result<Option<FileRow>> {
         validate_path(path)?;
         self.connection
             .query_row(
-                "SELECT path,source_hash,language,record,metadata,payload,stat_size,stat_modified_ns,stat_file_id,vector_state,changed_sequence FROM files WHERE path=?1",
+                "SELECT path,source_hash,language,record,metadata,payload,stat_size,stat_modified_ns,stat_changed_ns,stat_file_id,stat_rules,changed_sequence FROM files WHERE path=?1",
                 [path],
                 |row| {
                     Ok((
@@ -204,16 +219,21 @@ impl IndexReader {
                         row.get::<_, Vec<u8>>(3)?,
                         row.get::<_, Vec<u8>>(4)?,
                         row.get::<_, Vec<u8>>(5)?,
-                        row.get::<_, Option<i64>>(6)?,
-                        row.get::<_, Option<i64>>(7)?,
-                        row.get::<_, Option<Vec<u8>>>(8)?,
-                        row.get::<_, i64>(9)?,
-                        row.get::<_, i64>(10)?,
+                        [
+                            row.get::<_, Option<i64>>(6)?,
+                            row.get::<_, Option<i64>>(7)?,
+                            row.get::<_, Option<i64>>(8)?,
+                        ],
+                        [
+                            row.get::<_, Option<Vec<u8>>>(9)?,
+                            row.get::<_, Option<Vec<u8>>>(10)?,
+                        ],
+                        row.get::<_, i64>(11)?,
                     ))
                 },
             )
             .optional()?
-            .map(|(path, hash, language, record, metadata, payload, size, modified, id, state, changed)| {
+            .map(|(path, hash, language, record, metadata, payload, times, ids, changed)| {
                 Ok(FileRow {
                     path,
                     source_hash: digest(hash)?,
@@ -221,19 +241,63 @@ impl IndexReader {
                     record,
                     metadata,
                     payload: digest(payload)?,
-                    stat: match (size, modified, id) {
-                        (Some(size), Some(modified_ns), Some(file_id)) => Some(FileStat {
-                            size: u64::try_from(size)?,
-                            modified_ns,
-                            file_id,
-                        }),
-                        _ => None,
-                    },
-                    vector_state: VectorState::from_column(state)?,
+                    stat: file_stat(times, ids)?,
                     changed_sequence: u64::try_from(changed)?,
                 })
             })
             .transpose()
+    }
+
+    /// Every stored file's values, by path. A file without complete values is
+    /// left out.
+    pub fn file_stats(&self) -> Result<std::collections::BTreeMap<String, FileStat>> {
+        let mut statement = self.connection.prepare(
+            "SELECT path,stat_size,stat_modified_ns,stat_changed_ns,stat_file_id,stat_rules FROM files
+             WHERE stat_size IS NOT NULL AND stat_modified_ns IS NOT NULL
+               AND stat_changed_ns IS NOT NULL AND stat_file_id IS NOT NULL
+               AND stat_rules IS NOT NULL",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut stats = std::collections::BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            let stat = file_stat(
+                [row.get(1)?, row.get(2)?, row.get(3)?],
+                [row.get(4)?, row.get(5)?],
+            )?
+            .context("stored file values are incomplete")?;
+            stats.insert(path, stat);
+        }
+        Ok(stats)
+    }
+
+    /// Every remembered refusal, by path.
+    pub fn refusals(&self) -> Result<std::collections::BTreeMap<String, Refusal>> {
+        let mut statement = self.connection.prepare(
+            "SELECT path,cause,reason,stat_size,stat_modified_ns,stat_changed_ns,stat_file_id,stat_rules
+             FROM refusals ORDER BY path LIMIT ?1",
+        )?;
+        let mut rows = statement.query([i64::try_from(MAX_REFUSALS)? + 1])?;
+        let mut refusals = std::collections::BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            let refusal = Refusal {
+                cause: row.get(1)?,
+                reason: row.get(2)?,
+                stat: file_stat(
+                    [row.get(3)?, row.get(4)?, row.get(5)?],
+                    [row.get(6)?, row.get(7)?],
+                )?
+                .context("stored refusal values are incomplete")?,
+            };
+            refusal.validate()?;
+            refusals.insert(path, refusal);
+        }
+        ensure!(
+            refusals.len() <= MAX_REFUSALS,
+            "too many remembered refusals"
+        );
+        Ok(refusals)
     }
 
     /// Use an indexed two-row lookahead. Reject even an unauthorized sibling
@@ -402,20 +466,6 @@ impl IndexReader {
         )?)?)
     }
 
-    pub fn vector_state_count(&self, state: VectorState) -> Result<u64> {
-        let code = match state {
-            VectorState::NotSelected => 0,
-            VectorState::Pending => 1,
-            VectorState::Done => 2,
-            VectorState::Failed => 3,
-        };
-        Ok(u64::try_from(self.connection.query_row(
-            "SELECT count(*) FROM files WHERE vector_state=?1",
-            [code],
-            |row| row.get::<_, i64>(0),
-        )?)?)
-    }
-
     /// Paths in byte order after `after`, under `prefix`.
     pub fn lookup(
         &self,
@@ -456,6 +506,49 @@ impl IndexReader {
             paths.last().cloned().expect("limit is positive")
         });
         Ok(PathPage { paths, next_after })
+    }
+
+    /// Every file that `lookup` names under `prefix`, as its path and language
+    /// in byte order of the paths, until `visit` returns false. Returns
+    /// whether it reached the last one. Rows are not collected, so the caller
+    /// decides what counts and when to end.
+    pub(crate) fn walk(
+        &self,
+        lookup: &PathLookup,
+        prefix: &str,
+        mut visit: impl FnMut(&str, &str) -> Result<bool>,
+    ) -> Result<bool> {
+        let kind;
+        let (sql, values): (&str, Vec<&dyn rusqlite::ToSql>) = match lookup {
+            PathLookup::Files => (
+                "SELECT path, language FROM files WHERE path>=?1 ORDER BY path",
+                vec![&prefix],
+            ),
+            PathLookup::Language(language) => (
+                "SELECT path, language FROM files WHERE path>=?1 AND language=?2 ORDER BY path",
+                vec![&prefix, language],
+            ),
+            PathLookup::Selector(selector) => {
+                kind = selector.kind as u8;
+                (
+                    "SELECT f.path, f.language FROM selectors s JOIN files f ON f.id=s.file_id WHERE f.path>=?1 AND s.kind=?2 AND s.value=?3 ORDER BY f.path",
+                    vec![&prefix, &kind, &selector.value],
+                )
+            }
+        };
+        let mut statement = self.connection.prepare_cached(sql)?;
+        let mut rows = statement.query(values.as_slice())?;
+        while let Some(row) = rows.next()? {
+            let path = row.get_ref(0)?.as_str()?;
+            // The paths of one prefix follow each other in this order.
+            if !path.starts_with(prefix) {
+                break;
+            }
+            if !visit(path, row.get_ref(1)?.as_str()?)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn exact_match(&self, lookup: &PathLookup, path: &str) -> Result<Option<String>> {
@@ -511,7 +604,7 @@ impl IndexReader {
             .map(serde_json::to_string)
             .transpose()?;
         let order = if query.ranked {
-            "bm25(fts), c.stable_id"
+            "bm25(fts), f.path, c.ordinal, c.stable_id"
         } else {
             "c.stable_id"
         };
@@ -628,23 +721,138 @@ impl IndexReader {
         Ok((hits, more))
     }
 
+    /// Run `work` so that a long statement inside it also ends, with an
+    /// interrupted error, once `stopped` says so.
+    pub(crate) fn interruptible<T>(
+        &self,
+        stopped: impl Fn() -> bool + Send + 'static,
+        work: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<T> {
+        struct Clear<'a>(&'a Connection);
+        impl Drop for Clear<'_> {
+            fn drop(&mut self) {
+                // Only a connection this reader does not own refuses, and it
+                // refused the handler too.
+                let _ = self.0.progress_handler(0, None::<fn() -> bool>);
+            }
+        }
+        self.connection
+            .progress_handler(PROGRESS_OPERATIONS, Some(stopped))?;
+        let _clear = Clear(&self.connection);
+        work(self)
+    }
+
+    /// Every file as its row, path and language, from the index alone.
+    pub(crate) fn each_file(
+        &self,
+        mut visit: impl FnMut(i64, &str, &str) -> Result<()>,
+    ) -> Result<()> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT id, path, language FROM files")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let (path, language): (String, String) = (row.get(1)?, row.get(2)?);
+            visit(row.get(0)?, &path, &language)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the file of this row carries the selector.
+    pub(crate) fn carries(&self, selector: &Selector, file: i64) -> Result<bool> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT 1 FROM selectors WHERE kind=?1 AND value=?2 AND file_id=?3")?;
+        Ok(statement.exists(params![selector.kind as u8, selector.value, file])?)
+    }
+
+    /// The rows of the files that carry the selector, in row order and with
+    /// nothing joined or sorted, until `visit` returns false.
+    pub(crate) fn carriers(
+        &self,
+        selector: &Selector,
+        mut visit: impl FnMut(i64) -> Result<bool>,
+    ) -> Result<()> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT file_id FROM selectors WHERE kind=?1 AND value=?2 ORDER BY file_id",
+        )?;
+        let mut rows = statement.query(params![selector.kind as u8, selector.value])?;
+        while let Some(row) = rows.next()? {
+            if !visit(row.get(0)?)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// The path of one file row.
+    pub(crate) fn path_of(&self, file: i64) -> Result<String> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT path FROM files WHERE id=?1")?;
+        Ok(statement.query_row([file], |row| row.get(0))?)
+    }
+
+    /// The citation units of one file, as each unit's row and length: the
+    /// distinct terms that the lexical index holds for it.
+    pub(crate) fn file_units(
+        &self,
+        file: i64,
+        mut visit: impl FnMut(i64, u64) -> Result<()>,
+    ) -> Result<()> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT c.id, d.sz FROM chunks c JOIN fts_docsize d ON d.id=c.id WHERE c.file_id=?1",
+        )?;
+        let mut rows = statement.query([file])?;
+        while let Some(row) = rows.next()? {
+            visit(row.get(0)?, unit_length(row.get_ref(1)?.as_blob()?)?)?;
+        }
+        Ok(())
+    }
+
+    /// The rows of the units that hold every term (stored form), in row order
+    /// and with nothing sorted or joined, until `visit` returns false.
+    pub(crate) fn units_holding(
+        &self,
+        terms: &[String],
+        mut visit: impl FnMut(i64) -> Result<bool>,
+    ) -> Result<()> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT rowid FROM fts WHERE fts MATCH ?1")?;
+        let mut rows = statement.query([match_all(terms)?])?;
+        while let Some(row) = rows.next()? {
+            if !visit(row.get(0)?)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// One citation unit by its row, and its length.
+    pub(crate) fn unit(&self, row: i64) -> Result<(LexicalHit, u64)> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT f.path, c.ordinal, c.stable_id, c.citation, d.sz FROM chunks c JOIN files f ON f.id=c.file_id JOIN fts_docsize d ON d.id=c.id WHERE c.id=?1",
+        )?;
+        let mut rows = statement.query([row])?;
+        let row = rows.next()?.context("a lexical match has no stored unit")?;
+        Ok((
+            LexicalHit {
+                path: row.get(0)?,
+                ordinal: u32::try_from(row.get::<_, i64>(1)?)?,
+                stable_id: digest(row.get(2)?)?,
+                citation: row.get(3)?,
+                rank: 0.0,
+            },
+            unit_length(row.get_ref(4)?.as_blob()?)?,
+        ))
+    }
+
     /// The number of stored citation units.
     pub fn chunk_count(&self) -> Result<u64> {
         Ok(u64::try_from(self.connection.query_row(
             "SELECT count(*) FROM chunks",
             [],
-            |row| row.get::<_, i64>(0),
-        )?)?)
-    }
-
-    /// Committed vector rows that at least one unit still references.
-    pub fn live_vector_rows(&self) -> Result<u64> {
-        let Some((_, _, committed)) = self.vector_setup()? else {
-            return Ok(0);
-        };
-        Ok(u64::try_from(self.connection.query_row(
-            "SELECT count(DISTINCT v.row) FROM vector_rows v JOIN units u ON u.embedding_key=v.embedding_key WHERE v.row<?1",
-            [i64::try_from(committed)?],
             |row| row.get::<_, i64>(0),
         )?)?)
     }
@@ -664,6 +872,27 @@ impl IndexReader {
             Some(Value::Text(text)) => Some(text.into_bytes()),
             Some(_) => anyhow::bail!("index meta value {key:?} is not text or bytes"),
         })
+    }
+
+    /// A caller-owned `meta` value of at most `limit` bytes. SQLite reports the
+    /// stored type and length first, so an oversized value is never loaded.
+    pub fn bounded_meta(&self, key: &str, limit: usize) -> Result<Option<Vec<u8>>> {
+        let shape: Option<(bool, i64)> = self
+            .connection
+            .query_row(
+                "SELECT typeof(value)='blob',length(value) FROM meta WHERE key=?1",
+                [key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((blob, length)) = shape else {
+            return Ok(None);
+        };
+        ensure!(
+            blob && usize::try_from(length).is_ok_and(|length| length <= limit),
+            "index meta value {key:?} is not bytes or exceeds its bound"
+        );
+        schema::require_meta_blob(&self.connection, key, limit).map(Some)
     }
 
     /// The citation stored for one chunk.
@@ -690,166 +919,25 @@ impl IndexReader {
             )
             .optional()?)
     }
+}
 
-    /// Paths waiting for vectors, in byte order after `after`.
-    pub fn pending_vectors(&self, after: Option<&str>, limit: usize) -> Result<Vec<String>> {
-        ensure!((1..=MAX_PAGE).contains(&limit), "page limit out of range");
-        self.collect_paths(
-            "SELECT path FROM files WHERE vector_state=1 AND path>?1 ORDER BY path LIMIT ?2",
-            params![after_key(after), i64::try_from(limit)?],
-        )
-    }
-
-    fn unit_rows(&self, sql: &str, parameters: impl rusqlite::Params) -> Result<Vec<UnitRow>> {
-        let mut statement = self.connection.prepare_cached(sql)?;
-        let mut rows = statement.query(parameters)?;
-        let mut units = Vec::new();
-        while let Some(row) = rows.next()? {
-            let members = row.get_ref(5)?.as_blob()?;
-            ensure!(
-                members.len() <= super::MAX_RECORD_BYTES,
-                "semantic unit members exceed byte limit"
-            );
-            units.push(UnitRow {
-                path: row.get(0)?,
-                source_hash: digest(row.get(1)?)?,
-                payload: digest(row.get(2)?)?,
-                ordinal: u32::try_from(row.get::<_, i64>(3)?)?,
-                embedding_key: digest(row.get(4)?)?,
-                members: members.to_vec(),
-            });
-        }
-        Ok(units)
-    }
-
-    pub fn units(&self, path: &str) -> Result<Vec<UnitRow>> {
-        self.unit_rows(
-            "SELECT f.path,f.source_hash,f.payload,u.ordinal,u.embedding_key,u.members FROM units u JOIN files f ON f.id=u.file_id WHERE f.path=?1 ORDER BY u.ordinal",
-            [path],
-        )
-    }
-
-    /// Every unit whose vector is stored in `row`, ordered by path and ordinal.
-    pub fn units_for_row(&self, row: u64) -> Result<Vec<UnitRow>> {
-        self.unit_rows(
-            "SELECT f.path,f.source_hash,f.payload,u.ordinal,u.embedding_key,u.members FROM vector_rows v JOIN units u ON u.embedding_key=v.embedding_key JOIN files f ON f.id=u.file_id WHERE v.row=?1 ORDER BY f.path,u.ordinal",
-            [i64::try_from(row)?],
-        )
-    }
-
-    /// The rows holding vectors of units in these files, for a filtered search.
-    pub fn rows_for_paths(&self, paths: &[String]) -> Result<Vec<u64>> {
-        let paths = serde_json::to_string(paths)?;
-        let mut statement = self.connection.prepare_cached(
-            "SELECT DISTINCT v.row FROM files f JOIN units u ON u.file_id=f.id JOIN vector_rows v ON v.embedding_key=u.embedding_key WHERE f.path IN (SELECT value FROM json_each(?1)) ORDER BY v.row",
-        )?;
-        let rows = statement.query_map([paths], |row| row.get::<_, i64>(0))?;
-        rows.map(|row| Ok(u64::try_from(row?)?)).collect()
-    }
-
-    /// Committed rows with at least one matching, current unit.
-    pub(crate) fn live_rows_for_paths(
-        &self,
-        paths: Option<&str>,
-        prefix: Option<&str>,
-        committed: u64,
-    ) -> Result<Vec<u64>> {
-        let mut statement = self.connection.prepare_cached(
-            "SELECT DISTINCT v.row FROM vector_rows v
-             JOIN units u ON u.embedding_key=v.embedding_key
-             JOIN files f ON f.id=u.file_id
-             WHERE v.row<?1 AND (?2 IS NULL OR substr(f.path,1,length(?2))=?2)
-             AND (?3 IS NULL OR f.path IN (SELECT value FROM json_each(?3))) ORDER BY v.row",
-        )?;
-        let rows = statement
-            .query_map(params![i64::try_from(committed)?, prefix, paths], |row| {
-                row.get::<_, i64>(0)
-            })?;
-        rows.map(|row| Ok(u64::try_from(row?)?)).collect()
-    }
-
-    /// Visit in the same row-local order used to resolve vector hits.
-    #[cfg(feature = "test-support")]
-    pub(crate) fn visit_scoped_vector_occurrences(
-        &self,
-        paths: Option<&str>,
-        prefix: Option<&str>,
-        committed: u64,
-        mut visit: impl FnMut(u64, &str, u32) -> Result<()>,
-    ) -> Result<()> {
-        let mut statement = self.connection.prepare(
-            "SELECT v.row,f.path,u.ordinal FROM vector_rows v
-             JOIN units u ON u.embedding_key=v.embedding_key
-             JOIN files f ON f.id=u.file_id
-             WHERE v.row<?1 AND (?2 IS NULL OR substr(f.path,1,length(?2))=?2)
-             AND (?3 IS NULL OR f.path IN (SELECT value FROM json_each(?3)))
-             ORDER BY v.row,f.path,u.ordinal",
-        )?;
-        let mut rows = statement.query(params![i64::try_from(committed)?, prefix, paths])?;
-        while let Some(row) = rows.next()? {
-            visit(
-                u64::try_from(row.get::<_, i64>(0)?)?,
-                row.get_ref(1)?.as_str()?,
-                u32::try_from(row.get::<_, i64>(2)?)?,
-            )?;
-        }
-        Ok(())
-    }
-
-    /// A bounded slice of occurrences; filter before applying the limit.
-    pub(crate) fn scoped_units_for_row(
-        &self,
-        row: u64,
-        paths: Option<&str>,
-        prefix: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<UnitRow>> {
-        ensure!(
-            (1..=MAX_PAGE).contains(&limit),
-            "unit page limit out of range"
-        );
-        self.unit_rows(
-            "SELECT f.path,f.source_hash,f.payload,u.ordinal,u.embedding_key,u.members
-             FROM vector_rows v JOIN units u ON u.embedding_key=v.embedding_key
-             JOIN files f ON f.id=u.file_id
-             WHERE v.row=?1 AND (?2 IS NULL OR substr(f.path,1,length(?2))=?2)
-             AND (?3 IS NULL OR f.path IN (SELECT value FROM json_each(?3)))
-             ORDER BY f.path,u.ordinal LIMIT ?4",
-            params![i64::try_from(row)?, prefix, paths, i64::try_from(limit)?],
-        )
-    }
-
-    pub(crate) fn unit_at(&self, path: &str, ordinal: u32) -> Result<Option<UnitRow>> {
-        Ok(self
-            .unit_rows(
-                "SELECT f.path,f.source_hash,f.payload,u.ordinal,u.embedding_key,u.members
-                 FROM units u JOIN files f ON f.id=u.file_id WHERE f.path=?1 AND u.ordinal=?2",
-                params![path, i64::from(ordinal)],
-            )?
-            .pop())
-    }
-
-    /// The embedding pipeline, generation and committed row count.
-    pub fn vector_setup(&self) -> Result<Option<(VectorSetup, u64, u64)>> {
-        vector_setup(&self.connection)
-    }
-
-    /// Verify custody, header and committed byte length without reading vector values.
-    pub(crate) fn verify_vector_extent(
-        &self,
-        setup: &VectorSetup,
-        generation: u64,
-        rows: u64,
-    ) -> Result<()> {
-        super::vectors::verified_extent(&self.directory, generation, setup, rows, false)?;
-        Ok(())
-    }
-
-    /// The committed rows of this snapshot's vector generation.
-    pub fn load_vectors(&self) -> Result<Option<VectorMatrix>> {
-        let Some((setup, generation, rows)) = self.vector_setup()? else {
-            return Ok(None);
-        };
-        VectorMatrix::load(&self.directory, generation, &setup, rows).map(Some)
-    }
+/// Stored values, only when all four and the rules are present.
+fn file_stat(
+    times: [Option<i64>; 3],
+    [file_id, rules]: [Option<Vec<u8>>; 2],
+) -> Result<Option<FileStat>> {
+    let ([Some(size), Some(modified_ns), Some(changed_ns)], Some(file_id), Some(rules)) =
+        (times, file_id, rules)
+    else {
+        return Ok(None);
+    };
+    let stat = FileStat {
+        size: u64::try_from(size)?,
+        modified_ns,
+        changed_ns,
+        file_id,
+        rules: digest(rules)?,
+    };
+    stat.validate()?;
+    Ok(Some(stat))
 }

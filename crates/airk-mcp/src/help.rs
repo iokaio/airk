@@ -13,6 +13,8 @@ use std::{collections::BTreeMap, sync::OnceLock};
 mod content_cases;
 mod docs;
 mod topics;
+const SKILLS: &str = "skills";
+const INVALID_ARGUMENTS: &str = "invalid_help_arguments";
 type CliCatalog = BTreeMap<String, String>;
 static CLI: OnceLock<CliCatalog> = OnceLock::new();
 
@@ -36,6 +38,10 @@ pub struct HelpArgs {
     pub command: Option<String>,
     /// Tool name in the selected catalog, such as find_code on MCP. Returns its current description and input schema. The native catalog also contains operator tools.
     pub tool: Option<String>,
+    /// With topic=skills: one skill by its exact name.
+    pub skill: Option<String>,
+    /// guide adds the complete procedure of the skill.
+    pub detail: Option<HelpDetail>,
     /// 1-based continuation line in the selected help content.
     #[serde(default = "first_line")]
     pub start_line: usize,
@@ -44,6 +50,11 @@ pub struct HelpArgs {
     pub max_bytes: usize,
     #[serde(flatten)]
     pub response: ResponseArgs,
+}
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HelpDetail {
+    Guide,
 }
 fn first_line() -> usize {
     1
@@ -138,12 +149,62 @@ fn answer_question(question: &str, max_bytes: usize) -> Result<Value, &'static s
     }
     Ok(result)
 }
+/// `topic=skills`: the skills of this release, or one of them, with its guide
+/// when that is asked for. `missing_tools` are those that the guide names and
+/// this service does not have.
+fn answer_skills(args: &HelpArgs) -> Result<Value, &'static str> {
+    let catalog = airk_core::skill_catalog::catalog();
+    let mut result = json!({"schema":1,"version":catalog.release,"source":"bundled_usage_guidance",
+        "topic":"skills"});
+    // The files of a package are for its installation, which is no agent tool.
+    let entry = |skill: &airk_core::skill_catalog::Skill| {
+        let mut entry = serde_json::to_value(skill).map_err(|_| "help_serialization_failed")?;
+        entry.as_object_mut().map(|entry| entry.remove("files"));
+        Ok::<_, &'static str>(entry)
+    };
+    match &args.skill {
+        None => {
+            result["skills"] = catalog.skills.iter().map(entry).collect::<Result<_, _>>()?;
+        }
+        Some(name) => {
+            let skill = catalog.skill(name).map_err(|refused| refused.code())?;
+            result["skill"] = match args.detail {
+                None => entry(skill)?,
+                Some(HelpDetail::Guide) => json!({"name":skill.name,"title":skill.title,
+                    "summary":skill.summary,"requirements":skill.requirements,"guide":skill.guide}),
+            };
+            let missing: Vec<_> = (skill.requirements.tools.iter())
+                .filter(|tool| airk_core::agent_tools::names().all(|name| name != *tool))
+                .collect();
+            result["missing_tools"] = json!(missing);
+        }
+    }
+    let bytes = serde_json::to_vec(&result).map_err(|_| "help_serialization_failed")?;
+    if bytes.len() > args.max_bytes {
+        return Err("help_reply_exceeds_budget");
+    }
+    Ok(result)
+}
 fn answer_with_catalog(
     mut args: HelpArgs,
     tools: Option<Vec<rmcp::model::Tool>>,
 ) -> Result<Value, &'static str> {
     if !(4096..=32768).contains(&args.max_bytes) || args.start_line == 0 {
         return Err("invalid_help_budget_or_start_line");
+    }
+    if args.topic.as_deref() == Some(SKILLS) {
+        if args.question.is_some()
+            || args.command.is_some()
+            || args.tool.is_some()
+            || args.start_line != 1
+            || args.detail.is_some() && args.skill.is_none()
+        {
+            return Err("conflicting_help_selectors");
+        }
+        return answer_skills(&args);
+    }
+    if args.skill.is_some() || args.detail.is_some() {
+        return Err("conflicting_help_selectors");
     }
     if let Some(question) = &args.question {
         if args.topic.is_some()
@@ -205,11 +266,8 @@ fn answer_with_catalog(
         if args.topic.is_some() && !matches!(topic.as_str(), "tools" | "mcp") {
             return Err("conflicting_help_selectors");
         }
-        let tools = tools.unwrap_or_else(|| {
-            let mut tools = crate::open::agent_catalog();
-            tools.extend(crate::local::tools());
-            tools
-        });
+        let explicit_catalog = tools.is_some();
+        let tools = tools.unwrap_or_else(crate::agent::tools);
         let tool = tools
             .iter()
             .find(|entry| entry.name == *tool)
@@ -217,6 +275,9 @@ fn answer_with_catalog(
                 // One native/public mapping only; never recursively strip a
                 // malformed or unknown tool name. The old public name of a
                 // renamed tool selects nothing.
+                if !explicit_catalog {
+                    return None;
+                }
                 let other = if tool.starts_with("airk_") {
                     airk_core::tool_names::public_name_of_native(tool).map(str::to_owned)
                 } else {
@@ -341,9 +402,60 @@ pub fn reply(args: HelpArgs) -> CallToolResult {
         Err(code) => error(code),
     }
 }
+fn refusal(code: &str) -> Value {
+    let guidance = if code == "help_reply_exceeds_budget" {
+        "Ask again with a larger max_bytes, up to 32768."
+    } else {
+        "Call airk_help with no arguments for the topic catalog; airk help --all lists every command."
+    };
+    json!({"schema":1,"version":env!("CARGO_PKG_VERSION"),
+        "error":{"code":code},"guidance":guidance})
+}
 fn error(code: &str) -> CallToolResult {
-    CallToolResult::error(vec![ContentBlock::text(json!({"schema":1,"version":env!("CARGO_PKG_VERSION"),
-        "error":{"code":code},"guidance":"Call airk_help with no arguments for the topic catalog; use airk tools list and airk --help for native command discovery."}).to_string())])
+    CallToolResult::error(vec![ContentBlock::text(refusal(code).to_string())])
+}
+
+/// The tool result of one Help call of an agent.
+pub struct AgentAnswer {
+    pub result: Value,
+    /// Whether the arguments were valid. An accepted call can still be refused.
+    pub accepted: bool,
+}
+
+/// The `airk_help` tool of an agent. It reads no folder and no setting of one.
+pub fn agent_answer(arguments: serde_json::Map<String, Value>) -> AgentAnswer {
+    if let Err(error) = airk_core::agent_tools::accept(airk_core::agent_tools::HELP, &arguments) {
+        return AgentAnswer {
+            result: crate::response::evidence_failure(&error),
+            accepted: false,
+        };
+    }
+    let answer = serde_json::from_value(Value::Object(arguments))
+        .map_err(|_| INVALID_ARGUMENTS)
+        .and_then(|args| answer_with_catalog(args, Some(crate::agent::tools())));
+    match answer {
+        Ok(value) => AgentAnswer {
+            result: crate::response::success(value),
+            accepted: true,
+        },
+        Err(code) => {
+            let body = refusal(code);
+            AgentAnswer {
+                result: json!({"content":[{"type":"text","text":body.to_string()}],
+                    "structuredContent":body,"isError":true}),
+                accepted: !matches!(
+                    code,
+                    INVALID_ARGUMENTS
+                        | "invalid_help_budget_or_start_line"
+                        | "invalid_help_question"
+                        | "conflicting_help_selectors"
+                        | "invalid_help_selector"
+                        | "invalid_cli_command_path"
+                        | "skill_name_invalid"
+                ),
+            }
+        }
+    }
 }
 /// Native Help returns bounded full content and rejects a detail selector.
 /// This validation is shared by public unified dispatch and native CLI help.
@@ -352,7 +464,7 @@ pub(crate) fn validate_detail_selector(
 ) -> anyhow::Result<()> {
     if arguments.contains_key("detail") {
         return Err(airk_core::read_arguments::ReadArgumentError::new(
-            "invalid_help_arguments",
+            INVALID_ARGUMENTS,
             "detail",
             "omit detail for native Help, which returns full bounded content",
         )
@@ -372,7 +484,7 @@ pub fn call(arguments: Value) -> CallToolResult {
     }
     match serde_json::from_value(arguments) {
         Ok(args) => reply(args),
-        Err(_) => error("invalid_help_arguments"),
+        Err(_) => error(INVALID_ARGUMENTS),
     }
 }
 
@@ -386,7 +498,7 @@ pub fn call_with_catalog(arguments: Value, tools: Vec<rmcp::model::Tool>) -> Cal
             Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
             Err(code) => error(code),
         },
-        Err(_) => error("invalid_help_arguments"),
+        Err(_) => error(INVALID_ARGUMENTS),
     }
 }
 
@@ -398,97 +510,58 @@ mod tests {
     }
 
     #[test]
-    fn project_free_native_help_cites_public_workbench_tools() {
+    fn help_shows_the_definition_of_every_agent_tool() {
         for name in [
-            "find_code",
+            "project_overview",
+            "search",
+            "read_source",
+            "map_change",
             "related_code",
             "airk_help",
-            "trail_query",
-            "read_work",
-            "read_document",
         ] {
-            let expected = crate::open::agent_catalog()
-                .into_iter()
-                .find(|tool| tool.name == name)
-                .expect("published Workbench tool");
-            let mut start_line = 1;
-            let mut pages = Vec::new();
-            loop {
-                let reply = answer(args(json!({
-                    "tool":name, "max_bytes":32768, "start_line":start_line
-                })))
-                .unwrap();
-                assert_eq!(reply["topic"], "tools");
-                assert_eq!(reply["tool"], name);
-                assert_eq!(reply["start_line"], start_line);
-                let end_line = reply["end_line"].as_u64().unwrap();
-                assert!(end_line >= start_line, "{name} did not advance");
-                pages.push(reply["content"].as_str().unwrap().to_owned());
-                let Some(next_line) = reply["next_line"].as_u64() else {
-                    assert_eq!(reply["truncated"], false);
-                    assert_eq!(reply["end_line"], reply["total_lines"]);
-                    break;
-                };
-                assert_eq!(reply["truncated"], true);
-                assert_eq!(next_line, end_line + 1);
-                assert!(next_line <= reply["total_lines"].as_u64().unwrap());
-                start_line = next_line;
-            }
-            let content: Value = serde_json::from_str(&pages.join("\n")).unwrap();
-            assert_eq!(content, serde_json::to_value(expected).unwrap());
-        }
-    }
-    #[test]
-    fn tool_aliases_resolve_known_catalog_entries_with_exact_match_precedence() {
-        let native = crate::local::tools()
-            .into_iter()
-            .find(|t| t.name == "airk_search")
-            .unwrap();
-        let mut public = native.clone();
-        public.name = "search_passages".into();
-        public.description = Some("Explicit public catalog entry".into());
-        for catalog in [vec![native.clone()], vec![public.clone()]] {
-            let exact = catalog[0].name.to_string();
-            let expected = answer_with_catalog(
-                args(json!({"tool":exact,"max_bytes":32768})),
-                Some(catalog.clone()),
-            )
-            .unwrap();
-            for name in ["search_passages", "airk_search"] {
-                assert_eq!(
-                    answer_with_catalog(
-                        args(json!({"tool":name,"max_bytes":32768})),
-                        Some(catalog.clone())
-                    )
-                    .unwrap(),
-                    expected
-                );
-            }
-            // The old public name of a renamed tool is not callable at 1.9.
-            for name in ["search", "airk_airk_search", "unknown", "airk_unknown"] {
-                assert_eq!(
-                    answer_with_catalog(args(json!({"tool":name})), Some(catalog.clone()))
-                        .unwrap_err(),
-                    "unknown_mcp_tool"
-                );
-            }
-        }
-        let catalog = vec![native.clone(), public.clone()];
-        for selected in [native, public] {
-            let result = answer_with_catalog(
-                args(json!({"tool":selected.name,"max_bytes":32768})),
-                Some(catalog.clone()),
-            )
-            .unwrap();
+            let reply = answer(args(json!({"tool": name, "max_bytes": 32768}))).unwrap();
+            assert_eq!(reply["tool"], name);
+            let shown: Value = serde_json::from_str(reply["content"].as_str().unwrap()).unwrap();
             assert_eq!(
-                serde_json::from_str::<Value>(result["content"].as_str().unwrap()).unwrap(),
-                serde_json::to_value(selected).unwrap()
+                &shown,
+                airk_core::agent_tools::definition(name).unwrap(),
+                "{name}"
             );
         }
     }
     #[test]
+    fn the_pages_of_a_long_definition_join_into_it() {
+        let mut long = crate::agent::tools().remove(0);
+        long.name = "long_fixture".into();
+        let lines: Vec<_> = (0..400).map(|line| format!("line {line}")).collect();
+        std::sync::Arc::make_mut(&mut long.input_schema).insert("lines".into(), json!(lines));
+        let expected = serde_json::to_string_pretty(&long).unwrap();
+        let (mut start, mut pages) = (1, Vec::new());
+        while pages.len() < 32 {
+            let page = answer_with_catalog(
+                args(json!({"tool":"long_fixture","max_bytes":4096,"start_line":start})),
+                Some(vec![long.clone()]),
+            )
+            .unwrap();
+            assert!(serde_json::to_vec(&page).unwrap().len() <= 4096);
+            assert_eq!(page["start_line"], start);
+            let end = page["end_line"].as_u64().unwrap();
+            assert!(end >= start, "{page}");
+            pages.push(page["content"].as_str().unwrap().to_owned());
+            if page["truncated"] == false {
+                assert!(page["next_line"].is_null(), "{page}");
+                assert_eq!(page["total_lines"], end);
+                break;
+            }
+            assert_eq!(page["next_line"], end + 1);
+            start = end + 1;
+        }
+        assert!(pages.len() > 1);
+        assert_eq!(pages.join("\n"), expected);
+    }
+    #[test]
     fn supplied_tool_catalog_remains_request_local_and_unknown_names_still_fail() {
-        let mut supplied = crate::local::tools().remove(0);
+        let mut supplied = crate::agent::tools().remove(0);
         supplied.name = "request_local_fixture".into();
         supplied.description = Some("Original caller-specific description".into());
         std::sync::Arc::make_mut(&mut supplied.input_schema)
@@ -552,7 +625,8 @@ mod tests {
                 .len()
                 <= 4096
         );
-        for topic in all_topics() {
+        // The catalog of skills is one page, which fits the default budget.
+        for topic in all_topics().iter().filter(|topic| topic.id != SKILLS) {
             let value = answer(args(json!({"topic":topic.id,"max_bytes":4096}))).unwrap();
             assert!(serde_json::to_vec(&value).unwrap().len() <= 4096);
             assert!(!value["content"].as_str().unwrap().is_empty());
@@ -561,21 +635,143 @@ mod tests {
         assert!(catalog["topics"].as_array().unwrap().len() >= 6);
         assert!(catalog["documents"].as_array().unwrap().len() >= 25);
     }
+    /// An agent without a folder and with the default budget reads every guide.
+    #[test]
+    fn an_agent_gets_every_guide_whole() {
+        let ask = |arguments: Value| {
+            let Value::Object(arguments) = arguments else {
+                panic!("an argument object");
+            };
+            agent_answer(arguments).result
+        };
+        let listed = ask(json!({"topic":"skills"}));
+        let skills = listed["structuredContent"]["skills"].as_array().unwrap();
+        assert_eq!(skills.len(), 11);
+        for skill in skills {
+            assert!(skill.get("files").is_none() && skill.get("guide").is_none());
+            let one = ask(json!({"topic":"skills","skill":skill["name"],"detail":"guide"}));
+            assert_eq!(one["isError"], false, "{one}");
+            let body = &one["structuredContent"];
+            assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
+            assert_eq!(body["skill"]["name"], skill["name"]);
+            assert_eq!(body["skill"]["requirements"], skill["requirements"]);
+            assert!(body["skill"]["guide"].as_str().unwrap().len() > 1_000);
+            assert!(one["content"][0]["text"].as_str().unwrap().len() <= 8_192);
+        }
+        for (name, code) in [
+            ("airk-no-such-skill", "skill_name_unknown"),
+            ("../airk-plan", "skill_name_invalid"),
+        ] {
+            let refused = ask(json!({"topic":"skills","skill":name}));
+            assert_eq!(refused["structuredContent"]["error"]["code"], code);
+        }
+        let tight = ask(json!({"topic":"skills","max_bytes":4096}));
+        assert_eq!(
+            tight["structuredContent"]["guidance"],
+            "Ask again with a larger max_bytes, up to 32768."
+        );
+    }
+    /// The owner's counts leave out a call whose arguments were not valid.
+    #[test]
+    fn help_says_whether_the_arguments_were_accepted() {
+        for (arguments, accepted, failed) in [
+            (json!({}), true, false),
+            (
+                json!({"topic":"skills","skill":"airk-no-such-skill"}),
+                true,
+                true,
+            ),
+            (json!({"topic":"no-such-topic"}), true, true),
+            (
+                json!({"topic":"skills","skill":"../airk-plan"}),
+                false,
+                true,
+            ),
+            (json!({"topics":"cli"}), false, true),
+            (json!({"max_bytes":"many"}), false, true),
+            (json!({"max_bytes":0}), false, true),
+            (json!({"start_line":0}), false, true),
+            (json!({"question":""}), false, true),
+            (json!({"detail":"guide"}), false, true),
+            (json!({"topic":"skills","command":"search"}), false, true),
+            (json!({"command":"search","tool":"search"}), false, true),
+            (json!({"topic":"a".repeat(81)}), false, true),
+            (json!({"command":"search!"}), false, true),
+        ] {
+            let answer = agent_answer(arguments.as_object().unwrap().clone());
+            assert_eq!(
+                (answer.accepted, answer.result["isError"] == true),
+                (accepted, failed),
+                "{arguments}"
+            );
+        }
+    }
+    /// The published arguments of the agent tool are the accepted ones.
+    #[test]
+    fn every_published_help_argument_is_accepted_and_used() {
+        let ask = |arguments: &Value| agent_answer(arguments.as_object().unwrap().clone()).result;
+        let calls = [
+            (
+                "question",
+                json!({}),
+                json!({"question":"how do I connect codex"}),
+            ),
+            ("topic", json!({}), json!({"topic":"cli"})),
+            ("command", json!({}), json!({"command":"search"})),
+            ("tool", json!({}), json!({"tool":"search"})),
+            (
+                "skill",
+                json!({"topic":"skills","max_bytes":32_768}),
+                json!({"topic":"skills","max_bytes":32_768,"skill":"airk-plan"}),
+            ),
+            (
+                "detail",
+                json!({"topic":"skills","skill":"airk-plan"}),
+                json!({"topic":"skills","skill":"airk-plan","detail":"guide"}),
+            ),
+            (
+                "start_line",
+                json!({"tool":"search"}),
+                json!({"tool":"search","start_line":3}),
+            ),
+            (
+                "max_bytes",
+                json!({"topic":"skills","max_bytes":4096}),
+                json!({"topic":"skills","max_bytes":32_768}),
+            ),
+        ];
+        let published = airk_core::agent_tools::definition("airk_help").unwrap();
+        let mut published: Vec<_> = published["inputSchema"]["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        published.sort_unstable();
+        let mut tested = calls.each_ref().map(|(name, ..)| *name);
+        tested.sort_unstable();
+        assert_eq!(published, tested);
+        for (name, without, with) in &calls {
+            let (without, with) = (ask(without), ask(with));
+            assert_eq!(with["isError"], false, "{name}: {with}");
+            assert_ne!(without, with, "{name}");
+        }
+        // The native Help also takes a response mode, which no agent is told of.
+        let refused = ask(&json!({"response_mode":"full"}));
+        assert_eq!(
+            refused["structuredContent"]["error"]["code"], "invalid_arguments",
+            "{refused}"
+        );
+    }
     #[test]
     fn a_plain_question_finds_the_documents_that_answer_it() {
         // Literal expectations: the words people use, not the ids.
         for (question, expected) in [
-            (
-                "How do I install the hooks for Claude Code?",
-                "hooks-install",
-            ),
-            ("which index does my agent read", "scope-which-index"),
-            (
-                "restore a setting to its default in Admin",
-                "settings-restore",
-            ),
+            ("which folders can my agent read", "sharing"),
+            ("where is my data stored", "privacy"),
+            ("my agent shows no tools", "ts-agent-no-tools"),
             ("the service is not running", "ts-service-down"),
-            ("how do I connect codex", "connect-agent"),
+            ("how do I connect codex", "agents"),
         ] {
             let value = answer(args(json!({"question": question}))).unwrap();
             let ids: Vec<&str> = value["documents"]
@@ -598,27 +794,29 @@ mod tests {
             answer(args(json!({"question": " "}))),
             Err("invalid_help_question")
         );
-        let read = answer(args(json!({"topic": "hooks-install"}))).unwrap();
+        let read = answer(args(json!({"topic": "groups"}))).unwrap();
         assert!(
             read["content"]
                 .as_str()
                 .unwrap()
-                .contains("airk agents hooks")
+                .starts_with("A group is a name for a set of folders")
         );
     }
     #[test]
     fn tool_help_uses_live_schema_and_rejects_unknown_or_unsafe_selectors() {
-        let value = answer(args(json!({"tool":"airk_status"}))).unwrap();
+        let value = answer(args(json!({"tool":"search"}))).unwrap();
         assert!(
             value["content"]
                 .as_str()
                 .unwrap()
-                .contains("Returns the index publication, source-update state, semantic readiness")
+                .contains("Find a name, phrase, ID or value in the indexed code and documents")
         );
         for value in [
             json!({"topic":"made-up"}),
             json!({"command":"runtime; whoami"}),
             json!({"tool":"made-up"}),
+            json!({"tool":"airk_status"}),
+            json!({"tool":"search_passages"}),
             json!({"tool":"airk_status","command":"status"}),
             json!({"start_line":0}),
             json!({"max_bytes":32769}),
@@ -630,16 +828,16 @@ mod tests {
 
     #[test]
     fn long_tool_help_continues_without_losing_or_repeating_lines() {
-        let tool = crate::local::tools()
+        let tool = crate::agent::tools()
             .into_iter()
-            .find(|tool| tool.name == "airk_code_facts")
+            .find(|tool| tool.name == "read_source")
             .unwrap();
         let expected = serde_json::to_string_pretty(&tool).unwrap();
         let mut line = 1;
         let mut pages = Vec::new();
         loop {
             let value = answer(args(
-                json!({"tool":"airk_code_facts","max_bytes":4096,"start_line":line}),
+                json!({"tool":"read_source","max_bytes":4096,"start_line":line}),
             ))
             .unwrap();
             assert!(serde_json::to_vec(&value).unwrap().len() <= 4096);

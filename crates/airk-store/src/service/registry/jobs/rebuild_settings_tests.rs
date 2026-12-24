@@ -176,7 +176,7 @@ fn rebuild_configuration_guard_includes_paused_running_and_setup_continuations()
         JobKind::Index,
     )?;
     assert!(!registry.has_unsettled_configuration(project.binding)?);
-    for kind in [JobKind::Configure, JobKind::ModelSetup] {
+    for kind in [JobKind::Configure] {
         for state in ["pending", "running", "succeeded", "failed", "canceled"] {
             // Terminal rows must carry the canonical outcome: source-job
             // history triggers retain it even when this fixture changes kind.
@@ -202,16 +202,5 @@ fn rebuild_configuration_guard_includes_paused_running_and_setup_continuations()
             assert!(!registry.has_unsettled_configuration(sibling.binding)?);
         }
     }
-    registry.connection.execute(
-        "INSERT INTO service_setup_pending VALUES(?1)",
-        [project.binding.to_string()],
-    )?;
-    assert!(registry.has_unsettled_configuration(project.binding)?);
-    assert!(!registry.has_unsettled_configuration(sibling.binding)?);
-    registry.connection.execute(
-        "DELETE FROM service_setup_pending WHERE project=?1",
-        [project.binding.to_string()],
-    )?;
-    assert!(!registry.has_unsettled_configuration(project.binding)?);
     Ok(())
 }

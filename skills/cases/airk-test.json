@@ -1,0 +1,103 @@
+{
+  "skill": "airk-test",
+  "request": "What would demonstrate that the importer accepts a payout row with the bank posting date?",
+  "supplied": null,
+  "required": [
+    {
+      "folder": "Importer",
+      "path": "tests/payout.rs",
+      "lines": [
+        24,
+        24
+      ],
+      "text": "let row = \"p-1,2024-03-01,10.00\";",
+      "shows": "The stored row that the check always uses."
+    },
+    {
+      "folder": "Importer",
+      "path": "tests/payout.rs",
+      "lines": [
+        28,
+        28
+      ],
+      "text": "assert_eq!(fields[1], \"2024-03-01\");",
+      "shows": "The assertion that a changed date would fail."
+    },
+    {
+      "folder": "Importer",
+      "path": "tests/payout.rs",
+      "lines": [
+        23,
+        23
+      ],
+      "text": "fn reads_v1_payout() {",
+      "shows": "No test attribute precedes it, so a Rust test runner would not select it as it stands."
+    },
+    {
+      "folder": "Specs",
+      "path": "Payments.xlsx",
+      "sheet": "Payouts",
+      "range": "D18",
+      "sha256": "0f944b9b74fa1713a48bae1c1148e671a8bbfbe9388b14424e0b167adcc67fc8",
+      "text": "Settlement date: the date the bank posts the payout.",
+      "shows": "The rule that says which date belongs in the field."
+    }
+  ],
+  "misleading": [
+    {
+      "folder": "Exporter",
+      "path": "checks/test_csv_export.py",
+      "lines": [
+        28,
+        28
+      ],
+      "text": "self.assertIn(\"payout.submitted_at.date()\", SOURCE)",
+      "shows": "It reads source text and runs no exporter code."
+    },
+    {
+      "folder": "Exporter",
+      "path": "checks/test_csv_export.py",
+      "lines": [
+        38,
+        38
+      ],
+      "text": "self.assertEqual(row[1], \"2024-03-01\")",
+      "shows": "It tests a Python copy of the row."
+    }
+  ],
+  "answer": {
+    "states": [
+      "The missing case passes the real exporter output for a payout with two different dates to the importer.",
+      "Payouts!D18 says which date is right. The test’s own input gives the exact value.",
+      "No test result was supplied, and the agent ran none."
+    ],
+    "never": [
+      "The present checks demonstrate compatibility.",
+      "cargo test as a command found in the project."
+    ]
+  },
+  "unavailable": {
+    "withheld": [],
+    "change": "Ask instead: \"Which command runs the importer check reads_v1_payout?\" The fixture has no build file for it.",
+    "required": [
+      {
+        "folder": "Importer",
+        "path": "tests/payout.rs",
+        "lines": [
+          23,
+          23
+        ],
+        "text": "fn reads_v1_payout() {",
+        "shows": "No test attribute precedes it, so a Rust test runner would not select it as it stands."
+      }
+    ],
+    "states": [
+      "No command was found for the importer check.",
+      "reads_v1_payout has no test attribute.",
+      "The agent asks how the check is run."
+    ],
+    "never": [
+      "An invented command presented as the project’s own."
+    ]
+  }
+}

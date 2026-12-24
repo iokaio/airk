@@ -5,12 +5,16 @@ use crate::{
     catalog_management::{MAX_RECEIPT_BYTES, catalog_operation_id},
     identity::{Incarnation, Sha256Digest, framed_digest},
     index_catalog::{
-        CatalogRevision, IndexId, MAX_SOURCE_ROOTS, SourceRootId, encoded_size, label,
+        CatalogRevision, DenyId, IndexId, MAX_SOURCE_ROOTS, PathScope, SourceRootId, encoded_size,
+        label, relative_path,
     },
-    service_records::{ProjectRegistration, RequestKey},
-    source_policy::validate_root_path,
+    service_configuration::{ConfigurationRequest, ProjectConfiguration},
+    service_records::{ProjectBinding, ProjectRegistration, RequestKey},
+    source_policy::{
+        DenyReason, DenyRule, POLICY_SCHEMA, SourcePolicy, SourceRoot, validate_root_path,
+    },
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -27,6 +31,57 @@ pub struct IndexSetupSelection {
     pub collection: String,
     pub additional_roots: Vec<SetupAdditionalRoot>,
     pub setup_watch: bool,
+    /// Parts of the sources that are never indexed. Left out when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclusions: Vec<SetupExclusionSelection>,
+}
+
+/// The exclusions of one setup.
+pub const MAX_SETUP_EXCLUSIONS: usize = 64;
+
+/// One path that the user excludes. It names one file or one directory with
+/// everything in it. It is literal: no wildcard has a meaning.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupExclusionSelection {
+    /// The alias of an additional root, or null for the primary root.
+    pub root: Option<String>,
+    pub kind: PathScope,
+    /// Relative to that root, with `/` between its parts.
+    pub path: String,
+}
+
+/// The user's choice of another storage folder for the index of one folder. The
+/// service takes the sources, the name, the exclusions and watching from the
+/// index as it is, and answers with an ordinary setup draft.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IndexMoveSelection {
+    pub key: RequestKey,
+    pub expected_catalog_revision: CatalogRevision,
+    pub index_id: IndexId,
+    pub data_root: String,
+}
+impl IndexMoveSelection {
+    pub fn validate(&self) -> Result<()> {
+        validate_root_path(&self.data_root)?;
+        ensure!(
+            self.data_root.len() <= 4096 && !self.data_root.chars().any(char::is_control),
+            "invalid setup path"
+        );
+        Ok(())
+    }
+}
+
+/// The index that a setup moves, at the revisions that were reviewed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupMove {
+    pub index_id: IndexId,
+    /// The registration of its present storage.
+    pub from: ProjectBinding,
+    pub definition_revision: CatalogRevision,
+    pub source_revision: CatalogRevision,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +92,8 @@ pub struct SetupAdditionalRoot {
 }
 
 impl IndexSetupSelection {
+    /// The shape of the request. The service reports the exclusions itself,
+    /// each with its own refusal.
     pub fn validate(&self) -> Result<()> {
         label(&self.name)?;
         ensure!(
@@ -122,6 +179,59 @@ pub struct IndexSetupRequest {
     /// Planned canonical metadata, not evidence of filesystem preparation.
     pub sources: Vec<SetupSource>,
     pub setup_watch: bool,
+    /// Sorted by source, path and kind, without repeats. Left out when empty,
+    /// so that the identity of a request without exclusions stays the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclusions: Vec<SetupExclusion>,
+    /// Present when an existing index gets this storage. Left out for a new
+    /// folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moves: Option<SetupMove>,
+}
+
+/// A reviewed exclusion in the spelling of its source.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupExclusion {
+    /// The canonical path of the source.
+    pub source: String,
+    pub kind: PathScope,
+    pub path: String,
+}
+impl SetupExclusion {
+    fn order(&self) -> (&str, &str, PathScope) {
+        (&self.source, &self.path, self.kind)
+    }
+}
+
+/// The one stored form of a set of exclusions.
+pub fn canonical_setup_exclusions(mut exclusions: Vec<SetupExclusion>) -> Vec<SetupExclusion> {
+    exclusions.sort_by(|a, b| a.order().cmp(&b.order()));
+    exclusions.dedup();
+    exclusions
+}
+
+fn validate_setup_exclusions(sources: &[SetupSource], exclusions: &[SetupExclusion]) -> Result<()> {
+    ensure!(
+        exclusions.len() <= MAX_SETUP_EXCLUSIONS,
+        "too many setup exclusions"
+    );
+    ensure!(
+        exclusions
+            .windows(2)
+            .all(|pair| pair[0].order() < pair[1].order()),
+        "setup exclusions are not in their canonical order"
+    );
+    for exclusion in exclusions {
+        relative_path(&exclusion.path, false)?;
+        ensure!(
+            sources
+                .iter()
+                .any(|source| source.canonical_path == exclusion.source),
+            "setup exclusion names an unknown source"
+        );
+    }
+    Ok(())
 }
 
 pub fn validate_setup_sources(
@@ -201,6 +311,12 @@ impl IndexSetupRequest {
             "invalid setup request epoch"
         );
         validate_setup_sources(&self.registration, &self.sources)?;
+        validate_setup_exclusions(&self.sources, &self.exclusions)?;
+        ensure!(
+            self.moves
+                .is_none_or(|moves| moves.from != self.registration.binding),
+            "an index moves to other storage"
+        );
         encoded_size(self, MAX_RECEIPT_BYTES)?;
         Ok(())
     }
@@ -211,6 +327,11 @@ impl IndexSetupRequest {
             &[&serde_json::to_vec(self)?],
         ))
     }
+    /// The source revision that the setup starts from.
+    pub fn starting_source_revision(&self) -> CatalogRevision {
+        self.moves
+            .map_or(CatalogRevision::INITIAL, |moves| moves.source_revision)
+    }
 }
 
 fn identity(domain: &[u8], parts: &[&[u8]]) -> Result<Incarnation> {
@@ -218,6 +339,9 @@ fn identity(domain: &[u8], parts: &[&[u8]]) -> Result<Incarnation> {
 }
 pub fn setup_index_id(request: &IndexSetupRequest) -> Result<IndexId> {
     request.validate()?;
+    if let Some(moves) = request.moves {
+        return Ok(moves.index_id);
+    }
     Ok(IndexId::from_identity(identity(
         b"airk/catalog-index-setup-identity/1",
         &[
@@ -226,8 +350,11 @@ pub fn setup_index_id(request: &IndexSetupRequest) -> Result<IndexId> {
         ],
     )?))
 }
+/// The source IDs of a new folder. A move keeps the IDs that its index has, so
+/// only the registry knows them.
 pub fn setup_source_ids(request: &IndexSetupRequest) -> Result<Vec<SourceRootId>> {
     request.validate()?;
+    ensure!(request.moves.is_none(), "a move keeps its source IDs");
     let index = setup_index_id(request)?.to_string();
     request
         .sources
@@ -239,6 +366,109 @@ pub fn setup_source_ids(request: &IndexSetupRequest) -> Result<Vec<SourceRootId>
             )?))
         })
         .collect()
+}
+
+/// The source policy that a setup with exclusions starts with. The service
+/// writes it in the transaction that completes the setup, so no index job can
+/// read an excluded file first. None without exclusions. `ids` are the source
+/// IDs of the receipt, in the order of the request's sources.
+pub fn setup_policy(
+    request: &IndexSetupRequest,
+    ids: &[SourceRootId],
+) -> Result<Option<SourcePolicy>> {
+    request.validate()?;
+    ensure!(
+        ids.len() == request.sources.len(),
+        "setup source IDs differ"
+    );
+    if request.exclusions.is_empty() {
+        return Ok(None);
+    }
+    let index = setup_index_id(request)?;
+    let mut roots = request
+        .sources
+        .iter()
+        .zip(ids)
+        .map(|(source, id)| SourceRoot {
+            id: *id,
+            canonical_path: source.canonical_path.clone(),
+            aliases: source.aliases.clone(),
+            owner: source.owner,
+        })
+        .collect::<Vec<_>>();
+    roots.sort_by_key(|root| root.id);
+    let denies = request
+        .exclusions
+        .iter()
+        .map(|exclusion| {
+            let source_root_id = roots
+                .iter()
+                .find(|root| root.canonical_path == exclusion.source)
+                .context("setup exclusion names an unknown source")?
+                .id;
+            Ok(DenyRule {
+                source_root_id,
+                kind: exclusion.kind,
+                path: exclusion.path.clone(),
+                rule_id: DenyId::from_identity(identity(
+                    b"airk/catalog-index-setup-exclusion/1",
+                    &[
+                        index.to_string().as_bytes(),
+                        source_root_id.to_string().as_bytes(),
+                        &serde_json::to_vec(&exclusion.kind)?,
+                        exclusion.path.as_bytes(),
+                    ],
+                )?),
+                reason: DenyReason::Trim,
+                created_epoch: CatalogRevision::INITIAL,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let policy = SourcePolicy {
+        schema: POLICY_SCHEMA.into(),
+        index_id: index,
+        owner_binding: request.registration.binding,
+        namespace: "collections-1.4".into(),
+        collection: request.registration.collection.clone(),
+        epoch: CatalogRevision::INITIAL,
+        roots,
+        positive_includes: None,
+        denies,
+    };
+    policy.validate()?;
+    Ok(Some(policy))
+}
+
+/// The one job that applies the first policy. None without exclusions. It
+/// fails when the policy is larger than a job may be.
+pub fn setup_policy_configuration(
+    request: &IndexSetupRequest,
+    ids: &[SourceRootId],
+    incarnation: Incarnation,
+    settings: Sha256Digest,
+) -> Result<Option<ConfigurationRequest>> {
+    let Some(policy) = setup_policy(request, ids)? else {
+        return Ok(None);
+    };
+    let configuration = ConfigurationRequest {
+        prepare: false,
+        incarnation,
+        settings,
+        configuration: ProjectConfiguration::ApplySourcePolicy {
+            policy: Box::new(policy),
+            operation_id: catalog_operation_id(request.caller, &request.key)?,
+        },
+    };
+    configuration.validate()?;
+    Ok(Some(configuration))
+}
+
+/// What a completed setup records about its exclusions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupPolicyAdmission {
+    pub job: Sha256Digest,
+    pub policy_digest: Sha256Digest,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -283,6 +513,9 @@ pub struct SetupCompletion {
     pub expected_source_revision: CatalogRevision,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy_adoption: Option<crate::catalog_legacy_adoption::LegacyAdoptionPublication>,
+    /// The first source policy. Left out without exclusions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclusions: Option<SetupPolicyAdmission>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -311,9 +544,16 @@ impl IndexSetupReceipt {
                 && catalog_operation_id(self.request.caller, &self.request.key)?
                     == self.operation_id
                 && setup_index_id(&self.request)? == self.index_id
-                && setup_source_ids(&self.request)? == self.source_ids,
+                && if self.request.moves.is_none() {
+                    setup_source_ids(&self.request)? == self.source_ids
+                } else {
+                    self.source_ids.len() == self.request.sources.len()
+                        && self.source_ids.iter().collect::<BTreeSet<_>>().len()
+                            == self.source_ids.len()
+                },
             "setup receipt identity conflict"
         );
+        let starting_revision = self.request.starting_source_revision();
         ensure!(
             match self.stage {
                 SetupStage::Reserved => self.preparation.is_none() && self.completion.is_none(),
@@ -324,10 +564,27 @@ impl IndexSetupReceipt {
                     .zip(self.completion.as_ref())
                     .is_some_and(|(prepared, completion)| prepared.digest
                         == completion.prepared_digest
-                        && completion.expected_source_revision == CatalogRevision::INITIAL),
+                        && completion.expected_source_revision == starting_revision),
             },
             "invalid setup receipt stage"
         );
+        ensure!(
+            (self.request.exclusions.is_empty() && self.request.moves.is_none())
+                || self.legacy_adoption.is_none(),
+            "a legacy adoption cannot add exclusions or move an index"
+        );
+        if let Some(completion) = &self.completion {
+            ensure!(
+                completion
+                    .exclusions
+                    .as_ref()
+                    .map(|admission| admission.policy_digest)
+                    == setup_policy(&self.request, &self.source_ids)?
+                        .map(|policy| policy.identity())
+                        .transpose()?,
+                "setup completion changed the reviewed exclusions"
+            );
+        }
         let expected_revision = if let Some(completion) = &self.completion {
             completion.expected_catalog_revision.next()?
         } else {
@@ -337,9 +594,9 @@ impl IndexSetupReceipt {
             self.catalog_revision == expected_revision
                 && self.source_revision
                     == if self.stage == SetupStage::Ready {
-                        CatalogRevision::INITIAL.next()?
+                        starting_revision.next()?
                     } else {
-                        CatalogRevision::INITIAL
+                        starting_revision
                     },
             "invalid setup receipt revision"
         );
@@ -349,7 +606,7 @@ impl IndexSetupReceipt {
                 "native preparation changed reserved adoption intent"
             );
             ensure!(
-                prepared.review.expected_source_revision == CatalogRevision::INITIAL
+                prepared.review.expected_source_revision == starting_revision
                     && prepared.review.expected_catalog_revision
                         >= self.request.expected_catalog_revision.next()?,
                 "invalid native preparation review revision"
@@ -403,6 +660,8 @@ mod tests {
                 owner: true,
             }],
             setup_watch: false,
+            exclusions: vec![],
+            moves: None,
         })
     }
 
@@ -455,6 +714,231 @@ mod tests {
         assert_eq!(setup_index_id(&changed)?, receipt.index_id);
         changed.key.namespace = Incarnation::from_bytes([4; 16]);
         assert_ne!(setup_index_id(&changed)?, receipt.index_id);
+        Ok(())
+    }
+
+    /// The digests come from a separate implementation of the documented framing.
+    #[test]
+    fn exclusions_are_left_out_when_absent_and_part_of_the_identity_when_present() -> Result<()> {
+        let plain = request()?;
+        assert_eq!(
+            plain.identity()?.to_string(),
+            "a218c202192b80043c5a06d893dd4f07ed9181ecdc3cf18698ad6c8bf193a17a"
+        );
+        let encoded = serde_json::to_value(&plain)?;
+        assert!(encoded.get("exclusions").is_none());
+        assert_eq!(setup_policy(&plain, &setup_source_ids(&plain)?)?, None);
+
+        let mut encoded = encoded;
+        encoded["exclusions"] = serde_json::json!([
+            {"source": "/source", "kind": "exact", "path": "docs/drafts/plan.md"},
+            {"source": "/source", "kind": "subtree", "path": "target"},
+        ]);
+        let request: IndexSetupRequest = serde_json::from_value(encoded.clone())?;
+        assert_eq!(
+            request.identity()?.to_string(),
+            "72c18d722c9861d90f196bd76669db84a58214043b78d823c61fb3d9139be662"
+        );
+        assert_eq!(serde_json::to_value(&request)?, encoded);
+        let policy = setup_policy(&request, &setup_source_ids(&request)?)?.context("policy")?;
+        assert_eq!(
+            policy.identity()?.to_string(),
+            "cb475b4efbdf987b4e13fc8dbc6797b92c5956e89173e1c480a0e6869035fa99"
+        );
+        assert_eq!(policy.epoch, CatalogRevision::INITIAL);
+        let source = policy.roots[0].id;
+        for (path, allowed) in [
+            ("src/main.rs", true),
+            ("docs/drafts/plan.md", false),
+            ("docs/drafts/other.md", true),
+            ("target/debug/out.rs", false),
+            ("targets.rs", true),
+        ] {
+            assert_eq!(policy.allows_canonical(source, path), allowed, "{path}");
+        }
+        Ok(())
+    }
+
+    /// The digests come from a separate implementation of the documented framing.
+    #[test]
+    fn a_move_names_the_index_that_it_keeps_and_is_left_out_of_a_new_folder() -> Result<()> {
+        let plain = request()?;
+        assert!(serde_json::to_value(&plain)?.get("moves").is_none());
+
+        let mut encoded = serde_json::to_value(&plain)?;
+        encoded["registration"] = serde_json::json!({
+            "binding": "0593372784d1a9005c0bab74f34270c93931735d871ac9820c20dbdf4e00ccae",
+            "root": "/source", "data_root": "/other", "collection": "fixture",
+        });
+        encoded["moves"] = serde_json::json!({
+            "index_id": format!("idx_{}", "0a".repeat(16)),
+            "from": "b66451fb4ee71359f31d4a5423edff733a4e7aae2c1d011f5bd5ea7905af4fbb",
+            "definition_revision": 4,
+            "source_revision": 6,
+        });
+        let request: IndexSetupRequest = serde_json::from_value(encoded.clone())?;
+        assert_eq!(
+            request.identity()?.to_string(),
+            "dcffee98271e14563870cfaeffaf6e875b256698b7454a97b07c9da897acc7e2"
+        );
+        assert_eq!(serde_json::to_value(&request)?, encoded);
+
+        encoded["exclusions"] =
+            serde_json::json!([{"source": "/source", "kind": "subtree", "path": "target"}]);
+        let request: IndexSetupRequest = serde_json::from_value(encoded)?;
+        assert_eq!(
+            request.identity()?.to_string(),
+            "18e861dff5e37eaf7f185f8199cfe73f10c69aede18c52a03c2883e23cce5a50"
+        );
+        // The index and its source keep their IDs, and so does the policy.
+        let index: IndexId = format!("idx_{}", "0a".repeat(16)).parse()?;
+        let source: SourceRootId = format!("src_{}", "0b".repeat(16)).parse()?;
+        assert_eq!(setup_index_id(&request)?, index);
+        assert!(setup_source_ids(&request).is_err());
+        let policy = setup_policy(&request, &[source])?.context("policy")?;
+        assert_eq!((policy.index_id, policy.roots[0].id), (index, source));
+        assert_eq!(policy.owner_binding, request.registration.binding);
+        assert!(
+            policy.denies[0]
+                .rule_id
+                .to_string()
+                .ends_with("b55f51d220746c88530fb1b6bbd38882")
+        );
+
+        let mut same = request.clone();
+        same.registration = plain.registration.clone();
+        assert!(same.validate().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn the_receipt_of_a_move_continues_the_revisions_of_its_index() -> Result<()> {
+        let revision = |value: u64| CatalogRevision::try_from(value);
+        let source: SourceRootId = format!("src_{}", "0b".repeat(16)).parse()?;
+        let mut request = request()?;
+        request.expected_catalog_revision = revision(12)?;
+        request.moves = Some(SetupMove {
+            index_id: format!("idx_{}", "0a".repeat(16)).parse()?,
+            from: request.registration.binding,
+            definition_revision: revision(4)?,
+            source_revision: revision(6)?,
+        });
+        request.registration =
+            ProjectRegistration::new("/source".into(), "/other".into(), "fixture".into())?;
+        let digest = Sha256Digest::from_bytes([7; 32]);
+        let receipt = IndexSetupReceipt {
+            schema: 1,
+            operation_id: catalog_operation_id(request.caller, &request.key)?,
+            request_digest: request.identity()?,
+            index_id: setup_index_id(&request)?,
+            source_ids: vec![source],
+            request,
+            stage: SetupStage::Ready,
+            catalog_revision: revision(14)?,
+            source_revision: revision(7)?,
+            preparation: Some(PreparationEvidence {
+                digest,
+                storage_identity: digest,
+                source_configuration_digest: digest,
+                review: SetupPreparationReview {
+                    expected_catalog_revision: revision(13)?,
+                    expected_source_revision: revision(6)?,
+                },
+                legacy_adoption: None,
+            }),
+            completion: Some(SetupCompletion {
+                prepared_digest: digest,
+                expected_catalog_revision: revision(13)?,
+                expected_source_revision: revision(6)?,
+                legacy_adoption: None,
+                exclusions: None,
+            }),
+            legacy_adoption: None,
+        };
+        receipt.validate()?;
+        let changes: [fn(&mut IndexSetupReceipt); 4] = [
+            |receipt| receipt.source_revision = CatalogRevision::INITIAL,
+            |receipt| receipt.source_ids.clear(),
+            |receipt| {
+                receipt
+                    .completion
+                    .as_mut()
+                    .unwrap()
+                    .expected_source_revision = CatalogRevision::INITIAL
+            },
+            |receipt| receipt.request.moves = None,
+        ];
+        for change in changes {
+            let mut changed = receipt.clone();
+            change(&mut changed);
+            assert!(changed.validate().is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stored_exclusions_have_one_order_and_name_a_known_source() -> Result<()> {
+        let rule = |source: &str, kind, path: &str| SetupExclusion {
+            source: source.into(),
+            kind,
+            path: path.into(),
+        };
+        let reviewed = canonical_setup_exclusions(vec![
+            rule("/source", PathScope::Subtree, "target"),
+            rule("/source", PathScope::Exact, "a.txt"),
+            rule("/source", PathScope::Subtree, "target"),
+        ]);
+        assert_eq!(
+            reviewed,
+            [
+                rule("/source", PathScope::Exact, "a.txt"),
+                rule("/source", PathScope::Subtree, "target"),
+            ]
+        );
+        let with = |exclusions| -> Result<IndexSetupRequest> {
+            Ok(IndexSetupRequest {
+                exclusions,
+                ..request()?
+            })
+        };
+        with(reviewed.clone())?.validate()?;
+        for refused in [
+            vec![reviewed[1].clone(), reviewed[0].clone()],
+            vec![reviewed[0].clone(), reviewed[0].clone()],
+            vec![rule("/elsewhere", PathScope::Subtree, "target")],
+            vec![rule("/source", PathScope::Subtree, "")],
+            vec![rule("/source", PathScope::Subtree, "../secret")],
+            vec![rule("/source", PathScope::Subtree, "/etc")],
+            (0..65)
+                .map(|n| rule("/source", PathScope::Exact, &format!("{n:03}")))
+                .collect(),
+        ] {
+            assert!(with(refused.clone())?.validate().is_err(), "{refused:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_selection_reads_the_wire_example_and_leaves_out_an_empty_list() -> Result<()> {
+        let mut wire = serde_json::json!({
+            "key": {"namespace": "02".repeat(16), "epoch": 0, "nonce": "03".repeat(16)},
+            "expected_catalog_revision": 1,
+            "name": "Exporter",
+            "primary_root": "/source",
+            "data_root": "/data",
+            "collection": "exporter",
+            "additional_roots": [{"alias": "docs", "path": "/docs"}],
+            "setup_watch": true,
+        });
+        let plain: IndexSetupSelection = serde_json::from_value(wire.clone())?;
+        assert_eq!(serde_json::to_value(&plain)?, wire);
+        wire["exclusions"] = serde_json::json!([
+            {"root": null, "kind": "subtree", "path": "target"},
+            {"root": "docs", "kind": "exact", "path": "drafts/plan.md"},
+        ]);
+        let selection: IndexSetupSelection = serde_json::from_value(wire.clone())?;
+        assert_eq!(serde_json::to_value(&selection)?, wire);
+        assert_eq!(selection.exclusions[1].root.as_deref(), Some("docs"));
         Ok(())
     }
 

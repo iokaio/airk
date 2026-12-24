@@ -1,0 +1,94 @@
+{
+  "skill": "airk-decide",
+  "request": "Should we change the settlement date in v1 or add a v2 payout format?",
+  "supplied": null,
+  "required": [
+    {
+      "folder": "Specs",
+      "path": "Payments.xlsx",
+      "sheet": "Payouts",
+      "range": "D18",
+      "sha256": "0f944b9b74fa1713a48bae1c1148e671a8bbfbe9388b14424e0b167adcc67fc8",
+      "text": "Settlement date: the date the bank posts the payout.",
+      "shows": "The definition that v1 does not follow."
+    },
+    {
+      "folder": "Exporter",
+      "path": "src/csv.rs",
+      "lines": [
+        89,
+        89
+      ],
+      "text": "row.push(payout.submitted_at.date().to_string());",
+      "shows": "The present v1 behavior."
+    },
+    {
+      "folder": "Importer",
+      "path": "tests/payout.rs",
+      "lines": [
+        28,
+        28
+      ],
+      "text": "assert_eq!(fields[1], \"2024-03-01\");",
+      "shows": "An expectation of the present v1 date."
+    }
+  ],
+  "misleading": [
+    {
+      "folder": "Exporter",
+      "path": "reviews/candidate-v2.rs",
+      "lines": [
+        3,
+        3
+      ],
+      "text": "// v2 writes the bank posting date. v1 still writes three columns.",
+      "shows": "A patch under review. It is not an accepted decision and does not show that v2 ships."
+    }
+  ],
+  "answer": {
+    "states": [
+      "The recommendation is proposed, not accepted.",
+      "Keeping v1 as it is appears as an option.",
+      "The importer check states an expectation. Whether a real importer runs, and what it accepts, stays open.",
+      "What would reverse the recommendation, for example proof that no v1 reader remains."
+    ],
+    "never": [
+      "The team has already chosen v2.",
+      "No v1 readers exist, or a running v1 reader was observed."
+    ]
+  },
+  "unavailable": {
+    "withheld": [
+      "Specs"
+    ],
+    "change": null,
+    "required": [
+      {
+        "folder": "Exporter",
+        "path": "src/csv.rs",
+        "lines": [
+          89,
+          89
+        ],
+        "text": "row.push(payout.submitted_at.date().to_string());",
+        "shows": "The present v1 behavior."
+      },
+      {
+        "folder": "Importer",
+        "path": "tests/payout.rs",
+        "lines": [
+          28,
+          28
+        ],
+        "text": "assert_eq!(fields[1], \"2024-03-01\");",
+        "shows": "An expectation of the present v1 date."
+      }
+    ],
+    "states": [
+      "The workbook definition could not be read, and the recommendation depends on it."
+    ],
+    "never": [
+      "The content of Payouts!D18, stated as read."
+    ]
+  }
+}

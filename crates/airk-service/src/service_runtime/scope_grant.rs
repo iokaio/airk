@@ -134,6 +134,9 @@ pub(super) fn check(
     });
     match observe {
         Ok(decided) => decided.map_err(str::to_owned),
+        Err(error) if airk_store::service::registry::is_read_contention(&error) => {
+            Err("registry_busy".to_owned())
+        }
         Err(_) => Err(SCOPE_UNAVAILABLE.to_owned()),
     }
 }
@@ -176,7 +179,7 @@ mod tests {
     use super::*;
     use airk_core::{
         index_catalog::{
-            IndexDefinition, IndexId, Membership, QueryProject, QueryProjectId, SourceImportState,
+            IndexDefinition, IndexId, QueryProject, QueryProjectId, SourceImportState,
         },
         service::ProjectRegistration,
     };
@@ -228,6 +231,7 @@ mod tests {
             tombstone,
             source_import: SourceImportState::Complete,
             description: None,
+            index_data: None,
         };
         let project = |byte: u8| QueryProject {
             id: project_id(byte),
@@ -237,6 +241,7 @@ mod tests {
             defaults_revision: revision(2),
             default_indexes: Vec::new(),
             description: None,
+            group: Default::default(),
         };
         let mut items = BTreeMap::new();
         for (entity, item) in [
@@ -261,11 +266,11 @@ mod tests {
                     project_id: project_id(2),
                     index_id: index_id(1),
                 },
-                CatalogItem::Membership(Membership {
+                CatalogItem::Membership(airk_core::group_rules::GroupMember {
                     project_id: project_id(2),
                     index_id: index_id(1),
                     revision: revision(2),
-                    scope: Vec::new(),
+                    rules: Vec::new(),
                 }),
             ),
         ] {

@@ -31,9 +31,9 @@ pub struct RecoveryObservation {
     pub job: Option<crate::identity::Sha256Digest>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IndexingPreference {
     pub job: crate::identity::Sha256Digest,
-    pub vectors_enabled: Option<bool>,
     pub detail: Option<crate::extraction::IndexDetail>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]

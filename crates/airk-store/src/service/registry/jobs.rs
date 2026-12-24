@@ -7,7 +7,7 @@ use airk_core::{
     service::{JobError, JobKind, JobOutcome, JobRecord, JobState, ProjectBinding, RequestKey},
 };
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 // Shared canonical insertion primitives. Callers retain the same IMMEDIATE
 // transaction and establish key, registration, queue and source admission first.
@@ -70,68 +70,23 @@ fn runs_while_paused(
         || kind == JobKind::Configure && configuration.is_some_and(|work| work.runs_while_paused())
 }
 
-pub(super) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS service_jobs(
-        seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
-        project TEXT NOT NULL REFERENCES projects(binding), kind TEXT NOT NULL,
-        state TEXT NOT NULL, epoch INTEGER NOT NULL CHECK(epoch>=0),
-        attempts INTEGER NOT NULL CHECK(attempts>=0 AND attempts<=3),
-        outcome BLOB CHECK(outcome IS NULL OR length(outcome)<=2048));
-    CREATE INDEX IF NOT EXISTS service_jobs_pending ON service_jobs(project,state,seq);
-    CREATE TABLE IF NOT EXISTS service_maintenance(
-        project TEXT PRIMARY KEY REFERENCES projects(binding),
-        observation BLOB NOT NULL CHECK(length(observation)<=4096),
-        pending INTEGER,failed INTEGER NOT NULL CHECK(failed IN(0,1)),
-        retries INTEGER NOT NULL CHECK(retries BETWEEN 0 AND 7),next_ms INTEGER NOT NULL) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS service_job_cancellation(
-        job TEXT PRIMARY KEY REFERENCES service_jobs(id) ON DELETE CASCADE) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS service_requests(
-        namespace TEXT NOT NULL, epoch INTEGER NOT NULL CHECK(epoch>=0), nonce TEXT NOT NULL,
-        caller TEXT NOT NULL, job TEXT NOT NULL REFERENCES service_jobs(id) ON DELETE CASCADE,
-        PRIMARY KEY(namespace,epoch,nonce,caller)) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS service_retry_requests(
-        namespace TEXT NOT NULL,epoch INTEGER NOT NULL,nonce TEXT NOT NULL,caller TEXT NOT NULL,
-        source_job TEXT NOT NULL CHECK(length(source_job)=64),
-        PRIMARY KEY(namespace,epoch,nonce,caller),
-        FOREIGN KEY(namespace,epoch,nonce,caller) REFERENCES service_requests(namespace,epoch,nonce,caller) ON DELETE CASCADE) WITHOUT ROWID;";
-
 const MAX_JOBS: i64 = 1024;
 const MAX_REQUESTS: i64 = 4096;
 
-fn job_eligibility(connection: &Connection) -> Result<String> {
-    Ok(format!(
+fn job_eligibility() -> String {
+    format!(
         "({}) AND {} AND {}",
         super::maintenance::ELIGIBLE,
         super::recovery::ELIGIBLE,
-        super::catalog::policy::job_eligibility(connection)?
-    ))
-}
-
-/// Source priority applies to semantic-only work, regardless of who requested
-/// it. The legacy registry does not persist automatic/manual Vector provenance.
-/// Preserve the relative order of all other accepted jobs.
-fn pending_source_work(connection: &Connection, project: ProjectBinding) -> Result<bool> {
-    Ok(connection.query_row(
-        &format!(
-            "SELECT EXISTS(SELECT 1 FROM service_jobs j JOIN projects p ON p.binding=j.project
-          WHERE j.project=?1 AND p.registered=1 AND j.state='pending'
-          AND (p.paused=0 OR {RUN_WHILE_PAUSED}) AND {}
-          AND EXISTS(SELECT 1 FROM service_job_source source WHERE source.job=j.id)
-          AND NOT EXISTS(SELECT 1 FROM service_job_cancellation canceled WHERE canceled.job=j.id))
-          OR EXISTS(SELECT 1 FROM service_background b JOIN projects p ON p.binding=b.project
-            WHERE b.project=?1 AND b.source_pending=1 AND p.registered=1 AND p.paused=0)",
-            job_eligibility(connection)?
-        ),
-        [project.to_string()],
-        |row| row.get(0),
-    )?)
+        super::catalog::policy::JOB_ELIGIBILITY
+    )
 }
 
 #[derive(Default)]
 struct EnqueueOptions {
     explicit: bool,
     configuration: Option<Box<airk_core::service_configuration::ConfigurationWork>>,
-    background_revision: Option<(u64, u64)>,
+    background_revision: Option<u64>,
     audit_revision: Option<(u64, u64)>,
     maintenance_now_ms: Option<u64>,
     source_request: Option<(u64, u64)>,
@@ -235,6 +190,68 @@ pub(super) fn worker_epoch(
     Ok(epoch)
 }
 
+/// A scan job that a departed worker left running.
+const INTERRUPTED_SCAN: &str = "project=?1 AND state='running' AND epoch<>?2
+     AND kind IN('index','reconcile','repair')
+     AND EXISTS(SELECT 1 FROM service_job_source WHERE job=service_jobs.id)";
+
+/// What the index said about the last scan when a new worker asked it.
+#[derive(Clone, Copy, Debug)]
+pub enum CommittedScan<'a> {
+    /// The stored check, or `None` if the index has none. A check of another
+    /// job or attempt is as good as none for the interrupted one.
+    Read(Option<&'a airk_core::index_freshness::Reconciliation>),
+    /// The read failed. Whether the interrupted job finished is not known, so
+    /// it stays as it is, and no other job of the folder starts before it.
+    Unread,
+    /// The reads are used up. The job ends as failed with this code.
+    Unreadable { code: &'a str },
+}
+
+/// The attempt that committed `proof` finished its work, so a departed worker's
+/// job is settled exactly as if its receipt had been written. Any later attempt
+/// of the same job is different work and is left alone.
+fn settle_reconciled_job(
+    transaction: &Transaction<'_>,
+    project: ProjectBinding,
+    epoch: u64,
+    proof: &airk_core::index_freshness::Reconciliation,
+) -> Result<()> {
+    let Some(refresh) = proof.refresh else {
+        return Ok(());
+    };
+    let (job, project) = (refresh.job_id.to_string(), project.to_string());
+    let outcome = serde_json::to_vec(&JobOutcome::Succeeded {
+        revision: Some(proof.publication),
+    })?;
+    let settled = transaction.execute(
+        "UPDATE service_jobs SET state='succeeded',outcome=?1 WHERE id=?2 AND project=?3
+         AND kind IN('index','reconcile','repair') AND state='running' AND epoch<>?4
+         AND attempts=?5 AND EXISTS(SELECT 1 FROM service_job_source WHERE job=?2)",
+        params![
+            outcome,
+            job,
+            project,
+            i64::try_from(epoch)?,
+            refresh.attempt
+        ],
+    )?;
+    if settled == 1 {
+        super::project_removal::settle_build(transaction, refresh.job_id)?;
+        transaction.execute(
+            "UPDATE service_watch SET indexed=max(indexed,s.revision),last_reconciled_ms=?1
+             FROM service_job_source s WHERE s.job=?2 AND service_watch.project=?3
+             AND service_watch.requested>=s.revision",
+            params![i64::try_from(proof.completed_unix_ms)?, job, project],
+        )?;
+        transaction.execute(
+            "DELETE FROM service_recovery_budget WHERE scope IN('source:'||?1,'work:'||?1)",
+            [project],
+        )?;
+    }
+    Ok(())
+}
+
 impl ServiceRegistry {
     /// Observation only: no pruning, admission or reapplication of an unknown request.
     pub fn request_receipt(
@@ -274,7 +291,7 @@ impl ServiceRegistry {
             "invalid pending project page bound"
         );
         let mut statement = self.connection.prepare(
-            &format!("SELECT j.project FROM service_jobs j JOIN projects p ON p.binding=j.project WHERE j.state='running' OR (j.state='pending' AND (p.paused=0 OR {RUN_WHILE_PAUSED}) AND {}) GROUP BY j.project ORDER BY min(j.seq) LIMIT ?1",job_eligibility(&self.connection)?))?;
+            &format!("SELECT j.project FROM service_jobs j JOIN projects p ON p.binding=j.project WHERE j.state='running' OR (j.state='pending' AND (p.paused=0 OR {RUN_WHILE_PAUSED}) AND {}) GROUP BY j.project ORDER BY min(j.seq) LIMIT ?1",job_eligibility()))?;
         let rows = statement.query_map([limit as i64], |row| row.get::<_, String>(0))?;
         rows.map(|row| row?.parse()).collect()
     }
@@ -291,7 +308,7 @@ impl ServiceRegistry {
         let mut statement = self.connection.prepare(
             &format!("SELECT DISTINCT j.project FROM service_jobs j JOIN projects p ON p.binding=j.project
              WHERE (j.state='running' OR (j.state='pending' AND (p.paused=0 OR {RUN_WHILE_PAUSED}) AND {}))
-             AND (?1 IS NULL OR j.project>?1) ORDER BY j.project LIMIT ?2",job_eligibility(&self.connection)?),
+             AND (?1 IS NULL OR j.project>?1) ORDER BY j.project LIMIT ?2",job_eligibility()),
         )?;
         let rows = statement.query_map(
             params![after.map(|id| id.to_string()), limit as i64],
@@ -304,37 +321,13 @@ impl ServiceRegistry {
             .connection
             .query_row(
                 &format!("SELECT j.id FROM service_jobs j JOIN projects p ON p.binding=j.project
-             WHERE j.project=?1 AND j.state='pending' AND (p.paused=0 OR {RUN_WHILE_PAUSED}) AND {} ORDER BY j.seq LIMIT 1",job_eligibility(&self.connection)?),
+             WHERE j.project=?1 AND j.state='pending' AND (p.paused=0 OR {RUN_WHILE_PAUSED}) AND {} ORDER BY j.seq LIMIT 1",job_eligibility()),
                 [project.to_string()],
                 |row| row.get(0),
             )
             .optional()?;
-        let head = id
-            .map(|id| record(&self.connection, id.parse()?))
-            .transpose()?;
-        if head
-            .as_ref()
-            .is_some_and(|job| job.kind == JobKind::Vectors)
-            && pending_source_work(&self.connection, project)?
-        {
-            let id: Option<String> = self
-                .connection
-                .query_row(
-                    &format!(
-                        "SELECT j.id FROM service_jobs j JOIN projects p ON p.binding=j.project
-                    WHERE j.project=?1 AND j.state='pending' AND j.kind<>'vectors'
-                    AND (p.paused=0 OR {RUN_WHILE_PAUSED}) AND {} ORDER BY j.seq LIMIT 1",
-                        job_eligibility(&self.connection)?
-                    ),
-                    [project.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            return id
-                .map(|id| record(&self.connection, id.parse()?))
-                .transpose();
-        }
-        Ok(head)
+        id.map(|id| record(&self.connection, id.parse()?))
+            .transpose()
     }
     /// Cached-console observation includes paused jobs without admitting work.
     pub fn pending_job_observation(&self, project: ProjectBinding) -> Result<Option<JobRecord>> {
@@ -346,13 +339,13 @@ impl ServiceRegistry {
             .transpose()
     }
     /// Full saved desired-state predicate for an offline rebuild owner. Unlike
-    /// a bounded console queue page, this includes paused and running work and
-    /// model-setup continuations. A stopped process does not prove that an
+    /// a bounded console queue page, this includes paused and running work. A
+    /// stopped process does not prove that an
     /// accepted configuration has a known terminal outcome.
     pub fn has_unsettled_configuration(&self, project: ProjectBinding) -> Result<bool> {
         self.get(project)?;
         self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM service_jobs WHERE project=?1 AND state IN('pending','running') AND kind IN('configure','model_setup')) OR EXISTS(SELECT 1 FROM service_setup_pending WHERE project=?1)",
+            "SELECT EXISTS(SELECT 1 FROM service_jobs WHERE project=?1 AND state IN('pending','running') AND kind='configure')",
             [project.to_string()], |row| row.get(0),
         ).map_err(Into::into)
     }
@@ -713,8 +706,12 @@ impl ServiceRegistry {
         {
             super::background::audit::automatic::resume(&transaction, project)?;
             transaction.execute(
-                "DELETE FROM service_recovery_budget WHERE scope IN(?1,?2)",
-                params![format!("source:{project}"), format!("work:{project}")],
+                "DELETE FROM service_recovery_budget WHERE scope IN(?1,?2,?3)",
+                params![
+                    format!("source:{project}"),
+                    format!("work:{project}"),
+                    format!("scan:{project}")
+                ],
             )?;
         }
         if let Some(source) = manual_retry {
@@ -732,8 +729,8 @@ impl ServiceRegistry {
         }
         if maintenance_now_ms.is_some() || source_request.is_some() {
             let busy: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM service_jobs j WHERE j.project=?1 AND j.state IN('pending','running') AND NOT (?2=1 AND j.state='pending' AND j.kind='vectors') AND NOT EXISTS(SELECT 1 FROM service_background_audit a WHERE a.job=j.id AND a.manual=0 AND j.state='pending') AND (?2=0 OR NOT EXISTS(SELECT 1 FROM service_job_recovery r WHERE r.job=j.id AND r.waiting=1 AND j.kind='model_setup')))",
-                params![project.to_string(), source_request.is_some()], |row| row.get(0))?;
+                "SELECT EXISTS(SELECT 1 FROM service_jobs j WHERE j.project=?1 AND j.state IN('pending','running') AND NOT EXISTS(SELECT 1 FROM service_background_audit a WHERE a.job=j.id AND a.manual=0 AND j.state='pending'))",
+                [project.to_string()], |row| row.get(0))?;
             ensure!(!busy, "project already has admitted work");
         }
         let requests: i64 =
@@ -775,7 +772,7 @@ impl ServiceRegistry {
         };
         if let Some((revision, now)) = audit_revision {
             ensure!(kind == JobKind::Verify, "invalid automatic audit kind");
-            ensure!(transaction.execute("UPDATE service_background_audit SET job=?1,parked=0,manual=0,campaign=campaign+1,revision=revision+1 WHERE project=?2 AND revision=?3 AND job IS NULL AND intent IS NOT NULL AND blocked IS NULL AND next_ms<=?4 AND campaign<9223372036854775807 AND NOT EXISTS(SELECT 1 FROM service_background b WHERE b.project=service_background_audit.project AND (b.source_pending=1 OR b.semantic_pending=1)) AND NOT EXISTS(SELECT 1 FROM service_setup_pending s WHERE s.project=service_background_audit.project) AND EXISTS(SELECT 1 FROM projects p WHERE p.binding=service_background_audit.project AND p.paused=0 AND p.registered=1) AND NOT EXISTS(SELECT 1 FROM service_jobs busy WHERE busy.project=service_background_audit.project AND busy.id<>?1 AND busy.state IN('pending','running'))",params![id.to_string(),project.to_string(),i64::try_from(revision)?,i64::try_from(now)?])?==1,"automatic audit admission changed");
+            ensure!(transaction.execute("UPDATE service_background_audit SET job=?1,parked=0,manual=0,campaign=campaign+1,revision=revision+1 WHERE project=?2 AND revision=?3 AND job IS NULL AND intent IS NOT NULL AND blocked IS NULL AND next_ms<=?4 AND campaign<9223372036854775807 AND NOT EXISTS(SELECT 1 FROM service_background b WHERE b.project=service_background_audit.project AND b.source_pending=1) AND EXISTS(SELECT 1 FROM projects p WHERE p.binding=service_background_audit.project AND p.paused=0 AND p.registered=1) AND NOT EXISTS(SELECT 1 FROM service_jobs busy WHERE busy.project=service_background_audit.project AND busy.id<>?1 AND busy.state IN('pending','running'))",params![id.to_string(),project.to_string(),i64::try_from(revision)?,i64::try_from(now)?])?==1,"automatic audit admission changed");
         } else if explicit && kind == JobKind::Verify {
             super::background::audit::automatic::resume(&transaction, project)?;
             super::background::audit::automatic::promote(&transaction, id)?;
@@ -799,8 +796,8 @@ impl ServiceRegistry {
                 )?;
             }
         }
-        if let Some((revision, now_ms)) = background_revision {
-            super::background::debit(&transaction, project, kind, revision, id, now_ms)?;
+        if let Some(revision) = background_revision {
+            super::background::debit(&transaction, project, revision, id)?;
         }
         if let Some(now_ms) = maintenance_now_ms {
             // Admission and retry debit share this transaction. Replaying an accepted
@@ -1105,24 +1102,15 @@ impl ServiceRegistry {
     /// Call only after acquiring the project lease and persisting its new fencing generation.
     /// Pure reconciliation may retry; interrupted rebuilds require explicit recovery planning.
     pub fn recover_jobs(&mut self, lease: &ProjectLease) -> Result<()> {
-        self.recover_jobs_with_rebuild_receipt(lease, None)
+        self.recover_committed_jobs(lease, None, CommittedScan::Read(None))
     }
     pub fn enqueue_background_job(
         &mut self,
         project: ProjectBinding,
         revision: u64,
-        kind: JobKind,
         caller: Incarnation,
         nonce: Incarnation,
-        now_ms: u64,
     ) -> Result<JobRecord> {
-        ensure!(
-            matches!(
-                kind,
-                JobKind::Index | JobKind::Vectors | JobKind::ModelSetup
-            ),
-            "unsupported background continuation"
-        );
         let (namespace, epoch) = self.request_epoch()?;
         self.enqueue_impl(
             project,
@@ -1132,9 +1120,9 @@ impl ServiceRegistry {
                 epoch,
                 nonce,
             },
-            kind,
+            JobKind::Index,
             EnqueueOptions {
-                background_revision: Some((revision, now_ms)),
+                background_revision: Some(revision),
                 ..Default::default()
             },
         )
@@ -1166,18 +1154,18 @@ impl ServiceRegistry {
     /// Retire earlier automatic and ordinary work while the fenced worker owns
     /// a publication requiring an explicit replacement. The registration, pause,
     /// watch policy and accepted Management rebuild are retained.
-    pub fn refuse_previous_vector_jobs(&mut self, lease: &ProjectLease) -> Result<usize> {
+    pub fn refuse_obsolete_index_jobs(&mut self, lease: &ProjectLease) -> Result<usize> {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         worker_epoch(&tx, &self.root, lease)?;
         let outcome = serde_json::to_vec(&JobOutcome::Failed {
-            code: airk_core::readiness::VectorEngineReindexRequired::CODE.into(),
+            code: "index_old_format".into(),
         })?;
         let changed = tx.execute(
             "UPDATE service_jobs SET state='failed',outcome=?1 WHERE project=?2
              AND state IN ('pending','running') AND kind IN
-             ('model_setup','index','vectors','reconcile','recover','repair','verify','maintain')",
+             ('index','reconcile','recover','repair','verify','maintain')",
             params![outcome, lease.binding.to_string()],
         )?;
         super::background::audit::automatic::settle_terminal(&tx, lease.binding)?;
@@ -1190,10 +1178,25 @@ impl ServiceRegistry {
         Ok(changed)
     }
 
-    pub fn recover_jobs_with_rebuild_receipt(
+    /// Whether a departed worker left a scan job that may have committed. Read
+    /// the stored check before [`Self::recover_committed_jobs`] if so.
+    pub fn interrupted_scan(&self, lease: &ProjectLease) -> Result<bool> {
+        let epoch = lease.epoch.ok_or(JobError::StaleWorker)?;
+        Ok(self.connection.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM service_jobs WHERE {INTERRUPTED_SCAN})"),
+            params![lease.binding.to_string(), i64::try_from(epoch)?],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Settle jobs whose worker is gone. A job whose result was committed with
+    /// the index has succeeded, whatever became of its receipt: a rebuild names
+    /// itself in its switch receipt, and a scan in the stored reconciliation.
+    pub fn recover_committed_jobs(
         &mut self,
         lease: &ProjectLease,
         receipt: Option<&crate::service::collection::RebuildReceipt>,
+        scan: CommittedScan<'_>,
     ) -> Result<()> {
         let transaction = self
             .connection
@@ -1208,15 +1211,36 @@ impl ServiceRegistry {
                     revision: receipt.token.digest,
                 }),
             })?;
-            let completed=transaction.execute("UPDATE service_jobs SET state='succeeded',outcome=?1 WHERE id=?2 AND project=?3 AND kind IN('rebuild','repair') AND state='running' AND epoch<>?4",
+            transaction.execute("UPDATE service_jobs SET state='succeeded',outcome=?1 WHERE id=?2 AND project=?3 AND kind IN('rebuild','repair') AND state='running' AND epoch<>?4",
                 params![outcome,receipt.job.to_string(),lease.binding.to_string(),i64::try_from(epoch)?])?;
-            if completed == 1 {
-                // The manifest switch may precede the worker's continuation
-                // receipt. Recover both in this transaction; a ready model
-                // simply completes a no-op semantic turn without loading it.
-                super::background::set(&transaction, lease.binding, JobKind::Vectors, true)?;
+            super::project_removal::settle_build(&transaction, receipt.job)?;
+        }
+        match scan {
+            CommittedScan::Read(Some(proof)) => {
+                settle_reconciled_job(&transaction, lease.binding, epoch, proof)?;
+            }
+            CommittedScan::Read(None) => {}
+            CommittedScan::Unread => {
+                // A folder runs one job at a time, so nothing else was running.
+                transaction.commit()?;
+                return Ok(());
+            }
+            CommittedScan::Unreadable { code } => {
+                let outcome = serde_json::to_vec(&JobOutcome::Failed { code: code.into() })?;
+                ensure!(outcome.len() <= 2048, "service job receipt exceeds bound");
+                transaction.execute(
+                    &format!(
+                        "UPDATE service_jobs SET state='failed',outcome=?3 WHERE {INTERRUPTED_SCAN}"
+                    ),
+                    params![lease.binding.to_string(), i64::try_from(epoch)?, outcome],
+                )?;
             }
         }
+        // The interrupted scan is settled, so its failed reads no longer count.
+        transaction.execute(
+            "DELETE FROM service_recovery_budget WHERE scope=?1",
+            [format!("scan:{}", lease.binding)],
+        )?;
         let failed = serde_json::to_vec(&JobOutcome::Failed {
             code: "interrupted_maintenance_or_retry_exhausted".into(),
         })?;
@@ -1279,6 +1303,16 @@ impl ServiceRegistry {
         Ok(())
     }
 
+    /// Whether anyone but this service asked for the job. Its own requests come
+    /// from watching and the periodic scan.
+    pub fn explicitly_requested(&self, id: Sha256Digest, service: Incarnation) -> Result<bool> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM service_requests WHERE job=?1 AND caller<>?2)",
+            [id.to_string(), service.to_string()],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn claim_job(&mut self, lease: &ProjectLease) -> Result<Option<JobRecord>> {
         self.claim_selected_job(lease, None)
     }
@@ -1294,14 +1328,6 @@ impl ServiceRegistry {
         &mut self,
         lease: &ProjectLease,
         selected: Option<Sha256Digest>,
-    ) -> Result<Option<JobRecord>> {
-        self.claim_selected_job_at(lease, selected, super::maintenance::clock_ms()?)
-    }
-    pub(super) fn claim_selected_job_at(
-        &mut self,
-        lease: &ProjectLease,
-        selected: Option<Sha256Digest>,
-        now_ms: u64,
     ) -> Result<Option<JobRecord>> {
         let transaction = self
             .connection
@@ -1320,48 +1346,10 @@ impl ServiceRegistry {
         if running {
             return Ok(None);
         }
-        let candidate: Option<(String, bool)> = transaction.query_row(&format!("SELECT j.id,j.kind='vectors' FROM service_jobs j WHERE j.project=?1 AND j.state='pending' AND (?2 IS NULL OR j.id=?2) AND (NOT ?3 OR {RUN_WHILE_PAUSED}) AND {} ORDER BY j.seq LIMIT 1",job_eligibility(&transaction)?), params![lease.binding.to_string(), selected.map(|id|id.to_string()),paused], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
-        let Some((mut id, mut vector)) = candidate else {
+        let candidate: Option<String> = transaction.query_row(&format!("SELECT j.id FROM service_jobs j WHERE j.project=?1 AND j.state='pending' AND (?2 IS NULL OR j.id=?2) AND (NOT ?3 OR {RUN_WHILE_PAUSED}) AND {} ORDER BY j.seq LIMIT 1",job_eligibility()), params![lease.binding.to_string(), selected.map(|id|id.to_string()),paused], |row| row.get(0)).optional()?;
+        let Some(id) = candidate else {
             return Ok(None);
         };
-        if vector && pending_source_work(&transaction, lease.binding)? {
-            if selected.is_some() {
-                return Ok(None);
-            }
-            // An unselected claim follows the same non-Vector FIFO as preview.
-            // Exact service grants never substitute a different job.
-            let priority: Option<String> = transaction
-                .query_row(
-                    &format!(
-                        "SELECT j.id FROM service_jobs j WHERE j.project=?1 AND j.state='pending'
-                    AND j.kind<>'vectors' AND (NOT ?2 OR {RUN_WHILE_PAUSED}) AND {}
-                    ORDER BY j.seq LIMIT 1",
-                        job_eligibility(&transaction)?
-                    ),
-                    params![lease.binding.to_string(), paused],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let Some(priority) = priority else {
-                return Ok(None);
-            };
-            id = priority;
-            vector = false;
-        }
-        if vector
-            && super::watch::automatic_source_candidate(
-                &transaction,
-                lease.binding,
-                now_ms,
-                Some(id.parse()?),
-            )?
-            .is_some()
-        {
-            // A supervisor grant can become stale before this transaction. Do
-            // not substitute another job, debit retries, or lose the saved
-            // Vector request; the worker releases only this unclaimed grant.
-            return Ok(None);
-        }
         super::catalog::source_change::require_claim(&transaction, id.parse()?)?;
         let derived = super::configuration::work(&transaction, id.parse()?)?
             .is_some_and(|work| work.request.configuration.is_derived_cleanup());
@@ -1380,16 +1368,21 @@ impl ServiceRegistry {
             "UPDATE service_background_audit SET parked=0 WHERE job=?1",
             [&id],
         )?;
+        // A startup wait ends when its job runs.
+        transaction.execute(
+            "DELETE FROM service_job_recovery WHERE job=?1 AND reason=?2",
+            params![&id, super::recovery::STARTUP_CHECK],
+        )?;
         let claimed = record(&transaction, id.parse()?)?;
         super::integrity_guard::claimed(&transaction, &claimed)?;
         if matches!(
             claimed.kind,
             JobKind::Index | JobKind::Reconcile | JobKind::Rebuild
         ) {
-            // An explicit source pass can satisfy an already requested model
-            // follow-up too. Capture that intent at claim, preserving any new
-            // request that arrives while the pass is running.
-            super::background::set(&transaction, lease.binding, JobKind::Index, false)?;
+            // An explicit source pass satisfies an already requested one.
+            // Capture that intent at claim, preserving any new request that
+            // arrives while the pass is running.
+            super::background::set(&transaction, lease.binding, false)?;
         }
         super::maintenance::job_claimed(&transaction, claimed.id)?;
         transaction.commit()?;
@@ -1616,6 +1609,7 @@ impl ServiceRegistry {
             "UPDATE service_jobs SET state=?1,outcome=?2 WHERE id=?3",
             params![state, bytes, id.to_string()],
         )?;
+        super::project_removal::settle_build(&transaction, id)?;
         let source_revision: Option<i64> = transaction
             .query_row(
                 "SELECT revision FROM service_job_source WHERE job=?1",
@@ -1666,29 +1660,6 @@ impl ServiceRegistry {
                 JobOutcome::Failed { .. } => {}
             }
         }
-        let canceled: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM service_job_cancellation WHERE job=?1)",
-            [id.to_string()],
-            |row| row.get(0),
-        )?;
-        if canceled || super::maintenance::job_control(&transaction, id)?.1 {
-            // Cancellation can arrive after atomic publication but before this
-            // receipt. Preserve the successful publication and stop its next
-            // phase in the same transaction that acknowledges completion.
-            let next = match current.kind {
-                JobKind::ModelSetup => Some(JobKind::Index),
-                JobKind::Index
-                | JobKind::Reconcile
-                | JobKind::Rebuild
-                | JobKind::Repair
-                | JobKind::Recover
-                | JobKind::Vectors => Some(JobKind::Vectors),
-                _ => None,
-            };
-            if let Some(kind) = next {
-                super::background::set(&transaction, current.project, kind, false)?;
-            }
-        }
         if let Some(proof) = query {
             super::background::audit::automatic::finished_query(
                 &transaction,
@@ -1714,11 +1685,17 @@ impl ServiceRegistry {
             },
             maintenance,
         )?;
-        if matches!(outcome, JobOutcome::Succeeded { .. }) {
+        let succeeded = matches!(outcome, JobOutcome::Succeeded { .. });
+        if succeeded {
             super::unregistration::finish_if_requested(&transaction, current.project, id)?;
             super::cleanup::finish_if_requested(&transaction, current.project, id)?;
         }
         transaction.commit()?;
+        if succeeded && source_revision.is_some() {
+            // The scan is published, so its result stands even when the groups
+            // cannot be reviewed now. Every read checks the same facts itself.
+            let _ = self.record_location_reviews(current.project);
+        }
         Ok(completed)
     }
 
@@ -1847,8 +1824,6 @@ mod tests {
         for kind in [
             JobKind::Index,
             JobKind::Reconcile,
-            JobKind::Vectors,
-            JobKind::ModelSetup,
             JobKind::Rebuild,
             JobKind::Recover,
             JobKind::Configure,
@@ -1879,17 +1854,13 @@ mod tests {
                 "roots":[],"positive_includes":null,"denies":[]}}))?;
         classify(JobKind::Configure, Some(&policy), true)?;
         for configuration in [
-            C::Vectors { enabled: true },
-            C::Vectors { enabled: false },
             C::Detail {
                 level: airk_core::extraction::IndexDetail::Detailed,
             },
-            C::BundledModel,
             C::RemoveRoot {
                 alias: "classification".into(),
             },
             C::ResetScanLimits,
-            C::ClearUsage,
         ] {
             classify(JobKind::Configure, Some(&configuration), false)?;
         }
@@ -2574,7 +2545,7 @@ mod tests {
             epoch,
             nonce: caller,
         };
-        let old = registry.enqueue(project.binding, caller, &key, JobKind::ModelSetup)?;
+        let old = registry.enqueue(project.binding, caller, &key, JobKind::Index)?;
         let mut lease = ProjectLease::acquire(root.path(), project.binding)?;
         registry.admit_worker(&mut lease)?;
         assert_eq!(registry.claim_job(&lease)?.unwrap().id, old.id);
@@ -2584,15 +2555,15 @@ mod tests {
         registry.pause(project.binding, true)?;
         let mut lease = ProjectLease::acquire(root.path(), project.binding)?;
         registry.admit_worker(&mut lease)?;
-        assert_eq!(registry.refuse_previous_vector_jobs(&lease)?, 1);
+        assert_eq!(registry.refuse_obsolete_index_jobs(&lease)?, 1);
         registry.recover_jobs(&lease)?;
         assert_eq!(
             registry.job(old.id)?.outcome,
             Some(JobOutcome::Failed {
-                code: "vector_engine_reindex_required".into()
+                code: "index_old_format".into()
             })
         );
-        assert_eq!(registry.refuse_previous_vector_jobs(&lease)?, 0);
+        assert_eq!(registry.refuse_obsolete_index_jobs(&lease)?, 0);
         assert!(registry.claim_job(&lease)?.is_none());
         registry.pause(project.binding, false)?;
         assert_eq!(registry.claim_job(&lease)?.unwrap().id, explicit.id);
@@ -2785,22 +2756,21 @@ mod tests {
                 digest: Sha256Digest::from_bytes([9; 32]),
             },
         };
-        registry.recover_jobs_with_rebuild_receipt(&lease, Some(&receipt))?;
+        registry.recover_committed_jobs(&lease, Some(&receipt), CommittedScan::Read(None))?;
         assert_eq!(registry.job(job.id)?.state, JobState::Running);
         drop(lease);
         let mut replacement = ProjectLease::acquire(root.path(), project.binding)?;
         registry.admit_worker(&mut replacement)?;
-        registry.recover_jobs_with_rebuild_receipt(&replacement, Some(&receipt))?;
+        registry.recover_committed_jobs(&replacement, Some(&receipt), CommittedScan::Read(None))?;
         assert_eq!(registry.job(job.id)?.state, JobState::Succeeded);
-        assert_eq!(
-            registry.due_background_jobs(None, 0, 1)?[0].2,
-            JobKind::Vectors
-        );
-        registry.set_background_pending(&replacement, JobKind::Vectors, false)?;
-        registry.recover_jobs_with_rebuild_receipt(&replacement, Some(&receipt))?;
         assert!(
             !registry.has_background_work()?,
-            "receipt replay rescheduled completed or canceled enrichment"
+            "rebuild recovery scheduled retired vector work"
+        );
+        registry.recover_committed_jobs(&replacement, Some(&receipt), CommittedScan::Read(None))?;
+        assert!(
+            !registry.has_background_work()?,
+            "receipt replay scheduled background work"
         );
         assert!(registry.claim_job(&replacement)?.is_none());
         assert_eq!(
@@ -2809,6 +2779,150 @@ mod tests {
                 .id,
             job.id
         );
+        Ok(())
+    }
+
+    /// The worker committed a scan and was gone before it wrote the receipt.
+    #[test]
+    fn a_committed_reconciliation_settles_only_the_attempt_that_wrote_it() -> Result<()> {
+        use airk_core::{
+            identity::RevisionToken,
+            index_freshness::{RECONCILIATION_VERSION, Reconciliation, RefreshAttempt},
+        };
+        let root = tempfile::tempdir()?;
+        let service = Incarnation::from_bytes([7; 16]);
+        let client = Incarnation::from_bytes([8; 16]);
+        let mut registry = ServiceRegistry::open(root.path(), service)?;
+        let project =
+            ProjectRegistration::new("/source".into(), "/state".into(), "fixture".into())?.binding;
+        registry.register(&ProjectRegistration::new(
+            "/source".into(),
+            "/state".into(),
+            "fixture".into(),
+        )?)?;
+        let (namespace, epoch) = registry.request_epoch()?;
+        let key = RequestKey {
+            namespace,
+            epoch,
+            nonce: client,
+        };
+        let job = registry.enqueue(project, client, &key, JobKind::Index)?;
+        assert!(registry.explicitly_requested(job.id, service)?);
+        assert!(!registry.explicitly_requested(job.id, client)?);
+        let publication = RevisionToken {
+            incarnation: Incarnation::from_bytes([9; 16]),
+            generation: 4,
+            revision: Sha256Digest::from_bytes([10; 32]),
+        };
+        let proof = |attempt| Reconciliation {
+            version: RECONCILIATION_VERSION,
+            publication,
+            sources: Sha256Digest::from_bytes([11; 32]),
+            roots: None,
+            watch: None,
+            refresh: Some(RefreshAttempt {
+                job_id: job.id,
+                attempt,
+            }),
+            started_unix_ms: 100,
+            completed_unix_ms: 200,
+        };
+        let mut lease = ProjectLease::acquire(root.path(), project)?;
+        registry.admit_worker(&mut lease)?;
+        assert_eq!(registry.claim_job(&lease)?.unwrap().attempts, 1);
+        // The worker that wrote the proof is still alive: its job is its own.
+        registry.recover_committed_jobs(&lease, None, CommittedScan::Read(Some(&proof(1))))?;
+        assert_eq!(registry.job(job.id)?.state, JobState::Running);
+        drop(lease);
+
+        // A read that fails settles nothing. The job stays as the departed
+        // worker left it, and no other work of the folder starts before it.
+        let mut lease = ProjectLease::acquire(root.path(), project)?;
+        registry.admit_worker(&mut lease)?;
+        assert!(registry.interrupted_scan(&lease)?);
+        registry.recover_committed_jobs(&lease, None, CommittedScan::Unread)?;
+        assert_eq!(registry.job(job.id)?.state, JobState::Running);
+        assert!(registry.claim_job(&lease)?.is_none());
+        drop(lease);
+
+        // The proof of another attempt says nothing about this one.
+        let mut lease = ProjectLease::acquire(root.path(), project)?;
+        registry.admit_worker(&mut lease)?;
+        registry.recover_committed_jobs(&lease, None, CommittedScan::Read(Some(&proof(2))))?;
+        assert_eq!(registry.job(job.id)?.state, JobState::Pending);
+        assert_eq!(registry.claim_job(&lease)?.unwrap().attempts, 2);
+        drop(lease);
+
+        let mut lease = ProjectLease::acquire(root.path(), project)?;
+        registry.admit_worker(&mut lease)?;
+        registry.recover_committed_jobs(&lease, None, CommittedScan::Read(Some(&proof(2))))?;
+        let recovered = registry.job(job.id)?;
+        assert_eq!(recovered.state, JobState::Succeeded);
+        assert_eq!(
+            recovered.outcome,
+            Some(JobOutcome::Succeeded {
+                revision: Some(publication)
+            })
+        );
+        let watch = registry.watch(project)?.observation;
+        assert_eq!(watch.requested_revision, watch.completed_revision);
+        assert_eq!(watch.last_reconciled_unix_ms, Some(200));
+        assert!(registry.claim_job(&lease)?.is_none());
+        assert!(!registry.interrupted_scan(&lease)?);
+        Ok(())
+    }
+
+    /// The folder's work budget allows two failed reads to be repeated. The
+    /// third ends the job with the reason, and other work can start again.
+    #[test]
+    fn a_committed_scan_that_stays_unreadable_is_reported_within_the_work_budget() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let service = Incarnation::from_bytes([7; 16]);
+        let mut registry = ServiceRegistry::open(root.path(), service)?;
+        let registration =
+            ProjectRegistration::new("/source".into(), "/state".into(), "fixture".into())?;
+        registry.register(&registration)?;
+        let project = registration.binding;
+        let job = registry.enqueue_internal(
+            project,
+            service,
+            JobKind::Reconcile,
+            Incarnation::from_bytes([3; 16]),
+        )?;
+        let mut lease = ProjectLease::acquire(root.path(), project)?;
+        registry.admit_worker(&mut lease)?;
+        registry.claim_job(&lease)?.context("claim")?;
+        drop(lease);
+        let mut lease = ProjectLease::acquire(root.path(), project)?;
+        registry.admit_worker(&mut lease)?;
+        for now in [1_000, 10_000] {
+            let next = registry
+                .defer_committed_scan(&lease, now)?
+                .context("a read is left")?;
+            assert!((now + 2_000..now + 5_000).contains(&next), "{next}");
+        }
+        assert_eq!(registry.defer_committed_scan(&lease, 20_000)?, None);
+        assert_eq!(registry.job(job.id)?.state, JobState::Running);
+        registry.recover_committed_jobs(
+            &lease,
+            None,
+            CommittedScan::Unreadable {
+                code: "current_database_admission_busy",
+            },
+        )?;
+        assert_eq!(
+            registry.job(job.id)?.outcome,
+            Some(JobOutcome::Failed {
+                code: "current_database_admission_busy".into()
+            })
+        );
+        let next = registry.enqueue_internal(
+            project,
+            service,
+            JobKind::Reconcile,
+            Incarnation::from_bytes([4; 16]),
+        )?;
+        assert_eq!(registry.claim_job(&lease)?.map(|job| job.id), Some(next.id));
         Ok(())
     }
 }

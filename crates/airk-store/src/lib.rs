@@ -27,7 +27,6 @@ mod managed_collection;
 pub mod model_objects;
 mod normalized;
 pub mod quota;
-pub mod relocation;
 pub mod reset;
 pub use reset::IndexFormat;
 pub mod retention;
@@ -38,7 +37,6 @@ mod sqlite;
 mod store_fs;
 #[cfg(windows)]
 pub use store_fs::purge_opened_directory_contents;
-pub mod usage;
 pub mod vector_cache;
 pub mod vector_policy;
 mod verified_cache;
@@ -79,22 +77,6 @@ pub struct PersistentRevision {
 
 pub const ROOT_POINTER_VERSION: u32 = 5;
 pub const IMMUTABLE_CATALOG_VERSION: u32 = 3;
-
-pub enum UsageSourceSizes {
-    Available(Vec<airk_core::usage::SourceContextSize>),
-    /// The retained generation predates compact source measurements.
-    Legacy,
-    Unavailable(airk_core::usage::BaselineUnavailable),
-}
-
-/// Logical reads of authenticated bytes, not physical device I/O. Lookup time
-/// includes binding/lease/SQL work and excludes the separately timed verifier.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct UsageReadMetrics {
-    pub verification_bytes: u64,
-    pub verification_us: u64,
-    pub lookup_us: u64,
-}
 
 #[derive(Clone, Debug)]
 pub enum CommittedRevision {
@@ -746,83 +728,6 @@ fn directory_usage(root: &Path) -> Result<(u64, usize)> {
     Ok((bytes, files))
 }
 
-pub fn remove_collection(data_root: &Path, id: &str) -> Result<CollectionUsage> {
-    validate_collection(id)?;
-    let scheduler = scheduler::Queue::new(data_root);
-    let worker = scheduler
-        .worker_lock(id)?
-        .context("this collection is already indexing; wait before removing it")?;
-    let base = data_root
-        .join("collections-1.2")
-        .canonicalize()
-        .context("no collection storage exists")?;
-    let path = base.join(id);
-    ensure!(
-        !fs::symlink_metadata(&path)?.file_type().is_symlink(),
-        "refusing linked collection directory"
-    );
-    let resolved = path.canonicalize()?;
-    ensure!(
-        resolved.parent() == Some(base.as_path()),
-        "collection escaped data root"
-    );
-    let store = FileStore::new(&resolved);
-    let lock = store.lock()?;
-    let usage_deletion = usage::deletion_guard(&resolved)?;
-    let scope = store
-        .current_owned_scope()?
-        .context("no current collection owner; refusing deletion")?;
-    let read = store.current_read(&scope)?;
-    let generation = read.head().sequence;
-    let indexed_files = usize::try_from(
-        read.collection_state()?
-            .context("current collection metadata missing")?
-            .counts
-            .files,
-    )?;
-    let stored_root = scope.root;
-    ensure!(
-        scope.collection == id,
-        "collection identity mismatch; refusing deletion"
-    );
-    drop(read);
-    let _current_gate = store.current_deletion_gate(&lock)?;
-    current::release_lexical_cache();
-    let (disk_bytes, files) = directory_usage(&resolved)?;
-    scheduler.forget_locked(&worker, id, &stored_root)?;
-    // The lock remains held while snapshot and derived artifacts are removed.
-    for entry in fs::read_dir(&resolved)? {
-        let entry = entry?;
-        if entry.file_name() == "writer.lock" || entry.file_name() == "usage.lock" {
-            continue;
-        }
-        let target = entry.path().canonicalize()?;
-        ensure!(
-            target.starts_with(&resolved),
-            "maintenance target escaped collection"
-        );
-        if entry.file_type()?.is_dir() {
-            fs::remove_dir_all(&target)?;
-        } else {
-            fs::remove_file(&target)?;
-        }
-    }
-    drop(usage_deletion);
-    if resolved.join("usage.lock").exists() {
-        fs::remove_file(resolved.join("usage.lock"))?;
-    }
-    fs::remove_file(&lock.path)?;
-    fs::remove_dir(&resolved)?;
-    drop(lock);
-    Ok(CollectionUsage {
-        collection: id.into(),
-        disk_bytes,
-        files,
-        generation: Some(generation),
-        indexed_files: Some(indexed_files),
-        status: "removed-derived-index".into(),
-    })
-}
 impl Drop for WriterLock {
     fn drop(&mut self) {
         self.active

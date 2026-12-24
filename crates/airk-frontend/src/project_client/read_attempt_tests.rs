@@ -48,7 +48,6 @@ async fn dropping_actual_connection_wait_keeps_native_capacity_until_complete_re
         authorized_until: now + Duration::from_secs(55),
         last_finished: now,
         healthy: true,
-        scoped: false,
         read_scope: None,
         read_attempt_supported: false,
         status_receipt: Default::default(),
@@ -203,7 +202,6 @@ async fn exchange_fixture(proof: &str, supported: bool, twice_busy: bool) -> Res
         authorized_until: now + Duration::from_secs(55),
         last_finished: now,
         healthy: true,
-        scoped: false,
         read_scope: None,
         read_attempt_supported: supported,
         status_receipt: Default::default(),
@@ -214,7 +212,14 @@ async fn exchange_fixture(proof: &str, supported: bool, twice_busy: bool) -> Res
     );
     let result = if native {
         connection
-            .read_native_with_context(airk_mcp::local::NativeRead::UsagePolicy, context)
+            .read_native_with_context(
+                airk_mcp::local::NativeRead::Settings {
+                    view: airk_core::native_reads::SettingsView::QuotaPolicy,
+                    cursor: None,
+                    max_bytes: 20 << 10,
+                },
+                context,
+            )
             .await
     } else {
         connection
@@ -274,7 +279,6 @@ fn admitted_lifetime_fixture(now: Instant) -> Connection {
         authorized_until: now + Duration::from_secs(55),
         last_finished: now,
         healthy: true,
-        scoped: false,
         read_scope: None,
         read_attempt_supported: true,
         status_receipt: Default::default(),

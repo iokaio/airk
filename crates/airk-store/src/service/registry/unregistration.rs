@@ -2,6 +2,7 @@
 //! Atomic metadata retirement. Sources, settings and collection files stay untouched.
 use airk_core::{
     identity::Sha256Digest,
+    index_catalog::RemovedIndexData,
     service::{JobOutcome, ProjectBinding},
     service_configuration::ProjectConfiguration,
 };
@@ -26,7 +27,7 @@ pub(super) fn finish_if_requested(
             == Some(serde_json::json!({"unregistration_requested":true})),
         "unregister preparation receipt is missing or changed"
     );
-    retire(connection, project, Some(job))?;
+    retire(connection, project, Some(job), RemovedIndexData::Purging)?;
     super::configuration::write_result(
         connection,
         job,
@@ -39,12 +40,30 @@ pub(super) fn finish_if_requested(
 }
 
 /// Shared retirement transaction: never opens or deletes source/index files.
+/// `index_data` says whether the removal owner deletes the index files next or
+/// they stay until the user purges them.
 pub(super) fn retire(
     connection: &Connection,
     project: ProjectBinding,
     except: Option<Sha256Digest>,
+    index_data: RemovedIndexData,
 ) -> Result<()> {
     super::catalog::source_change::require_retired(connection, project)?;
+    let guard = match index_data {
+        RemovedIndexData::Retained => super::project_removal::RETAINED,
+        RemovedIndexData::Purging => super::project_removal::GUARD,
+    };
+    release(connection, project, except, guard)
+}
+
+/// Ends the use of one storage folder: its jobs, its watching and its requests.
+/// `guard` keeps the storage for the removal owner.
+pub(super) fn release(
+    connection: &Connection,
+    project: ProjectBinding,
+    except: Option<Sha256Digest>,
+    guard: &str,
+) -> Result<()> {
     ensure!(
         connection.execute(
             "UPDATE projects SET registered=0,paused=1 WHERE binding=?1 AND registered=1",
@@ -81,15 +100,11 @@ pub(super) fn retire(
         [project.to_string()],
     )?;
     connection.execute(
-        "DELETE FROM service_setup_pending WHERE project=?1",
-        [project.to_string()],
-    )?;
-    connection.execute(
         "UPDATE service_background_audit SET intent=NULL,blocked=NULL,parked=0,job=NULL,manual=0,next_ms=9223372036854775807,revision=revision+1 WHERE project=?1",
         [project.to_string()],
     )?;
     connection.execute(
-        "UPDATE service_background SET source_pending=0,semantic_pending=0 WHERE project=?1",
+        "UPDATE service_background SET source_pending=0 WHERE project=?1",
         [project.to_string()],
     )?;
     connection.execute(
@@ -110,7 +125,7 @@ pub(super) fn retire(
     )?;
     connection.execute(
         "UPDATE projects SET cleanup_guard=?1 WHERE binding=?2",
-        params![super::project_removal::GUARD, project.to_string()],
+        params![guard, project.to_string()],
     )?;
     super::bump(connection)?;
     Ok(())
@@ -136,7 +151,7 @@ impl super::ServiceRegistry {
         if !eligible {
             return Ok(false);
         }
-        retire(&tx, project, None)?;
+        retire(&tx, project, None, RemovedIndexData::Purging)?;
         ensure!(
             tx.execute(
                 "UPDATE projects SET epoch=epoch+1 WHERE binding=?1 AND epoch<9223372036854775807",

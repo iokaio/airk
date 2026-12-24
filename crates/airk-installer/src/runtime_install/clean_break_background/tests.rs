@@ -44,7 +44,7 @@ fn clean_break_background_cadence_uses_injected_monotonic_time() -> anyhow::Resu
         |_, _| unreachable!(),
     )?;
     assert_eq!(continuation.next, now + Duration::from_secs(2));
-    continuation.pending = true;
+    continuation.pending = Some(true);
     assert!(
         continuation.tick_with(
             Path::new("unused"),

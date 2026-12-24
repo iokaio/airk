@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The native Help emitter owns the installed search data and display excerpts.
+// The native Help emitter owns the installed search data.
 type SearchRules = {
   stopWords: readonly string[];
   stemSuffixes: readonly string[];
@@ -40,15 +40,4 @@ export function installedHelpScorer(rules: SearchRules, question: string): (guid
     const aliasPhrase = aliasPhrases.some(phrase => containsPhrase(phrase, query)) ? 16 : 0;
     return titlePhrase + aliasPhrase + weights.reduce<number>((sum, weight) => sum + weight, 0);
   };
-}
-
-type PublishedHelp = {
-  version: string;
-  topics: readonly Guide[];
-  presentation?: { previews: Readonly<Record<string, string | undefined>> };
-};
-
-export function helpExcerpt(release: PublishedHelp, version: string, id: string, text: string | undefined): string | undefined {
-  if (release.version !== version || text === undefined || release.topics.find(topic => topic.id === id)?.text !== text) return;
-  return Object.hasOwn(release.presentation?.previews ?? {}, id) ? release.presentation?.previews[id] : undefined;
 }

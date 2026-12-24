@@ -1,33 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Process-lifetime ownership of a service runtime namespace; never delete the lock inode.
-#[cfg(unix)]
-use crate::store_fs::open_existing_ownership_file;
 use crate::store_fs::{
-    OwnershipFile, acquire_existing_file, acquire_existing_file_for, acquire_file,
-    acquire_file_for, acquire_shared_file,
+    OwnershipFile, acquire_existing_file, acquire_file, acquire_file_for, acquire_shared_file,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use std::{
     fs,
     path::{Path, PathBuf},
 };
-#[cfg(unix)]
-use std::{fs::File, sync::atomic::Ordering};
 
+pub mod agent_usage;
 pub mod data_scope;
 
 pub mod collection;
 pub mod embedded_model;
-#[cfg(test)]
-mod inference_admission_tests;
 pub mod model_files;
 pub mod registry;
-#[cfg(unix)]
-#[path = "service_shared_helper_lease.rs"]
-mod shared_helper_lease;
-pub mod workbench_records;
-#[cfg(unix)]
-pub use shared_helper_lease::{SharedHelperLease, shared_helper_pin_name};
 
 pub struct ProjectLease {
     derived: bool,
@@ -35,20 +23,12 @@ pub struct ProjectLease {
     root: PathBuf,
     binding: airk_core::service::ProjectBinding,
     epoch: Option<u64>,
+    /// Serializes the threads of the one process that this lease admits while
+    /// they replace the collection's integrity receipts.
+    pub(crate) receipts: std::sync::Mutex<()>,
 }
 
 impl ProjectLease {
-    /// The Unix guardian retains this same open-file-description ownership pin.
-    /// A raw File closes on drop without explicitly unlocking the shared lease.
-    #[cfg(unix)]
-    pub fn duplicate_native_pin(&self) -> Result<File> {
-        let pin = self._file.0.try_clone()?;
-        // flock belongs to the shared open-file description. Explicit unlock
-        // would release the guardian's pin too; after pinning, only last close
-        // may release this project lease.
-        self._file.1.store(true, Ordering::Relaxed);
-        Ok(pin)
-    }
     pub fn acquire(root: &Path, binding: airk_core::service::ProjectBinding) -> Result<Self> {
         let root = root.canonicalize()?;
         let file = acquire_file(&root, &format!("worker-1.4-{binding}.lock"))?;
@@ -58,6 +38,7 @@ impl ProjectLease {
             binding,
             epoch: None,
             derived: false,
+            receipts: Default::default(),
         })
     }
     pub fn identity(&self) -> (airk_core::service::ProjectBinding, Option<u64>) {
@@ -76,14 +57,6 @@ impl ProjectLease {
 pub struct ServiceLease {
     _file: OwnershipFile,
     root: PathBuf,
-    inference: std::sync::Mutex<InferenceAdmission>,
-}
-#[derive(Default)]
-struct InferenceAdmission {
-    factory_claimed: bool,
-    ever_admitted: bool,
-    admitted_owners: u64,
-    sealed: bool,
 }
 
 /// Pooled inference can outlive its service/last project briefly while draining.
@@ -111,59 +84,6 @@ impl EmbeddingLease {
 }
 
 impl ServiceLease {
-    /// Exactly one native factory belongs to this actual lease object. Arc
-    /// clones share the claim; a second factory can never mint another proof.
-    pub fn claim_inference_factory(&self) -> Result<()> {
-        let mut state = self
-            .inference
-            .lock()
-            .map_err(|_| anyhow::anyhow!("native inference admission unavailable"))?;
-        ensure!(
-            !state.factory_claimed && !state.sealed,
-            "native inference factory already claimed or sealed"
-        );
-        state.factory_claimed = true;
-        Ok(())
-    }
-    /// The safe Kernel adapter records every compute scope before entering FFI.
-    /// This monotonic fact is never reset by idle, failure, or model release.
-    pub fn admit_inference_owner(&self) -> Result<()> {
-        let mut state = self
-            .inference
-            .lock()
-            .map_err(|_| anyhow::anyhow!("native inference admission unavailable"))?;
-        ensure!(!state.sealed, "native inference admission sealed");
-        state.admitted_owners = state
-            .admitted_owners
-            .checked_add(1)
-            .context("native inference admission count overflow")?;
-        state.ever_admitted = true;
-        Ok(())
-    }
-    /// Close future compute scopes and report the monotonic admission count.
-    /// This is not a completion witness: callers must separately prove every
-    /// admitted owner actually joined its native computation and deliveries.
-    pub fn seal_inference_admission(&self) -> Result<u64> {
-        let mut state = self
-            .inference
-            .lock()
-            .map_err(|_| anyhow::anyhow!("native inference admission unavailable"))?;
-        ensure!(state.factory_claimed, "native inference factory is missing");
-        state.sealed = true;
-        Ok(state.admitted_owners)
-    }
-    pub fn seal_unused_inference(&self) -> Result<()> {
-        let mut state = self
-            .inference
-            .lock()
-            .map_err(|_| anyhow::anyhow!("native inference admission unavailable"))?;
-        ensure!(
-            state.factory_claimed && !state.ever_admitted,
-            "native inference owner has been admitted or factory is missing"
-        );
-        state.sealed = true;
-        Ok(())
-    }
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -175,11 +95,7 @@ impl ServiceLease {
             "invalid service runtime directory"
         );
         let file = acquire_file(&root, "instance-1.4.lock")?;
-        Ok(Self {
-            _file: file,
-            root,
-            inference: std::sync::Mutex::new(InferenceAdmission::default()),
-        })
+        Ok(Self { _file: file, root })
     }
 
     /// This lease proves exclusion of compliant service owners, including after process exit.

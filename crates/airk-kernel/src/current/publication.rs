@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Current publication for explicit producer and OCR transactions.
-use super::{CurrentUpdater, SemanticUpdate};
+//! Current publication for explicit producer transactions.
+use super::CurrentUpdater;
 use crate::Kernel;
 use airk_core::Snapshot;
 use airk_store::{
     WriterLock,
     current::{
-        ArtifactChange, CapturedInput, analysis::AnalysisEvidence, resources::ResourceChange,
+        ArtifactChange, CapturedInput, analysis::AnalysisEvidence, plain_writer::PlainResource,
     },
     quota::Reservation,
 };
@@ -51,7 +51,7 @@ impl Kernel {
         {
             changes.insert(path.clone(), ArtifactChange::Delete(path.clone()));
         }
-        let reference = if let Some(manifest) = &snapshot.analysis {
+        let body = if let Some(manifest) = &snapshot.analysis {
             ensure!(
                 manifest.source_hashes == airk_ingest::semantic::source_inventory(snapshot),
                 "producer inventory differs from current artifacts"
@@ -61,42 +61,12 @@ impl Kernel {
                 facts: snapshot.imported_facts.clone(),
                 relationships: snapshot.imported_relationships.clone(),
             };
-            Some(self.store.retain_current_resource_owned(
-                writer,
-                &analysis.canonical_bytes()?,
-                reservation,
-            )?)
+            Some(analysis.canonical_bytes()?)
         } else {
             None
         };
         let scope = read.head().scope.clone();
         drop(read);
-        let model = if changes
-            .values()
-            .any(|c| matches!(c, ArtifactChange::Upsert(_)))
-        {
-            configuration
-                .model
-                .as_ref()
-                .map(|m| self.open_configured_model(m))
-                .transpose()?
-        } else {
-            None
-        };
-        let mut stats = airk_retrieval::model::EmbeddingCacheStats::default();
-        let semantic = model.as_ref().map(|model| SemanticUpdate {
-            model,
-            objects: configuration.model.clone().expect("loaded model"),
-            selection: &configuration.vector_selection,
-            defer: false,
-            cache: airk_retrieval::model::EmbeddingCacheContext {
-                cache: None,
-                bypass: false,
-                stats: &mut stats,
-                max_workers: 1,
-                working_memory_bytes: 256 << 20,
-            },
-        });
         let quota = self.collection_quota()?;
         let result = CurrentUpdater {
             store: &self.store,
@@ -108,10 +78,9 @@ impl Kernel {
         }
         .apply_with_resources(
             &changes.into_values().collect::<Vec<_>>(),
-            semantic,
-            &[ResourceChange {
+            vec![PlainResource {
                 key: "analysis".into(),
-                reference,
+                body,
             }],
         )?;
         Ok(result.commit.token.sequence)

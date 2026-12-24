@@ -1,0 +1,81 @@
+[
+  {
+    "id": "claude",
+    "display_name": "Claude Code",
+    "aliases": [
+      "claude-code",
+      "claude_code"
+    ],
+    "manage_skills": true,
+    "connect_client": "claude",
+    "hook_client": "claude-code"
+  },
+  {
+    "id": "copilot",
+    "display_name": "GitHub Copilot",
+    "aliases": [
+      "vscode"
+    ],
+    "manage_skills": true,
+    "connect_client": "vscode",
+    "hook_client": "copilot"
+  },
+  {
+    "id": "grok",
+    "display_name": "Grok",
+    "aliases": [],
+    "manage_skills": true,
+    "connect_client": null,
+    "hook_client": null
+  },
+  {
+    "id": "agy",
+    "display_name": "Google Antigravity",
+    "aliases": [
+      "antigravity"
+    ],
+    "manage_skills": true,
+    "connect_client": null,
+    "hook_client": null
+  },
+  {
+    "id": "codex",
+    "display_name": "Codex",
+    "aliases": [],
+    "manage_skills": true,
+    "connect_client": "codex",
+    "hook_client": "codex"
+  },
+  {
+    "id": "gemini",
+    "display_name": "Gemini CLI",
+    "aliases": [],
+    "manage_skills": true,
+    "connect_client": null,
+    "hook_client": null
+  },
+  {
+    "id": "cursor",
+    "display_name": "Cursor",
+    "aliases": [],
+    "manage_skills": false,
+    "connect_client": null,
+    "hook_client": null
+  },
+  {
+    "id": "roo",
+    "display_name": "Roo Code",
+    "aliases": [],
+    "manage_skills": false,
+    "connect_client": null,
+    "hook_client": null
+  },
+  {
+    "id": "junie",
+    "display_name": "JetBrains Junie",
+    "aliases": [],
+    "manage_skills": false,
+    "connect_client": null,
+    "hook_client": null
+  }
+]

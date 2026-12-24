@@ -5,11 +5,6 @@ extern crate self as airk_cli;
 /// the generated-schema owner. `admin_plane` is its handler (Phase 5).
 pub use airk_endpoint::admin_contract;
 pub use airk_endpoint::http_endpoint;
-pub use airk_frontend::combined_frontend;
-pub use airk_host::embedding_pool_protocol;
-pub use airk_inference::embedding_client;
-pub use airk_inference::embedding_pool_bootstrap;
-pub use airk_inference::embedding_pool_client;
 /// The local transport lives in `airk-ipc` (split G6); `ipc` keeps the old path.
 pub use airk_ipc as ipc;
 /// Compatibility path (split G1): the transport moved to `ipc::endpoint`.
@@ -30,13 +25,8 @@ pub use airk_service::setup_role;
 /// Compatibility path (split G1): the frame codec moved to `ipc::frame`.
 pub use ipc::frame as service_ipc;
 pub mod standalone_setup;
-/// The CLI tool call path shared with M3 (split step 3a.2b).
-pub use airk_frontend::tool_call;
-/// M2 tool catalog documents (split step 3a.1).
-pub use airk_frontend::tool_catalog;
-
 pub use airk_frontend::project_client;
-pub use airk_host::bundled_assets;
+/// The CLI tool call path shared with M3 (split step 3a.2b).
 pub use airk_host::project_protocol;
 pub use airk_supervisor::derived_worker;
 pub use airk_supervisor::project_worker;
@@ -58,15 +48,9 @@ pub(crate) use airk_host::process_roles;
 
 pub use airk_host::source_protocol;
 
-pub use airk_supervisor::source_worker;
-
-#[cfg(unix)]
-pub use airk_inference::unix_guardian;
-
 pub use airk_frontend::client_requests;
 pub use airk_frontend::console_client;
 pub use airk_frontend::session;
-pub use airk_frontend::unified_mcp;
 pub use airk_frontend::usage_client;
 pub use airk_host::cli_io;
 pub use airk_host::session_protocol;

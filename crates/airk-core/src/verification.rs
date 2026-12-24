@@ -432,36 +432,27 @@ pub struct VerificationControls {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_value"
+        deserialize_with = "crate::read_arguments::present_value"
     )]
     pub verification: Option<VerificationMode>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_value"
+        deserialize_with = "crate::read_arguments::present_value"
     )]
     pub verification_max_sources: Option<usize>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_value"
+        deserialize_with = "crate::read_arguments::present_value"
     )]
     pub verification_max_bytes: Option<u64>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_value"
+        deserialize_with = "crate::read_arguments::present_value"
     )]
     pub verification_deadline_ms: Option<u64>,
-}
-
-/// A missing optional control differs from an explicitly null wire value.
-pub fn present_value<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(deserializer).map(Some)
 }
 
 pub fn catalog() -> serde_json::Value {
@@ -578,7 +569,7 @@ impl VerificationControls {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceCheckState {
     Matched,
@@ -755,7 +746,88 @@ pub fn attach_response(
     receipt: VerificationReceipt,
 ) -> Result<bool> {
     value["source_verification"] = serde_json::to_value(receipt)?;
+    withdraw_contradicted_freshness(value);
     Ok(mark_required_failure(value))
+}
+
+/// The JSON body of one result, also where a transport envelope holds it.
+fn result_body(value: &serde_json::Value) -> Option<std::borrow::Cow<'_, serde_json::Value>> {
+    use std::borrow::Cow;
+    if let Some(body) = value.get("structuredContent") {
+        return Some(Cow::Borrowed(body));
+    }
+    match value.pointer("/content/0/text") {
+        Some(text) => serde_json::from_str(text.as_str()?).ok().map(Cow::Owned),
+        None => Some(Cow::Borrowed(value)),
+    }
+}
+
+/// When the source checks that a reply about one folder carries, its own or
+/// those of its plan steps, last found a changed or missing file.
+pub fn contradicted_at(value: &serde_json::Value) -> Option<u64> {
+    let body = result_body(value)?;
+    let receipt = &body["source_verification"];
+    let own = receipt["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|source| SourceCheckState::deserialize(&source["state"]).ok())
+        .any(|state| {
+            matches!(
+                state,
+                SourceCheckState::Mismatch
+                    | SourceCheckState::Missing
+                    | SourceCheckState::ChangedDuringCheck
+            )
+        })
+        .then(|| receipt["observed_to_unix_ms"].as_u64())
+        .flatten();
+    body["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|step| contradicted_at(&step["result"]))
+        .chain(own)
+        .max()
+}
+
+/// Replace a `current` that a source check contradicted at `observed_unix_ms`.
+/// Returns whether there was one.
+pub fn withdraw_current(body: &mut serde_json::Value, observed_unix_ms: u64) -> bool {
+    use crate::index_freshness::{FolderFreshness, IndexFreshness};
+    let Some(freshness) = body.get_mut("freshness") else {
+        return false;
+    };
+    let Ok(stated) = FolderFreshness::deserialize(&*freshness) else {
+        return false;
+    };
+    if stated.state != IndexFreshness::Current {
+        return false;
+    }
+    let Ok(left) = serde_json::to_value(stated.contradicted(observed_unix_ms)) else {
+        return false;
+    };
+    *freshness = left;
+    true
+}
+
+/// A reply about one folder never says `current` beside a source check that
+/// found a changed or missing file. This is no further check of the folder.
+pub fn withdraw_contradicted_freshness(value: &mut serde_json::Value) {
+    let Some(observed) = contradicted_at(value) else {
+        return;
+    };
+    withdraw_current(value, observed);
+    for step in value
+        .get_mut("steps")
+        .and_then(serde_json::Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(result) = step.get_mut("result") {
+            withdraw_current(result, observed);
+        }
+    }
 }
 
 /// Plans already carry the native receipt. Mark their response-wide required
@@ -773,6 +845,76 @@ pub fn mark_required_failure(value: &mut serde_json::Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_does_not_say_current_beside_its_own_changed_or_missing_file() {
+        use serde_json::json;
+        let folder = json!({"describes":"folder","state":"current","checked_unix_ms":100,
+            "last_reconciled_unix_ms":100});
+        let selection = json!({"describes":"selection","state":"current","checked_unix_ms":100,
+            "last_reconciled_unix_ms":100});
+        let receipt = |state: &str| {
+            json!({"schema":"airk.saved-source-verification/1","observed_to_unix_ms":900,
+                "sources":[{"state":"matched"},{"state":state}]})
+        };
+        for state in ["mismatch", "missing", "changed_during_check"] {
+            let mut reply = json!({"freshness":folder,"source_verification":receipt(state)});
+            withdraw_contradicted_freshness(&mut reply);
+            assert_eq!(
+                reply["freshness"],
+                json!({"describes":"folder","state":"changes_detected","checked_unix_ms":900,
+                    "last_reconciled_unix_ms":100}),
+                "{state}"
+            );
+            let mut reply = json!({"freshness":selection,"source_verification":receipt(state)});
+            withdraw_contradicted_freshness(&mut reply);
+            assert_eq!(
+                reply["freshness"],
+                json!({"describes":"selection","state":"unknown",
+                    "reason":"evidence_unavailable","checked_unix_ms":900}),
+                "{state}"
+            );
+        }
+        // These say nothing about the saved file.
+        for state in [
+            "matched",
+            "unreadable",
+            "out_of_scope",
+            "budget_exhausted",
+            "publication_expired",
+            "unsupported",
+        ] {
+            let reply = json!({"freshness":folder,"source_verification":receipt(state)});
+            let mut after = reply.clone();
+            withdraw_contradicted_freshness(&mut after);
+            assert_eq!(after, reply, "{state}");
+        }
+        // Any other answer stays, with its date and its reason.
+        let reply = json!({"freshness":{"describes":"folder","state":"unknown",
+            "reason":"watch_gap","checked_unix_ms":100},"source_verification":receipt("missing")});
+        let mut after = reply.clone();
+        withdraw_contradicted_freshness(&mut after);
+        assert_eq!(after, reply);
+
+        // One step's check speaks for the whole plan, also where the step
+        // failed and kept its answer as text.
+        let checked = json!({"hits":[],"source_verification":receipt("mismatch")});
+        for step in [
+            checked.clone(),
+            json!({"isError":true,"content":[{"type":"text","text":checked.to_string()}]}),
+        ] {
+            let mut plan = json!({"freshness":folder,"steps":[
+                {"id":"status","result":{"freshness":folder}},{"id":"read","result":step},
+                {"id":"skipped","result":null}]});
+            withdraw_contradicted_freshness(&mut plan);
+            assert_eq!(plan["freshness"]["state"], "changes_detected");
+            assert_eq!(
+                plan["steps"][0]["result"]["freshness"]["state"],
+                "changes_detected"
+            );
+            assert_eq!(plan["steps"][2], json!({"id":"skipped","result":null}));
+        }
+    }
 
     #[test]
     fn late_projection_cannot_keep_receipts_for_removed_evidence() -> Result<()> {

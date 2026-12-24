@@ -1,6 +1,6 @@
 {
   "schema": "airk.split.agents.config_cases/1",
-  "description": "Hand-reviewed agent MCP configuration cases (split plan §6.4, U12, U92, U110). Each case names an agent (codex|claude|copilot|gemini|antigravity|cursor|roo|junie), a scope (project|user), a file path and the file's source text (null: the file is absent; only connect is exercised). Local trust plan C: the endpoint is plain http://127.0.0.1:<port>/mcp; an older https:// entry is still AIRK's and is an endpoint mismatch that repair rewrites. U110: /mcp needs no credential, so AIRK writes only the loopback endpoint URL and the X-AIRK-Response-Mode header; an HTTPS entry is AIRK's by its loopback AIRK URL plus an AIRK server key (airk, airk-…, airk_…) or a legacy AIRK credential marker, in either scope; an entry still carrying Authorization, headersHelper, http_headers_helper or bearer_token_env_var is https_unknown_connection whatever the observations, and repair strips those fields (and an unreferenced VS Code airkToken input). 'observations' are the injected facts: endpointUrl (live endpoint or null = unknown), paths (path -> false = absent | null = unknown; an unlisted path exists) and verifiedLaunchers. 'findings' are the expected AgentConfigFinding objects in order (the free-text 'detail' is not compared); 'entries' are every recognized entry with its status (null = unclassified because an observation is unavailable). Optional 'connect' {serverKey, url}, 'repair' {containerPath, serverKey, url} and 'remove' {containerPath, serverKey} each carry 'expect': {\"text\": exact resulting file} | {\"unchanged\": true} | {\"refused\": true}. Consumers: crates/airkctl/src/agents/config/tests.rs and the extension's removal-only recognizer.",
+  "description": "Hand-reviewed agent MCP configuration cases (split plan §6.4, U12, U92, U110). Each case names an agent (codex|claude|copilot|gemini|antigravity|cursor|roo|junie), a scope (project|user), a file path and the file's source text (null: the file is absent; only connect is exercised). Local trust plan C: the endpoint is plain http://127.0.0.1:<port>/mcp; an older https:// entry is still AIRK's and is an endpoint mismatch that repair rewrites. U110: /mcp needs no credential, so AIRK writes only the loopback endpoint URL and, when one is configured, the X-AIRK-Scope header; the X-AIRK-Response-Mode header of an older AIRK is retired, and connect and repair remove it; an HTTPS entry is AIRK's by its loopback AIRK URL plus an AIRK server key (airk, airk-…, airk_…) or a legacy AIRK credential marker, in either scope; an entry still carrying Authorization, headersHelper, http_headers_helper or bearer_token_env_var is https_unknown_connection whatever the observations, and repair strips those fields (and an unreferenced VS Code airkToken input). 'observations' are the injected facts: endpointUrl (live endpoint or null = unknown), paths (path -> false = absent | null = unknown; an unlisted path exists) and verifiedLaunchers. 'findings' are the expected AgentConfigFinding objects in order (the free-text 'detail' is not compared); 'entries' are every recognized entry with its status (null = unclassified because an observation is unavailable). Optional 'connect' {serverKey, url}, 'repair' {containerPath, serverKey, url} and 'remove' {containerPath, serverKey} each carry 'expect': {\"text\": exact resulting file} | {\"unchanged\": true} | {\"refused\": true}. Consumers: crates/airk-ipc/src/agent_clients/tests.rs and the extension's removal-only recognizer.",
   "cases": [
     {
       "name": "claude: connect keeps comments and unrelated servers",
@@ -19,7 +19,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:4433/mcp",
         "expect": {
-          "text": "{\n  // project servers\n  \"mcpServers\": {\n    \"docs\": { \"command\": \"npx\", \"args\": [\"docs-mcp\"] }, // keep me\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"X-AIRK-Response-Mode\": \"terse\"\n      }\n    }\n  }\n}\n"
+          "text": "{\n  // project servers\n  \"mcpServers\": {\n    \"docs\": { \"command\": \"npx\", \"args\": [\"docs-mcp\"] }, // keep me\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\"\n    }\n  }\n}\n"
         }
       },
       "remove": {
@@ -47,7 +47,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:4433/mcp",
         "expect": {
-          "text": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"X-AIRK-Response-Mode\": \"terse\"\n      }\n    }\n  }\n}\n"
+          "text": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\"\n    }\n  }\n}\n"
         }
       }
     },
@@ -68,7 +68,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:4433/mcp",
         "expect": {
-          "text": "{\r\n  \"mcpServers\": {\r\n    \"airk\": {\r\n      \"type\": \"http\",\r\n      \"url\": \"http://127.0.0.1:4433/mcp\",\r\n      \"headers\": {\r\n        \"X-AIRK-Response-Mode\": \"terse\"\r\n      }\r\n    }\r\n  }\r\n}\r\n"
+          "text": "{\r\n  \"mcpServers\": {\r\n    \"airk\": {\r\n      \"type\": \"http\",\r\n      \"url\": \"http://127.0.0.1:4433/mcp\"\r\n    }\r\n  }\r\n}\r\n"
         }
       }
     },
@@ -98,7 +98,7 @@
       "agent": "claude",
       "scope": "project",
       "file": "/work/proj/.mcp.json",
-      "source": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"X-AIRK-Response-Mode\": \"terse\"\n      }\n    },\n    \"other\": { \"type\": \"http\", \"url\": \"https://example.com/mcp\" }\n  }\n}\n",
+      "source": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\"\n    },\n    \"other\": { \"type\": \"http\", \"url\": \"https://example.com/mcp\" }\n  }\n}\n",
       "observations": {
         "endpointUrl": "http://127.0.0.1:4433/mcp",
         "paths": {},
@@ -160,7 +160,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:5544/mcp",
         "expect": {
-          "text": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:5544/mcp\",\n      \"headers\": {\n        \"X-AIRK-Response-Mode\": \"terse\"\n      }\n    },\n    \"other\": { \"type\": \"http\", \"url\": \"https://example.com/mcp\" }\n  }\n}\n"
+          "text": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:5544/mcp\",\n      \"headers\": {}\n    },\n    \"other\": { \"type\": \"http\", \"url\": \"https://example.com/mcp\" }\n  }\n}\n"
         }
       }
     },
@@ -203,7 +203,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:4433/mcp",
         "expect": {
-          "text": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"X-AIRK-Response-Mode\": \"terse\"\n      }\n    },\n    \"other\": { \"type\": \"http\", \"url\": \"https://example.com/mcp\" }\n  }\n}\n"
+          "text": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {}\n    },\n    \"other\": { \"type\": \"http\", \"url\": \"https://example.com/mcp\" }\n  }\n}\n"
         }
       },
       "remove": {
@@ -256,7 +256,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:5544/mcp",
         "expect": {
-          "text": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:5544/mcp\",\n      \"headers\": {\n        \"X-AIRK-Response-Mode\": \"terse\"\n      }\n    },\n    \"other\": { \"type\": \"http\", \"url\": \"https://example.com/mcp\" }\n  }\n}\n"
+          "text": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:5544/mcp\",\n      \"headers\": {}\n    },\n    \"other\": { \"type\": \"http\", \"url\": \"https://example.com/mcp\" }\n  }\n}\n"
         }
       }
     },
@@ -298,7 +298,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:4433/mcp",
         "expect": {
-          "text": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"X-AIRK-Response-Mode\": \"terse\"\n      }\n    },\n    \"other\": { \"type\": \"http\", \"url\": \"https://example.com/mcp\" }\n  }\n}\n"
+          "text": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {}\n    },\n    \"other\": { \"type\": \"http\", \"url\": \"https://example.com/mcp\" }\n  }\n}\n"
         }
       }
     },
@@ -432,7 +432,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:4433/mcp",
         "expect": {
-          "text": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"X-AIRK-Response-Mode\": \"terse\"\n      }\n    },\n    \"airk-old\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\", \"headers\": { \"Authorization\": \"Bearer ${env:AIRK_MCP_TOKEN_0123456789ABCDEF0123456789ABCDEF}\" } }\n  }\n}\n"
+          "text": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {}\n    },\n    \"airk-old\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\", \"headers\": { \"Authorization\": \"Bearer ${env:AIRK_MCP_TOKEN_0123456789ABCDEF0123456789ABCDEF}\" } }\n  }\n}\n"
         }
       },
       "repair": {
@@ -442,7 +442,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:4433/mcp",
         "expect": {
-          "text": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"X-AIRK-Response-Mode\": \"terse\"\n      }\n    },\n    \"airk-old\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\", \"headers\": { \"Authorization\": \"Bearer ${env:AIRK_MCP_TOKEN_0123456789ABCDEF0123456789ABCDEF}\" } }\n  }\n}\n"
+          "text": "{\n  \"mcpServers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {}\n    },\n    \"airk-old\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\", \"headers\": { \"Authorization\": \"Bearer ${env:AIRK_MCP_TOKEN_0123456789ABCDEF0123456789ABCDEF}\" } }\n  }\n}\n"
         }
       },
       "remove": {
@@ -472,7 +472,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:4433/mcp",
         "expect": {
-          "text": "{\n  \"mcpServers\": {\n    \"local\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\", \"headers\": { \"Authorization\": \"Bearer my-own-token\" } },\n    \"mine\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\" },\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"X-AIRK-Response-Mode\": \"terse\"\n      }\n    }\n  }\n}\n"
+          "text": "{\n  \"mcpServers\": {\n    \"local\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\", \"headers\": { \"Authorization\": \"Bearer my-own-token\" } },\n    \"mine\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:4433/mcp\" },\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\"\n    }\n  }\n}\n"
         }
       },
       "repair": {
@@ -826,7 +826,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:5544/mcp",
         "expect": {
-          "text": "# Codex project settings\nmodel = \"gpt-5\"\n\n[mcp_servers.docs]\ncommand = \"npx\"\nargs = [\"docs-mcp\"]\nenabled = false\n\n# AIRK\n[mcp_servers.airk]\nurl = \"http://127.0.0.1:5544/mcp\"\nenabled_tools = [\"search\", \"read_file\"] # policy\ntool_timeout_sec = 125\n\n[mcp_servers.airk.http_headers]\n\"X-AIRK-Response-Mode\" = \"terse\"\n"
+          "text": "# Codex project settings\nmodel = \"gpt-5\"\n\n[mcp_servers.docs]\ncommand = \"npx\"\nargs = [\"docs-mcp\"]\nenabled = false\n\n# AIRK\n[mcp_servers.airk]\nurl = \"http://127.0.0.1:5544/mcp\"\nenabled_tools = [\"search\", \"read_file\"] # policy\ntool_timeout_sec = 125\n\n[mcp_servers.airk.http_headers]\n"
         }
       },
       "remove": {
@@ -875,7 +875,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:4433/mcp",
         "expect": {
-          "text": "# Codex project settings\nmodel = \"gpt-5\"\n\n[mcp_servers.docs]\ncommand = \"npx\"\nargs = [\"docs-mcp\"]\nenabled = false\n\n# AIRK\n[mcp_servers.airk]\nurl = \"http://127.0.0.1:4433/mcp\"\nenabled_tools = [\"search\", \"read_file\"] # policy\ntool_timeout_sec = 125\n\n[mcp_servers.airk.http_headers]\n\"X-AIRK-Response-Mode\" = \"terse\"\n"
+          "text": "# Codex project settings\nmodel = \"gpt-5\"\n\n[mcp_servers.docs]\ncommand = \"npx\"\nargs = [\"docs-mcp\"]\nenabled = false\n\n# AIRK\n[mcp_servers.airk]\nurl = \"http://127.0.0.1:4433/mcp\"\nenabled_tools = [\"search\", \"read_file\"] # policy\ntool_timeout_sec = 125\n\n[mcp_servers.airk.http_headers]\n"
         }
       }
     },
@@ -917,7 +917,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:4433/mcp",
         "expect": {
-          "text": "# Codex project settings\nmodel = \"gpt-5\"\n\n[mcp_servers.docs]\ncommand = \"npx\"\nargs = [\"docs-mcp\"]\nenabled = false\n\n# AIRK\n[mcp_servers.airk]\nurl = \"http://127.0.0.1:4433/mcp\"\nenabled_tools = [\"search\", \"read_file\"] # policy\ntool_timeout_sec = 125\n\n[mcp_servers.airk.http_headers]\n\"X-AIRK-Response-Mode\" = \"terse\"\n"
+          "text": "# Codex project settings\nmodel = \"gpt-5\"\n\n[mcp_servers.docs]\ncommand = \"npx\"\nargs = [\"docs-mcp\"]\nenabled = false\n\n# AIRK\n[mcp_servers.airk]\nurl = \"http://127.0.0.1:4433/mcp\"\nenabled_tools = [\"search\", \"read_file\"] # policy\ntool_timeout_sec = 125\n\n[mcp_servers.airk.http_headers]\n"
         }
       }
     },
@@ -938,7 +938,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:4433/mcp",
         "expect": {
-          "text": "model = \"gpt-5\"\n\n[mcp_servers.docs]\ncommand = \"npx\"\n\n[mcp_servers.airk]\nurl = \"http://127.0.0.1:4433/mcp\"\ntool_timeout_sec = 125\n\n[mcp_servers.airk.http_headers]\n\"X-AIRK-Response-Mode\" = \"terse\"\n"
+          "text": "model = \"gpt-5\"\n\n[mcp_servers.docs]\ncommand = \"npx\"\n\n[mcp_servers.airk]\nurl = \"http://127.0.0.1:4433/mcp\"\ntool_timeout_sec = 125\n"
         }
       }
     },
@@ -957,7 +957,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:4433/mcp",
         "expect": {
-          "text": "[mcp_servers.airk]\nurl = \"http://127.0.0.1:4433/mcp\"\ntool_timeout_sec = 125\n\n[mcp_servers.airk.http_headers]\n\"X-AIRK-Response-Mode\" = \"terse\"\n"
+          "text": "[mcp_servers.airk]\nurl = \"http://127.0.0.1:4433/mcp\"\ntool_timeout_sec = 125\n"
         }
       }
     },
@@ -1012,7 +1012,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:4433/mcp",
         "expect": {
-          "text": "[mcp_servers.airk]\nurl = \"http://127.0.0.1:4433/mcp\"\ntool_timeout_sec = 125\n\n[mcp_servers.airk.http_headers]\n\"X-AIRK-Response-Mode\" = \"terse\"\n\n[mcp_servers.airk_helper]\nurl = \"http://127.0.0.1:4433/mcp\"\nhttp_headers_helper = \"/opt/airk/airk runtime http-credential --install-dir /opt/airk --connection-id 0123456789abcdef0123456789abcdef --format header-json\"\n"
+          "text": "[mcp_servers.airk]\nurl = \"http://127.0.0.1:4433/mcp\"\ntool_timeout_sec = 125\n\n[mcp_servers.airk_helper]\nurl = \"http://127.0.0.1:4433/mcp\"\nhttp_headers_helper = \"/opt/airk/airk runtime http-credential --install-dir /opt/airk --connection-id 0123456789abcdef0123456789abcdef --format header-json\"\n"
         }
       },
       "remove": {
@@ -1062,7 +1062,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:4433/mcp",
         "expect": {
-          "text": "{\n  \"servers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"X-AIRK-Response-Mode\": \"terse\"\n      }\n    }\n  }\n}\n"
+          "text": "{\n  \"servers\": {\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\"\n    }\n  }\n}\n"
         }
       }
     },
@@ -1105,7 +1105,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:4433/mcp",
         "expect": {
-          "text": "{\n  \"servers\": {\n    \"github\": { \"type\": \"http\", \"url\": \"https://api.example.com/mcp\", \"disabled\": true },\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"X-AIRK-Response-Mode\": \"terse\"\n      }\n    }\n  },\n  \"inputs\": [\n    { \"id\": \"github_pat\", \"type\": \"promptString\", \"password\": true }\n  ]\n}\n"
+          "text": "{\n  \"servers\": {\n    \"github\": { \"type\": \"http\", \"url\": \"https://api.example.com/mcp\", \"disabled\": true },\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {}\n    }\n  },\n  \"inputs\": [\n    { \"id\": \"github_pat\", \"type\": \"promptString\", \"password\": true }\n  ]\n}\n"
         }
       },
       "remove": {
@@ -1123,7 +1123,7 @@
       "agent": "copilot",
       "scope": "project",
       "file": "/work/proj/.vscode/mcp.json",
-      "source": "{\n  \"servers\": {\n    \"github\": { \"type\": \"http\", \"url\": \"https://api.example.com/mcp\", \"disabled\": true },\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\",\n      \"headers\": {\n        \"X-AIRK-Response-Mode\": \"terse\"\n      }\n    }\n  }\n}\n",
+      "source": "{\n  \"servers\": {\n    \"github\": { \"type\": \"http\", \"url\": \"https://api.example.com/mcp\", \"disabled\": true },\n    \"airk\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4433/mcp\"\n    }\n  }\n}\n",
       "observations": {
         "endpointUrl": "http://127.0.0.1:4433/mcp",
         "paths": {},
@@ -1237,7 +1237,7 @@
         "serverKey": "airk",
         "url": "http://127.0.0.1:5544/mcp",
         "expect": {
-          "text": "{\n  \"servers\": {\n    \"airk\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:5544/mcp\", \"headers\": { \"X-AIRK-Response-Mode\": \"terse\" } }\n  }\n}\n"
+          "text": "{\n  \"servers\": {\n    \"airk\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:5544/mcp\", \"headers\": {} }\n  }\n}\n"
         }
       }
     },

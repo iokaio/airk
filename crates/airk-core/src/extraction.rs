@@ -161,6 +161,16 @@ impl IndexDetail {
     }
 
     pub fn retains_fact(self, kind: &str) -> bool {
+        // What a document hides or could not supply is a disclosure about its
+        // indexed text, so it survives at every level, Search Only included.
+        if matches!(
+            kind,
+            crate::TableEvidence::HIDDEN_FACT
+                | crate::TableEvidence::UNKNOWN_FACT
+                | crate::agent_assist::document::UnavailableKind::FACT
+        ) {
+            return true;
+        }
         match self {
             Self::Essential => false,
             Self::AgentLean => matches!(
@@ -569,7 +579,7 @@ impl ExtractionPayload {
         anyhow::ensure!(
             self.semantic_projection.version == 1
                 && self.semantic_projection.boundaries.len() <= MAX_SEMANTIC_BOUNDARIES,
-            "unsupported or excessive semantic projection; rebuild the index with airk index --full"
+            "unsupported or excessive semantic projection; rebuild this index in AIRK Management"
         );
         let mut prior_boundary = None;
         let mut groups = BTreeMap::new();
@@ -850,6 +860,124 @@ pub trait ExtractionCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_detail_level_keeps_what_a_document_hides_or_could_not_supply() {
+        for detail in [
+            IndexDetail::Essential,
+            IndexDetail::AgentLean,
+            IndexDetail::Balanced,
+            IndexDetail::Detailed,
+        ] {
+            for kind in ["hidden_cells", "unknown_cells", "unavailable_content"] {
+                assert!(detail.retains_fact(kind), "{detail:?} {kind}");
+            }
+        }
+        assert!(!IndexDetail::Essential.retains_fact("table_row"));
+        assert!(!IndexDetail::AgentLean.retains_fact("table_cell"));
+    }
+
+    #[test]
+    fn hidden_columns_stay_exact_across_several_facts_of_one_line() {
+        use crate::{HiddenColumns, TableEvidence};
+        let facts = TableEvidence::hidden_columns([2, 3, 6, 27, 28]);
+        assert_eq!(facts, [("hidden_cells", "B:C,F,AA:AB".to_owned())]);
+        let columns = HiddenColumns::parse("hidden_cells", "B:C,F,AA:AB").expect("columns");
+        assert_eq!(columns.spans, [(2, 3), (6, 6), (27, 28)]);
+        assert!(columns.exact);
+        for (span, meets) in [
+            ((1, 1), false),
+            ((1, 2), true),
+            ((4, 5), false),
+            ((4, 26), true),
+            ((7, 26), false),
+            ((28, 900), true),
+            ((29, 900), false),
+        ] {
+            assert_eq!(columns.meets(span), meets, "{span:?}");
+        }
+        assert!(TableEvidence::hidden_columns([]).is_empty());
+        assert_eq!(HiddenColumns::parse("table_row", "B"), None);
+
+        // Every second column up to 2001 takes more than one fact, and none is lost.
+        let facts = TableEvidence::hidden_columns((1..=2001).step_by(2));
+        assert!(facts.len() > 1);
+        let mut spans = Vec::new();
+        for (kind, name) in &facts {
+            assert_eq!(*kind, "hidden_cells");
+            assert!(name.len() <= 1024);
+            spans.extend(HiddenColumns::parse(kind, name).expect("columns").spans);
+        }
+        let expected: Vec<_> = (1..=2001)
+            .step_by(2)
+            .map(|column| (column, column))
+            .collect();
+        assert_eq!(spans, expected);
+    }
+
+    #[test]
+    fn hidden_columns_that_do_not_fit_are_unknown_and_never_called_hidden() {
+        use crate::{HiddenColumns, TableEvidence};
+        let facts = TableEvidence::hidden_columns((1..=16_383).step_by(2));
+        let kinds: Vec<_> = facts.iter().map(|(kind, _)| *kind).collect();
+        let mut expected = vec!["hidden_cells"; 8];
+        expected.push("unknown_cells");
+        assert_eq!(kinds, expected);
+        assert!(facts.iter().all(|(_, name)| name.len() <= 1024));
+        let mut parsed: Vec<_> = facts
+            .iter()
+            .map(|(kind, name)| HiddenColumns::parse(kind, name).expect("columns"))
+            .collect();
+        let unknown = parsed.pop().expect("the last fact");
+        assert!(!unknown.exact && parsed.iter().all(|columns| columns.exact));
+        let exact: Vec<_> = parsed.into_iter().flat_map(|row| row.spans).collect();
+        // The exact part names the first odd columns only. The rest starts right after.
+        let next = 2 * exact.len() + 1;
+        let expected: Vec<_> = (1..next)
+            .step_by(2)
+            .map(|column| (column, column))
+            .collect();
+        assert_eq!(exact, expected);
+        assert_eq!(unknown.spans, [(next, 16_383)]);
+        assert_eq!(
+            TableEvidence::unknown_columns((8, 11)),
+            ("unknown_cells", "H:K".to_owned())
+        );
+        // A damaged name settles nothing.
+        let damaged = HiddenColumns::parse("hidden_cells", "B,7").expect("columns");
+        assert!(!damaged.exact && damaged.meets((16_384, 16_384)));
+    }
+
+    #[test]
+    fn a_withheld_formula_never_decodes_with_its_text() {
+        use crate::TableCellEvidence;
+        let cell = |formula: &str, withheld: bool| {
+            serde_json::json!({
+                "column": 3, "address": "C2", "header": null, "value": "3", "value_type": "n",
+                "formula": formula, "formula_withheld": withheld, "cached_value": true,
+                "merged_range": null, "column_span": 1, "vertical_merge": null,
+                "number_format": null, "normalized_value": null,
+            })
+        };
+        for (formula, withheld, valid) in [
+            ("1+2", false, true),
+            ("", true, true),
+            ("", false, true),
+            ("1+2", true, false),
+        ] {
+            let decoded = serde_json::from_value::<TableCellEvidence>(cell(formula, withheld));
+            assert_eq!(decoded.is_ok(), valid, "{formula:?} {withheld}");
+        }
+        // The mark is written only when it is set, and survives a round trip.
+        let shown: TableCellEvidence = serde_json::from_value(cell("1+2", false)).expect("cell");
+        let shown = serde_json::to_value(shown).expect("json");
+        assert_eq!(shown["formula"], "1+2");
+        assert!(shown.get("formula_withheld").is_none());
+        let held: TableCellEvidence = serde_json::from_value(cell("", true)).expect("cell");
+        let held = serde_json::to_value(held).expect("json");
+        assert_eq!(held["formula_withheld"], true);
+        assert_eq!(held["value"], "3");
+    }
 
     fn empty_payload() -> ExtractionPayload {
         ExtractionPayload {

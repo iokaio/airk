@@ -1,5 +1,50 @@
 // SPDX-License-Identifier: Apache-2.0
 // Chromium DevTools transport for the isolated DOM harness.
+import { watch } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+/** Wait for the endpoint Chromium writes into its profile. `stopped` reports an early browser exit. */
+export async function readBrowserEndpoint(directory, stopped, { read = readFile, limit = 15000, recheck = 50 } = {}) {
+  const portFile = join(directory, 'DevToolsActivePort'), watcher = watch(directory);
+  let deadline, timer, settled = false;
+  try {
+    return await new Promise((ready, reject) => {
+      deadline = setTimeout(() => reject(Error('Browser endpoint deadline')), limit);
+      const observe = async () => {
+        try {
+          const [, port, browserEndpoint] =
+            /^(\d+)\r?\n(\/devtools\/browser\/[0-9a-f-]+)\s*$/i.exec(await read(portFile, 'utf8')) ?? [];
+          if (port) return ready({ port, browserEndpoint });
+        } catch (error) {
+          if (error.code === 'ENOENT') return;
+          // On Windows the file exists but cannot be read while Chromium still writes it.
+          if (error.code !== 'EBUSY') return reject(error);
+        }
+        if (settled) return;
+        // The file exists and is not complete. Its last write need not send another event.
+        clearTimeout(timer);
+        timer = setTimeout(observe, recheck);
+      };
+      watcher.on('change', observe);
+      watcher.once('error', reject);
+      stopped(reject);
+      void observe();
+    });
+  } finally {
+    settled = true;
+    clearTimeout(deadline);
+    clearTimeout(timer);
+    watcher.close();
+  }
+}
+
+/** Keep browser paths in diagnostics while removing arguments and anchors. */
+export function redactBrowserAddresses(text) {
+  return text.replace(/(?:\b[a-z][a-z\d+.-]*:\/\/|(?<![\w:/])\/)[^\s`"'<>\\]+/gi,
+    address => address.split(/[?#]/, 1)[0]);
+}
+
 function diagnosticUrl(url) {
   if (url === 'about:blank') return url;
   return URL.parse(url ?? '')?.origin ?? undefined;
@@ -10,6 +55,7 @@ export function cdpCall(socket, observation, { page, onProtocolEvent, now = () =
   let navigations = 0;
   const pending = new Map();
   const events = [];
+  if (page) observation.page_events = events;
   const record = (kind, fields) => {
     if (!page) return;
     events.push({ kind, worker_ms: now(), ...fields });
@@ -22,7 +68,8 @@ export function cdpCall(socket, observation, { page, onProtocolEvent, now = () =
         const { frame, frameId, loaderId, timestamp, url, reason } = reply.params ?? {};
         record('event', {
           method: reply.method, frame_id: frameId ?? frame?.id, loader_id: loaderId ?? frame?.loaderId,
-          url_origin: diagnosticUrl(url ?? frame?.url), cdp_seconds: timestamp, reason,
+          url_origin: diagnosticUrl(url ?? frame?.url), cdp_seconds: timestamp,
+          reason: typeof reason === 'string' ? redactBrowserAddresses(reason) : undefined,
         });
       }
       onProtocolEvent?.(reply.method, reply.params);
@@ -38,10 +85,10 @@ export function cdpCall(socket, observation, { page, onProtocolEvent, now = () =
     if (request.navigation) {
       record('navigation_reply', {
         id: reply.id, frame_id: reply.result?.frameId, loader_id: reply.result?.loaderId,
-        error: reply.error?.code ?? reply.result?.errorText,
+        error: reply.error?.code ?? (reply.result?.errorText && redactBrowserAddresses(reply.result.errorText)),
       });
     }
-    if (reply.error) request.reject(Error(JSON.stringify(reply.error)));
+    if (reply.error) request.reject(Error(redactBrowserAddresses(JSON.stringify(reply.error))));
     else request.ready(reply.result);
   });
   socket.addEventListener('close', ({ code, wasClean }) => {
@@ -75,6 +122,9 @@ export function cdpCall(socket, observation, { page, onProtocolEvent, now = () =
     catch (error) { fail(error); }
   });
 }
+
+/** What the browser reported about the page most recently, for the message of a test whose page did not open. */
+export const pageEvents = browser => 'The browser reported: ' + redactBrowserAddresses(JSON.stringify(browser.observation?.page_events ?? 'nothing recorded'));
 
 export async function createFixtureTarget(browserCall, listTargets) {
   const { targetId } = await browserCall('Target.createTarget', { url: 'about:blank' });

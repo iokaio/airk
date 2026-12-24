@@ -108,8 +108,6 @@ fn fields(saved: &Saved) -> Result<(Incarnation, ProjectBinding, JobKind)> {
             JobKind::Index
                 | JobKind::Inspect
                 | JobKind::Reconcile
-                | JobKind::Vectors
-                | JobKind::ModelSetup
                 | JobKind::Verify
                 | JobKind::Recover
                 | JobKind::Maintain

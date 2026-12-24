@@ -22,6 +22,69 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The tools of an agent, by name.
+pub const AGENT_TOOLS: [&str; 6] = [
+    "airk_help",
+    "map_change",
+    "project_overview",
+    "read_source",
+    "related_code",
+    "search",
+];
+
+/// An agent has the tools of `airk_core::agent_tools`. A name of the earlier
+/// catalog is an unknown tool, whatever scope or arguments come with it.
+#[track_caller]
+pub fn assert_open_read_refused(response: &Value) -> Result<()> {
+    let expected = json!({
+        "error": {
+            "code": "unknown_tool",
+            "message": "AIRK has these tools: project_overview, search, read_source, map_change, related_code, airk_help.",
+            "retryable": false
+        }
+    });
+    assert_eq!(agent_error(response)?, &expected["error"], "{response}");
+    Ok(())
+}
+
+#[track_caller]
+pub fn assert_agent_argument_refused(response: &Value, argument: &str) -> Result<()> {
+    let error = agent_error(response)?;
+    assert_eq!(error["code"], "invalid_arguments", "{response}");
+    assert_eq!(error["retryable"], false, "{response}");
+    let rejected = format!("unknown argument `{argument}`");
+    assert!(
+        error["message"]
+            .as_str()
+            .is_some_and(|message| message.starts_with(&rejected)),
+        "{response}"
+    );
+    Ok(())
+}
+
+#[track_caller]
+pub fn agent_error(response: &Value) -> Result<&Value> {
+    let reply = &response["result"];
+    assert_eq!(reply["isError"], true, "{response}");
+    let structured = reply["structuredContent"]
+        .as_object()
+        .context("MCP refusal body")?;
+    assert_eq!(structured.len(), 1, "{response}");
+    let error = structured.get("error").context("MCP error")?;
+    assert_eq!(
+        error.as_object().context("MCP error object")?.len(),
+        3,
+        "{response}"
+    );
+    let content = reply["content"].as_array().context("MCP content")?;
+    assert_eq!(content.len(), 1, "{response}");
+    assert_eq!(content[0]["type"], "text", "{response}");
+    let text: Value =
+        serde_json::from_str(content[0]["text"].as_str().context("MCP refusal text")?)?;
+    assert_eq!(text, reply["structuredContent"], "{response}");
+    Ok(error)
+}
+
 const TIMEOUT: Duration = Duration::from_secs(90);
 /// The gateway closes a keep-alive connection that waits 15 s for a request
 /// head (`http_gateway` header read timeout). A request sent this long after
@@ -47,11 +110,7 @@ impl std::fmt::Display for HttpRefused {
 }
 impl std::error::Error for HttpRefused {}
 
-/// U110: the per-call scope this fixture names on every read. The HTTP MCP
-/// endpoint takes no credential; every session is the service's local agent
-/// session, and a read names `index_ids`/`index_set_ids` (ids or names) or a
-/// `workspace`. `Scope::none()` names nothing, so a read is refused
-/// `scope_required` unless the call itself names a scope.
+/// The folder or group on this connection, carried by X-AIRK-Scope.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Scope {
     pub index_ids: Vec<String>,
@@ -73,8 +132,7 @@ impl Scope {
             index_set_ids: ids.into_iter().map(|id| id.to_string()).collect(),
         }
     }
-    /// The M3 open selection reading this same scope through the pipe
-    /// (`airk tools call --index/--set` takes the same service path).
+    /// The M3 open selection reading this same scope through the pipe.
     pub fn open_selection(&self) -> airk_core::service::ToolSelection {
         airk_core::service::ToolSelection::Open {
             index_ids: self.index_ids.clone(),
@@ -82,53 +140,14 @@ impl Scope {
             workspace: None,
         }
     }
-    /// The `airk tools call` selector arguments naming this scope.
-    pub fn cli_arguments(&self) -> Vec<String> {
-        self.index_ids
-            .iter()
-            .flat_map(|id| ["--index".to_owned(), id.clone()])
-            .chain(
-                self.index_set_ids
-                    .iter()
-                    .flat_map(|id| ["--set".to_owned(), id.clone()]),
-            )
-            .collect()
-    }
-    /// Name this scope in a `tools/call` request unless the call already
-    /// names `index_ids`, `index_set_ids` or `workspace`. `list_scopes`
-    /// takes no selection and is left unchanged, as is every other method.
-    fn inject(&self, value: &mut Value) {
-        if self.index_ids.is_empty() && self.index_set_ids.is_empty() {
-            return;
-        }
-        if value.get("method").and_then(Value::as_str) != Some("tools/call") {
-            return;
-        }
-        let Some(params) = value.get_mut("params").and_then(Value::as_object_mut) else {
-            return;
-        };
-        if params.get("name").and_then(Value::as_str) == Some("list_scopes") {
-            return;
-        }
-        let Some(arguments) = params
-            .entry("arguments")
-            .or_insert_with(|| Value::Object(Default::default()))
-            .as_object_mut()
-        else {
-            return;
-        };
-        if ["index_ids", "index_set_ids", "workspace"]
-            .iter()
-            .any(|key| arguments.contains_key(*key))
-        {
-            return;
-        }
-        if !self.index_ids.is_empty() {
-            arguments.insert("index_ids".into(), json!(self.index_ids));
-        }
-        if !self.index_set_ids.is_empty() {
-            arguments.insert("index_set_ids".into(), json!(self.index_set_ids));
-        }
+    fn configured_name(&self) -> Result<Option<String>> {
+        let mut names = self.index_ids.iter().chain(&self.index_set_ids);
+        let name = names.next().cloned();
+        ensure!(
+            names.next().is_none(),
+            "MCP needs one configured folder or group"
+        );
+        Ok(name)
     }
 }
 
@@ -149,10 +168,18 @@ impl HttpMcpSession {
     /// --scope`): every request carries `X-AIRK-Scope`, and no read names
     /// indexes of its own (27 November 2026).
     pub fn start_configured(control: &Path, configured_scope: &str) -> Result<Self> {
+        Self::start_configured_with_mode(control, configured_scope, Some("full"))
+    }
+
+    pub fn start_configured_with_mode(
+        control: &Path,
+        configured_scope: &str,
+        mode: Option<&str>,
+    ) -> Result<Self> {
         Self::start_inner(
             control,
             Scope::none(),
-            Some("full"),
+            mode,
             None,
             Some(configured_scope.to_owned()),
         )
@@ -163,7 +190,8 @@ impl HttpMcpSession {
         Self::start_with_mode(control, scope, Some("full"))
     }
     pub fn start_with_mode(control: &Path, scope: Scope, mode: Option<&str>) -> Result<Self> {
-        Self::start_inner(control, scope, mode, None, None)
+        let configured = scope.configured_name()?;
+        Self::start_inner(control, scope, mode, None, configured)
     }
     /// Explicit fresh HTTP/MCP transport after an observed catalog boundary on
     /// the same endpoint. Never replays a read.
@@ -307,8 +335,10 @@ impl HttpMcpSession {
         receiver.recv_timeout(TIMEOUT + Duration::from_secs(5))??;
         Ok(())
     }
-    pub fn send_until(&mut self, mut value: Value, deadline: Instant) -> Result<()> {
-        self.scope.inject(&mut value);
+    pub fn configured_scope(&self) -> Option<&str> {
+        self.configured_scope.as_deref()
+    }
+    pub fn send_until(&mut self, value: Value, deadline: Instant) -> Result<()> {
         let replies = submit_until(
             self.commands.as_ref().context("HTTP fixture closed")?,
             value,
@@ -838,44 +868,25 @@ pub(crate) fn retain_http_failure(
 mod response_tests {
     use super::*;
     #[test]
-    fn scope_names_every_read_unless_the_call_names_its_own() {
-        let scope = Scope::indexes(["a", "b"]);
-        let mut read =
-            json!({"method":"tools/call","params":{"name":"search","arguments":{"query":"q"}}});
-        scope.inject(&mut read);
-        assert_eq!(read["params"]["arguments"]["index_ids"], json!(["a", "b"]));
-        assert!(read["params"]["arguments"].get("index_set_ids").is_none());
-        let mut bare = json!({"method":"tools/call","params":{"name":"status"}});
-        scope.inject(&mut bare);
-        assert_eq!(bare["params"]["arguments"], json!({"index_ids":["a","b"]}));
-        for own in [
-            json!({"index_ids":["c"]}),
-            json!({"index_set_ids":["s"]}),
-            json!({"workspace":"/w"}),
-        ] {
-            let mut named =
-                json!({"method":"tools/call","params":{"name":"search","arguments":own.clone()}});
-            scope.inject(&mut named);
-            assert_eq!(named["params"]["arguments"], own);
-        }
-        for unchanged in [
-            json!({"method":"tools/call","params":{"name":"list_scopes","arguments":{}}}),
-            json!({"method":"tools/list","params":{}}),
-        ] {
-            let mut value = unchanged.clone();
-            scope.inject(&mut value);
-            assert_eq!(value, unchanged);
-        }
-        let mut unscoped = read.clone();
-        unscoped["params"]["arguments"] = json!({"query":"q"});
-        let before = unscoped.clone();
-        Scope::none().inject(&mut unscoped);
-        assert_eq!(unscoped, before);
+    fn configured_agent_scope_takes_one_folder_or_group() -> Result<()> {
+        assert_eq!(Scope::none().configured_name()?, None);
         assert_eq!(
-            Scope::sets(["s"]).cli_arguments(),
-            vec!["--set".to_owned(), "s".to_owned()]
+            Scope::indexes(["folder"]).configured_name()?.as_deref(),
+            Some("folder")
         );
+        assert_eq!(
+            Scope::sets(["group"]).configured_name()?.as_deref(),
+            Some("group")
+        );
+        assert!(Scope::indexes(["one", "two"]).configured_name().is_err());
+        let mixed = Scope {
+            index_ids: vec!["one".into()],
+            index_set_ids: vec!["group".into()],
+        };
+        assert!(mixed.configured_name().is_err());
+        Ok(())
     }
+
     #[test]
     fn request_budget_is_absolute_before_submission_and_during_delivery() -> Result<()> {
         let (send, receive) = mpsc::channel();

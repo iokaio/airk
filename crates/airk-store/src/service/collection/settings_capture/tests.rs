@@ -48,12 +48,15 @@ fn capture_saved_settings_retains_exact_bytes_absence_identity_and_source() -> R
     let roots = serde_json::to_vec_pretty(&serde_json::json!({
         "schema": 1, "owner_root": root, "roots": {}
     }))?;
-    let vectors = serde_json::to_vec_pretty(&serde_json::json!({
+    let extraction = serde_json::to_vec_pretty(&serde_json::json!({
         "version": 1, "owner_root": root,
-        "policy": {"enabled": false, "selection": {"opaque": "preserved exactly"}}
+        "policy": {"version": 3, "detail": "balanced", "opaque": "preserved exactly"}
     }))?;
     fs::write(store.directory().join("roots.json"), &roots)?;
-    fs::write(store.directory().join("vector-policy.json"), &vectors)?;
+    fs::write(
+        store.directory().join("extraction-policy.json"),
+        &extraction,
+    )?;
     let before = tree(fixture.path())?;
     let old_digest = inspect_settings_digest(&store, root)?;
     let captured = collection.capture_saved_settings()?;
@@ -62,12 +65,14 @@ fn capture_saved_settings_retains_exact_bytes_absence_identity_and_source() -> R
     assert_eq!(captured.owner(), collection.binding);
     assert_eq!(captured.incarnation(), Incarnation::from_bytes([17; 16]));
     let files = captured.files().collect::<Vec<_>>();
-    assert_eq!(files.len(), 5);
+    assert_eq!(files.len(), 4);
     assert_eq!(files[0], ("roots.json", Some(roots.as_slice())));
-    assert_eq!(files[1], ("extraction-policy.json", None));
-    assert_eq!(files[2], ("vector-policy.json", Some(vectors.as_slice())));
-    assert_eq!(files[3], ("compression-policy.json", None));
-    assert_eq!(files[4], ("scan-limits.json", None));
+    assert_eq!(
+        files[1],
+        ("extraction-policy.json", Some(extraction.as_slice()))
+    );
+    assert_eq!(files[2], ("compression-policy.json", None));
+    assert_eq!(files[3], ("scan-limits.json", None));
     assert_eq!(
         captured.digest(),
         collection.capture_saved_settings()?.digest()
@@ -87,7 +92,7 @@ fn capture_saved_settings_retains_exact_bytes_absence_identity_and_source() -> R
 #[test]
 fn capture_saved_settings_refuses_foreign_unsupported_and_malformed_envelopes() -> Result<()> {
     let (_fixture, collection, store) = fixture()?;
-    let path = store.directory().join("vector-policy.json");
+    let path = store.directory().join("extraction-policy.json");
     for value in [
         serde_json::json!({"version":1,"owner_root":"foreign-root","policy":{}}),
         serde_json::json!({"version":2,"owner_root":collection.owner.root,"policy":{}}),

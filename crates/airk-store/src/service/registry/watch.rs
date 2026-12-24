@@ -10,75 +10,6 @@ use airk_core::{
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 
-pub(super) const TRAVERSAL_SCHEMA: &str = "
-    CREATE TABLE service_watch_traversal(
-        project TEXT PRIMARY KEY REFERENCES projects(binding) ON DELETE CASCADE,
-        configuration_epoch INTEGER NOT NULL CHECK(configuration_epoch>=0),
-        observation BLOB NOT NULL CHECK(length(observation)<=8192),
-        observed_ms INTEGER NOT NULL CHECK(observed_ms>=0)) WITHOUT ROWID;";
-
-pub(super) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS service_watch(
-        project TEXT PRIMARY KEY REFERENCES projects(binding),
-        enabled INTEGER NOT NULL CHECK(enabled IN(0,1)),
-        requested INTEGER NOT NULL CHECK(requested>=0),
-        indexed INTEGER NOT NULL CHECK(indexed>=0 AND indexed<=requested),
-        configuration_epoch INTEGER NOT NULL CHECK(configuration_epoch>=0),
-        roots BLOB NOT NULL CHECK(length(roots)<=98304),roots_observed INTEGER NOT NULL CHECK(roots_observed IN(0,1)),
-        native_roots INTEGER NOT NULL CHECK(native_roots BETWEEN 0 AND 17),
-        backend TEXT NOT NULL,failure TEXT,observed_ms INTEGER,last_reconciled_ms INTEGER,
-        attempts INTEGER NOT NULL CHECK(attempts BETWEEN 0 AND 3),next_ms INTEGER NOT NULL,
-        blocked_revision INTEGER) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS service_job_source(
-        job TEXT PRIMARY KEY REFERENCES service_jobs(id) ON DELETE CASCADE,
-        revision INTEGER NOT NULL CHECK(revision>=0)) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS service_watch_events(
-        project TEXT PRIMARY KEY REFERENCES projects(binding),worker TEXT NOT NULL,
-        configuration_epoch INTEGER NOT NULL CHECK(configuration_epoch>=0),
-        sequence INTEGER NOT NULL CHECK(sequence>0)) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS service_source_outcomes(
-        project TEXT PRIMARY KEY REFERENCES projects(binding) ON DELETE CASCADE,
-        seq INTEGER NOT NULL CHECK(typeof(seq)='integer' AND seq>0),
-        job TEXT NOT NULL CHECK(length(job)=64),
-        state TEXT NOT NULL CHECK(state IN('succeeded','failed','canceled')),
-        outcome BLOB NOT NULL CHECK(length(outcome)<=2048)) WITHOUT ROWID;
-    CREATE TRIGGER IF NOT EXISTS service_source_outcome_updated AFTER UPDATE OF state,outcome ON service_jobs
-    WHEN NEW.state IN('succeeded','failed','canceled') AND EXISTS(SELECT 1 FROM service_job_source WHERE job=NEW.id)
-    BEGIN
-        INSERT INTO service_source_outcomes(project,seq,job,state,outcome) VALUES(NEW.project,NEW.seq,NEW.id,NEW.state,NEW.outcome)
-        ON CONFLICT(project) DO UPDATE SET seq=excluded.seq,job=excluded.job,state=excluded.state,outcome=excluded.outcome
-        WHERE excluded.seq>=service_source_outcomes.seq;
-    END;";
-
-/// Recover missing or stale saved outcomes from the job ledger. Normal worker
-/// opens use a read probe instead of reserving the registry writer on every open.
-pub(super) fn backfill_source_outcomes(connection: &Connection) -> Result<()> {
-    const STALE_OUTCOMES: &str = "SELECT j.project,j.seq,j.id,j.state,j.outcome
-        FROM service_jobs j
-        JOIN (
-            SELECT max(latest.seq) AS seq FROM service_jobs latest
-            JOIN service_job_source ls ON ls.job=latest.id
-            WHERE latest.state IN('succeeded','failed','canceled') GROUP BY latest.project
-        ) latest ON latest.seq=j.seq
-        LEFT JOIN service_source_outcomes old ON old.project=j.project
-        WHERE old.seq IS NULL OR old.seq<j.seq";
-    let required =
-        connection.query_row(&format!("SELECT EXISTS({STALE_OUTCOMES})"), [], |row| {
-            row.get::<_, bool>(0)
-        })?;
-    if required {
-        // Re-evaluate against live receipts inside the atomic write.
-        connection.execute(
-            &format!("INSERT INTO service_source_outcomes(project,seq,job,state,outcome)
-                {STALE_OUTCOMES}
-                ON CONFLICT(project) DO UPDATE SET seq=excluded.seq,job=excluded.job,state=excluded.state,outcome=excluded.outcome
-                WHERE excluded.seq>service_source_outcomes.seq"),
-            [],
-        )?;
-    }
-    Ok(())
-}
-
 pub struct WatchProject {
     pub project: RegisteredProject,
     pub configuration_epoch: u64,
@@ -121,16 +52,14 @@ pub(super) fn roots(bytes: &[u8]) -> Result<Vec<String>> {
     Ok(roots)
 }
 
-/// Shared metadata-only eligibility for source admission and vector yielding.
+/// Metadata-only eligibility for source admission.
 /// SQL expressions are fixed by native callers, never supplied by a request.
 pub(super) fn automatic_source_where(now_ms: &str, ignored_job: &str) -> String {
     format!("w.enabled=1 AND p.registered=1 AND p.paused=0 AND w.requested>w.indexed AND w.attempts<3
         AND (w.blocked_revision IS NULL OR w.blocked_revision<w.requested) AND w.next_ms<={now_ms}
         AND NOT EXISTS(SELECT 1 FROM service_recovery_budget budget WHERE budget.scope='source:'||w.project AND (budget.failures>=3 OR budget.next_ms>{now_ms}))
         AND NOT EXISTS(SELECT 1 FROM service_jobs busy WHERE busy.project=w.project AND ({ignored_job} IS NULL OR busy.id<>{ignored_job}) AND busy.state IN('pending','running')
-            AND NOT (busy.state='pending' AND busy.kind='vectors')
-            AND NOT EXISTS(SELECT 1 FROM service_background_audit a WHERE a.job=busy.id AND a.manual=0 AND busy.state='pending')
-            AND NOT EXISTS(SELECT 1 FROM service_job_recovery r WHERE r.job=busy.id AND r.waiting=1 AND busy.kind='model_setup'))")
+            AND NOT EXISTS(SELECT 1 FROM service_background_audit a WHERE a.job=busy.id AND a.manual=0 AND busy.state='pending'))")
 }
 
 pub(super) fn automatic_source_candidate(
@@ -175,17 +104,19 @@ impl ServiceRegistry {
                 }
             }
         }
-        let watch_exists: bool = self.connection.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='service_watch')", [], |row| row.get(0))?;
-        if watch_exists {
-            let saved: Option<(Vec<u8>, bool)> = self.connection.query_row(
+        let saved: Option<(Vec<u8>, bool)> = self
+            .connection
+            .query_row(
                 "SELECT substr(roots,1,98305),roots_observed FROM service_watch WHERE project=?1",
-                [binding.to_string()], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
-            if let Some((bytes, observed)) = saved {
-                for root in roots(&bytes)? {
-                    selected.insert(root);
-                }
-                complete |= observed && !catalog_incomplete;
+                [binding.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((bytes, observed)) = saved {
+            for root in roots(&bytes)? {
+                selected.insert(root);
             }
+            complete |= observed && !catalog_incomplete;
         }
         ensure!(
             complete,
@@ -205,6 +136,28 @@ impl ServiceRegistry {
             backend=CASE WHEN enabled=1 THEN 'periodic_fallback' ELSE 'disabled' END,
             failure=CASE WHEN failure='metadata_unavailable' THEN failure WHEN enabled=1 THEN 'backend_unavailable' ELSE NULL END,
             observed_ms=NULL",[])?;
+        Ok(())
+    }
+    /// Native watching has stopped until the service restarts: the restart
+    /// limit was reached, or no further adapter may be created. Every enabled
+    /// folder, or only `project`, records that with the time of the stop. The
+    /// backend `disabled` of an enabled folder means this and nothing else; the
+    /// reason replaces whatever was stored before. The last completed check
+    /// stays as it is.
+    pub fn record_native_watch_stopped(
+        &mut self,
+        project: Option<ProjectBinding>,
+        stopped_ms: u64,
+    ) -> Result<()> {
+        self.connection.execute(
+            "UPDATE service_watch SET native_roots=0,backend='disabled',
+                failure='backend_unavailable',observed_ms=?1
+             WHERE enabled=1 AND (?2 IS NULL OR project=?2)",
+            params![
+                i64::try_from(stopped_ms)?,
+                project.map(|project| project.to_string())
+            ],
+        )?;
         Ok(())
     }
     /// A bounded rotating roster, not one atomic multi-page snapshot.
@@ -275,56 +228,6 @@ impl ServiceRegistry {
         .collect()
     }
 
-    /// Bounded metadata hint for an existing running vector grant. This does not
-    /// admit work or consume a source retry, and never reads source/index files.
-    pub fn source_yield_requested(
-        &self,
-        project: ProjectBinding,
-        active_job: Sha256Digest,
-        now_ms: u64,
-    ) -> Result<bool> {
-        let active = self.job(active_job)?;
-        ensure!(
-            active.project == project,
-            "source yield observation does not match project work"
-        );
-        // Supervisor ownership can briefly outlive a completed job or precede
-        // its worker claim. Those normal transitions are not metadata failures.
-        if active.state != airk_core::service::JobState::Running
-            || active.kind != airk_core::service::JobKind::Vectors
-        {
-            return Ok(false);
-        }
-        if automatic_source_candidate(&self.connection, project, now_ms, Some(active_job))?
-            .is_some()
-        {
-            return Ok(true);
-        }
-        // Respect the same pending ordering, pause and recovery rules as actual
-        // worker admission. Explicit source work remains eligible with watch off.
-        if let Some(next) = self.next_pending_job(project)? {
-            if self.cancellation_requested(next.id)? {
-                return Ok(false);
-            }
-            return Ok(self.connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM service_job_source s JOIN service_jobs j ON j.id=s.job JOIN projects p ON p.binding=j.project WHERE s.job=?1 AND p.registered=1)",
-                [next.id.to_string()],
-                |row| row.get(0),
-            )?);
-        }
-        // A partial/manual source pass may have saved its continuation without a
-        // public job. Preserve that intent and give it the same priority as preview.
-        Ok(self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM service_background b JOIN projects p ON p.binding=b.project WHERE b.project=?1 AND b.source_pending=1 AND p.registered=1 AND p.paused=0
-                AND NOT EXISTS(SELECT 1 FROM service_jobs busy WHERE busy.project=b.project AND busy.id<>?2 AND busy.state IN('pending','running')
-                    AND NOT (busy.state='pending' AND busy.kind='vectors')
-                    AND NOT EXISTS(SELECT 1 FROM service_background_audit a WHERE a.job=busy.id AND a.manual=0 AND busy.state='pending')
-                    AND NOT EXISTS(SELECT 1 FROM service_job_recovery r WHERE r.job=busy.id AND r.waiting=1 AND busy.kind='model_setup')))",
-            params![project.to_string(), active_job.to_string()],
-            |row| row.get(0),
-        )?)
-    }
-
     pub fn watch(&self, project: ProjectBinding) -> Result<WatchProject> {
         let registered = self.get(project)?;
         let row=self.connection.query_row("SELECT enabled,requested,indexed,configuration_epoch,substr(roots,1,98305),roots_observed,native_roots,backend,failure,observed_ms,last_reconciled_ms,attempts,blocked_revision FROM service_watch WHERE project=?1",
@@ -368,13 +271,9 @@ impl ServiceRegistry {
             });
         };
         let additional_roots = roots(&bytes)?;
-        let traversal = if self.watch_traversal_state {
-            self.connection.query_row(
+        let traversal = self.connection.query_row(
             "SELECT substr(observation,1,8193),observed_ms FROM service_watch_traversal WHERE project=?1 AND configuration_epoch=?2",
-            params![project.to_string(),epoch], |row| Ok((row.get::<_,Vec<u8>>(0)?,row.get::<_,i64>(1)?))).optional()?
-        } else {
-            None
-        };
+            params![project.to_string(),epoch], |row| Ok((row.get::<_,Vec<u8>>(0)?,row.get::<_,i64>(1)?))).optional()?;
         let traversal = traversal
             .map(|(bytes, time)| -> Result<_> {
                 ensure!(bytes.len() <= 8192, "oversized watch traversal observation");
