@@ -1,8 +1,8 @@
 {
   "schema": "airk.help.manifest/1",
   "catalogVersion": 1,
-  "productVersion": "1.9.206",
-  "extensionVersion": "1.9.206",
+  "productVersion": "1.9.207",
+  "extensionVersion": "1.9.207",
   "channel": null,
   "topics": [
     {
@@ -5174,6 +5174,6 @@
         "title": "Start, stop and check the service"
       }
     ],
-    "version": "1.9.206"
+    "version": "1.9.207"
   }
 }
