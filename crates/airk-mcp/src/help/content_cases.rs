@@ -281,6 +281,7 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
                 "./rk open",
                 "Approve source folders in **Admin**",
                 "Unblock-File -LiteralPath",
+                r#"icacls $destination /inheritance:r /grant:r "${env:USERDOMAIN}\${env:USERNAME}:(OI)(CI)F""#,
                 "Expand-Archive -LiteralPath",
                 "mkdir -m 700",
                 "airk: alternate streams require manual recovery",

@@ -31,14 +31,16 @@ Removing the extension leaves the AIRK service, the airk command and your data i
 
 Extract the whole ZIP into a new folder under your user profile on Windows or your home folder on Linux and macOS. A private folder gives you write access and keeps other user accounts out. Use a real folder path and keep the extracted files together. If you use a temporary location on macOS, use /private/tmp instead of /tmp. On Windows, folders at the top of a drive, such as D:\AIRK, often inherit shared access.
 
-On Windows, open PowerShell in the folder with the downloaded ZIP. The commands use local app data as the parent. If it is shared, set $parent to a private folder in your profile. Unblock the ZIP before extracting it.
+On Windows, open PowerShell in the folder with the downloaded ZIP. The icacls step removes inherited access from the new folder and gives your account full control. If the destination already exists, choose a new name.
 
 ```
 $zip = 'airk-@VERSION@-x86_64-pc-windows-msvc-portable.zip'
-$parent = $env:LOCALAPPDATA
-$destination = Join-Path $parent 'airk-portable-@VERSION@'
+$destination = Join-Path $env:LOCALAPPDATA 'AIRK Portable @VERSION@'
 if (Test-Path -LiteralPath $destination) { throw 'Choose a new destination folder.' }
 Unblock-File -LiteralPath $zip
+New-Item -ItemType Directory -Path $destination -ErrorAction Stop | Out-Null
+icacls $destination /inheritance:r /grant:r "${env:USERDOMAIN}\${env:USERNAME}:(OI)(CI)F"
+if ($LASTEXITCODE -ne 0) { throw 'Could not make the destination private.' }
 Expand-Archive -LiteralPath $zip -DestinationPath $destination
 Set-Location -LiteralPath $destination
 .\rk.cmd open
@@ -55,7 +57,7 @@ mkdir -m 700 "$destination" &&
   ./rk open
 ```
 
-If Windows reports "airk: alternate streams require manual recovery", unblock the downloaded ZIP and extract it again into a new folder. If AIRK reports "airk: private object grants foreign access", extract into a new private folder under your own profile. On Linux or macOS, create the destination with mkdir -m 700 as above.
+If Windows reports "airk: alternate streams require manual recovery", unblock the downloaded ZIP and extract it again into a new folder. If AIRK reports "airk: private object grants foreign access", choose a new destination and run the icacls step before extracting on Windows. On Linux or macOS, create the destination with mkdir -m 700 as above.
 
 Approve each source folder in Admin. The copy keeps its indexes, settings and logs in .airk-portable. If another AIRK copy is running, stop it from its own Admin before opening this one.
 
