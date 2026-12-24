@@ -18,8 +18,8 @@ use airk_core::{
     personal_skills::{
         SkillAction, SkillApply, SkillClient, SkillCompare, SkillComparison, SkillDestination,
         SkillFileState, SkillFolder, SkillFolderSource, SkillInventory, SkillOperation,
-        SkillOutcome, SkillOutcomeRow, SkillPlan, SkillPrecedence, SkillReason, SkillRefusal,
-        SkillResult, SkillReview, SkillRow, SkillSelection, SkillState,
+        SkillOutcome, SkillOutcomeRow, SkillPlan, SkillReason, SkillRefusal, SkillResult,
+        SkillReview, SkillRow, SkillSelection, SkillState,
     },
     skill_catalog::{Skill, SkillCatalog, catalog},
 };
@@ -670,14 +670,6 @@ fn destination_text(folder: &SkillDestination) -> String {
             others.join(", ")
         ),
     };
-    for path in &folder.not_checked {
-        let _ = writeln!(
-            text,
-            "Not checked    {}. {} reads this folder too, and a second copy can be there.",
-            shown_place(path),
-            folder.client.label()
-        );
-    }
     text
 }
 
@@ -749,23 +741,6 @@ fn comparison_text(found: &SkillComparison) -> String {
     text
 }
 
-fn other_copies(client: SkillClient, rows: &[&SkillRow]) -> String {
-    let mut text = String::new();
-    for copy in rows.iter().flat_map(|row| &row.other_copies) {
-        let wins = match copy.wins {
-            SkillPrecedence::This => {
-                format!("{} uses the copy in the folder above", client.label())
-            }
-            SkillPrecedence::Other => format!("{} uses that copy instead", client.label()),
-            SkillPrecedence::Unknown => {
-                format!("{} does not say which copy it uses", client.label())
-            }
-        };
-        let _ = writeln!(text, "Second copy    {}. {wins}.", shown_place(&copy.path));
-    }
-    text
-}
-
 fn inventory_text(found: &SkillInventory) -> String {
     let mut text = format!("AIRK {}\n", found.release) + &destination_text(&found.destination);
     text.push('\n');
@@ -774,10 +749,6 @@ fn inventory_text(found: &SkillInventory) -> String {
     }
     text.push('\n');
     let client = found.destination.client;
-    text.push_str(&other_copies(
-        client,
-        &found.skills.iter().collect::<Vec<_>>(),
-    ));
     text.push_str(&left_text(found.running, &found.left_behind));
     text.push_str(&discovery(client));
     text
@@ -847,11 +818,6 @@ fn review_text(review: &SkillReview) -> String {
     for skill in of(SkillPlan::Kept) {
         text.push_str(&kept(review.action, skill));
     }
-    let changed: Vec<_> = [SkillPlan::Install, SkillPlan::Update, SkillPlan::Remove]
-        .into_iter()
-        .flat_map(of)
-        .collect();
-    text.push_str(&other_copies(review.destination.client, &changed));
     let verb = match review.action {
         SkillAction::Install => "Install",
         SkillAction::Update => "Update",

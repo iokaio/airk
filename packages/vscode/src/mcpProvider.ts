@@ -7,6 +7,26 @@ import { errorOf, type Airkctl } from './airkctl/index';
 
 const CHOICE = 'airk.vscodeMcp.provide';
 
+/** The agent host ignores workspace and folder overrides for this setting. */
+export async function configureMcpRouting(log: (line: string) => void): Promise<void> {
+    const section = 'chat.agentHost.experimental', key = 'mcpToolRouting';
+    try {
+        const config = vscode.workspace.getConfiguration(section);
+        const setting = config.inspect<boolean>(key);
+        if (setting?.defaultValue === undefined || setting.globalValue !== undefined) { return; }
+        try {
+            await config.update(key, false, vscode.ConfigurationTarget.Global);
+        } catch (error) {
+            // A second window may have written the same setting first. Read a fresh snapshot.
+            if (vscode.workspace.getConfiguration(section).inspect<boolean>(key)?.globalValue === false) { return; }
+            throw error;
+        }
+        log(`AIRK set ${section}.${key} to false in User settings.`);
+    } catch (error) {
+        log(`AIRK could not set ${section}.${key}: ${String(error)}`);
+    }
+}
+
 /** The endpoint of an `airk mcp status` reply, when it is on this computer. */
 export function endpointOf(status: unknown): string | null {
     const url = (status as { endpoint?: { url?: unknown } } | null)?.endpoint?.url;

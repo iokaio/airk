@@ -154,15 +154,12 @@ export const stateSentence = (row: Row): string => { const words = stateText(row
 export const keptText = (action: Action, row: Row): string => stateText(row) + (action === 'install' && row.state === 'older' ? '. An update replaces it' : '');
 
 /** Why the folder is where it is, and who else reads it. */
-export function folderFacts({ client, shared, chosen_by, exists, readers, not_checked }: Destination): string[] {
-  const { label } = CLIENTS[client], others = readers.filter(reader => reader !== client).map(reader => CLIENTS[reader].label);
+export function folderFacts({ client, shared, chosen_by, exists, readers }: Destination): string[] {
+  const others = readers.filter(reader => reader !== client).map(reader => CLIENTS[reader].label);
   return [
     ...exists ? [] : ['This folder does not exist yet.'],
     ...chosen_by === 'default' ? [] : [`${chosen_by} names this folder.`],
     others.length > 0 ? `Also read by ${others.join(', ')}. Other programs may read it too.` : 'Other programs may read this folder too.',
     ...client === 'codex' && shared ? ['Codex always uses this shared folder.'] : [],
-    ...not_checked.map(other => `${label} also reads ${visibleText(other)}. AIRK did not look there, and a second copy can be in it.`),
   ];
 }
-export const otherCopies = (client: SkillClient, rows: readonly Row[]): string[] => rows.flatMap(row => row.other_copies.map(copy =>
-  `${titleOf(row.name)} is also in ${visibleText(copy.path)}. ${CLIENTS[client].label} ${copy.wins === 'this' ? 'uses the copy in the folder above' : copy.wins === 'other' ? 'uses that copy instead' : 'does not say which copy it uses'}.`));

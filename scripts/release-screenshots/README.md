@@ -21,7 +21,7 @@ Supply the verified human shell, Node, Playwright Chromium in `AIRK_BROWSER`, th
 $env:AIRK_BROWSER = $chromium
 $fictionalDirectory = 'D:\airkinstallers\payout-demo'
 $capture = @(
-  '--version', '1.10.1', '--airk', $airk, '--disposable-install-id', $fixtureInstallId,
+  '--version', '1.10.2', '--airk', $airk, '--disposable-install-id', $fixtureInstallId,
   '--sign-in-airk', $debugClient, '--vsix', $vsix, '--vsix-sha256', $vsixSha256, '--editor', $code,
   '--directory', $runDirectory, '--fixture-directory', $fictionalDirectory, '--output', $proposedImages
 )

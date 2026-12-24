@@ -56,6 +56,8 @@ In Management, open **Agent setup**, or run **AIRK: Open Agent Setup**. Select a
 
 GitHub Copilot in VS Code can use AIRK without a configuration file. **AIRK: VS Code and Copilot MCP Server** turns the entry on or off for a workspace. See [agent setup](agent-integration.md).
 
+When it starts, the extension sets `chat.agentHost.experimental.mcpToolRouting` to `false` in User settings if VS Code supports it and you haven’t set it yourself. This lets agents see tools directly for all MCP servers in chats you start afterwards, without a restart. An open chat keeps the placeholder that says the server is unavailable. Set the value to `true` to keep VS Code’s own behavior. The setting can sync to other computers and stays after you remove AIRK.
+
 ## Settings
 
 | Setting | Effect |

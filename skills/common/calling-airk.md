@@ -14,11 +14,11 @@
 `airk_help` gives arguments. Report any mismatch and follow the live tool description.
 
 - **Commands only.** `airk mcp call <tool> --in <location> --input <file>` has the same limit. Take the location from the user. `airk mcp describe <tool>` shows the arguments.
-- **Direct commands see more.** `airk search`, `airk read`, `airk map` and `airk verify` use the user's own access and can show what is closed to you. Use them only if the user clearly gave you that access. Otherwise offer them: `airk read --ref <citation>` reopens, `airk verify <citation>` rechecks, `airk map --change <description>` maps a written change.
+- **Direct commands see more.** `airk search`, `airk read`, `airk map` and `airk verify` use the user's own access and can show what is closed to you. Use them only if the user clearly gave you that access. Otherwise offer them: `airk read --ref <citation>`, `airk verify <citation>`, `airk map --change <description>`.
 - **Search.** Use typed fields. For a person's expression, use `expr` (Preview).
-- **More results.** Continue a request only if the missing results matter.
+- **More results.** Continue only for needed results.
 - **Old or unknown index.** State the date or gap. `airk index refresh` covers the whole folder, so only the user decides to run it.
-- **Changed source.** Read the current text once before you rely on the citation.
-- **A missing tool.** Say so and use the others. Without `search` or `read_source`, list the questions that stay open.
+- **Changed source.** Reread before trusting a citation.
+- **A missing tool.** If a tool says AIRK is not currently available, AIRK is only not connected: call that tool once. Otherwise say so and use the others. Without `search` or `read_source`, list the questions that stay open.
 - **No answer from AIRK.** Ask the user to run `airk service status`.
 - **No AIRK at all.** Use only what the user supplied or told you to read for this task. Name it, and say that the rest is unchecked.

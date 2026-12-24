@@ -4,13 +4,13 @@ The maintainer nominates one exact source commit for a release.
 Qualify the source locally, merge it through the protected
 checks, rehearse on the exact main commit and publish the approved signed
 assembly. Keep main at the nominated SHA for both dispatches. A newer main
-commit needs its own qualification and rehearsal. [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) · [CI and builds](ci-and-builds.md) · [1.10.1 release notes](../releases/release-1.10.1.md)
+commit needs its own qualification and rehearsal. [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) · [CI and builds](ci-and-builds.md) · [1.10.2 release notes](../releases/release-1.10.2.md)
 
 ## Versioned GitHub Releases
 
 1. Complete local Windows, WSL, Mac Neo, installed and manual qualification.
    Check the synchronized source version with
-   `python scripts/release-version.py check --expected 1.10.1`. The source must include the reviewed product
+   `python scripts/release-version.py check --expected 1.10.2`. The source must include the reviewed product
    screenshots required by release preflight. Record the full 40-character
    SHA on protected main after its free checks pass.
 2. Dispatch **GitHub release** from **main** with that `candidate_sha` and
@@ -151,7 +151,7 @@ and channel recorded by that assembly. An authorized maintainer can first
 stage and verify the four target VSIXs without publishing.
 
 ```sh
-gh workflow run extension-release.yml --ref main -f version=1.10.1 -f channel=stable -f signed_run_id="$REHEARSAL_ID" -f publish=false
+gh workflow run extension-release.yml --ref main -f version=1.10.2 -f channel=stable -f signed_run_id="$REHEARSAL_ID" -f publish=false
 ```
 
 After GitHub publication, use the same inputs with `-f publish=true` when

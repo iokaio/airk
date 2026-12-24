@@ -1,6 +1,6 @@
 # AIRK: Local Search for Coding Agents
 
-AIRK 1.10.1 indexes folders you approve and finds cited passages in code and documents. Indexing and search run on your computer, without a cloud service or API key.
+AIRK 1.10.2 indexes folders you approve and finds cited passages in code and documents. Indexing and search run on your computer, without a cloud service or API key.
 
 ## Set up AIRK
 
@@ -17,7 +17,7 @@ To use AIRK without VS Code, choose a standalone installer or portable ZIP from 
 
 ## Install the VS Code extension from a VSIX
 
-For an offline installation, get the 1.10.1 VSIX for your platform. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the file. Continue with **Set up AIRK**.
+For an offline installation, get the 1.10.2 VSIX for your platform. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the file. Continue with **Set up AIRK**.
 
 ## Upgrade from AIRK 1.9
 
@@ -50,6 +50,8 @@ Results carry the indexed revision and citations back to the source. Open **Deta
 **Agent setup** lets you review and test the MCP entry for Claude Code, Codex, GitHub Copilot, Grok or Google Antigravity, and manage optional skills. Open it with **AIRK: Open Agent Setup**. Start agents in their own clients. When an agent reads evidence, its provider’s privacy rules apply.
 
 GitHub Copilot can use the extension’s MCP server in VS Code. Use **AIRK: VS Code and Copilot MCP Server** to change workspace registration. Set `airk.mcp.registrationEnabled` to false to disable registration.
+
+When it starts, the extension sets `chat.agentHost.experimental.mcpToolRouting` to `false` in User settings if VS Code supports it and you haven’t set it yourself. This lets agents see tools directly for all MCP servers in chats you start afterwards, without a restart. An open chat keeps the placeholder that says the server is unavailable. Set the value to `true` to keep VS Code’s own behavior. The setting can sync to other computers and stays after you remove AIRK.
 
 ## Files and appearance
 

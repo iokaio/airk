@@ -1,8 +1,8 @@
 {
   "schema": "airk.help.manifest/1",
   "catalogVersion": 1,
-  "productVersion": "1.10.1",
-  "extensionVersion": "1.10.1",
+  "productVersion": "1.10.2",
+  "extensionVersion": "1.10.2",
   "channel": null,
   "topics": [
     {
@@ -1216,7 +1216,7 @@
         "ts-agent-no-tools"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# My agent shows no AIRK tools\n\n1. Check that the service runs: `airk service status`. A saved connection does not start it.\n2. Check the connection: `airk mcp status`. If your client is not listed, connect it: `airk help agents`.\n3. Reload the client. Most clients read their tool list only when they start.\n4. Accept the client's question about AIRK. Until then it hides the tools.\n5. Connect again if the address changed: `airk mcp connect codex --in group:Payments`.\n\nIf the tools are there but reads are refused, check the client's start location and **Available to AI agents** in Admin. See `airk help sharing`.\n\n### A disconnected drive can block agent reads\n\nIf AIRK cannot reach a folder you added, or a network folder is withheld from agents, AIRK can refuse agent reads across the library. To protect private files, AIRK blocks those reads when it cannot prove the folders do not overlap. You can still search your other folders yourself.\n\nReconnect the network folder or plug the drive back in. If a network folder needs to stay private, or you no longer need the folder in AIRK, remove it from AIRK. This leaves your files on disk."
+      "body": "# My agent shows no AIRK tools\n\n1. Check that the service runs: `airk service status`. A saved connection does not start it.\n2. Check the connection: `airk mcp status`. If your client is not listed, connect it: `airk help agents`.\n3. Reload the client. Most clients read their tool list only when they start.\n4. Accept the client's question about AIRK. Until then it hides the tools.\n5. Connect again if the address changed: `airk mcp connect codex --in group:Payments`.\n\n### An agent says AIRK is not currently available\n\nVS Code can give an agent one route tool for each MCP server in place of the server's tools. Its text says the server is not currently available. AIRK is then only not connected yet: the agent calls that tool once and then uses AIRK's tools. The AIRK extension sets `chat.agentHost.experimental.mcpToolRouting` to `false` in your user settings, so new chats list the tools directly. Set it to `true` to keep VS Code's own behavior.\n\nIf the tools are there but reads are refused, check the client's start location and **Available to AI agents** in Admin. See `airk help sharing`.\n\n### A disconnected drive can block agent reads\n\nIf AIRK cannot reach a folder you added, or a network folder is withheld from agents, AIRK can refuse agent reads across the library. To protect private files, AIRK blocks those reads when it cannot prove the folders do not overlap. You can still search your other folders yourself.\n\nReconnect the network folder or plug the drive back in. If a network folder needs to stay private, or you no longer need the folder in AIRK, remove it from AIRK. This leaves your files on disk."
     },
     {
       "id": "service",
@@ -1435,7 +1435,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Describe the project: components, entry points, stack, interfaces, dependencies, deployment, tests and guidance, each claim with its source. Start with brief=true. focus=locations lists what you may read.",
+      "description": "Describe the project: components, entry points, stack, interfaces, dependencies, deployment, tests and guidance, each claim with its source. Start with brief=true. focus=locations lists what you may read. If a route or connect tool says AIRK is not currently available, AIRK is only not connected yet, so when you need it call that tool once and then use AIRK's tools.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -2081,7 +2081,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Describe the project: components, entry points, stack, interfaces, dependencies, deployment, tests and guidance, each claim with its source. Start with brief=true. focus=locations lists what you may read.",
+      "description": "Describe the project: components, entry points, stack, interfaces, dependencies, deployment, tests and guidance, each claim with its source. Start with brief=true. focus=locations lists what you may read. If a route or connect tool says AIRK is not currently available, AIRK is only not connected yet, so when you need it call that tool once and then use AIRK's tools.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -2908,7 +2908,7 @@
           "openWorldHint": false,
           "readOnlyHint": true
         },
-        "description": "Describe the project: components, entry points, stack, interfaces, dependencies, deployment, tests and guidance, each claim with its source. Start with brief=true. focus=locations lists what you may read.",
+        "description": "Describe the project: components, entry points, stack, interfaces, dependencies, deployment, tests and guidance, each claim with its source. Start with brief=true. focus=locations lists what you may read. If a route or connect tool says AIRK is not currently available, AIRK is only not connected yet, so when you need it call that tool once and then use AIRK's tools.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -4279,7 +4279,7 @@
           "openWorldHint": false,
           "readOnlyHint": true
         },
-        "description": "Describe the project: components, entry points, stack, interfaces, dependencies, deployment, tests and guidance, each claim with its source. Start with brief=true. focus=locations lists what you may read.",
+        "description": "Describe the project: components, entry points, stack, interfaces, dependencies, deployment, tests and guidance, each claim with its source. Start with brief=true. focus=locations lists what you may read. If a route or connect tool says AIRK is not currently available, AIRK is only not connected yet, so when you need it call that tool once and then use AIRK's tools.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -5177,7 +5177,7 @@
       },
       {
         "id": "ts-agent-no-tools",
-        "text": "1. Check that the service runs: `airk service status`. A saved connection does not start it.\n2. Check the connection: `airk mcp status`. If your client is not listed, connect it: `airk help agents`.\n3. Reload the client. Most clients read their tool list only when they start.\n4. Accept the client's question about AIRK. Until then it hides the tools.\n5. Connect again if the address changed: `airk mcp connect codex --in group:Payments`.\n\nIf the tools are there but reads are refused, check the client's start location and **Available to AI agents** in Admin. See `airk help sharing`.\n\n### A disconnected drive can block agent reads\n\nIf AIRK cannot reach a folder you added, or a network folder is withheld from agents, AIRK can refuse agent reads across the library. To protect private files, AIRK blocks those reads when it cannot prove the folders do not overlap. You can still search your other folders yourself.\n\nReconnect the network folder or plug the drive back in. If a network folder needs to stay private, or you no longer need the folder in AIRK, remove it from AIRK. This leaves your files on disk.",
+        "text": "1. Check that the service runs: `airk service status`. A saved connection does not start it.\n2. Check the connection: `airk mcp status`. If your client is not listed, connect it: `airk help agents`.\n3. Reload the client. Most clients read their tool list only when they start.\n4. Accept the client's question about AIRK. Until then it hides the tools.\n5. Connect again if the address changed: `airk mcp connect codex --in group:Payments`.\n\n### An agent says AIRK is not currently available\n\nVS Code can give an agent one route tool for each MCP server in place of the server's tools. Its text says the server is not currently available. AIRK is then only not connected yet: the agent calls that tool once and then uses AIRK's tools. The AIRK extension sets `chat.agentHost.experimental.mcpToolRouting` to `false` in your user settings, so new chats list the tools directly. Set it to `true` to keep VS Code's own behavior.\n\nIf the tools are there but reads are refused, check the client's start location and **Available to AI agents** in Admin. See `airk help sharing`.\n\n### A disconnected drive can block agent reads\n\nIf AIRK cannot reach a folder you added, or a network folder is withheld from agents, AIRK can refuse agent reads across the library. To protect private files, AIRK blocks those reads when it cannot prove the folders do not overlap. You can still search your other folders yourself.\n\nReconnect the network folder or plug the drive back in. If a network folder needs to stay private, or you no longer need the folder in AIRK, remove it from AIRK. This leaves your files on disk.",
         "title": "My agent shows no AIRK tools"
       },
       {
@@ -5186,6 +5186,6 @@
         "title": "Start, stop and check the service"
       }
     ],
-    "version": "1.10.1"
+    "version": "1.10.2"
   }
 }

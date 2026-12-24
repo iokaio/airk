@@ -11,7 +11,7 @@ import { Link, type Go } from '../navigation';
 import { GROUPS, RECOMMENDED, SKILLS, skillOf } from '../skillCatalog';
 import { LIST, type View } from './AdminPage';
 import { Button, Command, CopyButton, Notice, Pill, plural, ReviewOf, Trouble, useRead, type Tone } from './parts';
-import { changing, CLIENTS, command, compareSkill, folderFacts, keptText, listSkills, otherCopies, previewSkills, stateSentence, stateText, skillUncertainty, titleOf, titlesOf, totals, verifiedWrite, verifiedWrites, writes,
+import { changing, CLIENTS, command, compareSkill, folderFacts, keptText, listSkills, previewSkills, stateSentence, stateText, skillUncertainty, titleOf, titlesOf, totals, verifiedWrite, verifiedWrites, writes,
   type Action, type Ended, type Folder, type Row, type SkillComparison, type SkillInventory, type SkillOperation, type SkillReview, type SkillsView } from './skills';
 
 type Show = (view: View) => void;
@@ -21,11 +21,9 @@ const reviewing = (folder: Folder, action: Action, selection: SkillOperation['se
 
 /** What a person must know about the folder besides its skills. */
 function FolderNotices({ found }: { found: SkillInventory }): JSX.Element {
-  const copies = otherCopies(found.destination.client, found.skills);
   return <>
     {found.running && <Notice>Another AIRK program is changing skills now. List them again when it has finished.</Notice>}
     <LeftBehind paths={found.left_behind} running={found.running} />
-    {copies.length > 0 && <Notice>{copies.map(line => <p key={line}>{line}</p>)}</Notice>}
   </>;
 }
 /** While another program works, a path can be the one that it uses. */
@@ -163,7 +161,6 @@ function Proposal({ review, folder, edit }: { review: SkillReview; folder: Folde
   const kept = of('kept'), groups = GROUPS.map(group => ({ ...group, own: changes.filter(({ skill }) => group.skills.some(item => item.name === skill.name)) })).filter(group => group.own.length > 0);
   const others = changes.filter(({ skill }) => !skillOf(skill.name)).map(({ skill }) => skill.name);
   const lines: readonly [string, readonly Row[]][] = [['Install', of('install')], ['Update', of('update')], ['Remove', of('remove')], [action === 'remove' ? 'Not there' : 'Already current', of('unchanged')]];
-  const copies = otherCopies(destination.client, [...of('install'), ...of('update'), ...of('remove')]);
   return <>
     <p class="muted">Only the changes listed here are made in your personal folder. <Pill tone="quiet">AIRK {review.release}</Pill></p>
     <div class="card"><div class="card-row"><Icon name="folder" size={24} /><div class="grow"><p class="mono" data-skill-folder>{visibleText(destination.path)}</p>{folderFacts(destination).map(line => <p key={line} class="muted">{line}</p>)}</div>
@@ -176,7 +173,6 @@ function Proposal({ review, folder, edit }: { review: SkillReview; folder: Folde
         <ul class="lines">{lines.filter(([, rows]) => rows.length > 0).map(([word, rows]) => <li key={word}><div class="grow"><strong>{word}</strong><p class="muted">{titlesOf(rows.map(row => row.name))}</p></div><strong>{rows.length}</strong></li>)}
           {kept.length > 0 && <li><div class="grow"><strong>Left alone</strong><p class="muted">AIRK does not touch them.</p></div><strong>{kept.length}</strong></li>}</ul>
         {kept.map(row => <Kept key={row.name} folder={folder} row={row} why={keptText(action, row)} />)}</section></div>
-    {copies.length > 0 && <Notice>{copies.map(line => <p key={line}>{line}</p>)}</Notice>}
     <LeftBehind paths={review.left_behind} />
     <p class="muted">{action === 'remove' ? 'AIRK removes only copies that it installed and nobody changed.' : 'The files are part of the installed AIRK. Nothing is downloaded.'} MCP access and your project files stay unchanged.</p>
   </>;

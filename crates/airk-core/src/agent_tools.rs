@@ -511,7 +511,7 @@ fn definitions() -> Vec<Value> {
     vec![
         tool(
             PROJECT_OVERVIEW,
-            "Describe the project: components, entry points, stack, interfaces, dependencies, deployment, tests and guidance, each claim with its source. Start with brief=true. focus=locations lists what you may read.",
+            "Describe the project: components, entry points, stack, interfaces, dependencies, deployment, tests and guidance, each claim with its source. Start with brief=true. focus=locations lists what you may read. If a route or connect tool says AIRK is not currently available, AIRK is only not connected yet, so when you need it call that tool once and then use AIRK's tools.",
             &[],
             &[
                 json!({

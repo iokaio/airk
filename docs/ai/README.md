@@ -2,7 +2,7 @@
 
 You are an AI agent that has been pointed at this repository. Read this page first. It orients you in five short documents, then sends you to the authoritative sources. These pages summarize and link; they do not replace the contracts, plans and code they cite. Where a page here disagrees with a linked owner, the owner is right.
 
-**Snapshot.** These pages describe AIRK 1.10.1 Trim in this checkout. See the [1.10.1 release notes](../releases/release-1.10.1.md) and the [current assignment](../campaigns/agent-current-work.md).
+**Snapshot.** These pages describe AIRK 1.10.2 Trim in this checkout. See the [1.10.2 release notes](../releases/release-1.10.2.md) and the [current assignment](../campaigns/agent-current-work.md).
 
 ## What AIRK is, in one paragraph
 
