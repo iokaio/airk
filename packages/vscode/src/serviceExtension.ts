@@ -435,7 +435,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
             if (event.affectsConfiguration('airk.mcp')) { window.mcp.refresh(); }
             if (event.affectsConfiguration('airk.appearance')) { window.changed(); }
         }));
-    await configureMcpRouting(line => window.log(line));
+    void configureMcpRouting(line => window.log(line));
     const ready = window.start().catch(error => { window.log(`AIRK discovery: ${errorOf(error).code}`); });
     return {
         getServerDefinitions: async () => { await ready; return window.mcp.definitions(); },

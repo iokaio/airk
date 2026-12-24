@@ -51,21 +51,54 @@ test('activation turns off unconfigured MCP routing globally and logs the change
     assert.deepEqual(vscode.messages, []);
 });
 
-for (const choice of ['unknown', 'false', 'true', 'workspace', 'folder']) {
+for (const choice of ['unknown', 'false', 'true']) {
     test(`activation leaves MCP routing alone: ${choice}`, async t => {
         const { vscode } = await opened(t, { trusted: false, configure(host) {
-            if (choice !== 'unknown') { host.defaults.set(ROUTING, true); }
-            if (choice === 'true' || choice === 'false') { host.settings.set(ROUTING, choice === 'true'); }
-            if (choice === 'workspace') { host.workspaceSettings.set(ROUTING, false); }
-            if (choice === 'folder') {
-                host.workspace.workspaceFolders = ['first', 'second'].map(name => ({ uri: host.Uri.file(name) }));
-                host.folderSettings.set('second', new Map([[ROUTING, true]]));
+            if (choice !== 'unknown') {
+                host.defaults.set(ROUTING, true);
+                host.settings.set(ROUTING, choice === 'true');
             }
         } });
         assert.deepEqual(vscode.writes, []);
         assert.deepEqual(vscode.output, []);
     });
 }
+
+for (const scope of ['workspaceSettings', 'folderSettings'] as const) {
+    test(`activation ignores MCP routing in ${scope} just as the agent host does`, async t => {
+        const { vscode } = await opened(t, { trusted: false, configure(host) {
+            host.defaults.set(ROUTING, true);
+            host[scope].set(ROUTING, scope === 'folderSettings');
+        } });
+        assert.deepEqual(vscode.writes, [{ key: ROUTING, value: false, target: vscode.ConfigurationTarget.Global }]);
+    });
+}
+
+test('the window starts while the MCP routing write is pending', async t => {
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const { vscode } = await opened(t, { trusted: false, configure(host) {
+        host.defaults.set(ROUTING, true);
+        host.beforeUpdate = () => pending;
+    } });
+    assert.equal(vscode.status.command, 'airk.manageWorkspaceTrust');
+    assert.deepEqual(vscode.writes, []);
+    finish();
+    await until(() => vscode.settings.get(ROUTING) === false);
+});
+
+test('a concurrent window that already disabled MCP routing leaves no error', async t => {
+    const { vscode } = await opened(t, { trusted: false, configure(host) {
+        host.defaults.set(ROUTING, true);
+        host.beforeUpdate = async () => {
+            host.settings.set(ROUTING, false);
+            throw new Error('Settings changed on disk');
+        };
+    } });
+    assert.equal(vscode.settings.get(ROUTING), false);
+    assert.deepEqual(vscode.output, []);
+    assert.deepEqual(vscode.messages, []);
+});
 
 test('a refused MCP routing write logs the error and leaves the window available', async t => {
     const { vscode } = await opened(t, { trusted: false, configure(host) {

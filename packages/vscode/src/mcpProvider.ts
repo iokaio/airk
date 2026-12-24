@@ -7,20 +7,20 @@ import { errorOf, type Airkctl } from './airkctl/index';
 
 const CHOICE = 'airk.vscodeMcp.provide';
 
-/** Let agents see the tools directly unless the user chose how VS Code routes them. */
+/** The agent host ignores workspace and folder overrides for this setting. */
 export async function configureMcpRouting(log: (line: string) => void): Promise<void> {
     const section = 'chat.agentHost.experimental', key = 'mcpToolRouting';
     try {
         const config = vscode.workspace.getConfiguration(section);
         const setting = config.inspect<boolean>(key);
-        if (setting?.defaultValue === undefined || setting.globalValue !== undefined
-            || setting.workspaceValue !== undefined || setting.workspaceFolderValue !== undefined) { return; }
-        // An unscoped inspection misses folder settings in a multi-root workspace.
-        for (const folder of vscode.workspace.workspaceFolders ?? []) {
-            const local = vscode.workspace.getConfiguration(section, folder.uri).inspect<boolean>(key);
-            if (local?.workspaceFolderValue !== undefined) { return; }
+        if (setting?.defaultValue === undefined || setting.globalValue !== undefined) { return; }
+        try {
+            await config.update(key, false, vscode.ConfigurationTarget.Global);
+        } catch (error) {
+            // A second window may have written the same setting first. Read a fresh snapshot.
+            if (vscode.workspace.getConfiguration(section).inspect<boolean>(key)?.globalValue === false) { return; }
+            throw error;
         }
-        await config.update(key, false, vscode.ConfigurationTarget.Global);
         log(`AIRK set ${section}.${key} to false in User settings.`);
     } catch (error) {
         log(`AIRK could not set ${section}.${key}: ${String(error)}`);

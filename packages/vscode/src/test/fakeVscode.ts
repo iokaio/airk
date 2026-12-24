@@ -68,7 +68,8 @@ export function fakeVscode() {
         refuseSettings: false,
         defaults: new Map<string, unknown>(),
         workspaceSettings: new Map<string, unknown>(),
-        folderSettings: new Map<string, Map<string, unknown>>(),
+        folderSettings: new Map<string, unknown>(),
+        beforeUpdate: undefined as (() => Promise<void>) | undefined,
         /** The choice in each notification, by its text. */
         answer: (_text: string, _choices: string[]): string | undefined => undefined,
         opened: [] as { path: string; options: any }[], external: [] as string[], clipboardText: [] as string[], written: [] as { path: string; text: string }[],
@@ -85,17 +86,18 @@ export function fakeVscode() {
         workspace: {
             isTrusted: true, name: 'fixture', workspaceFolders: undefined as { uri: Uri }[] | undefined,
             onDidChangeConfiguration: configuration.event, onDidGrantWorkspaceTrust: trust.event, onDidChangeTextDocument: edited.event, onDidSaveTextDocument: saved.event,
-            getConfiguration: (section: string, folder?: Uri) => ({
+            getConfiguration: (section: string) => ({
                 get: (key: string, fallback?: unknown) => settings.has(`${section}.${key}`) ? settings.get(`${section}.${key}`) : fallback,
                 inspect: (key: string) => {
                     const name = `${section}.${key}`;
                     return {
                         defaultValue: api.defaults.get(name), globalValue: settings.get(name),
                         workspaceValue: api.workspaceSettings.get(name),
-                        workspaceFolderValue: folder && api.folderSettings.get(folder.fsPath)?.get(name),
+                        workspaceFolderValue: api.folderSettings.get(name),
                     };
                 },
                 async update(key: string, value: unknown, target: unknown) {
+                    if (api.beforeUpdate) { await api.beforeUpdate(); }
                     if (api.refuseSettings) { throw new Error('User settings are read-only'); }
                     const name = `${section}.${key}`;
                     writes.push({ key: name, value, target });
