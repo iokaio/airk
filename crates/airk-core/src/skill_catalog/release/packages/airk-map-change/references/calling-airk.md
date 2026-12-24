@@ -13,12 +13,12 @@
 
 `airk_help` gives arguments. Report any mismatch and follow the live tool description.
 
-- **Commands only.** `airk mcp call <tool> --in <location> --input <file>` has the same limit. Use the location supplied by the user. `airk mcp describe <tool>` lists arguments.
-- **Direct commands see more.** `airk search`, `airk read`, `airk map` and `airk verify` use the user's wider access. Only use them with explicit permission. Otherwise offer them: `airk read --ref <citation>`, `airk verify <citation>`, `airk map --change <description>`.
+- **Commands only.** `airk mcp call <tool> --in <location> --input <file>` has the same limit. Take the location from the user. `airk mcp describe <tool>` shows the arguments.
+- **Direct commands see more.** `airk search`, `airk read`, `airk map` and `airk verify` use the user's own access and can show what is closed to you. Use them only if the user clearly gave you that access. Otherwise offer them: `airk read --ref <citation>`, `airk verify <citation>`, `airk map --change <description>`.
 - **Search.** Use typed fields. For a person's expression, use `expr` (Preview).
-- **More results.** Continue only if more results matter.
-- **Old or unknown index.** Report the date or gap. Only the user decides on a whole-folder `airk index refresh`.
-- **Changed source.** Reread the source before relying on a citation.
-- **A missing tool.** If a route or connect tool says AIRK is not currently available, call it once to connect, then use AIRK’s tools. Report gaps and use the rest. Without `search` or `read_source`, list open questions.
+- **More results.** Continue only for needed results.
+- **Old or unknown index.** State the date or gap. `airk index refresh` covers the whole folder, so only the user decides to run it.
+- **Changed source.** Reread before trusting a citation.
+- **A missing tool.** If a tool says AIRK is not currently available, AIRK is only not connected: call that tool once. Otherwise say so and use the others. Without `search` or `read_source`, list the questions that stay open.
 - **No answer from AIRK.** Ask the user to run `airk service status`.
-- **No AIRK at all.** If no tool connects, use only what the user supplied or told you to read for this task. Name it and flag unchecked gaps.
+- **No AIRK at all.** Use only what the user supplied or told you to read for this task. Name it, and say that the rest is unchecked.

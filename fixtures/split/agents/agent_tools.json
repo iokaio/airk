@@ -4,7 +4,7 @@
   "tools": [
     {
       "name": "project_overview",
-      "description": "Describe the project: components, entry points, stack, interfaces, dependencies, deployment, tests and guidance, each claim with its source. Start with brief=true. focus=locations lists what you may read. If a route or connect tool says AIRK is not currently available, you are not connected yet—call it once, then use AIRK’s tools.",
+      "description": "Describe the project: components, entry points, stack, interfaces, dependencies, deployment, tests and guidance, each claim with its source. Start with brief=true. focus=locations lists what you may read. If a route or connect tool says AIRK is not currently available, AIRK is only not connected yet, so when you need it call that tool once and then use AIRK's tools.",
       "inputSchema": {
         "type": "object",
         "properties": {

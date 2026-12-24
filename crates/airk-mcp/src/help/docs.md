@@ -982,15 +982,15 @@ If all of these are right, try fewer words or `--match exact` with one identifie
 action: My agent shows no AIRK tools
 words: tools missing, no tools, agent does not see airk, mcp not connected, tool not found, reload, restart client, trust prompt, connection, agent reads refused, scoped_read_unavailable, disconnected drive, network folder
 
-If a route or connect tool says AIRK is not currently available, the agent has yet to connect. Have it call that tool once, then use AIRK’s tools. In VS Code, set `chat.agentHost.experimental.mcpToolRouting` to `false` to show tools directly in new sessions for all MCP servers.
-
-If the tools still do not appear:
-
 1. Check that the service runs: `airk service status`. A saved connection does not start it.
 2. Check the connection: `airk mcp status`. If your client is not listed, connect it: `airk help agents`.
 3. Reload the client. Most clients read their tool list only when they start.
 4. Accept the client's question about AIRK. Until then it hides the tools.
 5. Connect again if the address changed: `airk mcp connect codex --in group:Payments`.
+
+### An agent says AIRK is not currently available
+
+VS Code can give an agent one route tool for each MCP server in place of the server's tools. Its text says the server is not currently available. AIRK is then only not connected yet: the agent calls that tool once and then uses AIRK's tools. The AIRK extension sets `chat.agentHost.experimental.mcpToolRouting` to `false` in your user settings, so new chats list the tools directly. Set it to `true` to keep VS Code's own behavior.
 
 If the tools are there but reads are refused, check the client's start location and **Available to AI agents** in Admin. See `airk help sharing`.
 
