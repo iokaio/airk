@@ -1,6 +1,6 @@
 # AIRK command-line guide
 
-`airk` is the command-line client for AIRK Service. Use it to add folders, build indexes, read evidence and configure MCP clients. The [CLI reference](cli-reference.md) is generated from the same parser as `airk <command> --help`. To change a command, edit the parser in `crates/airkctl/src/cli.rs`, then run `AIRK_WRITE_CLI_REFERENCE=1 cargo test -p airkctl --lib cli_reference` to regenerate the reference and review its diff.
+`airk` is the command-line client for AIRK Service. Use it to add folders, build indexes, read evidence and configure MCP clients. The [CLI reference](cli-reference.md) is generated from the same parser as `airk <command> --help`. To change a command, read the parser in `crates/airkctl/src/cli.rs` and its owner. Evidence commands turn parsed arguments into typed operations in [the native read adapter](../crates/airkctl/src/cli/reads/native.rs). The [service executor](../crates/airk-service/src/service_runtime/evidence_read.rs) owns the shared evidence path. After a parser change, run `AIRK_WRITE_CLI_REFERENCE=1 cargo test -p airkctl --lib cli_reference` to regenerate the reference and review its diff.
 
 1. Install AIRK for your platform. [Installation](product/setup/service-installation.md)
 2. Verify the installation with `airk doctor`. Add one source folder with `airk folder add <path> --name <name>` and approve the review.
@@ -65,6 +65,8 @@ or you choose no alias.
 Portable packages leave PATH unchanged. From the extracted folder, run `.\rk.cmd` on Windows or `./rk` on Linux and macOS with `open`, `doctor`, `service stop`, `skills list`, `skills show NAME` or `skills guide CLIENT`. The launcher's `--help` displays the full CLI reference. Commands outside this list need an installed AIRK. [Use the portable ZIP](../installers/guide/installation.md#use-the-portable-zip)
 
 ## Earlier CLI contracts
+
+**AIRK 1.8 and 1.9.** The command forms, fixtures and qualification below describe those releases. For current syntax use the [CLI reference](cli-reference.md).
 
 The following sections describe the command line of earlier builds. For scripts moving to 1.10, use `airk help moving-to-1-10` and the [current reference](cli-reference.md).
 

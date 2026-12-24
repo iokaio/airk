@@ -48,3 +48,6 @@ docs/archives/architecture/service/service-storage-ownership.md	1.4 to 1.8	docs/
 docs/archives/development/testing/fixture-compatibility.md	1.5 to 1.8, a test fixture record of 8 November 2026	docs/testing/guide.md	the testing guide
 docs/archives/roadmap/1.9.1/	1.9, the fixes planned for 1.9.1	docs/roadmap/README.md	the roadmap
 docs/archives/design/proposal/	1.9, the images of the interface redesign proposal	docs/design/screens/README.md	the screen gallery
+docs/archives/product/setup/service-installation.md	1.4 through 1.9, including pre-release installers	docs/product/setup/service-installation.md	installation and recovery
+docs/archives/product/interfaces/mcp.md	1.5 through 1.9 and pre-release transports	docs/product/interfaces/mcp.md	the MCP tools
+docs/archives/product/setup/agent-integration.md	1.8 and 1.9	docs/product/setup/agent-integration.md	coding-agent setup

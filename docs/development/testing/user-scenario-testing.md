@@ -1,12 +1,14 @@
 # Testing AIRK as a user
 
-Use this procedure before a release to find out whether a person can do real work with AIRK. Two AI reviewers first read the code and the test plans. One of them then uses the installed product through its real windows, and the other checks what happened. Problems become numbered issues, a separate pair fixes them, and the fixes are tested the same way.
+When the release plan calls for a user-scenario run, use this procedure to find out whether a person can do real work with AIRK. Two AI reviewers first read the code and the test plans. One of them then uses the installed product through its real windows, and the other checks what happened. Problems become numbered issues, a separate pair fixes them, and the fixes are tested the same way.
 
-The steps a tester performs are in the [scenario catalog](user-scenarios.md). Each release keeps its own run record, with its dates, builds, decisions and results. The first is the [1.9.1 run](../../archives/roadmap/1.9.1/user-test-run.md).
+The [1.9.2 scenario catalog](user-scenarios.md) is a dated example. Select the scenarios for the actual release and record the selection. Each release keeps its own run record, with its dates, builds, decisions and results. The first is the [1.9.1 run](../../archives/roadmap/1.9.1/user-test-run.md).
 
 This testing does not replace the [installed suite](integrated-suite.md). That suite checks exact data and native behavior with scripts. This one checks whether each screen makes sense, answers a person's action and leads to a finished task.
 
 ## Who does what
+
+The assignments below are from the 1.9.1 run. Choose the actual roles in the current run plan.
 
 | Role | Model in the 1.9.1 run | Does | Must not |
 | --- | --- | --- | --- |
@@ -14,7 +16,7 @@ This testing does not replace the [installed suite](integrated-suite.md). That s
 | Driver | GPT Astra, through Codex | Reviews code and plans. Operates every screen with mouse and keyboard. Records what it saw. | Edit product code, or use scripts, APIs or test hooks to get past a screen |
 | Checker | Claude Fable | Reviews code and plans. Checks each result by another route, such as the command line, a saved file or the agent's own log. Sets the verdict. | Operate the screen for the driver, or edit product code |
 | Fix pair | GPT Sol and Claude Opus, in fresh seats | Reproduces and fixes issues together, with tests | Close its own issues |
-| Agents under test | Claude Code, Codex and GitHub Copilot CLIs | Do the work that the scenarios ask for, started from AIRK or connected to it | Receive hints about expected answers |
+| Agents under test | Claude Code, Codex and GitHub Copilot CLIs | Do the work that the scenarios ask for, started in their own apps or terminals and connected to AIRK | Receive hints about expected answers |
 
 The driver and the agents under test are separate processes. Codex is both a tool the driver runs in and an agent under test, so the driver never answers for the Codex turn.
 
@@ -91,7 +93,7 @@ Real questions and edits run in `D:\code\github\munarium`. Nothing from a test i
 
 **If anything else changed,** stop all agent scenarios. Do not repair history with Git commands. Keep the evidence and tell the owner at once.
 
-`scripts/user-scenarios/` will hold the small tool that takes and compares this record. The fix pair writes and tests it during stage 2, against a disposable repository that includes a commit, a stash and a changed ignored file as known bad cases. No edit scenario runs before it works.
+Use the [project guard](../../../scripts/user-scenarios/README.md) to record, save, compare and restore the exact scenario files. Check the end state against the original record.
 
 ### Protect the owner's settings
 

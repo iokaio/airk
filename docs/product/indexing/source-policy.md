@@ -2,7 +2,11 @@
 
 In AIRK 1.10, open **Folders**, select the folder and choose **Review exclusions**. To review an exclusion in a terminal, use `airk folder edit <folder> --exclude <path>`. Pass the exact path to a file or directory in that folder. End a directory path with `/` to exclude that directory and everything below it. Apply only the reviewed change. [Folder edit](../../cli-reference.md#airk-folder-edit)
 
+An exclusion takes precedence over includes and ignore negation. If restricted ignore rules cannot be read safely, AIRK reports the affected coverage gap or refuses the source. Git worktree or commondir references at the selected root can block indexing with exclusions. Review read scope and omissions in Admin. Excluding a path does not erase original files or guarantee secure erasure of earlier copies. [Source scope contract](../../../crates/airk-ingest/src/source_scope/CONTRACT.md)
+
 ## Earlier source policy
+
+**AIRK 1.8.8 and 1.9 command and implementation record.** The source policy still applies; the 1.10 review route is above.
 
 In 1.9 permanent exclusions belong to a single index. Review an exact file or a directory subtree under its source root before applying the change. Other indexes keep their own source policies.
 

@@ -2,11 +2,13 @@
 
 ## Current baseline and independent format identity
 
-AIRK 1.9.0 upgrades compatible current-format Windows installations in place. An older schema-1 installation requires uninstall and a consented reset of verified leftovers. A supported SQLite registry converts to WAL once on a fixed local volume. Plain index format 2 requires rebuilding earlier indexes. Clients connect over plain loopback HTTP. [Upgrade and compatibility](../../releases/release-1.9.0.md#upgrade-and-compatibility)
+AIRK 1.10 upgrades compatible managed 1.10 installations in place. After removing a schema-1 installation, Setup uses fresh storage and leaves old stores in place. The supported registry uses WAL on a fixed local volume. The current plain index format and older formats are separate; rebuild from the original sources when the format cannot be used. Clients connect over plain loopback HTTP. [Upgrade and Keep rules](../setup/service-installation.md)
 
 Registry, index, source-policy and transport contracts each have their own version checks. Inspect the installed paths, format and cleanup status before reusing retained data.
 
 ### Historical 1.8.16 correction (November 2026)
+
+For comparison, the [AIRK 1.9 upgrade and compatibility record](../../releases/release-1.9.0.md#upgrade-and-compatibility) describes the earlier reset policy.
 
 The 8 November 1.8.16 baseline required fresh AIRK state and rebuilt indexes while preserving original sources. [Historical reset record](../setup/upgrade-rebuild-fallback.md)
 
@@ -20,6 +22,8 @@ strict IPC/control privacy remain distinct checks. This source correction is
 not installed-qualified; see the [1.8.16 release record](../../releases/release-1.8.16.md).
 
 ## Historical pre-baseline format naming and migration
+
+**AIRK 1.4 through 1.9 format history.**
 
 The material below records earlier supported naming and directory migration.
 It is retained historical context, not permission to reuse pre-1.8.16 indexes or
@@ -83,6 +87,8 @@ The registry keeps a minimal history of completed removals and schedules full cl
 
 ## Candidate query projection capability
 
+**AIRK 1.8 and 1.9 candidate record.**
+
 The unpublished 1.8.0 writer admits `query_projection_version: 4` to the existing current owner header before publishing optional metadata. Ordinary SQLite schema 126, service schema 140 and index-v1 stay unchanged. Compatible legacy and capability-1/2/3 headers remain readable; writers upgrade the owner marker before new projected writes. Missing projections use existing strict evidence. Older readers that reject unknown owner fields refuse the new capability rather than silently ignoring retained page ownership. `StorageFormats.query_projection_records` reports binary support, not selected-publication coverage.
 
 Current file metadata binds indexed-line scalars and optional native fact/relationship pages to the exact retained source, extraction profile and inventory metadata. Verified zero-edge files carry an explicit empty declaration instead of another resource file. Imported pages bind the exact authoritative analysis, manifest and complete source inventory. Global imported ordinals and per-path cursor ranks are separate stored values. Pages retain original fact ordinals and canonical discovery order. Preparation/budget omissions are explicit. Existing reference/replay/cleanup walks retain every declared page; the capability does not enable relaxed ordinary reads.
@@ -102,6 +108,8 @@ Projection receipt version 3 adds read-range coverage and a bounded text certifi
 The service registry holds bounded integrity-maintenance cohort state and dated retained-data audit observations. Unregistering a folder disables future audit intent, and complete removal deletes its row. Automatic audit scheduling uses this registry owner. Query authority remains a separate nonserializable native capability.
 
 ## Candidate audit receipt and native owner policy
+
+**AIRK 1.8 and 1.9 candidate record.**
 
 Projection receipt 4 adds a path-bound source-stage certificate and full recent-metadata physical coverage. Source/payload stages reuse the single pending path and preserve their actual earlier dates; compatible versions 1/2/3 recheck newly required coverage while retaining compatible prior component evidence. Each receipt keeps its separate 16-KiB ceiling, including exceptional recovery and unchanged ordinary damage history. The fixed Verify API ceiling remains 512 MiB. Production turns normally use 64 MiB; after an actual oversized refusal, a worker with the existing 768-MiB work grant can admit one exceptional 512-MiB turn. Smaller grants retain the smaller allowance and matching blocked-input identity. No source, extraction, resource or global resource limit increases.
 

@@ -22,11 +22,7 @@ python scripts/build-local-service-installer.py --runtime-dir <tested-pair> --ad
 ```
 
 The equivalent PowerShell flags are `-RuntimeDir`, `-AdminInventory` and `-Iscc`.
-This explicit mode runs no Cargo or npm command. It checks the complete canonical
-runtime against this checkout, its embedded-model cache and the sealed Admin
-inventory, then signs fresh copies and runs the existing canonical post-sign
-import, model and metadata checks before assembling the installer. The receipt
-binds the original pair metadata and images; the original pair remains unchanged.
+This mode consumes the exact tested model-free pair and sealed Admin inventory without rebuilding. It checks canonical build and install metadata, native imports and the complete staged inventory before assembling the installer. The receipt binds the input pair and the signed installer contents. The original pair remains unchanged.
 `--force-build` retains the existing full local build path. Local receipts remain
 local; the hosted standalone packager continues refusing them.
 
@@ -116,23 +112,9 @@ The workflow exposes secrets only to [the CI signing helper](../../scripts/ci-ma
 
 ### Verify the exact Mac signing certificate
 
-Both hosted Mac signing callers use the same post-sign execution gate in
-`ci-macos-sign.py`. For a schema-2 runtime, it runs the canonical embedded-model
-smoke against `runtime/AIRK.app/Contents/MacOS/airk`, then the existing private
-`check-service-install.py` lifecycle fixture against that exact signed runtime.
-The temporary keychain is deleted and its original search list restored before
-either probe; remaining signing-secret environment variables cause refusal.
-The probes neither extract the main from its app nor re-sign it. Complete
-runtime inventory equality is checked afterward. Failure prevents the signing
-step from succeeding and therefore blocks subsequent packaging/promotion.
+Both hosted Mac signing callers use the post-sign gate in `ci-macos-sign.py`. For the current split pair it runs the signed service runtime self-test and the nested CLI's `--version` within the sealed app. The earlier standalone runtime uses the private `check-service-install.py` lifecycle check. The helper restores the keychain search list, deletes the temporary keychain and removes signing credentials before the probe. Failure blocks promotion.
 
-`post-sign-validation.json` stays beside `signing.json`, outside the sealed
-runtime. CI logs include its structured stages, model identity, hashes and
-bounded traceback coordinates/error codes; arbitrary child output and bearer
-bytes are omitted. Installation uses the canonical script's bounded native
-operations and the existing job timeout. This source gate still needs an actual
-authorized hosted run. It does not qualify GUI approval, agent-host trust,
-oldest-supported macOS, reboot, or the complete historical migration matrix.
+The structured `post-sign-validation.json` sits beside `signing.json` and records the observed gate. GUI approval, agent trust and installed qualification have separate evidence.
 
 CI intentionally creates a different temporary keychain file on each runner.
 The reproducible check is the certificate and matching private-key identity,
@@ -195,6 +177,6 @@ The Windows job creates a fresh executable copy, signs only that file with SHA-2
 
 On 14 October 2026, AIRK's `native-signing` and `github-releases` environments were created with branch policies allowing `main`, the three Azure variables were configured, and `github-airk-native-signing` was added to the existing Azure application's federated credentials. Readback confirmed AIRK's immutable subject and VCP's existing entry. No Azure role was changed.
 
-The 2 December 2026 staging authorization adds only the exact `staging` branch rule to `native-signing`. The environment subject above identifies the same environment for both branches. The hosted Windows helper requires `workflow_dispatch` from the matching AIRK release workflow ref. The staging job signs the Windows service and client for qualification and retains the signed pair for that run. Decision 35 limits the Actions transfer to those AIRK executables, AIRK's own LICENSE and NOTICE, and compact receipts. The receipts identify the executable hashes and the embedded-model smoke result. Each upload has an exact file allowlist. The hosted signer verifies the same-attempt transfer digest, signs the two images, and renews the build and install receipts with the signed executable hashes.
+**AIRK 1.9 staging record.** The 2 December 2026 staging authorization adds only the exact `staging` branch rule to `native-signing`. The environment subject above identifies the same environment for both branches. The hosted Windows helper requires `workflow_dispatch` from the matching AIRK release workflow ref. The staging job signs the Windows service and client for qualification and retains the signed pair for that run. Decision 35 limits the Actions transfer to those AIRK executables, AIRK's own LICENSE and NOTICE, and compact receipts. The receipts identify the executable hashes and the embedded-model smoke result. Each upload has an exact file allowlist. The hosted signer verifies the same-attempt transfer digest, signs the two images, and renews the build and install receipts with the signed executable hashes.
 
-The release build verifies the pinned MiniLM and gte inputs and embeds both models in the service. The native inventory and release manifests bind the signed executables and the packaged publisher notices by length and SHA-256. Authenticode covers the service, client, Inno installer and uninstaller. The staging job signs the service and client. The release workflow signs the wrappers and publishes the packages. [Embedded CPU models](../archives/product/indexing/embedded-models.md)
+For AIRK 1.10, the native build and install receipts bind the model-free pair, signed executables and packaged notices. Authenticode covers the service, CLI, Inno installer and uninstaller. The earlier release build and its [embedded CPU models](../archives/product/indexing/embedded-models.md) are part of the 1.9 record.

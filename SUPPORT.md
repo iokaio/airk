@@ -1,7 +1,7 @@
 # Support
 
-AIRK is an early scaffold with no support SLA. Use [AIRK Feedback](https://github.com/iokaio/airk-feedback/issues/new) for non-sensitive questions, defects and bounded feature proposals. Include the AIRK revision/version, OS and architecture, command/tool, expected behavior and a minimal fictional example.
+AIRK comes with no support SLA. Before you report a problem, check the [known issues](docs/releases/known-issues.md) and the bundled Help (`airk help`).
 
-State whether a result used current or indexed content. For extraction problems, include format, extraction method and parse status rather than private source. Do not upload `.airk/`, shared collection volumes or `temp/`.
+Report defects, questions and feature proposals at [AIRK Feedback](https://github.com/iokaio/airk-feedback/issues/new). Say what you did, what you expected and what happened, and include your AIRK version, operating system and architecture. For diagnostics, open **Diagnostics** in Admin and choose **Copy diagnostics**, or run `airk doctor`. Read the report before you paste it, because it can contain folder names and paths. The issue is public, so leave out private source, indexes, tokens and passwords. `airk help report-a-problem` repeats these steps, and `airk help join-the-community` gives the Ioka Discord for questions.
 
-Read the [format matrix](docs/product/indexing/formats.md), [MCP guide](docs/product/interfaces/mcp.md), [operations](docs/operations.md) and [roadmap](docs/history/superseded/roadmap.md) before reporting an unsupported capability. Sensitive reports follow [SECURITY.md](SECURITY.md).
+Before you report a missing capability, read the [format matrix](docs/product/indexing/formats.md), the [MCP tools](docs/product/interfaces/mcp.md), [operations](docs/operations.md) and the [roadmap](docs/roadmap/README.md). Security problems stay out of the public tracker: follow [SECURITY.md](SECURITY.md).

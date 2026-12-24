@@ -1,40 +1,39 @@
 # AIRK
 
-> AIRK (Artifact Indexing and Retrieval Kernel) indexes approved code and document folders locally and returns bounded, cited evidence through MCP, the command line, the browser Workbench and VS Code. AIRK 1.10.2 uses deterministic local search. Coding agents connect through their own MCP clients.
+> AIRK (Artifact Indexing and Retrieval Kernel) indexes approved code and document folders locally and returns bounded, cited evidence through MCP, the command line, the browser Workbench and VS Code. AIRK 1.10.2 is the current release. It uses deterministic local search and no AI model. Coding agents connect through their own MCP clients.
 
-Read `docs/ai/README.md` first. The pages under `docs/ai/` are written for AI agents: they are short, mark each claim as current, plan or historical, and link to the authoritative contracts, decisions and code. Many other documents in this repository are dated records of past work; `docs/ai/current-and-historical.md` says which.
-
-The source implements AIRK 1.10.2. See the [1.10.2 release notes](docs/releases/release-1.10.2.md).
+Read `docs/ai/README.md` first. It is the one map for agents: the status rule, the six tools, the owner of each kind of fact and the route for an agent that changes this repository. Pages under `docs/archives/` and `docs/history/` describe earlier versions and never AIRK 1.10.
 
 ## Start here
 
-- [Agent entry file](docs/ai/README.md): reading order, how claims are marked, and where each kind of fact is owned
-- [What AIRK is and why it exists](docs/ai/overview.md): the product, its commitments, and what two closed campaigns taught
-- [How AIRK works](docs/ai/how-it-works.md): processes, components and the data flow from indexing to retrieval to the Workbench
-- [Trust and scope](docs/ai/trust-and-scope.md): who may read what, what leaves the machine, and the limits the owner accepted
+- [Agent map](docs/ai/README.md): status rule, the six tools, fact owners and the contributor route
+- [What AIRK is and why it exists](docs/ai/overview.md): the product, its commitments and what 1.10 removed
+- [How AIRK works](docs/ai/how-it-works.md): processes, components and the data flow from indexing to retrieval
+- [Trust and scope](docs/ai/trust-and-scope.md): who may read what, what leaves the machine and the limits the owner accepted
 - [What is current and what is historical](docs/ai/current-and-historical.md): status of each folder and campaign, and names that changed
 - [Using AIRK by role](docs/ai/by-role.md): architect, developer, QA engineer and technical writer
 
-## Authoritative sources
+## Fact owners
 
-- [MCP tools](docs/product/interfaces/mcp.md): the six tools, scope and working with cited results
-- [Agent setup](docs/product/setup/agent-integration.md): MCP and optional skills in Admin, VS Code or the CLI
+- [MCP tools](docs/product/interfaces/mcp.md): the six tools `project_overview`, `search`, `read_source`, `map_change`, `related_code` and `airk_help`
 - [CLI reference](docs/cli-reference.md): every `airk` command, generated from the parser
-- [Architecture guide](docs/architecture/airk-architecture.md): components, dependency direction, contract map and glossary
-- [Workbench v2 decisions](docs/campaigns/workbench-v2/decisions.md): the numbered decisions that define the current product
-- [Workbench v2 implementation plan](docs/campaigns/workbench-v2/implementation-plan.md) records the 1.9 delivery.
-- [Trim implementation plan](docs/trim-plan.md) proposes the 1.10.0 work packages and review process.
+- [Architecture guide](docs/architecture/airk-architecture.md): components, dependency direction and the map from each component to its `CONTRACT.md`
+- [Known issues](docs/releases/known-issues.md): every open issue with its workaround and status
+- [Decision record](docs/campaigns/workbench-v2/decisions.md): decisions 176 to 193 govern 1.10
+- [1.10 delivery record](docs/campaigns/trim/ledger.md): what was built, run and observed
 - [Release index](docs/releases/README.md): one record per version
+- [Installation](installers/guide/installation.md) and [upgrades](installers/guide/upgrades.md): the steps that ship in every package
+- [Agent setup](docs/product/setup/agent-integration.md): MCP and optional skills in Admin, VS Code or the CLI
 
 ## Contributing
 
-- [AGENTS.md](AGENTS.md) contains the standing rules for every agent working in this repository.
-- [Current assignment](docs/campaigns/agent-current-work.md): the active campaign, its scope and authority
-- [CONTRIBUTING.md](CONTRIBUTING.md): build, validation matrix and commit requirements
+- [AGENTS.md](AGENTS.md): the standing rules for every agent working in this repository
+- [Current assignment](docs/campaigns/agent-current-work.md): the active scope and authority
+- [Component contract map](docs/architecture/airk-architecture.md#component-contract-map): the contract that owns each behavior
+- [CONTRIBUTING.md](CONTRIBUTING.md): the build and the [validation matrix](CONTRIBUTING.md#agent-validation-matrix)
 
 ## Optional
 
-- [Documentation hub](docs/README.md): the map of every documentation folder
+- [Documentation hub](docs/README.md): the status of every documentation folder
 - [Project history](docs/HISTORY.md): each effort and release in order, with sources
 - [Bearing closure record](docs/history/campaigns/bearing/FAILURE.md): why pushing facts into an agent's context through hooks failed
-- [Known issues](docs/releases/release-1.10.2.md#known-issues) covers limits and workarounds in 1.10.2. The [1.9.0 list](docs/campaigns/workbench-v2/known-issues.md) records the earlier release.

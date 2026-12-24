@@ -1,5 +1,11 @@
 # Storage quotas
 
+AIRK charges plain-index growth to the store quota in 1.10. Inspect the index and storage in Admin or with `airk doctor`, and review [removed folders](../setup/service-project-retirement.md) before reclaiming storage. After resolving space or access problems, request a new pass with `airk index refresh --in <folder>`. The default logical quota is 500 GiB per root and 256 GiB per collection. Physical free-space admission is separate. [Indexing contract](../../../crates/airk-kernel/src/current/indexing/CONTRACT.md#quota-and-progressive-coverage)
+
+## Earlier quota mechanisms
+
+**AIRK 1.2 through 1.9 development record.**
+
 Native relationship/import preparation shares the 64-MiB optional prepared-resource batch bound. Imported producer ceilings remain 100,000 facts, 100,000 relationships, 100,000 source entries and 64 MiB of authoritative analysis, independently of the native 10,000-fact limit. Optional records over 16 MiB or selector preparation over its bounded memory select strict fallback; accepted authoritative imports are retained. The compact simultaneous format-maximum fixture fits the projection budget. Declared metadata bytes/object counts are checked during logical certification and reclamation. Physical turns charge the expanded bytes of the headers, rosters and data pages they verify; a fixed insufficient allowance reports the next required component without silently increasing it.
 
 Optional native fact pages are prepared in memory under a 64-MiB batch limit with actual canonical encoding/compression. The journal first secures its mandatory durable SQL growth/recovery grant, then reserves the exact logical bytes of unique new optional resources separately. Reused objects need no new optional charge. Optional map references use already admitted database slack; they cannot force an otherwise unnecessary capacity increase. Refusal records missing optional coverage and preserves the original publication. The auxiliary guard survives until journal settlement. Rebinding the mandatory grant atomically updates its transaction identity at a stable allocation filename. Version-2 grant records preserve the original allocation scope for bounded recovery lookup; version-1 records remain readable. Neither duplicate capacity nor a release/reacquire gap is introduced. Unsupported older grant readers refuse version 2. This internal format decision accompanies the explicit projection owner capability.
@@ -13,6 +19,8 @@ AIRK uses reservations for quota-managed writes in one canonical data root. The 
 **1.9 exception.** New plain indexes can exceed both the configured root quota and collection quota. Disk-full checks and the hard maximum index size still apply. Monitor index size in Management and free space on the volume. [Reproduction and follow-up](../../campaigns/workbench-v2/known-issues.md#storage-quotas-for-new-plain-indexes)
 
 ## Inspect and configure
+
+**Earlier AIRK 1.2–1.9 quota commands.** For AIRK 1.10, use the Admin and CLI observations above.
 
 ~~~console
 airk --data-dir /path/to/state --collection project-a settings project quota_status
@@ -38,6 +46,8 @@ Private catalog admission also leaves 10% of observed growth available for files
 
 ## Admission and publication
 
+**AIRK 1.2–1.9 admission and storage-formats record.**
+
 Managed writers reserve logical growth under the `.quota-1.2` ledger. Current SQL growth reserves the larger database capacity and its rollback allowance before syncing the owner header. Private lexical/graph preparation and retained objects are charged before writes. Old state, shared model assets and other files below the data root still consume logical root capacity; the new namespace does not free them.
 
 Reservations are conservative. Written bytes may also remain covered by a live reservation, and discarded staging does not refund charges within that reservation. Physical capacity checks are point-in-time observations, not disk reservations. Other programs can still fill the device.
@@ -47,6 +57,8 @@ Before Applying, failed admission preserves the previous readable head. During A
 The 1.8.0 candidate's optional [integrity observation receipt](../../archives/architecture/service/service-storage-ownership.md#18-integrity-foundation), including explicit Verify continuation, uses the existing collection metadata reservations and owning cleanup. Quota refusal preserves the last durable receipt and original sources; it does not prove that a new detection or newer audit progress was saved. Registry audit/damage guards use existing bounded control-store ownership and participate in project removal and relocation. This adds no default storage allowance.
 
 ## Exact boundary and limitations
+
+**AIRK 1.2–1.9 qualification and diagnostic record.**
 
 This is an application logical-byte quota, not an operating-system filesystem quota or a machine-wide physical disk guarantee. It does not account for allocation-unit slack, filesystem metadata, compression, copy-on-write history or external programs writing files. Separate configured data roots have separate policies. Existing files count by length, so manually placing model assets inside a managed root reduces later admission capacity.
 

@@ -2,6 +2,10 @@
 
 Use `airk index status --in <folder-or-group>` or **Diagnostics → Index health** to inspect saved status. Run `airk index refresh --in <folder-or-group>` when you need an indexing pass, and use `airk job show <job-id>` to follow its outcome. Each search reports the coverage and freshness of its actual read. [CLI reference](../../cli-reference.md)
 
+## Earlier coverage and limits
+
+**AIRK 1.8.8 and 1.9.** Use the current status route above and [What an index leaves out](#what-an-index-leaves-out) for 1.10 omissions.
+
 P9 coverage refresh uses the same permanent source predicate as indexing, before
 source capture or hashing. Its private cache also binds the policy digest, so a
 pre-trim cache cannot return excluded paths or counts. Unknown naming equivalence
@@ -27,6 +31,8 @@ Automatic collection limits allow 100,000 successfully extracted files and up to
 
 ## Bounded work and persistence
 
+**AIRK 1.8 and 1.9 coverage measurements and cache contract.**
+
 Earlier service-backed builds had a separate inspection command. The coverage API read a cached measurement, and explicit refresh ran the inventory, including before the first index. The collection's `coverage.json` bound the observation to the root, collection, generation, extractor/policy versions, revision and measurement time.
 
 Refresh defaults to at most 50,000 visited non-ignored entries, including directories/errors, and 256 MiB of source reads, with a 15-second deadline checked between entries. Known oversized files are excluded before reading. Individual extraction has separate source/document limits; an in-progress parser is not forcibly interrupted at the deadline. Reaching any inventory limit produces a partial report. File contents are hashed each refresh; metadata is never proof of freshness. Extraction eligibility and extracted-byte counts are reused only for an identical digest and extractor version.
@@ -39,7 +45,7 @@ Source scans report committed file counts. Earlier semantic enrichment reported 
 
 For AIRK 1.10, use the status, refresh and job commands above.
 
-Scans run serially at startup, every five minutes and on explicit refresh. Edits invalidate the previous observation without starting an additional inventory; index completion or failure does not add a refresh. **Coverage pending rescan** and its tooltip explain this cadence. Storage/folder changes discard observations and queued waits for the previous binding. Automatic reconciliation is attempted once per published generation and exact binding until a healthy observation clears the memo; repeated inventories after a persistent failure do not repeatedly queue/log that same pass. New source events and explicit retries still request work. Indexing failure and storage-budget states remain visible. Coverage updates never fire MCP server-definition change events.
+**AIRK 1.8.8 and 1.9 editor cadence.** Scans run serially at startup, every five minutes and on explicit refresh. Edits invalidate the previous observation without starting an additional inventory; index completion or failure does not add a refresh. **Coverage pending rescan** and its tooltip explain this cadence. Storage/folder changes discard observations and queued waits for the previous binding. Automatic reconciliation is attempted once per published generation and exact binding until a healthy observation clears the memo; repeated inventories after a persistent failure do not repeatedly queue/log that same pass. New source events and explicit retries still request work. Indexing failure and storage-budget states remain visible. Coverage updates never fire MCP server-definition change events.
 
 Within one extension host, coverage, indexing and pruning share a writer queue for each data directory and collection. A manual index waits for an active coverage write. Native locks still arbitrate other editor/CLI processes; contention fails explicitly, retains pending indexing work and permits a later retry. Awaited commands report failures to their callers as well as showing a notification. Read-only requests and separate collections do not share this local queue.
 
@@ -52,6 +58,8 @@ Each complete scan also records, for every folder of the index, the repositories
 Before a folder is added, the review in Management shows **Files likely left out**. These counts are judged from file names with the same rules, before any file is read, so a file that turns out to hold text is still indexed. The review waits at most three seconds for them and says when it could not look through everything. A folder that no longer leads to the reviewed location is left out of the counts.
 
 ## Delivery and checks
+
+**AIRK 1.8 and 1.9 fixture evidence.**
 
 Native tests exercise shared ignore rules, arbitrary UTF-8, SVG, unsupported PDFs, DOCX/PPTX/XLSX extraction failures, per-file exclusion, aggregate capacity, new/changed/deleted files, corrupt/root-mismatched caches, empty and bounded incomplete inventories, failed publication and generation invalidation. Extension tests exercise 999/1000 rounding, unsaved-buffer explanations, 100-event batching, edits during scans, closed/reopened storage bindings, repeated manual clicks, shared writer exclusion and explicit failure/retry behavior.
 

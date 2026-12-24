@@ -322,10 +322,7 @@ Check what it needs and costs before you start.
   the text of the sample files. Share only files you can discuss in public.
 - **About 30 to 45 minutes** once the client is installed.
 
-It changes three things, and [case 10](#10-undo-the-agent-setup) undoes each of them. Agents can read Trip.
-Your client's settings file gets one AIRK entry. Its personal skills folder gets five skills. Sharing applies
-to every local program that can reach AIRK under your account, not just the client you test. Skip this part
-if you don't want that.
+Before the optional cases, record `airk mcp access list --json` privately and note Trip's setting and exceptions in Admin. Sharing applies to local clients under your account. A default search location does not limit what they can request. Leave other folders' sharing as it is. Skip this part if their contents would be unsafe to share, or if you cannot restore the test settings. [Case 10](#10-undo-the-agent-setup) restores the changes you make here.
 
 Do the cases in order. Admin shows a review before each change. So does the terminal, which then waits at
 `Apply this change? [y/N]`. Type `y` and press Enter to accept. Enter alone cancels. If the terminal can't
@@ -352,7 +349,9 @@ Create an empty folder outside your test folder, such as `agent-test`, and start
 there. In VS Code, open it in a new window. The agent then has no reason to open the sample files itself,
 so a correct citation is a sign that it used AIRK.
 
-### 1. Share Trip and nothing else
+<a id="1-share-trip-and-nothing-else"></a>
+
+### 1. Share the test folder
 
 1. Run **AIRK: Open Admin** or `airk open admin`. In **Folders**, expand Trip with the arrow if needed.
    Beside **Available to AI agents**, choose **Change**.
@@ -362,10 +361,7 @@ so a correct citation is a sign that it used AIRK.
 
 To share from the terminal instead, run `airk folder edit Trip --mcp on` and accept the change.
 
-Expect `Trip: on` and `off` for every other folder. The location you choose for a client in case 2 sets
-where it starts and isn't a limit. A local program can ask AIRK for any folder that is `on`. Before the
-first prompt, turn off every folder you don't want a provider to receive. Was it clear that the choice
-applies to every agent on this computer?
+Expect Trip to be on and all other folders to match the before-list. Review Trip's exceptions before saving.
 
 ### 2. Connect your client
 
@@ -373,7 +369,7 @@ applies to every agent on this computer?
    If the page already says “AIRK's entry is in the settings file.”, read the first note below before you
    connect.
 2. Set **Default search location** to **Trip** and choose **Connect**. Under **Review settings change**,
-   check the **Settings file** path and compare **In the file** with **After saving**. Choose
+   check the **Settings file** path and compare **In the file** with **After saving**. Note the exact destination and either copy the existing AIRK entry privately or record that it is absent. If you cannot put it back safely, skip this part. Choose
    **Save change**. Expect “AIRK's entry is in the settings file.”
 3. Choose **Test connection**. Expect **Passed** for **Local service**, **Endpoint**,
    **Default search location** and **Index**.
@@ -389,12 +385,7 @@ With only the sample files, the last step can't pass. **Read a citation** shows 
 project expect **AIRK answered**. A step that failed does need a correction, and the text below it says
 which one.
 
-- **If the client already has an AIRK entry.** **In the file**, or `Now:` in the terminal, shows that entry
-  instead of “No AIRK entry.” Copy it to a private note first, because **Disconnect** can't bring it back.
-  You don't need to cancel or disconnect. Save the change and AIRK corrects its own entry and leaves the
-  rest of the file alone. An entry from an earlier AIRK fails the test at **Endpoint** until you do. If
-  nothing would change, AIRK says “Nothing to change. The entry is already set.” If the file holds more
-  than one AIRK entry, Connect stops and `airk mcp test codex` says how to remove them.
+- **If the client already has an AIRK entry.** Use the review to record its exact settings and scope before you change it. **Disconnect** removes entries and cannot restore yours. Connect preserves unrelated settings. If the destination has several AIRK entries or the review has changed, stop and review the configuration yourself.
 - **If Connect is refused.** “Agents may not read any folder of "Trip"” means that Trip isn't shared yet.
   Finish case 1 and connect again. If AIRK can't edit the settings file safely, choose **View config** or
   run `airk mcp config codex --in Trip` and add the printed entry yourself.
@@ -495,7 +486,7 @@ out the plan from its steps and citations alone?
 1. In Admin → **Folders**, choose **Manage exceptions** for Trip. Switch Trip off, then choose
    **Review changes → Save sharing**. To do this in the terminal instead, run
    `airk folder edit Trip --mcp off` and accept the change.
-2. Run `airk mcp access list`. Expect `Trip: off`.
+2. Run `airk mcp access list --json`. Expect Trip to be off and the other folders to match the before-list.
 3. Quit the client, start a new session in the empty folder and paste this prompt.
 
 ```text
@@ -509,23 +500,10 @@ we'd like to hear about it. Did the agent tell you why it had no answer?
 
 ### 10. Undo the agent setup
 
-Undo in this order. Each step removes only what this part added.
-
-1. **Skills.** In **Agent setup**, choose your **Client**. Under **AIRK skills**, choose **Review removal**.
-   Type the client's name for commands, such as `codex`, where the page asks, then choose **Remove 5**. In
-   the terminal, run `airk skills remove codex --recommended` and type the name when asked. If you wrote
-   down skills in case 4, name the others instead, as in `airk skills remove codex airk-plan airk-review`.
-2. **Client entry.** Choose **Disconnect**. Check that **After saving** reads “No AIRK entry.”, then choose
-   **Save change**. In the terminal, run `airk mcp disconnect codex`. If the client had an AIRK entry before
-   this test, don't disconnect. Connect again with your own default search location, or put back the entry
-   from your note.
-3. **Sharing.** Run `airk mcp access list`. If Trip is still `on`, turn it off as in case 9.
-4. **Files.** Quit any client session that is still open, because it can keep using skills it has loaded.
-   Delete the `agent-test` folder. Your client keeps its own history of the sessions.
-
-Run `airk skills list --client codex` and `airk mcp status`. Expect `not installed` for every skill you
-removed and no line for your client. `airk mcp status` calls VS Code `copilot` and Copilot CLI
-`copilot_cli`.
+1. **Skills.** Review which copies were actually added for this test. Remove those named skills only, for example `airk skills remove codex airk-plan airk-review`, and keep existing or edited copies.
+2. **Client entry.** Use the exact settings destination you recorded. If it had no AIRK entry before the test, review **Disconnect** and check that only the test entry will be removed. If there was an entry, use your client's settings editor to restore exactly the prior AIRK entry from your private note. Leave other settings alone. If the entry or file has since changed, check the latest settings before saving. Reload the client and compare its AIRK entry or absence with your note.
+3. **Sharing.** Restore Trip's original switch and any exceptions you changed. Run `airk mcp access list --json` and compare it with your before-list. Check Trip's exceptions in Admin.
+4. **Files.** Quit any open test session and delete the empty `agent-test` folder. Your client keeps its own session history.
 
 AIRK removes only skill copies that it installed and nobody edited. It leaves an edited copy in place,
 reports “1 left alone” and ends with an error although it removed the others. Delete that folder yourself
@@ -542,7 +520,7 @@ stay behind that you didn't expect?
   folders.
 - On Linux, install on Ubuntu itself. AIRK doesn't run in Docker.
 
-See the [1.10.2 release notes](../releases/release-1.10.2.md#known-issues) for workarounds and other limits.
+See the [current known issues](../releases/known-issues.md) for workarounds and other limits.
 
 ## Send feedback
 

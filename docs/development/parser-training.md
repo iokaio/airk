@@ -6,7 +6,7 @@ This guide is for contributors using their own fork and development environment.
 
 ## Inspect and restore the included data
 
-The canonical [training-data directory](../../tools/parser-train/data/README.md) contains deterministic `.jsonl.gz` files with exact expanded examples, a [catalog](../../tools/parser-train/data/catalog.json), and original source [licenses and attribution](../../tools/parser-train/data/licenses/attribution.json). The catalog records raw/compressed SHA-256 values, original paths, row counts, roles, splits, provenance and model/report references. The 1.8.2 catalog contains 23 canonical corpora: 495,280 summed rows, 306,305,977 raw bytes and 29,002,254 gzip bytes (27.66 MiB compressed). Historical failed and unselected campaigns remain identifiable. Identical raw datasets are stored once; adding historical row counts does not measure unique current-training utterances.
+The canonical [training-data directory](../../tools/parser-train/data/README.md) contains deterministic `.jsonl.gz` files with exact expanded examples, a [catalog](../../tools/parser-train/data/catalog.json), and original source [licenses and attribution](../../tools/parser-train/data/licenses/attribution.json). The catalog records raw/compressed SHA-256 values, original paths, row counts, roles, splits, provenance and model/report references. The historical 1.8.2 catalog contains 23 canonical corpora: 495,280 summed rows, 306,305,977 raw bytes and 29,002,254 gzip bytes (27.66 MiB compressed). Historical failed and unselected campaigns remain identifiable. Identical raw datasets are stored once; adding historical row counts does not measure unique current-training utterances.
 
 ```console
 python tools/parser-train/export_datasets.py verify
@@ -15,7 +15,7 @@ python tools/parser-train/export_datasets.py restore
 
 Both commands work without network access or training dependencies. Restore recreates exact ignored `target/parser-train/data/` inputs and refuses to overwrite different existing bytes. Preview a chosen catalog entry with `gzip -dc FILE.jsonl.gz`, or `python -c "import gzip; print(gzip.open('FILE.jsonl.gz', 'rt', encoding='utf-8').readline())"`.
 
-The current [model manifest](../../tools/parser-train/manifest.json) names the embedded asset, evaluated report and exact data identities. Distinguish a generated training **pool** from the **fitted subset** selected by validation: the protocol-5 pool has 96,000 rows, while the installed review candidate fits exactly 48,000 (40,000 supported, 6,000 original unsupported and 2,000 public CLINC requests). The [replay receipt](../../tools/parser-train/replay-v5.json) records a byte-identical rebuild of its asset from those selected rows. Read `fitted_training`, `selected_total_training_rows` and `fit_parameters` in the evaluated report instead of treating the entire pool as fitted data. Validation, calibration, repository evaluation and unsupported-test splits are separate data, not additional training rows.
+The retained [model manifest](../../tools/parser-train/manifest.json) names the embedded asset, evaluated report and exact data identities. Distinguish a generated training **pool** from the **fitted subset** selected by validation: the protocol-5 pool has 96,000 rows, while the installed review candidate fits exactly 48,000 (40,000 supported, 6,000 original unsupported and 2,000 public CLINC requests). The [replay receipt](../../tools/parser-train/replay-v5.json) records a byte-identical rebuild of its asset from those selected rows. Read `fitted_training`, `selected_total_training_rows` and `fit_parameters` in the evaluated report instead of treating the entire pool as fitted data. Validation, calibration, repository evaluation and unsupported-test splits are separate data, not additional training rows.
 
 ## Prepare a development environment
 
@@ -97,7 +97,9 @@ Inspect intent accuracy, accepted precision, abstention, unsupported acceptance,
 
 ## Review an asset and test the native parser
 
-After reviewing the evaluated report and its failed gates, the explicit local-review installer is:
+The running 1.10 parser embeds the fixed intent classifier in `airk-retrieval`. It offers suggestions for reviewed plans. Use the commands below only to reproduce the earlier trainer workflow in a fork, and follow the current [build and validation commands](../../CONTRIBUTING.md#agent-command-reference) for a changed 1.10 runtime.
+
+**AIRK 1.8.2–1.8.7 trainer record.** The explicit local-review installer was:
 
 ```console
 python tools/parser-train/install_review.py PATH_TO_EVALUATED_REPORT --suggestions-only

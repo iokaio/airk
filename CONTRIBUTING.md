@@ -7,7 +7,7 @@ Omit `--download` to verify supplied offline inputs and use only cached Cargo/np
 `--no-tests` provisions/verifies and builds; `--fast` skips Clippy and does not satisfy full phase acceptance.
 The wrapper reuses pinned provisioning/build/test owners, changes no global tools/PATH and starts no installed AIRK service.
 Per-run logs, actual suite summaries and a JSON receipt are under ignored `artifacts/bootstrap/`; on failure start with its last step log and the actionable prerequisite message.
-Fresh-machine duration and test counts depend on platform/cache/source and are **not yet qualified**; historical phase counts are in the [ledger](docs/research/implementation-v190.md).
+Fresh-machine duration and test counts depend on platform/cache/source and are **not yet qualified**. The [1.10 delivery record](docs/campaigns/trim/ledger.md) holds the counts of each 1.10 run; the phase counts of the 1.9.0 research are in its [ledger](docs/research/implementation-v190.md).
 Skipped tests and separately gated fixtures remain visible in the [ignore inventory](docs/development/testing/ignore-triage.md); a completed wrapper run is not installed-editor or cross-platform qualification.
 
 Bootstrap also requires cargo-audit 0.22.2, cargo-deny 0.20.2 and cargo-vet 0.10.3.
@@ -17,11 +17,11 @@ Offline results disclose that npm advisories and fresh/yanked Rust coverage were
 
 PRs and main pushes run free feedback checks. The manual release workflow builds and tests the four shipping pairs on a nominated main commit. [CI selection](docs/development/ci-and-builds.md#checks-selected-by-the-change)
 
-**Installation policy.** Replacing a published 1.9 installation leaves the old storage unread and starts 1.10 with an empty folder list. A later compatible installation upgrades in place and verifies retained state, including on a same-build reinstall. A later setup can adopt Keep data at the original locations after program cleanup and format checks. For schema-1 installations (1.8.213 or earlier), uninstall the predecessor and confirm the reset of verified leftovers. Preserve original sources. Qualify shutdown, removal, cleanup and the resulting installation for the path under test. Keep native and extension versions and lockfiles synchronized. [Upgrade rules](docs/releases/release-1.9.0.md#upgrade-and-compatibility) · [Windows Keep recovery](docs/campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use)
+**Installation policy.** Replace AIRK 1.9 with the 1.10 standalone installer. Setup leaves the old storage in place and starts with an empty folder list. Approve your source folders again and review agent access. A compatible 1.10 installation upgrades in place and verifies retained state on a same-build reinstall. On Windows, after program cleanup, Setup can reuse verified **Keep my indexes and settings** data in its original locations or rebuild an older index when the rest of the kept state is usable. If Setup cannot use the kept format, including after uninstalling 1.8.213 or earlier, it names and leaves the old folders in place and starts with new storage. Preserve original sources. Qualify shutdown, removal, cleanup and the resulting installation for the path under test. Keep native and extension versions and lockfiles synchronized. [Upgrade rules](installers/guide/upgrades.md) · [Windows Keep recovery](docs/product/setup/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
 
 **Candidate builds** use a matched service and CLI. Seal the Admin assets before building the model-free pair. The builder inspects the normal Cargo dependency graph and both staged images, then exercises the staged service self-test.
 
-Contributions to code, extraction fixtures, retrieval quality and documentation are welcome. Read the [architecture](docs/architecture/architecture.md) and [roadmap](docs/roadmap/README.md) before choosing a change. Small focused pull requests are easiest to review; discuss changes to collection identity, index formats, MCP contracts and default dependencies in an issue first.
+Contributions to code, extraction fixtures, retrieval quality and documentation are welcome. Read the [architecture guide](docs/architecture/airk-architecture.md) and [roadmap](docs/roadmap/README.md) before choosing a change. Small focused pull requests are easiest to review; discuss changes to collection identity, index formats, MCP contracts and default dependencies in an issue first.
 
 ## Development
 
@@ -68,7 +68,8 @@ Set `$reviewedIscc` to the path returned by the [Inno Setup provisioner](scripts
 - **Base VSIX** (`build-local-vsix.py`): checks Node/npm and Git; runs `npm ci --ignore-scripts` in `packages/vscode`, the I2 generated-type drift check (`python scripts/dev/contract_types.py i2 --check`), `npm run compile`, then `scripts/package-extension.py`. It needs no native build and no installed service. The base VSIX holds no installer and is never released. Output: `artifacts/local-vsix/<time>/`.
 - Both builders refuse a version before the split threshold (`split_receipts.SPLIT_VERSION`, 1.8.24). The source version meets it. Each new private package set takes the next patch number (decision 151). A rebuild of the same set from the same commit after a failed step keeps its number.
 - A separate tested Windows pair can be signed with `sign-native.py --local-artifact-signing --runtime-dir <tested-pair>` and consumed by `package-native.py --local-artifact-signing --signed-dir <signed-copy>`. These explicit flags retain local provenance; default hosted readers still refuse local receipts. The EXE wrapper selects its local adapter automatically. See [native signing](docs/development/native-signing.md) for complete commands and unchanged trust/qualification gates.
-- Historical status at 12 November 2026 (not current readiness): the wrappers' command construction, ordering, fail-fast and build-only behavior are covered by mocked Python cases (`scripts/tests/test_local_wrappers.py`), and the VSIX packager had produced and verified a real universal VSIX from the compiled extension. At that checkpoint, no full wrapper run, Cargo build, ISCC compilation, signing or local installation had been performed.
+
+**Dated note, 12 November 2026 (not current readiness).** At that checkpoint, the wrappers' command construction, ordering, fail-fast and build-only behavior were covered by mocked Python cases (`scripts/tests/test_local_wrappers.py`), and the VSIX packager had produced and verified a real universal VSIX from the compiled extension. No full wrapper run, Cargo build, ISCC compilation, signing or local installation had been performed.
 
 ### Local Rust iteration
 
@@ -113,7 +114,7 @@ The local hosted-runner reproduction defaults to four logical processors. The ma
 
 The local Nextest `ci` profile excludes two long workloads by default. Use `--ignore-default-filter` to select the full non-ignored suite for extended qualification. Record manual multi-project and multi-editor checks separately. The optional Docker test stage takes `--build-arg AIRK_QUALIFICATION=true`.
 
-For an optional local check with Docker available, use `docker build --target test -t airk:local-test .` for the Linux test stage, then `docker build -t airk:dev .` and `python scripts/check-container.py --image airk:dev` for an isolated one-container smoke test. It creates/removes only its uniquely named test container and volume.
+For an optional local source check with Docker available, use `docker build --target test -t airk:local-test .` for the Linux test stage. AIRK 1.10 does not run inside a Docker container ([known issue](docs/releases/known-issues.md#airk-does-not-run-inside-a-docker-container)). The one-container smoke test, `docker build -t airk:dev .` and `python scripts/check-container.py --image airk:dev`, predates that limit and is not part of 1.10 qualification. It creates/removes only its uniquely named test container and volume.
 
 ## Changes and fixtures
 
@@ -134,7 +135,7 @@ On Unix, inspect the test shell's descriptor limits with `ulimit -Sn` and `ulimi
 
 Follow [versioning](docs/development/versioning.md) before distributing a changed installable candidate or preparing a feature/fix PR. The workspace version is **1.10.2**. [Release notes](docs/releases/release-1.10.2.md)
 
-Earlier versions 1.8.35 ([record](docs/releases/release-1.8.35.md)); 1.8.34 ([record](docs/releases/release-1.8.34.md)); 1.8.33 ([record](docs/releases/release-1.8.33.md)); 1.8.32 ([record](docs/releases/release-1.8.32.md)); 1.8.31 ([record](docs/releases/release-1.8.31.md)); 1.8.30 ([record](docs/releases/release-1.8.30.md)); 1.8.29 ([record](docs/releases/release-1.8.29.md)); 1.8.28 was not used; 1.8.27 ([record](docs/releases/release-1.8.27.md)), 1.8.26 ([record](docs/releases/release-1.8.26.md)), 1.8.25 ([record](docs/releases/release-1.8.25.md)), 1.8.24, the first split build ([record](docs/releases/release-1.8.24.md)), and 1.8.23 ([record](docs/releases/release-1.8.23.md)) are dated history.
+Records of earlier versions, from 1.8.23 on, are dated history in the [release index](docs/releases/README.md). 1.8.28 was not used.
 
 The workspace, Admin and extension manifests and lockfiles are synchronized at 1.10.2. Verify agreement with `python -B scripts/release-version.py check --expected 1.10.2`. Keep the version for a rebuild of the same candidate from the same commit. Preserve the versions of earlier binaries. The [task ledger](docs/history/campaigns/simplify/one-process-ledger.md#manual-test-installer-correction-10-november-2026) and [release-readiness ledger](docs/history/campaigns/simplify/release-readiness.md) retain exact validation identities and limits. Candidate build, package checks, installed acceptance and platform qualification remain separate. Record the local qualification and successful main checks before nominating the release.
 
@@ -164,7 +165,9 @@ Before creating a release PR, qualify the exact source on Windows, in WSL and on
    - Tear the disposable install down, and confirm that the install slot, startup task and PATH are clean.
    - Run `scripts/check-package-installs.py` for the three packages on an account that has no AIRK. It deletes the AIRK that it installs. Nothing else may install, repair or remove AIRK on that account during the run. See [scripts/README.md](scripts/README.md).
    - Reinstall the candidate for the maintainer, and reindex the evaluation project.
-5. **The maintainer's manual checks.** The maintainer works through the release's manual checklist on the installed candidate, for example `docs/campaigns/workbench-v2/ui-manual-verification-1.9.md`. Any failed item blocks the PR, unless the maintainer explicitly defers it as a known issue.
+5. **The maintainer's manual checks.** The maintainer works through the release's manual checklist on the installed candidate. The 1.9 checklist, `docs/campaigns/workbench-v2/ui-manual-verification-1.9.md`, shows the form; it is not the list for 1.10. Any failed item blocks the PR, unless the maintainer explicitly defers it as a known issue.
+
+Update [known issues](docs/releases/known-issues.md) in the same change as the release note: add what the release opens and remove what it closes.
 
 After these steps pass on unchanged inputs, use free hosted CI once for confirmation. The release PR keeps **Required checks** and **signed-off**. After merge and successful main checks, nominate the exact protected main SHA for a signing rehearsal with publication off. Record its run ID and inspect its assembly before authorizing publication. [Release procedure](docs/development/release-workflow.md#versioned-github-releases)
 

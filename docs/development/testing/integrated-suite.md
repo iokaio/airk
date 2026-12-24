@@ -4,9 +4,9 @@ Run the gate against the coordinator's candidate and predecessor in a disposable
 
 **AIRK 1.10.** The command suite and the keep-data suite use the current public CLI and managed storage. The private uninstall command in 9.1 keeps its separate output contract. Full installed qualification is pending. [What changed and what is open](#changes-for-airk-110).
 
-**Execution status on 10 December 2026.** The test branch is based on merged revision `c799f42fc`. The candidate 1.8.230 installed run, four release PNGs and visual acceptance decision remain pending.
+**AIRK 1.8.230, 10 December 2026.** The test branch is based on merged revision `c799f42fc`. The candidate 1.8.230 installed run, four release PNGs and visual acceptance decision remain pending.
 
-**Publication update, 13 December 2026.** The later 1.8.233 Windows suite recorded 66 passes, 22 failures or unresolved cases, 33 unreached cases and one retired selector. The 1.8.234 check covered retained data, a scored CLI search and VSIX installation. The published gallery has five approved images, including VS Code Management in addition to the original four capture surfaces. [Installed evidence](../../releases/release-1.9.0.md#validation) · [Published gallery](../../releases/release-1.9.0.md#screenshots)
+**AIRK 1.9.0 publication, 13 December 2026.** The later 1.8.233 Windows suite recorded 66 passes, 22 failures or unresolved cases, 33 unreached cases and one retired selector. The 1.8.234 check covered retained data, a scored CLI search and VSIX installation. The published gallery has five approved images, including VS Code Management in addition to the original four capture surfaces. [Installed evidence](../../releases/release-1.9.0.md#validation) · [Published gallery](../../releases/release-1.9.0.md#screenshots)
 
 <a id="11-release-gate-for-190"></a>
 
@@ -22,7 +22,7 @@ Run the gate against the coordinator's candidate and predecessor in a disposable
 | <a id="portable-record-transfer-automated"></a>9. Records | 6.10–6.12 | A v3 round trip with sender and citations intact, an import-store/4 marker, and immediate retirement after a transfer and record removal in the same service instance. |
 | 10. Fixes and exit records | 8.5–8.6 | Observe a clean stop and a separately verified-PID forced stop in the health reply of the next service process. |
 | 11. UI fidelity | `admin-captures.mjs`, `workbench-captures.mjs` and `editor-captures.mjs` | Compare the captures of each designed view with its study in [docs/drastically-simplify](../../drastically-simplify/README.md). |
-| 12. Release images | `release-screenshots/capture.py` | Three approved images with fictional files: Admin in the browser, Workbench in the browser and Workbench in VS Code. Each image passes the visible-text privacy guard. |
+| 12. Release images | `release-screenshots/capture.py` | Three approved images with fictional files: `airk-admin-web.png`, `airk-workbench-web.png` and `airk-workbench-vscode.png`. Each image passes the visible-text privacy guard. |
 
 ### Verdicts and evidence
 
@@ -44,7 +44,7 @@ UI capture produces a **REVIEW REQUIRED** verdict until the coordinator and owne
 | 3.1–3.5 | REWRITE | Preview and apply a folder against the read-only source, refuse the same folder a second time, and observe first lexical and full readiness, file counts and sizes. Find the source and Markdown files and the omitted PNG by name. Then add a small folder that the run creates, check that it is watched, and remove it. |
 | 4.1–4.5 | REWRITE | Query controls cover exact identifier, behaviour, config, Markdown and lexical miss. Check class, function and dotted definitions, references, indexed lines, a document passage, a phrase, an exact match and a query with one absent word. The text form must show every result and place of the JSON form once and nothing else. A `terms` search needs every word in one passage, so the full behaviour question, the lexical miss and the query with one absent word return no result. A few words from the pin module must cite it. Every other control needs a cited result. For the identifier, short behaviour, config and Markdown searches the cited lines are compared with the source file. A search of Munarium reports partial coverage with one `unsupported_format` gap of exactly the number of files in `munarium-queries.json`. A search without Munarium reports complete coverage. |
 | 4.7–4.8 | REWRITE | Index a small folder that the run creates, with one Markdown file and one workbook. Pause and resume its indexing. Read a known cell, whose neighbours hold other values. Create a reviewed group of two folders, compare the publications of its members, then remove the group and the folder by the IDs in their receipts, delete the folder's stored index with `airk index purge` and wait until the catalog says that nothing of it is stored. Compare the reply to a search, a line range and a document passage between the public CLI and the signed-in browser. Two reads sample freshness at different times, the browser first. Each folder's `checked_unix_ms` may differ. A folder's `state`, `reason`, `last_reconciled_unix_ms`, `changes`, `job` and `failure`, and the top-level `index_freshness`, may differ only when the CLI names a reconciliation of that folder that finished after the browser's read, and each reply's `index_freshness` must still add up to its own folders. All other values, field presence, folder identities, coverage, publications, results, citations and continuation still match. Require a continuation for the one-result search and the size-limited document passage, and no continuation for the line range. |
-| 4.9 | ADD | Check a cited line and page two for an expression in the installed CLI and signed-in browser. Correct a lowercase qualifier and compare the successful search with typed fields. Keep only the status of the expression checks in the receipt. |
+| 4.9 | RUN | With catalog writers idle, correct a lowercase qualifier and compare the expression with typed fields. Check a cited line and page two through the installed CLI and signed-in browser. The receipt omits expression and correction text. |
 | 5 | REWRITE | Run the browser journey. It adds the folders of a fictional payout investigation in Admin and compares Find, Map change and Overview with the same reads of the CLI. |
 | 7.1–7.5 | REWRITE | Install the VSIX, open a folder, ask a question, open a cited line, reopen and update. The ten [VS Code cases](../../../scripts/integrated-suite/vscode-extension.md) supply the real editor actions and receipts for these runbook steps. |
 | 8.1–8.4 | KEEP | Stop/status/start/health, restart in flight, registered login action and recent logs. Bind lifecycle transitions to the disposable process identity. |
@@ -70,7 +70,7 @@ UI capture produces a **REVIEW REQUIRED** verdict until the coordinator and owne
 | Device scoring accept-list, accelerator route captures and the device-specific candidate rerun | **REMOVE** because 1.9 ships CPU inference only. Keep the negative installed-module observation under requirement 3. |
 | Record import from v1, and private import-store/1–/3 compatibility | **REMOVE** because current transfer requires v3 provenance. The typed refusal of an older private archive in 15.5 went with the `records` command in 1.10. |
 | 390 × 844 phone-width release assertion | **REMOVE** from the installed gate because the owner made this viewport non-blocking. Keep desktop overflow, contrast and clipped-control checks. |
-| Cases 4.9, 5.5–5.13, 6.1–6.12 and 6A, with their browser, console and agent-turn drivers | **REMOVE** because AIRK 1.10 has no Records, Usage, agent-turn or console pages. The browser journey covers the pages that remain. |
+| Cases 5.5–5.13, 6.1–6.12 and 6A with their earlier drivers | **REMOVE**. AIRK 1.10 Admin includes [Usage](../../product/usage/usage-reporting.md), which shows calls and failures by agent, tool and folder for seven or thirty UTC days. The earlier Records, console and agent-turn cases do not test the current page. |
 | Owner-install displacement, recovery of the owner's catalog, and edits or trust checks in munarium for 6A | **REMOVE** from execution. The authorized installation and payout workspace are disposable. Read-only retrieval controls can still use munarium. |
 
 ## Driver and fixture inventory
@@ -93,7 +93,7 @@ The table includes the normal entry points, supporting probes and fixtures. The 
 | KEEP | `package.json`, `package-lock.json` | The pinned Playwright of `scripts/user-scenarios/browser_session.mjs`. |
 | REWRITE | `README.md`, `vscode-extension.md` | Replace candidate-specific instructions with disposable fixture invocation, the binding of each host and current automated selectors. |
 | REWRITE | Driver runbook | Verify the isolated slot, source revision, space reservation, pinned tools, candidate digests and subscription status. See the driver runbook for selectors and inputs. |
-| REWRITE | `release-screenshots/capture.py`, `capture-web.mjs`, `capture-vscode.mjs`, `README.md` | Four named release PNGs of the Workbench and Admin in the browser and in VS Code, with a fictional folder in a disposable installation. |
+| REWRITE | `release-screenshots/capture.py`, `capture-web.mjs`, `capture-vscode.mjs`, `README.md` | Three named release PNGs of Admin and Workbench in the browser and Workbench in VS Code, with a fictional folder in a disposable installation. |
 | KEEP | `release-screenshots/visible-text.json`, `visible-text-cases.json`, `visibleText.cjs` | Check the visible page text and displayed controls of every picture against one policy. Safe examples include the folder of the run. Unsafe examples cover local paths, UNC and unrelated catalog names. |
 | REWRITE | `extension-suite.test.mjs`, `Test-KeepDataSuite.ps1` | Harness controls for selector coverage, refusal matching, teardown, deadlines, parity, fixture reconciliation, process attribution and keep/purge flags. Add negative controls for new evidence wherever an empty or unrelated result could pass. |
 | KEEP | `release-screenshots/capture-web.test.mjs`, `capture-vscode.test.mjs`, `visibleText.test.cjs`, `scripts/tests/test_release_screenshots.py` | Refuse a page that shows private text and a picture of a window with a notification or an Extension Development Host. Check that a run removes its folder and index. |
@@ -109,7 +109,7 @@ Each probe inherits its case's disposition. Repeated probes keep the selected qu
 | Unindexed | `2.1-topics/cli/overview` Help, `2.2-library/projects/settings`, `2.3-url/open/signed-in`, `2.4` typed refusal. |
 | Index | `3.1-catalog/create` or resume, preview and apply, `3.2` duplicate, `3.3-poll/ready/size`, `3.4-files`, `3.4-info` for each file kind, `3.5-watch`. |
 | Read | Record the text and JSON forms of each control and compare them. `4.3` includes a PDF only when the corpus has one. `4.5-phrase/exact/lexical-and` are the match controls. |
-| Set and parity | `4.7-names/group-names` stop the run when a fixture name exists already. `4.7-fixture/setup/smoke-poll` index the created folder, `4.7-pause/resume` and `4.7-office` use it, and `4.7-set` reviews and applies a group and reads across it. The cleanup reads the receipt of the exact request after an uncertain reply, finishes a change that still waits, and removes only the IDs in the receipts. `4.8-bookmark/i3`, then `4.8-search/lines/document` and their comparisons. |
+| Set and parity | `4.7-names/group-names` stop the run when a fixture name exists already. `4.7-fixture/setup/smoke-poll` index the created folder, `4.7-pause/resume` and `4.7-office` use it, and `4.7-set` reviews and applies a group and reads across it. The cleanup reads the receipt of the exact request after an uncertain reply, finishes a change that still waits, and removes only the IDs in the receipts. `4.8-bookmark/i3`, then `4.8-search/lines/document` and their comparisons. Run 4.9 with the same signed-in private browser for expression correction, typed-field parity, cited line and continuation. |
 | Lifecycle | `8.1-stop/status/start/health`, `8.2-search/restart/overlap`, `8.3-before/saved/on/registration/task/off` and login outcome, `8.4-logs`. |
 | Upgrade | `10-before-version/health/inventory/stop/store`, `10-candidate`, `10-upgrade`, `10-after-version/health/inventory/library/groups`, `10.3-setup/search/read` and its cleanup, `10-after-store`, `10.4-opened/restart/healthy/reopened`, `10.5-census`. |
 | Editor fixture lifecycle | Start the private editor, wait for readiness, inspect extension activation and prompts, open and read the renderer, close, check process exit. Each case has its own private profile, folder and receipt. |
@@ -162,6 +162,8 @@ Section 1 checks the installed service and client identities and loaded modules.
 
 ## Harness validation and remaining qualification
 
+**AIRK 1.8.230–1.9.0 qualification record.**
+
 The Windows execution identity and default owner matched the logged-in human. Browser tests used private Edge fixtures. The installed candidate, owner editor profile and subscription CLIs were outside this validation run.
 
 | Check | Local result |
@@ -172,6 +174,8 @@ The Windows execution identity and default owner matched the logged-in human. Br
 | Installed dry run, UI review and release images | Pending at this harness checkpoint. See the publication update above for the subsequent installed checks and selected gallery. |
 
 ## Independent review corrections
+
+**AIRK 1.8.230–1.9.0 qualification record.**
 
 | Review item | Change and verification |
 | --- | --- |

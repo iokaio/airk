@@ -2,8 +2,6 @@
 
 AIRK stores indexed facts, relationships and source locations in derived index state. Trim ranks code and document evidence locally with deterministic search.
 
-The 1.4.0 development path also matches terminal written method names in native call discovery, preserves complete targets and labels calls as candidates. See [posting compatibility and temporary read retries](../../archives/architecture/service/service-retrieval.md), and [MCP response modes and minimal navigation](../interfaces/mcp-response-modes.md).
-
 ## Native evidence
 
 Language profiles now emit qualified display names, containing scopes/owner IDs, signatures before grammar body nodes, written parameters/return annotations, selected modifiers/attributes and nearby comments. Explicit declaration/occurrence and signature spans use zero-based UTF-8 byte offsets with exclusive ends in retained source. Syntax IDs include path, span and node kind, separating repeated/nested/overloaded declarations without claiming stable compiler identity after edits. Absent fields mean selected grammar fields did not provide them. Individual details are capped at 1024 UTF-8 bytes and scope walks at 128 ancestors. This is an initial extraction slice, not complete language analysis or inferred typing.
@@ -27,9 +25,15 @@ airk map "Auth::authenticate" --focus callers
 
 ## Earlier code evidence adapters
 
+**AIRK 1.4 through 1.9 implementation record.**
+
+The 1.4.0 development path also matched terminal written method names in native call discovery, retained complete targets and labelled calls as candidates. See [posting compatibility and temporary read retries](../../archives/architecture/service/service-retrieval.md) and [earlier MCP response modes](../interfaces/mcp-response-modes.md).
+
 The remaining sections describe earlier SCIP and live-tool paths and their historical qualification.
 
 ## Optional SCIP import
+
+**AIRK 1.8 and 1.9 import commands.**
 
 The adapter accepts supplied TypeScript/TSX/JavaScript, Rust and C# SCIP documents. Original fixtures qualify the format adapter, not every upstream indexer/build environment. AIRK does not install or certify an indexer. Producers may be compiler-backed or heuristic; imported resolution is `provider_asserted`. Ordinary SCIP references never become call edges automatically.
 
@@ -54,6 +58,8 @@ Raw index bytes are capped at 64 MiB for digest identity and decoded one top-lev
 Import transactionally updates the current head with captured native/imported facts, edges and producer manifest. Reindexing conservatively drops the entire imported provider domain after any indexed source/inventory/extractor change or declared build-input change, including inputs omitted by native extraction. Unchanged indexing retains imports and avoids rewriting SQLite. Queries describe the published revision, not unsaved buffers or automatically checked live files. Declared inputs are a producer contract, not proof of complete compiler/environment capture. This initial slice retains one imported provider domain per collection.
 
 ## Explicit live LSP and Universal Ctags
+
+**AIRK 1.8 and 1.9 adapter experiments.**
 
 The former `analysis lsp --request /indexes/lsp.json` command ran an explicitly selected local language server, and `analysis ctags --request /indexes/ctags.json` ran Universal Ctags with JSON support; neither command exists any longer and `airk` has no equivalent. Both publish one replacement imported provider domain alongside unchanged native facts. They require a current index and a single owner root; aliased multi-root collections are rejected. Nothing downloads or installs a provider automatically.
 
@@ -83,6 +89,8 @@ Windows qualification exercised Rust Analyzer `0.3.3081-standalone` (official 20
 
 ## Storage and migration
 
+**AIRK 1.8 and 1.9 format evidence.**
+
 Each 1.2 collection owns `current.sqlite3`, with one authenticated head, keyed catalog/postings and DiskANN records. Source text, extraction and bounded file metadata live in digest-bound objects. Queries hold a request-scoped current gate and verify individual artifacts. Legacy indexes are not read or migrated; the new namespace starts fresh. Corrupt or unsupported state fails closed.
 
 WAL transactions publish all rows and revision metadata together, with full synchronous commits and a two-second busy timeout. Existing reader transactions keep their revision during publication; later requests see the new one. The collection writer lock serializes mutations. Read tools open SQLite read-only, perform no migrations and take no writer lock; SQLite may maintain derived WAL/shared-memory sidecars. Use local storage. Network-filesystem and power-loss/process-kill qualification remain open.
@@ -90,6 +98,8 @@ WAL transactions publish all rows and revision metadata together, with full sync
 Bounded retained objects and admitted database growth keep preparation explicit. Application [logical-byte quotas](storage-quotas.md) cover participating writers, including temporary components, model copies, database growth and durable recovery allowances. They do not cap physical allocation overhead or independent external writes. Current cleanup removes only unreferenced objects after validating complete ownership under the exclusive gate; see [collections](collections.md).
 
 ## Measurement
+
+**AIRK 1.8 and 1.9 measurement record.**
 
 [The original-corpus benchmark](../../../scripts/benchmark-code.py) checks exact qualified-name retrieval, candidate calls, unchanged extraction reuse and change/deletion invalidation. It records wall time, response bytes, logical disk usage and CPU/peak child RSS where available. Windows reports unavailable CPU/RSS. Queries start fresh processes; repeat measures OS cache reuse, not a warm worker. There are no timing gates or model-token/billing claims.
 

@@ -8,6 +8,8 @@ Counts expire after 30 UTC days. The recorder keeps counts and classifications, 
 
 ## Earlier usage recorder
 
+**AIRK 1.1 through 1.9.** The recorder below reports different measurements from the AIRK 1.10 counts above.
+
 The rest of this page documents the predecessor recorder, which was retired in 1.10. AIRK leaves those files in place during ordinary use. A confirmed collection purge deletes the retired recorder files it owns. The commands, estimates, imports and calibration below apply to earlier AIRK versions.
 
 AIRK records content-free local daily aggregates by default. CLI and MCP adapters measure one outer request, including serialized response bytes, and write a separate bounded ledger under the selected collection. Native scheduler jobs record their actual indexing work once under the job collection. Recording failure never changes a retrieval result. There is no network telemetry, provider credential, remote analytics service or external database.
@@ -17,6 +19,8 @@ The tracker measures AIRK's work and delivered context. Its hooks cannot observe
 [Workspace indexing coverage](../indexing/index-coverage.md) measures indexed/eligible workspace files, inventory completeness and freshness. Coverage is neither retrieval quality nor estimated savings.
 
 ## Commands and editor controls
+
+**AIRK 1.1 through 1.9 recorder commands.**
 
 Commands use the usual `--root`, `--data-dir` and `--collection` scope. Reusing a collection name cannot combine another root's history.
 
@@ -169,6 +173,8 @@ Supplemental imports keep daily aggregates, at most 16 strata per UTC day and 25
 
 ## Offline tokenizer calibration
 
+**AIRK 1.1 through 1.9 recorder research.**
+
 `usage calibrate` reads two comparable logical-result JSON files, at most 256 KiB of UTF-8 each, and a local tokenizer definition up to 1 MiB. Without `--record` it only prints a transient calculation. With `--record` it retains aggregate counts, content kind and tokenizer/model identities, never the files' names, content or hashes. `--generation` is the explicitly supplied generation of the comparable samples. Supply independent held-out samples for each content family being evaluated; one successful sample does not establish general accuracy.
 
 Schema 1 supports `utf8-byte-bpe/1`: all 256 byte symbols are implicit, followed by at most 8,192 ranked merges of hexadecimal byte strings. Each merge combines prior symbols into at most 256 bytes. Lowest rank wins, with leftmost ties. This compatibility format has no normalization, pretokenization, special tokens or chat framing.
@@ -202,6 +208,8 @@ This fictional definition merges `hello`. JSON `"hellohello"` has four tokens (t
 
 ## User-supplied price scenarios
 
+**AIRK 1.1 through 1.9 estimates.**
+
 `usage report --price-scenario FILE` reads at most 4 KiB of local JSON. The scenario is ephemeral: no price is fetched, inferred, silently saved or treated as a bill. Rates use fixed decimal arithmetic with at most six fractional digits; signed results retain twelve decimal places.
 
 ```json
@@ -231,6 +239,8 @@ Writers have a 2 ms SQLite busy timeout behind a cooperating lifecycle lock. Usa
 Large byte/time/token sums serialize as decimal strings so JavaScript does not round them. CSV includes operation totals and a quoted `details_json` column for supplemental/scenario rows. Markdown adds signed comparison and supplemental summaries plus any explicit scenario. JSON includes policy, daily history, comparison coverage, feedback, supplemental strata and health.
 
 ## Validation and remaining release work
+
+**AIRK 1.1 through 1.9 qualification evidence.**
 
 Tests cover signed sensitivity and overflow, excluded/missing/mismatched comparisons, root/window isolation, wide-number exports, worker merging/deduplication, disabled no-history writes, clear/deletion/recreation safety, stale/busy drops, SQLite page-cap rollback, root quotas, diagnostic opt-in and feedback. Kernel fixtures check one outer observation, matching-revision baselines, reports not counting themselves, absence of fictional query/source content from the ledger, and actual scheduler jobs attributed once to their own collection with disabled history unchanged.
 

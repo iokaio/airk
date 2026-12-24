@@ -6,6 +6,8 @@ For current MCP inputs, use `airk mcp describe <tool>` or the live `tools/list`.
 
 ## Earlier response projections
 
+**AIRK 1.4 through 1.8.8.** Use the public schemas for current responses.
+
 **1.8.8 update:** [Lean/Rich reply detail](../../archives/product/interfaces/reply-detail.md) is an independent
 per-read projection of available evidence. `response_mode` and `include_status`
 retain the encoding/repetition behavior below; they do not select reply detail
@@ -30,6 +32,8 @@ Development tests cover schema/help guidance, default/override behavior, timesta
 October 23, 2026 development evidence: Windows and non-root Linux passed twenty MCP unit/transport tests (including the final cache-loss review regression), nine real stdio tests and fourteen native service process regressions. CLI adapters passed seventy-nine Windows and seventy-eight Linux tests. Extension tests passed 144 with six skips; Python contracts passed 129 with four skips. Windows all-feature/all-target workspace Clippy, Linux CLI all-target Clippy, formatting, repository checks (910 public files) and whitespace checks passed. The primary receipt/native Linux image is `151480fe43cccca4ac6b8d76b0f0cd588219100a070394961075d4ad6a803eb7`; the final isolated cache review image is `27ea8632e54a97caf2add0ad231ba52ce6520105ad48b850203c11d5d3166731`. These are development fixtures; installed-editor and macOS runtime acceptance remain open. No VSIX was built.
 
 ## Minimal navigation and fact results
+
+**AIRK 1.4 through 1.8.8 response contract.**
 
 The development MCP `airk_outline`, `airk_symbols` and `airk_imports` tools default to minimal records: `name`, `kind`, `lines`, `signature`. Ordinary definitions omit duplicate qualified names, IDs, scopes and repeated citations. A response-local `files` table preserves the original path, exact source hash, language, parse status, line basis and default provenance. Multi-file rows select `file`; an exact-file outline implicitly selects file zero. Rows inherit the file’s `provenance` unless they carry an explicit override into the response-local table. Non-source locations, table/formula interpretation, truncation warnings and native call candidate labels survive projection. Full mode retains these bindings; `compact: false` explicitly requests rich evidence, independent of response mode.
 

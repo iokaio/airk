@@ -2,6 +2,10 @@
 
 AIRK indexes approved code and document folders with one resident service. The CLI, browser and VS Code read through service interfaces. Coding agents use the six scoped MCP tools over loopback. Clients share the service's [combined evidence reads](../../crates/airk-service/src/service_runtime/evidence_read.rs). Indexes are derived from the original sources. Trim uses deterministic retrieval, replacing the model-based retrieval and scoring of 1.9.
 
+- **Clients:** Browser Workbench and Admin, VS Code and the CLI read through service interfaces. Coding agents use the [public MCP tools](../product/interfaces/mcp.md) through the loopback gateway.
+- **Service and worker:** The service owns admissions, scope, jobs and the resident project workers. The source watcher is supervised separately within the service. [Process ownership](process-model.md)
+- **Index:** Ingest reads eligible source files, Store publishes and protects derived state, and Kernel runs canonical retrieval. [Component contracts](#component-contract-map)
+
 The diagrams retain the 1.9 architecture, including its per-window helper and model paths. Refer to the prose and current component contracts for Trim. [AIRK 1.10.0 release notes](../releases/release-1.10.0.md)
 
 ## Principles and vocabulary
@@ -19,6 +23,8 @@ does not mean the live workspace has stopped changing. A **namespace** binds a
 catalog to its owning installation/state. A **grant** is native authority to
 read a selection under an owner and lifetime. An index name, file path or saved
 preference is not a grant.
+
+Ingest checks the source again when it opens it. It walks an approved root read-only, refuses redirected path components and non-files, and checks file identity and size or change observations before using bytes. Windows holds the relevant handles during the read. Detection of replacement or a concurrent change can fail the scan and leave the previous publication. These checks do not make a transactional snapshot of a live filesystem. [Source-read implementation](../../crates/airk-ingest/src/source_read.rs) · [Source-scope contract](../../crates/airk-ingest/src/source_scope/CONTRACT.md)
 
 The boundaries have practical consequences:
 
@@ -78,7 +84,7 @@ and custom installations have separate ownership. Index, query, cleanup,
 source-watch owners run inside that service, with bounded
 thread/runtime/resource ownership.
 
-The editor runs scoped CLI requests and uses native Admin operations. Temporary native processes also handle installer steps and isolated PDF extraction.
+The editor runs scoped CLI requests and uses native Admin operations. Temporary native processes handle installer steps. The supported document adapters and file limits are listed under [Formats](../product/indexing/formats.md).
 
 | Boundary | What crosses it | Owning implementation |
 |---|---|---|
@@ -184,10 +190,7 @@ do not implement another native catalog, source authority or model worker.
 
 The manifests and [boundary gate](../../scripts/dev/boundary_check.py) remain
 the enforcement sources; this explanatory inventory creates no new permitted
-edge. Source ownership and allowed direction are also described in the
-[architecture reference](architecture.md). Its dated pre-split descriptions
-must be read with the current [split decisions](../split/split-plan.md) and
-contracts, particularly for extracted crate owners.
+edge. Follow the [component contracts](#component-contract-map) for current ownership. The [pre-split architecture reference](architecture.md) and [split decisions](../split/split-plan.md) record how the boundaries changed.
 
 ## 4. Read-only sources and derived publication
 
@@ -342,7 +345,7 @@ release, universal hardware-support, independent accuracy or turn-saving claim.
 | Journal | Durable transition state used to settle or resume an interrupted owned operation. |
 | CAS | Compare-and-swap: publish a mutation only if the expected native revision still matches. |
 | FTS5 | SQLite full-text-search indexing for the lexical path. |
-| DiskANN | The selected disk-backed vector-search engine, separate from lexical SQLite storage. |
+| DiskANN | Vector-search design retained in the AIRK 1.9 diagrams. AIRK 1.10 uses lexical retrieval. |
 | Calibration | Measured policy/threshold preparation for a specified model/task; not evidence of independent final qualification. |
 | Admission / delivery fence | Native checks at work acceptance and at actual result delivery; a renderer cannot replace them. |
 | Qualified artifact | An identified build/package with the required checks actually observed, not merely current source. |

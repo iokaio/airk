@@ -50,7 +50,7 @@ A limited caller can still see that one bit change. When `current` turns into `u
 
 **Order, not time.** The watcher's report names the watcher incarnation, the configuration epoch, the gap epoch and the number of change notices taken up. The service captures it when it dispatches the job, before the scan reads its first directory. After the job has succeeded, the service asks the watcher to close it. The watcher answers once a turn has emptied its notice queue without an overflow. The folder is `current` only while the newest report has the same incarnation, configuration epoch, gap epoch and change count, and names that job as closed. A report from another epoch, including a cached one, supports nothing.
 
-**Compared at delivery.** Project workers and the source watcher run in one service process, and the watcher's newest report of each folder lies in memory that both share (`ContinuityBoard`). Every change to it gets a new number. A read that uses a cached sample compares that number again at the moment it answers. If the report was replaced or withdrawn, the sample's closed mark no longer counts and the answer is not `current`. A worker in a process of its own has no such memory and never answers `current` from watching.
+**Compared at delivery.** An in-process project worker that relied on a saved watcher observation rechecks the observation on the shared continuity board when preparing the reply. A replaced or withdrawn observation cannot establish `current`. A worker in its own process cannot use that shared observation as freshness proof. Separately, source verification on the same reply can show a changed or missing cited file and correct that folder's freshness. See the [read contract](../../../crates/airk-service/src/service_runtime/CONTRACT.md) and [verification contract](../../../crates/airk-core/src/verification/CONTRACT.md).
 
 **When an answer was true.** Every `current` in a reply is derived after the request arrived, or after an identical request arrived that this one joined while it ran. It describes one moment while the request ran, and it carries the date of its check. AIRK does not ask again after source verification, after the members of a combined read have joined, or before the reply is sent, so a change in that time is reported by the next read. A finished reply that is served again never repeats `current`. The short cache of the last status reply therefore keeps only a reply that states another state; a reply that says `current`, or leaves the state out because the client already knows it, is never reused.
 
@@ -103,7 +103,15 @@ An explicit refresh of a folder that already has a completed check or a complete
 - A folder that is a Git worktree or contains a submodule, or whose ignore files AIRK's protected walk cannot use (a file over 64 KiB, or not UTF-8), is walked a second time the ordinary way and every file is read at every check.
 - A refused file is skipped without opening only when it was refused for its format. Files over a budget, and files a parser could not read, are opened and reported again by every check.
 
+## Source availability and retained reads
+
+A worker can open already-owned retained evidence when a saved source root is missing, permission denied, redirected or replaced by a non-directory. The source identity stays bound to its original registered path; it never follows a redirect to capture another tree. New registrations still require available canonical roots. Unavailable roots never initialize an unbound collection. Absolute spelling, collection ownership and independent data-root checks precede retained reads.
+
+Native status reports a content-free `source_availability.reason`: `missing`, `permission_denied`, `redirected`, `not_directory` or `io_unavailable`. Unknown configuration failures remain separate. Availability checks open the root directory without enumerating its contents, because canonicalization/stat can succeed even when directory access is denied. Additional registered roots receive the same availability check before capture. A failed source admission rejects new scans/rebuilds with `source_unavailable`, preserving the indexed token and retained evidence instead of publishing deletions. Availability is independent of readiness, indexed revision identity and live-source freshness.
+
 ## Notification scope
+
+**AIRK 1.4 development notification record.** The former status receipt and job-summary details below describe that release.
 
 From 1.5.5, native directory planning uses indexing's ignore policy, so an unreadable fully ignored output directory does not by itself make the watched source scope unavailable. Included-directory failures, ignore-rule errors and exhausted traversal budgets remain explicit. This changes notification scope, not semantic coverage or the meaning of a published revision; see [source watching](service-source-watching.md).
 
@@ -119,12 +127,9 @@ The [completion checklist](../../history/service-implementation-checklist.md) re
 
 October 23, 2026 development evidence: the full store library passed 216 Windows tests and 215 Linux tests, followed by three focused source-summary review tests on each platform. Two cache/scope tests passed on Windows and Linux. Both platforms passed nine real stdio tests and fourteen native service process regressions; Linux also passed twenty MCP tests and seventy-eight CLI adapters. The real missing-root fixture verifies forwarding, independent clients, renewed status receipts and the exact failed source-attempt ID. Windows all-feature/all-target workspace Clippy and Linux CLI all-target Clippy passed; formatting, repository and whitespace checks passed. The main Linux image is `7872e94246e2c7215aa951e0438662af5702c3ba8b04ccfe4312de31d353c8d2`; the focused final review image is `c88460f9eb469323edc07b2afc40c7f6891402b3cf427b28e6fdaf79ec4edede`. Installed macOS/editor acceptance remains open; no VSIX was built.
 
+### Historical source-availability checks
 
-## Source availability and retained reads
-
-The 1.4.0 development worker can open already-owned retained evidence when a saved source root is missing, permission denied, redirected or replaced by a non-directory. The source identity stays bound to its original registered path; it never follows a redirect to capture another tree. New registrations still require available canonical roots. Unavailable roots never initialize an unbound collection. Absolute spelling, collection ownership and independent data-root checks precede retained reads.
-
-Native status reports a content-free `source_availability.reason`: `missing`, `permission_denied`, `redirected`, `not_directory` or `io_unavailable`. Unknown configuration failures remain separate. Availability checks open the root directory without enumerating its contents, because canonicalization/stat can succeed even when directory access is denied. Additional registered roots receive the same availability check before capture. A failed source admission rejects new scans/rebuilds with `source_unavailable`, preserving the indexed token and retained evidence instead of publishing deletions. Availability is independent of readiness, indexed revision identity and live-source freshness.
+**AIRK 1.4 development evidence.**
 
 Development checks cover actual non-root Unix permission denial at the source and an ancestor, a redirected root with a separate untouched source tree, a directory replaced by a file, and refusal to create an unbound collection. The Windows native fixture denies directory listing on its own temporary source, starts a worker afterward, queries prior evidence and checks the durable failed-job code and original bytes. Platform results and remaining console/installed-platform gates are recorded in the completion checklist.
 

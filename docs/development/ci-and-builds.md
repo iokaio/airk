@@ -1,7 +1,6 @@
 # GitHub CI, native artifacts and spending controls
 
-For 1.9, qualify release changes on the maintainer's Windows workstation, in
-WSL and on Mac Neo. Pull requests and pushes to main run free feedback checks.
+Qualify release changes on the hosts required by [Before a release PR](../../CONTRIBUTING.md#before-a-release-pr) and the current assignment. Pull requests and pushes to main run free feedback checks.
 The manual **GitHub release** workflow builds the four shipping pairs once on
 a nominated main commit. Its default run signs and assembles a rehearsal. A
 later publication dispatch consumes that exact assembly. [Local qualification](../../CONTRIBUTING.md#before-a-release-pr) · [Release procedure](release-workflow.md)
@@ -33,14 +32,7 @@ DCO check. [CI workflow](../../.github/workflows/ci.yml) · [Planner](../../scri
 | Apple Silicon | `macos-15` | Contracts and the child-process group fixture | Native arm64 service and CLI, Developer ID signing and notarization |
 | Intel Mac | `macos-15-intel` | Contracts | Native x64 service and CLI, Developer ID signing and notarization |
 
-Each release row builds the final runtime, which runs its staged runtime self-test, then
-runs one canary: real transformer indexing and retrieval against that runtime.
-Install lifecycle and abrupt-kill recovery are not repeated on hosted runners;
-they run in local qualification before the release PR (owner decision,
-13 December 2026). All four rows can finish independently so one failure
-leaves the other platforms' evidence visible. The release builds no container
-image. The Dockerfile and `scripts/check-container.py` remain for self-hosters
-and are not run in CI (owner decision, 13 December 2026).
+Each release row builds a model-free runtime, runs the service self-test and exercises lexical indexing and retrieval through the matched CLI. Each platform reports its tests independently. The rehearsal builds no container image. [AIRK 1.10 does not run inside Docker](../releases/release-1.10.0.md#known-issues).
 
 
 <a id="split-products-admin-bundle-service-pair-and-universal-vsix-unreleased"></a>
@@ -95,8 +87,7 @@ and guarded installed journeys, manual review and the broader product checks.
 Use the native Windows workstation for the untrusted-junction fixture that an
 elevated hosted account cannot exercise. For changes to the release scripts,
 exercise their normal entry points locally on the relevant OS and run the
-Python contract tests. The release rehearsal still runs the three black-box
-checks on all four architectures, including Intel. Each PR therefore gives
+Python contract tests. The release rehearsal runs the native client fixture on all four architectures, including Intel. The packaging jobs also run the applicable checks on the assembled copies. Each PR therefore gives
 earlier feedback on compilation and fixture behavior than on shipped native
 behavior. Local diagnostic suites retain service-client and cold-start checks,
 document tables, retrieval quality and storage lifecycle. Keep the known
@@ -105,9 +96,7 @@ configured-quota issue visible in the local qualification record. [Qualification
 Decision 102 sets `AIRK_TEST_TIME_SCALE=4` on hosted tests and the default
 is 1 locally. Scale fixture observation budgets only. Observe documented
 readiness and accepted job receipts within a bounded deadline. Preserve
-the three-second scoped-status and six- and twelve-second scoring deadlines,
-failure detail and the original
-attempt count. A typed safe-read retry requires explicit replay safety or
+the applicable contract deadlines, failure detail and the original attempt count. The earlier scoped-status and scoring deadlines describe AIRK 1.9. A typed safe-read retry requires explicit replay safety or
 an observation-stage refusal indicating that the query was never submitted.
 Maintain canonical temporary-root and readiness behavior in the shared
 harness helpers. [Workbench decisions](../campaigns/workbench-v2/decisions.md)
@@ -153,6 +142,8 @@ dependency audit retains its own scheduled and change-based triggers.
 [Native signing](native-signing.md) · [Release workflow](release-workflow.md) · [Dependency audit](dependency-advisories.md)
 
 ## Storage concurrency and fixture capacity
+
+**Earlier 1.8–1.9 fixture records.** For current index pressure policy use [storage quotas](../product/indexing/storage-quotas.md).
 
 Windows concurrent publication exposed `SQLITE_PROTOCOL` with the bundled SQLite 3.53.2: its VFS classified canonical extended local paths (`\\?\C:\...`) as UNC network paths and selected shared-handle WAL locking. The exact upstream SQLite 3.53.3 bundle in [Cargo.toml](../../Cargo.toml) includes the [path classification fix](https://github.com/sqlite/sqlite/commit/2429af2e0ce2e4c643786f8d2533f79d974e3270). The [dependency notice](../../THIRD_PARTY_NOTICES.md) records the source pin and package versions. The store's `sqlite_wal` integration test exercises concurrent read transactions and connection churn on a canonical path longer than 260 characters, without AIRK retries. The kernel's `publication_v2` test additionally checks publication, pinned metadata and search consistency.
 
@@ -208,7 +199,13 @@ harness guards only. Actual candidate execution remains a separate gate.
 
 ### Focused status and Mac loader regressions
 
-Run these checks while investigating cold-status timing, before another hosted run:
+The 1.10 split-bundle layout check is:
+
+`python -B -m unittest scripts.tests.test_service_runtime_build.ServiceRuntimeBuildTests.test_split_mac_bundle_nests_and_signs_airkctl_before_the_bundle -v`
+
+**Earlier AIRK status and loader fixtures.** The following selectors and commands record their original environment.
+
+The earlier cold-status investigation used these commands:
 
 ```text
 npm run test:status --prefix packages/vscode
@@ -220,11 +217,11 @@ The process tests launch small Node children to verify actual exit codes, typed 
 
 Session reads in native tests go through `requestWithReadRetry` or `observeQuickStatus`, which repeat only a complete typed hint within the original deadline and report any other failure with a bounded copy of the reply. [The contract test](../../scripts/tests/test_native_read_contract.py) rejects unexplained raw native MCP calls and error assertions that omit the reply.
 
-To reproduce hosted Windows timing, run `pwsh -File scripts/ci-local.ps1 -Cores 4 -Repeat 5` (add `-Load 2` for competing CPU work). Use `-SkipBuild -RuntimeDir <path>` to qualify a separately staged pair while preserving the default runtime directory. It restricts itself and every child process, including detached service roles, to the requested processors, then repeats the routine native smokes without retries. The loader test runs a real ad-hoc signed helper/library pair on macOS and explicitly skips other hosts..
+**Current local Windows timing.** Run `pwsh -File scripts/ci-local.ps1 -Cores 4 -Repeat 5` (add `-Load 2` for competing CPU work). Use `-SkipBuild -RuntimeDir <path>` to qualify a separately staged pair while preserving the default runtime directory. It restricts itself and every child process, including detached service roles, to the requested processors, then repeats the routine native smokes without retries. The earlier loader test ran an ad hoc signed helper and library on macOS.
 
-Run the model-free client preflight with `python scripts/check-service-clients.py --runtime-dir <runtime-directory> --files 16 --preserve-pair-metadata --report <report.json>`. The cold-client and full fixtures consume the original verified pair and recheck its install manifest after the run. The installed journey separately exercises the packaged service and CLI.
+**AIRK 1.10.** Run the model-free client preflight with `python scripts/check-service-clients.py --runtime-dir <runtime-directory> --files 16 --preserve-pair-metadata --report <report.json>`. The cold-client and full fixtures consume the original verified pair and recheck its install manifest after the run. The installed journey separately exercises the packaged service and CLI.
 
-For the 1.5.12 process changes, routine native CI ran the offline installed-runtime lifecycle fixture. It verifies generated role executables and helper identity, real MCP EOF/abrupt client loss through stable and universal launchers, preservation of another live session and the shared service, and owned retirement. This focused installer gate covers the changed lifecycle on the existing four native hosts; it does not enable the broad opt-in qualification matrix.
+**AIRK 1.5.12.** For those process changes, routine native CI ran the offline installed-runtime lifecycle fixture. It verifies generated role executables and helper identity, real MCP EOF/abrupt client loss through stable and universal launchers, preservation of another live session and the shared service, and owned retirement. This focused installer gate covers the changed lifecycle on the existing four native hosts; it does not enable the broad opt-in qualification matrix.
 
 
 ## Isolated real-corpus measurements

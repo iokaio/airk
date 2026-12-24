@@ -6,7 +6,7 @@ The service owns finite resident and work grants across registered projects and 
 
 All service-bound MCP sessions share one bounded inner execution budget across evidence, status, rendering and usage accounting. In 1.8.5 its finite ceiling is 65 materializations; the authenticated worker broker enforces the configured evidence allowance (4, 8, 16, 32 or 64) plus one reserved status/control slot across clients. Accepted native work retains its inner permit through transport cancellation, and its worker charge lasts through execution. Shutdown drains the shared budget once; independent service health and cached observations do not acquire it. The inner materialization queue remains finite (sixteen waiting, five seconds); outer bridge, channel and worker admission queues have 128 waiters and two-second deadlines.
 
-A resident reserves 512 MiB including its baseline and one bounded query materialization, the shared MiniLM model 384 MiB for its first embedding lane plus 96 MiB per additional lane, and service overhead of 32 MiB plus a watcher reservation of 1/64 detected machine memory, clamped to 128–768 MiB (128 MiB when memory is unknown). Each source/verification/rebuild job reserves at least 768 MiB of working space; additional parallel extractors reserve their bounded result, transient encoding, source and parser overhead. Jobs receive 1–4 extraction threads from the shared source-thread limit. A single project can use four extraction threads when its grant permits; waiting projects share the source budget. These are admission reservations and library bounds, not OS memory or CPU quotas. Query native work and operating-system threads also consume resources. On a single CPU, source and inference execution time-share it.
+**AIRK 1.4.2 through 1.9 model reservations.** A resident reserves 512 MiB including its baseline and one bounded query materialization, the shared MiniLM model 384 MiB for its first embedding lane plus 96 MiB per additional lane, and service overhead of 32 MiB plus a watcher reservation of 1/64 detected machine memory, clamped to 128–768 MiB (128 MiB when memory is unknown). Each source/verification/rebuild job reserves at least 768 MiB of working space; additional parallel extractors reserve their bounded result, transient encoding, source and parser overhead. Jobs receive 1–4 extraction threads from the shared source-thread limit. A single project can use four extraction threads when its grant permits; waiting projects share the source budget. These are admission reservations and library bounds, not OS memory or CPU quotas. Query native work and operating-system threads also consume resources. On a single CPU, source and inference execution time-share it.
 
 The initial presets below are concrete policy defaults for qualification, not a measurement gate on the architecture. CPU counts honor Rust's detected available parallelism; detected total memory honors supported Linux cgroup limits.
 
@@ -61,6 +61,8 @@ Service source and semantic phases now return admission between bounded vector t
 
 ## Concurrent evidence requests in 1.8.5
 
+**Introduced in AIRK 1.8.5.** The UI instructions describe 1.8.5 and 1.9; see the [service runtime contract](../../../crates/airk-service/src/service_runtime/CONTRACT.md) for current admission.
+
 Management → Service → Concurrent requests… sets `query_concurrency`: default 16, choices 4, 8, 16, 32 and 64. Existing saved policies without the field use 16. The setting is service-host-wide; each project receives the same request allowance, shared across its callers. Each MCP frontend uses a matching native channel pool; independent clients cannot multiply the worker allowance. One additional status/control slot remains available alongside evidence capacity. Larger concurrency permits more simultaneous work and can increase memory/CPU demand; request bytes, grants, resource observations and bounded refusal contracts still apply. This is a concurrency setting, not a throughput guarantee or an OS hard memory limit.
 
 Native workers acknowledge changes before the service saves the new value. MCP frontends observe it on subsequent requests. Reductions retain accepted charges until completion and stop further admissions above the new value. Idle surplus frontend channels are retired on subsequent use. Each relevant waiting stage is finite (128 waiting requests); cancellation or EOF cannot refund accepted blocking work early or cause replay.
@@ -68,6 +70,8 @@ Native workers acknowledge changes before the service saves the new value. MCP f
 The selector contains exactly **4, 8, 16 (default), 32 and 64 channels**. Other Management windows observe changes on their next resource refresh. Agent harnesses receive no broadcast: their AIRK frontend reads the shared policy before its next admission and channel lease. New workers load the saved setting, so it survives a service restart. This is a per-service-host setting, not a per-workspace preference.
 
 ### CLI access
+
+**AIRK 1.8.5 through 1.9.** The `airk service rpc` command below is retired.
 
 The same setting is available through `airk service rpc`; there is no separate CLI-only value or dedicated convenience flag. Read the current resource configuration and change only `query_concurrency`. For example, in PowerShell:
 

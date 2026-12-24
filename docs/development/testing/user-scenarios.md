@@ -1,6 +1,6 @@
 # User scenarios
 
-This is the historical test procedure for private AIRK 1.9.2. For AIRK 1.10, use the [current test and repair checkpoints](../../trim-plan.md#test-and-repair-checkpoints).
+**Historical scenario catalog for private AIRK 1.9.2.** For 1.10, start with the [volunteer guide](../../testing/guide.md), [installed suite](integrated-suite.md) and [release checklist](../../../CONTRIBUTING.md#before-a-release-pr). The Trim campaign kept its own [test checkpoints](../../trim-plan.md#test-and-repair-checkpoints).
 
 These are the tasks a tester performs in AIRK, as a person would. The [testing procedure](user-scenario-testing.md) says who runs them, how to record them and how to protect the test project.
 

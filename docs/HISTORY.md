@@ -4,19 +4,19 @@ This page is for a reviewer who needs to know what the repository holds today an
 
 Written 6 December 2026 from `docs/releases/`, the campaign plans and ledgers, [the current assignment](campaigns/agent-current-work.md) and `git log` on `feat/workbench2` at `e5291f222`. The Workbench section was updated against integration commit `d2f2e69b7`. Each statement names its source. Where the records disagree or are silent, this page says so.
 
-The December delivery account includes the [1.9.0 publication on 13 December](releases/release-1.9.0.md#publication-2026-12-13).
+The December delivery account includes the [1.9.0 publication on 13 December](releases/release-1.9.0.md#publication-2026-12-13). On 24 December 2026 the page was brought up to AIRK 1.10.2 from the [1.10 delivery record](campaigns/trim/ledger.md), the [decision record](campaigns/workbench-v2/decisions.md) and the 1.10 release notes: the current structure, the last three efforts and the last rows of the release table.
 
-The repository's first commit is dated 13 October 2026, and it held 2,992 commits when this page was written: 200 in October, 1,994 in November and 798 in the first six days of December (`git log`).
+The repository's first commit is dated 13 October 2026, and it held 2,992 commits when this page was first written: 200 in October, 1,994 in November and 798 in the first six days of December (`git log`). The 1.9.0 and 1.10.0 releases each reached `main` as one squashed commit, so `main` shows far fewer; the full history stayed on the feature branches.
 
 ## 1. Current structure
 
 ### Documentation
 
-The [documentation hub](README.md) maps the `docs/` folders. In short: `product/` and `architecture/` describe the current product, `development/` covers building and testing, `releases/` holds one record per version, `campaigns/` holds active work, and `history/` holds closed work.
+The [documentation hub](README.md) maps the `docs/` folders. In short: `product/` and `architecture/` describe the current product, `development/` covers building and testing, `releases/` holds one record per version and the known issues, `campaigns/` holds the delivery records and the current assignment, `archives/` holds pages for earlier versions, and `history/` holds closed work.
 
 ### Native code: `crates/`
 
-The Rust workspace has 19 crates. The [architecture guide](architecture/airk-architecture.md#the-19-crate-owners) identifies each owner. [Decision 19](campaigns/workbench-v2/decisions.md) records the service and CLI rename.
+The Rust workspace has 18 crates. The [architecture guide](architecture/airk-architecture.md#native-crate-owners) identifies each owner. AIRK 1.10 removed the nineteenth, `airk-inference`, with the models. [Decision 19](campaigns/workbench-v2/decisions.md) records the service and CLI rename.
 
 | Crate | Purpose |
 | --- | --- |
@@ -27,10 +27,9 @@ The Rust workspace has 19 crates. The [architecture guide](architecture/airk-arc
 | `airk-endpoint` | Endpoint and Admin admission contracts and typed routes |
 | `airk-ingest` | File discovery, hashing, parsing and extraction, with original document locations |
 | `airk-store` | Persisted catalogs and index state, locks, quotas and guarded file ownership |
-| `airk-retrieval` | Retrieval algorithms, vector search and local model inference |
+| `airk-retrieval` | Deterministic retrieval algorithms |
 | `airk-kernel` | Index-scoped execution: publication, query, ranking and Workbench plans |
 | `airk-mcp` | The canonical read handlers, MCP tool schemas and bundled Help |
-| `airk-inference` | Model session lifetime inside the service |
 | `airk-catalog-control` | Catalog changes, index setup and management jobs |
 | `airk-installer` | Installation, replacement and removal of predecessors |
 | `airk-supervisor` | In-process worker lifetime and admission |
@@ -46,7 +45,7 @@ Clients and transports call the service and kernel. The kernel uses ingest, stor
 
 | Package | Purpose |
 | --- | --- |
-| `packages/vscode` | The VS Code extension: Explorer, Workbench panel and the editor host. Ships as one universal VSIX with no native binaries |
+| `packages/vscode` | The VS Code extension: AIRK Nav, Workbench and Management. Each release VSIX carries the installer for its platform |
 | `packages/admin` | The browser Admin shell that the service serves at `/admin/` |
 | `packages/ui` | Interface components and generated Help data shared by the browser and the editor |
 | `packages/contracts-gen` | Generates TypeScript types from the Rust contract schemas |
@@ -60,14 +59,14 @@ Clients and transports call the service and kernel. The kernel uses ingest, stor
 | `scripts/tests/` | Python tests of the scripts |
 | `scripts/integrated-suite/` | The installed-product test suite described in the [integrated test plan](development/testing/integrated-suite.md) |
 | `scripts/arbiter-answer-eval/`, `scripts/bearing-study/` | Evaluation tooling retained from the Arbiter and Bearing campaigns |
-| `scripts/workbench-scoring/`, `scripts/ui-review/` | Scoring model packaging and interface review capture for Workbench v2 |
+| `scripts/workbench-scoring/`, `scripts/ui-review/` | Scoring model packaging and interface review capture, retained from Workbench v2. AIRK 1.10 ships no model |
 | `installers/` | Installer wrappers for Windows (Inno Setup), macOS and Linux, under one [wrapper contract](../installers/CONTRACT.md) |
 | `fixtures/cli-golden/` | Expected command-line output |
 | `fixtures/wire/`, `fixtures/split/` | Wire cases and receipts shared by the Rust, TypeScript and Python tests |
 | `fixtures/schema/` | Retained `airk-state/1` state fixtures |
 | `fixtures/models/` | Model policy fixtures |
 | `fixtures/workbench-v2/` | The invented workspace for the four Workbench role examples; see its [README](../fixtures/workbench-v2/README.md) |
-| `tools/parser-train/`, `tools/retrieval-train/` | Training and evaluation tooling for the request parser and retrieval models |
+| `tools/parser-train/`, `tools/retrieval-train/` | Training and evaluation tooling for the request parser and retrieval models, retained from earlier versions |
 | `examples/` | MCP setup templates and local HTTP client samples |
 | `site/` | The downloads page |
 | `supply-chain/`, `third_party/` | Dependency review records, licenses and research notices |
@@ -175,6 +174,24 @@ The version numbers below are source versions. A version with a release record w
 - **Records.** [Implementation plan](campaigns/workbench-v2/implementation-plan.md), [decisions](campaigns/workbench-v2/decisions.md), [ledger](campaigns/workbench-v2/ledger.md), [known issues](campaigns/workbench-v2/known-issues.md), [installer notes](releases/workbench-v2-installer.md).
 - **10 December 2026.** Workbench scoring and indexing run on the CPU on every platform. Both models are built into the service as FP16 weights and run at FP32 with Candle. MiniLM supplies the index vectors and gte scores Workbench results. On upgrade, an index that contains previous-engine vectors requires an explicit reindex in Management before search can resume. [Embedded CPU models](archives/product/indexing/embedded-models.md)
 
+### The 1.9 repair plan (13 to 18 December 2026)
+
+- **Problem.** After 1.9.0 shipped, an audit found that much of its Workbench and Management was unfinished, failed without saying why or assumed setup the user had not done.
+- **Outcome.** Fixes were planned for a 1.9.1 patch and built as private candidates up to 1.9.15. None was published. On 18 December the owner suspended the 1.9 line after the signed 1.9.15 build and opened `feat/1.10-trim` to simplify the product instead ([decision 175](campaigns/workbench-v2/decisions.md)).
+- **Records.** [1.9.1 repair plan](archives/roadmap/1.9.1/README.md), [1.9.12 notes](releases/release-1.9.12.md), [assignments through 1.9.15](history/campaigns/agent-assignments-through-1.9.15.md).
+
+### Trim: AIRK 1.10 (18 to 24 December 2026)
+
+- **Problem.** The 1.9 product had more features than could be made reliable: models, vector search, agent sessions and their records.
+- **Outcome.** AIRK 1.10.0 replaced model-based retrieval with deterministic search. It removed the models, local inference and vector search ([decision 177](campaigns/workbench-v2/decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim)), and agent launching, so that AIRK only helps to install its MCP entry and skills ([decision 190](campaigns/workbench-v2/decisions.md#decision-190--airk-only-helps-to-install-its-mcp-entry-and-its-skills)). Every index is rebuilt, and replacing 1.9 starts with new storage (decisions 176, 179 and 180). Workbench has Overview, Find and Map change, the six MCP tools stay, and search expressions ship as a preview ([decision 193](campaigns/workbench-v2/decisions.md#decision-193--search-expressions-and-the-query-builder-ship-in-110-as-a-preview)). Private candidates were numbered 1.9.201 to 1.9.207. 1.10.0, 1.10.1 and 1.10.2 were published on 24 December; 1.10.1 gave the AIRK tab in VS Code a shorter name so that Chat keeps its place, and 1.10.2 stopped VS Code from telling agents that AIRK is unavailable.
+- **Records.** [Design](drastically-simplify.md), [implementation plan](trim-plan.md), [delivery record](campaigns/trim/ledger.md), decisions 176 to 193 in the [decision record](campaigns/workbench-v2/decisions.md#decision-176--rebuild-every-index-for-110), release notes for [1.10.0](releases/release-1.10.0.md), [1.10.1](releases/release-1.10.1.md) and [1.10.2](releases/release-1.10.2.md), [known issues](releases/known-issues.md), [working-method retrospective](drastic-method.md).
+
+### Documentation archive (24 December 2026)
+
+- **Problem.** Many pages in the current folders described versions before 1.10, and the entry pages sent readers to them.
+- **Outcome.** Pages that do not apply to 1.10 moved to `docs/archives/` with a notice and a link to the current page, and the entry pages were rewritten for 1.10.2.
+- **Records.** [Plan](campaigns/docs-reorg/plan.md), [archive index](archives/README.md), [tooling](../scripts/dev/docs-reorg/README.md).
+
 ## 3. Release records
 
 A Git tag shows that a version was tagged for release. Publication to GitHub Releases or the Marketplace is stated only where a record states it. "Candidate" means a local build for testing that its record says was not published.
@@ -207,5 +224,9 @@ A Git tag shows that a version was tagged for release. Publication to GitHub Rel
 | [1.8.210](releases/release-1.8.210.md), [1.8.211](releases/release-1.8.211.md), [1.8.212](releases/release-1.8.212.md), [1.8.213](releases/release-1.8.213.md) | 30 November to 1 December | Local source candidates | Bearing study builds; setup receipt and hook route fixes |
 | [1.8.214](releases/release-1.8.214.md), [1.8.215](releases/release-1.8.215.md), [1.8.216](releases/release-1.8.216.md), [1.8.217](releases/release-1.8.217.md), [1.8.218](releases/release-1.8.218.md), [1.8.219](releases/release-1.8.219.md) | 5 to 6 December | Workbench source candidates | Bundled gte scorer, portable setup, installed-suite fixes |
 | [1.9.0](releases/release-1.9.0.md) | 13 December | Published stable release | Workbench v2; [GitHub release, Marketplace and downloads site](releases/release-1.9.0.md#publication-2026-12-13); the record also holds development checkpoints since 2 November |
+| [1.9.12](releases/release-1.9.12.md) | 17 to 18 December | Notes for a private candidate, not published | The first Workbench journey of the 1.9 repair plan |
+| [1.10.0](releases/release-1.10.0.md) | 24 December | Published stable release (tag `v1.10.0`; [delivery record](campaigns/trim/ledger.md)) | Deterministic search; a smaller Workbench, command line and agent setup; search expressions as a preview |
+| [1.10.1](releases/release-1.10.1.md) | 24 December | Published stable release (tag `v1.10.1`; delivery record) | The AIRK tab in VS Code; a message when 1.9 is installed |
+| [1.10.2](releases/release-1.10.2.md) | 24 December | Published on GitHub; the repository does not yet hold its publication record | Agents in VS Code see AIRK's tools directly |
 
-Versions with no record in `docs/releases/`: 1.7.4, 1.7.5, 1.8.0 to 1.8.6 (consolidated in 1.8.7), 1.8.13, 1.8.17, 1.8.21, 1.8.28 (its successor's record says it was unused) and 1.8.36 to 1.8.206. Dates in the table come from the records where they state one, and otherwise from the date the record was first committed.
+Versions with no record in `docs/releases/`: 1.7.4, 1.7.5, 1.8.0 to 1.8.6 (consolidated in 1.8.7), 1.8.13, 1.8.17, 1.8.21, 1.8.28 (its successor's record says it was unused), 1.8.36 to 1.8.206, the private candidates 1.9.1 to 1.9.11 and 1.9.13 to 1.9.15, and the private candidates 1.9.201 to 1.9.207 that preceded 1.10.0. Dates in the table come from the records where they state one, and otherwise from the date the record was first committed.

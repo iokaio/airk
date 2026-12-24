@@ -4,6 +4,8 @@ AIRK 1.10 searches indexed text and extracted facts with deterministic ranking. 
 
 ## Earlier lexical fallback and helper availability
 
+**AIRK 1.8.8 and 1.9.** This section describes the earlier vector and hybrid search, not the 1.10 search procedure above.
+
 The rest of this page documents the earlier vector and hybrid search implementations.
 
 The 1.8.8 P6c working implementation distinguishes the search that ran from

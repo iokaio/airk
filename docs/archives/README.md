@@ -2,7 +2,7 @@
 
 This folder holds documentation for earlier versions of AIRK. Nothing in it describes AIRK 1.10. Each page opens with the versions it describes and a link to the page that covers the subject in 1.10. For current documentation, start at the [documentation index](../README.md).
 
-A page keeps its earlier path below this folder. `docs/product/indexing/local-models.md` is now `docs/archives/product/indexing/local-models.md`.
+Archived pages keep their original folder structure below this directory.
 
 ## Archives and history
 
@@ -56,11 +56,14 @@ A few pages for earlier versions remain in the current folders because a contrac
 | [CLI developer guide](product/interfaces/cli-developer-guide.md) | 1.8 and 1.9 | [the command-line guide](../cli.md) |
 | [Resumable discovery](product/interfaces/discovery.md) | 1.1 to 1.9 | [the MCP tool guide](../product/interfaces/mcp.md) |
 | [Evidence guidance (removed 27 November 2026)](product/interfaces/evidence-guidance.md) | 1.8, a feature removed in November 2026 | [the MCP tool guide](../product/interfaces/mcp.md) |
+| [MCP tools](product/interfaces/mcp.md) | 1.5 through 1.9 and pre-release transports | [the MCP tools](../product/interfaces/mcp.md) |
 | [Recommendations and agent query scope](product/interfaces/recommendations.md) | 1.8, a feature that later builds removed | [combined reads](../product/interfaces/combined-reads.md) |
 | [Lean and Rich replies](product/interfaces/reply-detail.md) | 1.8 and 1.9 | [the MCP tool guide](../product/interfaces/mcp.md) |
 | [Saved-source verification](product/interfaces/source-verification.md) | 1.8 and 1.9 | [`airk verify` in the CLI reference](../cli-reference.md#airk-verify) |
 | [One AIRK MCP connection](product/interfaces/unified-mcp.md) | 1.5 to 1.9 | [the MCP tool guide](../product/interfaces/mcp.md) |
+| [Coding-agent MCP setup](product/setup/agent-integration.md) | 1.8 and 1.9 | [coding-agent setup](../product/setup/agent-integration.md) |
 | [Google Antigravity MCP setup](product/setup/antigravity-mcp.md) | 1.1 to 1.9 | [agent setup](../product/setup/agent-integration.md) |
+| [Offline service installation and lifecycle](product/setup/service-installation.md) | 1.4 through 1.9, including pre-release installers | [installation and recovery](../product/setup/service-installation.md) |
 | [1.9.1 fixes (folder)](roadmap/1.9.1/README.md) | 1.9, the fixes planned for 1.9.1 | [the roadmap](../roadmap/README.md) |
 <!-- archive index: end -->
 

@@ -1,6 +1,6 @@
 # Versioning from local installation to publication
 
-**Released example.** AIRK Service and the VS Code extension both shipped as 1.9.0 on 13 December 2026. [Publication record](../releases/release-1.9.0.md#publication-2026-12-13)
+**Released example.** AIRK 1.10.2 uses one version for the service, CLI and matching VSIX. [Release notes](../releases/release-1.10.2.md)
 
 Use one numeric `major.minor.patch` version for the Rust workspace, every local
 AIRK crate in `Cargo.lock`, the Admin and VS Code package manifests, and both
@@ -26,7 +26,7 @@ version, and `release-version.py` treats a Marketplace version as complete only 
 all four VSIXs. The VSIX and the installer share one AIRK installation. Current
 agents use the loopback HTTP endpoint with no MCP token, credential or AIRK
 certificate; Host/Origin checks remain. Each read names indexes, index sets or
-a workspace default. Use `airk agents manual` or **Set up manually** for the
+a workspace default. Use `airk mcp config codex --in folder:Payments` or **Set up manually** for the
 Rust-owned target file and complete entry when automatic editing cannot protect
 the entire file and recovery copy. Regenerate that entry after a service port
 change. Historical scoped-credential and stable-launcher instructions below are
@@ -45,7 +45,7 @@ installation is preserved unless separately authorized.
 
 The [current assignment](../campaigns/agent-current-work.md) defines branch and publication authority. An approved protected-main commit enters the manual four-target release rehearsal. It builds and tests the native pairs, signs Windows and both Mac installers, and assembles the twelve packages. Record the commit, producer run, attempt and digests.
 
-With separate publication authorization, publish the exact signed assembly. The GitHub tag adds `v` to the tested version. Marketplace consumes the four matching VSIXs. A retry must use the same identified artifacts. [Release procedure](release-workflow.md) · [1.9.0 publication evidence](../releases/release-1.9.0.md#publication-2026-12-13)
+With separate publication authorization, publish the exact signed assembly. The GitHub tag adds `v` to the tested version. Marketplace consumes the four matching VSIXs. To continue an incomplete publication, use the reviewed signed artifacts and follow the release procedure below. A new publish-enabled dispatch for an already-published version can open a version-bump PR. [Release procedure](release-workflow.md) · [1.9.0 publication evidence](../releases/release-1.9.0.md#publication-2026-12-13)
 
 <details>
 <summary>Historical development and predecessor installation guidance (9–13 November 2026)</summary>
@@ -162,7 +162,7 @@ and hashes; none is relabeled as a new implementation or promoted artifact.
 2. Merge the reviewed, human DCO-signed changes through the protected PR flow. Run full CI on the exact final main commit before publication. Skipping full tests for local installer iteration does not waive CI release gates.
 3. Promote the complete platform candidate set from one authenticated successful main CI run/attempt/commit. Rebuilds of changed source need a new candidate/version; successful artifact retries retain their original identity. Dirty local installer artifacts are not publication inputs.
 4. Rehearse Marketplace and GitHub release using the checked-in version. Set the Extension release workflow's `version` to the reviewed tested version, and select the intended channel. The prepared 1.8.23 candidate is not a publication input until its own qualification completes. Rehearsal never increments or publishes. Verify all compiled versions, platform payloads, lock hashes, signing/provenance and qualification limits.
-5. After explicit publication authorization, publish the verified artifacts through the [release workflow](release-workflow.md). GitHub and Marketplace use that same reviewed tested numeric version; its GitHub tag adds the `v` prefix. Publication must not silently allocate or rewrite a version after testing. Complete partial publication with the original matching artifacts and retry only the failed jobs. Never overwrite an existing version with different bytes.
+5. After explicit publication authorization, publish the verified artifacts through the [release workflow](release-workflow.md). GitHub and Marketplace use that same reviewed tested numeric version; its GitHub tag adds the `v` prefix. Publication must not silently allocate or rewrite a version after testing. This is the earlier publication record. For current partial publication, use the original matching artifacts and check the [release retry procedure](release-workflow.md#retry-an-incomplete-publication). Never overwrite an existing version with different bytes.
 
 The release-time draft version PR is a fallback when both destinations already contain a completed version. It does not replace the maintainer's reviewed version choice or permit publishing before the promoted source and main CI are ready. The user requested the 1.8.19 local candidate on 9 November 2026, superseding the 1.8.16 retry version and the unbuilt 1.8.17 working number while retaining its persisted-state baseline and historical receipts. The user requested 1.8.20 on 10 November 2026 for the login-startup correction, because 1.8.19 was already installed for manual testing. The one-process artifact 1.8.22 keeps its original version and failed evidence. The next candidate, 1.8.23, uses the user's standing authorization of 10 November 2026 for the next unused patch number per installer build; its source manifests and lockfiles are now synchronized. Later promotion remains separately reviewed and qualified, without an automatic patch increase per phase. See [CI and builds](ci-and-builds.md), [extension deployment](extension-deployment.md), and [Windows builds](windows-local-build.md).
 

@@ -95,6 +95,12 @@ matching draft or already-complete release. Conflicting assets, expired
 artifacts, or changed source, channel or digest stop publication. The signed
 assembly is retained for seven days. The download checks the exact versioned file set and the server digest. A full signed assembly gets one bounded bulk transfer. [Spending and capacity policy](ci-and-builds.md#repository-owner-spending-setup)
 
+### Retry an incomplete publication
+
+If a publication job failed before both destinations were complete, revalidate the original signed rehearsal and use the same assembly. Artifact names include the run attempt. A failed-job-only rerun may look for artifacts that only exist under the earlier attempt. If replay of the original run is needed, rerun the whole run with `gh run rerun <run-id>`. The 1.10.0 [publication record](../campaigns/trim/ledger.md#airk-1100-is-published-24-december-generations-30-and-31) records that recovery.
+
+Once the version is public on GitHub and Marketplace, a new `publish=true` dispatch can open a PR for the next patch. If the only incomplete job is website deployment, rerun **Downloads page**.
+
 ## Downloads website
 
 The [Downloads page workflow](../../.github/workflows/downloads.yml) publishes AIRK's own GitHub Pages site at **https://airk.ioka.io/**. It uses [the page template](../../site/index.html), local CSS/SVG assets and [the static builder](../../scripts/build-downloads.py). No visitor-side API calls, third-party scripts, external fonts or website runtime are needed.

@@ -10,9 +10,13 @@ The portable ZIP opens the browser pages and offers `open`, `doctor`, `service s
 
 ## Earlier headless feature map
 
+**AIRK 1.8 and 1.9.** Use the 1.10 commands above for a current headless setup.
+
 The following tables document earlier AIRK command-line and editor features. For current work, use the commands above and the parser reference.
 
 ## Feature map
+
+**AIRK 1.8 and 1.9 feature inventory.**
 
 | Extension feature | Headless equivalent |
 |---|---|
@@ -32,6 +36,8 @@ Use `--index` or `--set` to select the index or set for a read, or save a worksp
 
 ## Editor-only features
 
+**AIRK 1.8 and 1.9 editor guidance.**
+
 Headless reads and executed plans retain the same complete native results as MCP and Workbench. Direct status/diagnostics include configured `query_concurrency`; completed plan steps carry that field inside their result. CLI `tools call` preserves the MCP envelope and the interactive tools shell renders its text content. See [read interface parity](product/interfaces/read-interface-parity.md) for all operations, input defaults, scoped observations and result/export limits.
 
 Status replies can carry the explicit `status_timeout` setup stage with unknown readiness and null evidence. Later polls retain that deadline outcome after accepted setup work settles. Genuine setup failures and ordinary session cancellation keep their failure behavior; follow only the bounded typed read-retry contract with the original scope.
@@ -45,6 +51,8 @@ These belong to the editor integration and have no headless meaning:
 - reporting the extension's uninstall cleanup result.
 
 ## Known gaps
+
+**AIRK 1.8 and 1.9 evidence gaps.** See [current known issues](releases/known-issues.md) for 1.10.
 
 - **Guarded maintenance** (rebuild, repair and verify previews with plans) has no dedicated command. The extension creates and executes plans through `service rpc` requests (`plan_create`, `plan_items`, `plan_execute`). Headless users can send the same JSON with `rk service rpc --runtime-dir <control> --stdin`, but there is no friendlier wrapper yet. `rk index --full` deliberately refuses and points to this path.
 - **Durable request retries** use `rk service requests prepare|list|retry|forget`, which exposes the raw request model.

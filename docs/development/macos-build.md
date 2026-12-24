@@ -1,6 +1,8 @@
 # Building and checking AIRK for macOS
 
-## 1.9 Mac Neo readiness build
+<a id="19-mac-neo-readiness-build"></a>
+
+## Build and check the AIRK 1.10 runtime on Mac Neo
 
 Start from a clean checkout of the intended source revision. For an unpublished
 revision, verify and fetch a Git bundle into a separate checkout on the Neo.
@@ -80,6 +82,8 @@ notarization and installed acceptance use the [release workflow](release-workflo
 
 ## Recheck the 6 December readiness failures
 
+**AIRK 1.9, 6 December 2026.** These commands record the earlier runtime. Use the model-free 1.10 commands above.
+
 When the coordinator schedules the Neo, transfer the reviewed
 `prep/macos-readiness` revision by Git bundle into a clean checkout. Use the
 identity, disk and environment setup above. Use a fresh
@@ -129,6 +133,8 @@ records the original frozen inputs and failures.
 Both 1.9.0 DMGs shipped signed and notarized. The hosted Intel release canary exercised real-model search. Install lifecycle is qualified locally on Apple silicon, with a dated hosted Intel check and no physical Intel qualification. [Publication](../releases/release-1.9.0.md#publication-2026-12-13) · [Intel Mac limits](../campaigns/workbench-v2/known-issues.md#intel-mac-qualification)
 
 ## Historical 1.8.14 build
+
+**AIRK 1.8.14 and 1.9 development evidence.** The following layout, model and signing details describe those builds. For 1.10 use the runtime above and the [current release workflow](release-workflow.md).
 
 **1.8.14 source implementation; unpublished and not yet Mac-qualified.** Build
 and exercise the single-executable runtime on the intended architecture. Apple
@@ -219,6 +225,8 @@ manifest rewrite. Apple trust, payload integrity and actual Code acceptance are
 separate checks.
 
 ## CI, upgrades and installed-client acceptance
+
+**AIRK 1.8.14 and 1.9 evidence.** For current lexical canaries and signed packages, see [CI and builds](ci-and-builds.md).
 
 PRs and main run Python contracts on both Mac architectures and a small Apple Silicon process fixture on code changes. The release rehearsal builds each native Mac pair once, verifies installation, model search and abrupt-kill recovery, and supplies the tested archive to its respective signer. [CI selection](ci-and-builds.md#checks-selected-by-the-change)
 

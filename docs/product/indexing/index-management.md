@@ -4,6 +4,8 @@ In AIRK 1.10 open **AIRK: Open Admin** and select **Folders** to inspect a folde
 
 ## Historical eight-tab layout, October 2026
 
+**AIRK 1.5.7 through 1.6.4, including dated extensions to Management.**
+
 Updated for 1.5.12 development, 28 October 2026. The tabbed design originated in 1.5.7; dated release records retain their original validation scope.
 
 Management → Agents also offers optional [project instructions](../../history/reviews/agent-integration-before-http-2026-11-07.md#project-instructions-1512), with a copy button and separate open-file buttons for Claude Code, Codex and GitHub Copilot. Existing files are unchanged and missing files open as unsaved drafts; the user reviews and saves the suggestion. The bundled help topic covers other assistants and the distinction between instructions, MCP configuration and actual tool access.
@@ -18,6 +20,8 @@ Search mode and Evidence detail are accepted durably before inspection. Their na
 
 ## Progress and waiting
 
+**AIRK 1.5.7–1.6.4 Management record.**
+
 Overview and Management → Indexing start with **In your index**: published files, searchable text chunks, semantic vectors and completed/selected semantic files. The coverage bar measures files with published semantic data, not overall progress or time remaining. Discovery and pending source updates are distinct. Counts come from one dated publication observation; partial console metadata is used only until the complete MCP snapshot arrives, without filling missing counts from a different revision. Disconnected observations stay labeled. Copy details includes these counts and their publication identity.
 
 **Working now** follows with the current phase, sample age and real advancement. Source jobs show capture/extraction counts. Cleanup has its own highlighted stage and keeps published results visible. It does not lead with zero captured/extracted files. Routine running banners are folded into progress; errors, waits and recovery actions stay prominent.
@@ -30,6 +34,8 @@ Worker startup exhaustion offers Restart project worker. Acknowledging restart i
 
 ## Registration and removal
 
+**AIRK 1.5.7–1.6.4 registration record.**
+
 Reviewed registration atomically saves native setup and watching for a new or reactivated binding. The service prepares reserved storage, prepares a model when semantic is enabled, then indexes sources and eligible semantic units. Closing the editor after registration cannot lose setup intent. Text indexing remains scheduled if model setup fails. Repeating registration for an active project does not restart setup or overwrite preferences.
 
 Reopening a workspace verifies the selected runtime version and payload against a saved successful installation receipt. A matching completed installation skips terminal installation, runtime cleanup and setup notifications; new workspace folders can still register. Runtime completion is saved before project preparation. If first project preparation fails, the extension says AIRK is installed and directs the user to Management; the unchanged project warning is not repeated on every restart. Explicit service Stop is reported as stopped. Interrupted runtime installation, terminal/cleanup issues and explicit Install or Repair CLI retain the installation path. This does not make every editor window an installation owner or restart saved indexing.
@@ -38,9 +44,13 @@ Browse active or removed projects is a Management list filter. Removal stops aut
 
 ## Advanced controls
 
+**AIRK 1.5.7–1.6.4 Management record.**
+
 Recent activity shows bounded native job history. Unacknowledged local requests remain internal and are logged without confirmation notices or retry/forget controls. Storage and removal shows accounted size, reservations, quota, inspection age and guarded cleanup. Advanced diagnostics and recovery contains raw identities, unreadable directories, worker restart, guarded settings and repair previews. Service is machine-wide; Agents, Usage and Logs have their own tabs. Indexing, Activity, Storage and Recovery preserve the selected Management project across tab changes. Only the active tab mounts its content. Existing Management URLs still reach their corresponding tabs, preserving links.
 
 ## Reports and retained logs
+
+**AIRK 1.5.7–1.6.4 Management record.**
 
 Version 1.5.9 adds `job_failed` records for failed jobs observed by the supervisor, including failures that leave their worker running. Records carry the exact project, job ID and durable safe code. Preparation and discovery codes identify their observed stage and recognized SQLite/OS or inventory cause. Unknown causes stay unspecified; raw exceptions, SQL, paths and file content are excluded. These records diagnose new failures; they cannot recover missing details from earlier generic receipts. See the [1.5.9 record](../../releases/release-1.5.9.md).
 
@@ -66,6 +76,8 @@ In 1.6.4, a shared 15-second poll deadline prevents a lost metadata response fro
 
 
 ## Missing source folders and project choices
+
+**AIRK 1.5.7–1.6.4 Management record.**
 
 From 1.6.4, trusted open folders register and start indexing automatically after upgrades unless explicitly opted out. Confirmed missing project folders leave active indexing automatically. Removing a project stops its work, drains owned workers and deletes its AIRK index files and saved settings; only an opaque project identifier and removal time remain in native history. Source files are untouched. Cleanup resumes after interruptions, including for registrations removed before this upgrade.
 

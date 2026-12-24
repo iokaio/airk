@@ -1,14 +1,23 @@
 # Release records
 
-AIRK 1.9 used portable v3 record bundles and produced v4 private archives with sender provenance. AIRK 1.10 leaves old records and archives in place. [Imported Records](release-1.9.0.md#imported-records) · [Store transfer contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-store/src/service/workbench_records/transfer/CONTRACT.md)
+AIRK 1.10.2 is the current release. Open issues are in [known issues](known-issues.md), which is updated with each release note.
 
-**Published 13 December 2026.** AIRK 1.9.0 is available on GitHub, the downloads site and the VS Code Marketplace. [Publication record](release-1.9.0.md#publication-2026-12-13) · [Known issues](release-1.9.0.md#known-issues)
+## Current: AIRK 1.10
 
-- [1.10.2](release-1.10.2.md) changes how VS Code shows MCP tools, explains how agents connect and removes duplicate skill warnings.
-- [1.10.1](release-1.10.1.md) gives Workbench a shorter VS Code tab and explains how to replace AIRK 1.9.
-- [1.10.0](release-1.10.0.md) covers deterministic local search, the simplified Workbench, agent setup and upgrading from 1.9.
-- [1.9.12 release notes](release-1.9.12.md) cover first-run setup, Workbench approvals and recorded turns.
-- [1.9.0 release notes](release-1.9.0.md): Workbench and its four role flows, per-turn AIRK tools, five agent CLIs, appearance switching, multi-index Records, offline CPU scoring with the embedded gte model and the registry upgrade to WAL. The notes preserve the earlier candidate record under Development history.
+| Version | Published | Changes |
+| --- | --- | --- |
+| [1.10.2](release-1.10.2.md) | 24 December 2026 | Changes how VS Code shows MCP tools, explains how agents connect and removes duplicate skill warnings |
+| [1.10.1](release-1.10.1.md) | 24 December 2026 | Gives Workbench a shorter VS Code tab and explains how to replace AIRK 1.9 |
+| [1.10.0](release-1.10.0.md) | 24 December 2026 | Deterministic local search, the simplified Workbench, agent setup and upgrading from 1.9 |
+
+The [1.10 delivery record](../campaigns/trim/ledger.md#airk-1100-is-published-24-december-generations-30-and-31) holds the publication evidence for 1.10.0 and 1.10.1. The 1.10.2 release is on [GitHub Releases](https://github.com/iokaio/airk/releases/tag/v1.10.2); its publication record is not yet in the repository. To check a download, follow [release verification](../product/setup/release-verification.md).
+
+## Earlier versions
+
+None of these records describes AIRK 1.10. Each keeps its original version, date and qualification limits, and a record alone does not establish publication. Section 3 of the [project history](../HISTORY.md#3-release-records) states what each record claims.
+
+- [1.9.12 release notes](release-1.9.12.md) cover first-run setup, Workbench approvals and recorded turns. They belong to a private candidate of the 1.9 repair plan, which was suspended; 1.9.12 was not published.
+- [1.9.0 release notes](release-1.9.0.md), published 13 December 2026 on GitHub, the downloads site and the VS Code Marketplace ([publication record](release-1.9.0.md#publication-2026-12-13)): Workbench and its four role flows, per-turn AIRK tools, five agent CLIs, appearance switching, multi-index Records, offline CPU scoring with the embedded gte model and the registry upgrade to WAL. The notes preserve the earlier candidate record under Development history. Its [issue list](../campaigns/workbench-v2/known-issues.md) covers 1.9.0 only. AIRK 1.9 used portable v3 record bundles and produced v4 private archives with sender provenance. AIRK 1.10 leaves old records and archives in place. [Imported Records](release-1.9.0.md#imported-records) · [Store transfer contract](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-store/src/service/workbench_records/transfer/CONTRACT.md)
 - [1.8.219 Workbench source candidate](release-1.8.219.md) fixed implicit CLI scope and reinstall with leftover predecessor state. The [signed Windows uninstaller file lock](../campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use) is a separate issue in 1.9.0.
 - [1.8.218 Workbench source candidate](release-1.8.218.md) covers Windows predecessor reset, in-place upgrades and catalog JSON output.
 - [1.8.217 Workbench source candidate](release-1.8.217.md) improves setup notices, Help and catalog scope, index setup refusals, and installed build health.

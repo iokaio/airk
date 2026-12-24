@@ -11,6 +11,8 @@ The sections below document earlier retirement contracts.
 
 ## Delete an index in 1.8.11
 
+**AIRK 1.8.11 retirement procedure.**
+
 In **Indexing → Index library**, choose **Delete index**, inspect **Delete this
 index?**, then confirm **Delete index and stop maintenance**. The existing native
 retirement owner stops that index's maintenance, removes its default references,
@@ -31,6 +33,8 @@ The native mechanics and dated qualification below remain inherited evidence.
 sets and handles native scope setup through **Search scope → Apply selection**.
 
 ## Missing files, source folders and index storage in the 1.8.8 working build
+
+**AIRK 1.8.8 development contract.**
 
 **Post-P14 development behavior; selected local qualification is recorded.**
 Windows recovery tests, the corrected owning CLI suite, actual 1.8.7 upgrade
@@ -93,15 +97,21 @@ break](service-installation.md#unavailable-legacy-index-during-upgrade).
 
 ## Historical 1.6.4 removal contract
 
+**AIRK 1.6.4 removal record.**
+
 Removal cancels work, stops monitoring and new admission, drains owned workers, then automatically deletes the ownership-matched index, usage ledger and saved project settings. Registry details and job/configuration receipts are removed after files are gone. Opaque identifiers and removal time remain as minimal history and an opt-out marker. Sources and shared model assets are untouched. Pending removal is durable and resumes after interruption; it is not reported complete until deletion finishes. Earlier inactive registrations enter this path during the schema-10 migration. Unknown entries, aliases, ownership failures and held leases defer deletion and report failure. See [1.6.4](../../releases/release-1.6.4.md).
 
 ## Historical two-step implementation through 1.6.1
+
+**AIRK 1.6.1 and earlier.**
 
 The remainder records the earlier unregister/retained-cleanup behavior and its original validation; it is superseded by the later removal contracts above.
 
 Development work for 1.4.0. Unregister and deletion of derived state are separate operations. This contract does not authorize automatic cleanup of 1.3 state or unknown directories.
 
 ## Unregister
+
+**AIRK through 1.6.1, historical command.**
 
 From 1.5.3, **Management › Projects › Remove project…** runs a native inspection, prepares the exact unregister request and asks for confirmation. It works from retained settings when the registered source folder has been deleted and does not require opening that project in the editor. On success the view switches to unregistered projects, where **Preview / resume index cleanup** and **Delete reviewed index state** reclaim its derived storage through the existing separate confirmation. The same removal action is available in Management › Indexing. A missing source stays missing: neither operation recreates it. `root_unavailable` remains an honest watcher observation until the source is restored or the project is unregistered; it is not treated as an empty source tree.
 
@@ -120,6 +130,8 @@ Registry format five added bounded registration state to the existing project ro
 Windows passes all 278 store tests, including atomic completion, paused admission, canceled queued work, independent projects, active repair membership, retained ownership audits, saved observations, explicit reactivation, replay, captured-result recovery, migration and damaged-state preservation. The real native test passes an idle direct client held across paused unregister, canceled source work, worker drain, unchanged sources/settings/indexes, independent-project reads and receipt replay after explicit reactivation. The extension suite passes 206 tests with six skips, including approval and trust loss. Final source and platform qualification remain separate gates.
 
 ## Derived state
+
+**AIRK 1.6 through 1.8 historical storage model.**
 
 Unregister does not reclaim disk space. The trusted console's **Unregistered projects / cleanup** view lists inactive bindings separately from registered projects and bulk repair. **Preview / resume index cleanup** accepts a durable native preparation job. Its result binds collection ownership, the exact active/retired/replacement incarnation set, saved settings, registry namespace and request epoch. File/byte counts are bounded observations; incomplete inventories explicitly report lower bounds. **Delete reviewed index state** requires a completed preview and a host confirmation naming source, data, host, counts and effect. Declining, stale proposals or lost trust prevent dispatch.
 

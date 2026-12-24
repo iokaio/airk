@@ -1,5 +1,37 @@
 # Combined Project reads
 
+## Workbench Find and Related
+
+In AIRK 1.10, `search` reads the selected scope and returns ranked results.
+Each result names its index, registered root, path and indexed revision, and
+the reply states its coverage and the freshness of each index. When more
+results follow, its `continuation` gets the next page of the same request.
+A change to the selection or to an index ends the sequence with
+`stale_continuation`, so pages never mix two states.
+
+`map_change` considers the selected scope, including producers and consumers in different folders. Each relationship names its rule, what
+proves it and its original places. Something a selected folder could not answer
+is named in the coverage and is never counted as absent.
+
+[Map contract](../../../crates/airk-core/src/change_map/CONTRACT.md)
+
+## Native read path
+
+One service executor resolves the current scope and brings together the
+published evidence returned by each selected worker. It rechecks scope and
+publication before delivery. [Evidence read contract](../../../crates/airk-service/src/service_runtime/CONTRACT.md)
+
+| Caller or operation | Native owner |
+| --- | --- |
+| CLI `search`, `read`, `overview` and map reads | The protected pipe admits a typed EvidenceRead request. [Service executor](../../../crates/airk-service/src/service_runtime/evidence_read.rs) |
+| MCP, JSON API and CLI `mcp call` | The agent plane resolves the configured folder or group and executes the canonical evidence request with agent visibility. [Agent read adapter](../../../crates/airk-service/src/service_runtime/evidence_read/agent.rs) |
+| Member reads and continuations | Each worker checks its own captured member authority. The service checks the original scope and published member revisions for a continuation and for final delivery. [Worker evidence reads](../../../crates/airk-kernel/src/agent_assist/evidence.rs) |
+| Admin `indexes.status` and CLI `index status` | The same private worker reader returns the index status document. Each caller holds its own request authority. [Status owner](../../../crates/airk-service/src/service_runtime/tools_call.rs) |
+
+## Earlier combined Project reads
+
+**AIRK 1.8.8 and 1.9.** The P7 and P8 transport and recommendation work below describes those releases.
+
 P8 extends `query_scope` with [Recommendations](../../archives/product/interfaces/recommendations.md), an authorized
 metadata-only view sharing native, CLI/MCP and Workbench schemas and complete
 results. It distinguishes available, selected and omitted members and generates
@@ -150,31 +182,3 @@ catalog. `query_scope` pages granted Projects, indexes and sources; ordinary
 legacy discovery returns `configuration_required` without selecting a library.
 Saving defaults and applying a Search draft do not run a query or broaden a
 captured session.
-
-## Workbench Find and Related
-
-In AIRK 1.10, `search` reads the selected scope and returns ranked results.
-Each result names its index, registered root, path and indexed revision, and
-the reply states its coverage and the freshness of each index. When more
-results follow, its `continuation` gets the next page of the same request.
-A change to the selection or to an index ends the sequence with
-`stale_continuation`, so pages never mix two states.
-
-`map_change` considers the selected scope, including producers and consumers in different folders. Each relationship names its rule, what
-proves it and its original places. Something a selected folder could not answer
-is named in the coverage and is never counted as absent.
-
-[Map contract](../../../crates/airk-core/src/change_map/CONTRACT.md)
-
-## Native read path
-
-One service executor resolves the current scope and brings together the
-published evidence returned by each selected worker. It rechecks scope and
-publication before delivery. [Evidence read contract](../../../crates/airk-service/src/service_runtime/CONTRACT.md)
-
-| Caller or operation | Native owner |
-| --- | --- |
-| CLI `search`, `read`, `overview` and map reads | The protected pipe admits a typed EvidenceRead request. [Service executor](../../../crates/airk-service/src/service_runtime/evidence_read.rs) |
-| MCP, JSON API and CLI `mcp call` | The agent plane resolves the configured folder or group and executes the canonical evidence request with agent visibility. [Agent read adapter](../../../crates/airk-service/src/service_runtime/evidence_read/agent.rs) |
-| Member reads and continuations | Each worker checks its own captured member authority. The service checks the original scope and published member revisions for a continuation and for final delivery. [Worker evidence reads](../../../crates/airk-kernel/src/agent_assist/evidence.rs) |
-| Admin `indexes.status` and CLI `index status` | The same private worker reader returns the index status document. Each caller holds its own request authority. [Status owner](../../../crates/airk-service/src/service_runtime/tools_call.rs) |
