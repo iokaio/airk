@@ -89,13 +89,13 @@ Use `rk skills list`, `rk skills show NAME` and `rk skills guide CLIENT` to read
 action: Upgrade to a new version
 words: upgrade, update, new version, newer, version, roll back, rollback, downgrade, cancelled upgrade, failed upgrade, interrupted, move from 1.9, 1.9
 
-These steps cover upgrades from AIRK 1.10 and private test builds from 1.9.201. See **Moving from AIRK 1.9** below for released 1.9 versions.
+These steps cover upgrades from AIRK 1.10 and later. See **Moving from AIRK 1.9** below for released 1.9 versions.
 
 1. **Check first.** Open **Diagnostics** in Admin or run `airk doctor --json` and look under `data.location` for the installed paths. For a portable copy use its own launcher. Note the version, the program folder and the data folder. Let indexing finish. Keep the old package.
 2. **Upgrade with the steps for your package.** Updating the extension never replaces the AIRK service by itself.
 3. **Check again.** Compare the service and command versions, the folders and groups, the exclusions, the shortcut and the MCP choices. Open a citation that you know in Workbench. Delete nothing until this works.
 
-A compatible upgrade preserves your sign-in choice and a saved Stop. Some earlier test builds require a clean installation.
+A compatible upgrade preserves your sign-in choice and a saved Stop.
 
 The steps for each package:
 
@@ -127,7 +127,7 @@ Run the newer installer for the same platform. It offers **Upgrade** at the reco
 
 Before and after the upgrade, follow the checks in `airk help upgrades`.
 
-If setup refuses the storage schema of an earlier test build, your files stay in place. Uninstall with **Remove everything**, install again and add your folders.
+If Setup refuses an unsupported storage schema, it leaves your files in place. To start with empty storage, follow `airk help uninstall-airk` to remove the old indexes and settings, then install again and add your folders.
 
 ### Storage from AIRK 1.9
 

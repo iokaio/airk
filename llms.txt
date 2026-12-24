@@ -37,4 +37,4 @@ The source implements AIRK 1.10.0. See the [1.10.0 release notes](docs/releases/
 - [Documentation hub](docs/README.md): the map of every documentation folder
 - [Project history](docs/HISTORY.md): each effort and release in order, with sources
 - [Bearing closure record](docs/history/campaigns/bearing/FAILURE.md): why pushing facts into an agent's context through hooks failed
-- [Known issues](docs/campaigns/workbench-v2/known-issues.md): current limitations and workarounds
+- [Known issues](docs/releases/release-1.10.0.md#known-issues) covers limits and workarounds in 1.10.0. The [1.9.0 list](docs/campaigns/workbench-v2/known-issues.md) records the earlier release.

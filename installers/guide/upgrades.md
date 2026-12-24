@@ -1,6 +1,12 @@
 # Upgrade to a new version
 
-Use these steps to update a compatible AIRK installation. If you are moving from a published AIRK 1.9 release, follow the final section for fresh storage.
+If you are moving from a published AIRK 1.9 release, start with the next section. For later versions, see [Updating a compatible installation](#updating-a-compatible-installation).
+
+## Moving from AIRK 1.9
+
+For published AIRK 1.9 releases, Setup replaces the 1.9 program and creates new storage. Earlier data stays in its original folders. Approve your source folders again, review agent access, and let AIRK build new indexes. Search has no results until they are built. A new portable ZIP always starts with its own storage.
+
+## Updating a compatible installation
 
 An update needs stored data that the new version can read. If setup stops with service_registry_schema_unsupported, it changed nothing. The setup review explains when a predecessor uses an unsupported storage format. Uninstall AIRK with Remove everything, install it again and add your folders. All choices are then new.
 
@@ -23,7 +29,3 @@ Stop the old copy. Extract the new ZIP into a different folder and start it ther
 ## If an upgrade stops
 
 Run the same installer again. It continues the saved operation or prints the command that does. A cancelled or failed upgrade keeps the last verified installation recoverable. An installer never replaces a newer AIRK with an older one.
-
-## Moving from AIRK 1.9
-
-For published AIRK 1.9 releases, Setup replaces the 1.9 program and creates new storage. Earlier data stays in its original folders. Approve your source folders again, review agent access, and let AIRK build new indexes. Search has no results until they are built. A new portable ZIP always starts with its own storage.

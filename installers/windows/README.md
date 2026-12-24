@@ -98,6 +98,8 @@ before setup and uninstall; modified executables are not launched.
 
 In the signed 1.9 installer, Inno can hold `unins000.dat` open during final cleanup. Keep preserves indexes and settings. If setup reports `kept_program_cleanup_incomplete`, follow the [Windows cleanup instructions](../../docs/campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use).
 
+On 1.10.0, if uninstall reports `inno_program_cleanup_incomplete`, start the AIRK uninstaller again and let the saved removal finish before you run Setup. See the [1.10.0 known issues](../../docs/releases/release-1.10.0.md#known-issues).
+
 `scripts/package-standalone-windows.py` verifies the explicit **Inno Setup 6.7.1**
 compiler from the [data-only provisioner](../../scripts/inno-setup/README.md)
 at prepare, build and record. The installer receipt binds the authenticated
@@ -119,5 +121,5 @@ The [Abort contract](https://jrsoftware.org/ishelp/topic_isxfunc_abort.htm) and
 pinned [6.7.1 uninstall event ordering](https://github.com/jrsoftware/issrc/blob/is-6_7_1/Projects/Src/Setup.Uninstall.pas)
 define the failure-preserving post-confirmation boundary.
 
-The repository includes static lifecycle/PATH and mocked packaging/signing tests. Rehearsal `49071014250` built and signed the Windows runtime, uninstaller and installer. The download check verified the published installer’s Authenticode signature and matched the portable archive to the candidate. For installed lifecycle cases and their limits, see the [installed evidence](../../docs/releases/release-1.9.0.md#validation) and [publication record](../../docs/releases/release-1.9.0.md#publication-2026-12-13).
+The repository includes static lifecycle/PATH and mocked packaging/signing tests. Rehearsal `49071014250` built and signed the Windows runtime, uninstaller and installer. The download check verified the published installer’s Authenticode signature and matched the portable archive to the candidate. For installed lifecycle cases and their limits, see the [installed evidence](../../docs/releases/release-1.9.0.md#validation) and [publication record](../../docs/releases/release-1.9.0.md#publication-2026-12-13). These links describe the 1.9.0 publication. Record the 1.10.0 installed evidence with the [1.10.0 release](../../docs/releases/release-1.10.0.md).
 The Windows installer includes the signed service executable.
