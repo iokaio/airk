@@ -17,6 +17,7 @@ const entry = new URL(JSON.parse(readFileSync(0, 'utf8')));
 assert.equal(entry.protocol, 'http:');
 assert.equal(entry.hostname, '127.0.0.1');
 const captureFolder = process.env.AIRK_HELP_CAPTURES;
+const capturePage = process.env.AIRK_HELP_CAPTURE_PAGE;
 const home = '/admin/help';
 const report = '/admin/help/report-a-problem';
 const community = '/admin/help/join-the-community';
@@ -24,7 +25,7 @@ const browser = await browserHarness();
 const user = person(browser);
 
 async function capture(name) {
-  if (!captureFolder) return;
+  if (!captureFolder || (capturePage && capturePage !== name)) return;
   const { data } = await browser.call('Page.captureScreenshot', { format: 'png' });
   await writeFile(join(captureFolder, name + '.png'), Buffer.from(data, 'base64'), { flag: 'wx' });
 }
@@ -48,7 +49,7 @@ try {
   await user.press(internalLink(report));
   await seePage(report, 'Report a problem');
   assert.deepEqual(await externalLinks(), [
-    ['https://github.com/iokaio/airk/issues/new/choose', '_blank', 'noopener noreferrer'],
+    ['https://github.com/iokaio/airk-feedback/issues/new', '_blank', 'noopener noreferrer'],
   ]);
   assert.match(await browser.evaluate("document.querySelector('.help-main article').innerText"), /The issue is public/);
   await capture('report-a-problem');

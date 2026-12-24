@@ -16,7 +16,7 @@
     "url": "https://github.com/iokaio/airk.git"
   },
   "bugs": {
-    "url": "https://github.com/iokaio/airk/issues"
+    "url": "https://github.com/iokaio/airk-feedback/issues"
   },
   "engines": {
     "vscode": "^1.140.0"

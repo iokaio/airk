@@ -209,7 +209,8 @@ AIRK is an open-source project by Ioka LLC under the iokaio identity. Coding age
 
 Website: https://ioka.io/airk
 Downloads: https://airk.ioka.io/index.html
-Source and issues: https://github.com/iokaio/airk
+Source: https://github.com/iokaio/airk
+User feedback: https://github.com/iokaio/airk-feedback/issues/new
 Contribution guidance: https://github.com/iokaio/airk/blob/main/CONTRIBUTING.md
 
 ## about-inspiration
@@ -880,11 +881,13 @@ If the problem persists, see Report a problem with `airk help report-a-problem`.
 action: Report a problem
 words: report a bug, github issue, bug report, problem report, security vulnerability
 
-Open https://github.com/iokaio/airk/issues/new/choose and choose the bug report form. You need a GitHub account.
+Open https://github.com/iokaio/airk-feedback/issues/new with a GitHub account.
+
+Say what you did, what you expected and what happened, and include your AIRK version and system. Anything that feels wrong or makes no sense is welcome.
 
 In **Admin**, open **Diagnostics** and choose **Copy diagnostics**, or run `airk doctor`. Read the report before you paste it yourself. It can contain folder names and paths. The issue is public, so leave out private source, indexes, tokens and passwords. AIRK sends nothing by itself.
 
-For a security problem, use GitHub’s Security → Report a vulnerability if available. Otherwise open an issue asking for a private reporting route and leave out the vulnerability and affected data.
+Keep security problems out of the public feedback repository. Follow SECURITY.md in `iokaio/airk`. Use Security → Report a vulnerability there if available. Otherwise open an issue in `iokaio/airk` asking for a private reporting route and leave out the vulnerability and affected data.
 
 For questions and feedback, see Join the community with `airk help join-the-community`.
 

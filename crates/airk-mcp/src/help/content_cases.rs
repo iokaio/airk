@@ -218,11 +218,16 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
         (
             "report-a-problem",
             vec![
-                "https://github.com/iokaio/airk/issues/new/choose",
+                "https://github.com/iokaio/airk-feedback/issues/new",
                 "GitHub account",
+                "what you did, what you expected and what happened",
+                "your AIRK version and system",
+                "Anything that feels wrong or makes no sense is welcome",
                 "Copy diagnostics",
                 "The issue is public",
                 "AIRK sends nothing by itself",
+                "Keep security problems out of the public feedback repository",
+                "Follow SECURITY.md in `iokaio/airk`",
                 "Report a vulnerability",
                 "private reporting route",
                 "airk help join-the-community",

@@ -41,7 +41,7 @@ test('each article names the terminal command that shows it, and such a command 
 
 test('reporting and community guides are listed in their sections with terminal commands', () => {
   const support = openManual({ version: '1.10.0',
-    topics: [guide('report-a-problem', 'Report a problem', 'Open the bug report form.'),
+    topics: [guide('report-a-problem', 'Report a problem', 'Open the AIRK feedback issue.'),
       guide('join-the-community', 'Join the community', 'Join the Ioka Discord community.')],
     cliCommands: {}, tools: [],
     presentation: { search: { stopWords: [], stemSuffixes: [], minimumStemBytes: 3, aliases: {} } } });

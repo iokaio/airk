@@ -73,4 +73,4 @@ AIRK sends no source text to a remote service. When a coding agent reads evidenc
 
 AIRK stands for **Artifact Indexing and Retrieval Kernel**. It is licensed under Apache-2.0.
 
-[Website](https://airk.ioka.io/) · [Source and issues](https://github.com/iokaio/airk)
+[Website](https://airk.ioka.io/) · [Source](https://github.com/iokaio/airk) · [Feedback](https://github.com/iokaio/airk-feedback/issues/new)

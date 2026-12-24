@@ -35,7 +35,7 @@ The ignored Rust test `expression_journey_reads_two_pages_in_the_private_browser
 
 The ignored test `folder_picker_keeps_its_controls_in_the_private_browser_and_editor` uses the same private-service harness for Add folder. It clicks into a synthetic list with 88 children, an indexed folder and a semicolon in one name, at several viewport sizes and display scales in Browser Admin and the compiled Management webview with its live session. Set `AIRK_PICKER_CAPTURES` to an empty private directory to save screenshots. `AIRK_PICKER_REAL_PARENT` optionally names an existing directory containing a `Github` child for a read-only pass.
 
-The ignored test `support_guides_open_in_the_private_browser` follows the Help home links to Report a problem and Join the community. It checks the external link addresses and tab behavior by reading the links without opening them. Set `AIRK_HELP_CAPTURES` to an existing private directory to save three PNGs of Help home and the two guides.
+The ignored test `support_guides_open_in_the_private_browser` follows the Help home links to Report a problem and Join the community. It checks the external link addresses and tab behavior by reading the links without opening them. Set `AIRK_HELP_CAPTURES` to an existing private directory to save PNGs of Help home and the two guides. To capture only one page, set `AIRK_HELP_CAPTURE_PAGE` to `help-home`, `report-a-problem` or `join-the-community`.
 
 ## Captures
 

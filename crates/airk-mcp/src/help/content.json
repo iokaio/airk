@@ -2283,7 +2283,7 @@
     },
     {
       "id": "about-ioka",
-      "text": "AIRK is the independent Artifact Indexing and Retrieval Kernel: local indexed evidence for coding agents, with original locations, hashes and exact revision identities.\n\nAIRK is an open-source project by Ioka LLC under the iokaio identity. Coding agents assist implementation under human design, verification and release authority. Original source and documentation are Apache-2.0; dependency notices retain their licenses.\n\nWebsite: https://ioka.io/airk\nDownloads: https://airk.ioka.io/index.html\nSource and issues: https://github.com/iokaio/airk\nContribution guidance: https://github.com/iokaio/airk/blob/main/CONTRIBUTING.md",
+      "text": "AIRK is the independent Artifact Indexing and Retrieval Kernel: local indexed evidence for coding agents, with original locations, hashes and exact revision identities.\n\nAIRK is an open-source project by Ioka LLC under the iokaio identity. Coding agents assist implementation under human design, verification and release authority. Original source and documentation are Apache-2.0; dependency notices retain their licenses.\n\nWebsite: https://ioka.io/airk\nDownloads: https://airk.ioka.io/index.html\nSource: https://github.com/iokaio/airk\nUser feedback: https://github.com/iokaio/airk-feedback/issues/new\nContribution guidance: https://github.com/iokaio/airk/blob/main/CONTRIBUTING.md",
       "title": "Who makes AIRK, and under what license?"
     },
     {
@@ -2423,7 +2423,7 @@
     },
     {
       "id": "report-a-problem",
-      "text": "Open https://github.com/iokaio/airk/issues/new/choose and choose the bug report form. You need a GitHub account.\n\nIn **Admin**, open **Diagnostics** and choose **Copy diagnostics**, or run `airk doctor`. Read the report before you paste it yourself. It can contain folder names and paths. The issue is public, so leave out private source, indexes, tokens and passwords. AIRK sends nothing by itself.\n\nFor a security problem, use GitHub’s Security → Report a vulnerability if available. Otherwise open an issue asking for a private reporting route and leave out the vulnerability and affected data.\n\nFor questions and feedback, see Join the community with `airk help join-the-community`.",
+      "text": "Open https://github.com/iokaio/airk-feedback/issues/new with a GitHub account.\n\nSay what you did, what you expected and what happened, and include your AIRK version and system. Anything that feels wrong or makes no sense is welcome.\n\nIn **Admin**, open **Diagnostics** and choose **Copy diagnostics**, or run `airk doctor`. Read the report before you paste it yourself. It can contain folder names and paths. The issue is public, so leave out private source, indexes, tokens and passwords. AIRK sends nothing by itself.\n\nKeep security problems out of the public feedback repository. Follow SECURITY.md in `iokaio/airk`. Use Security → Report a vulnerability there if available. Otherwise open an issue in `iokaio/airk` asking for a private reporting route and leave out the vulnerability and affected data.\n\nFor questions and feedback, see Join the community with `airk help join-the-community`.",
       "title": "Report a problem"
     },
     {

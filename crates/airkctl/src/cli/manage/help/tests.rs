@@ -81,7 +81,7 @@ fn support_guides_are_available_in_terminal_help() {
         (
             "report-a-problem",
             "Report a problem",
-            "https://github.com/iokaio/airk/issues/new/choose",
+            "https://github.com/iokaio/airk-feedback/issues/new",
         ),
         (
             "join-the-community",
