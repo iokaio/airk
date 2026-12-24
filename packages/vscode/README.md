@@ -1,11 +1,11 @@
 # AIRK: Local Search for Coding Agents
 
-AIRK 1.10.0 indexes folders you approve and finds cited passages in code and documents. Indexing and search run on your computer, without a cloud service or API key.
+AIRK 1.10.1 indexes folders you approve and finds cited passages in code and documents. Indexing and search run on your computer, without a cloud service or API key.
 
 ## Set up AIRK
 
 1. In a local VS Code window, open **Extensions**, search for “AIRK: Local Search for Coding Agents” by Ioka (`iokaio.airk`) and choose **Install** from the Marketplace. Use VS Code 1.140 or later and a workspace you trust.
-2. Open **AIRK Nav** in the Activity Bar and choose **Set up AIRK**. This package includes the service, command line and installer for your platform. A new installation needs no download and no second package. If you have AIRK 1.9, see [Upgrade from AIRK 1.9](#upgrade-from-airk-19).
+2. Open **AIRK Nav** in the Activity Bar and choose **Set up AIRK**. This package includes the service, command line and installer for your platform. A new installation needs no download and no second package. If you have AIRK 1.9, see **Upgrade from AIRK 1.9** below.
 3. Choose **Review setup** if it is offered. Check the version and installation folder, then open **View setup details** to see the storage folders. Nothing is installed before you approve it.
 4. Select **Choose shortcut** and keep `rk` or select **No shortcut**, then choose **Install**. When the service is ready, choose **Add folder** and approve your first folder.
 
@@ -17,7 +17,7 @@ To use AIRK without VS Code, choose a standalone installer or portable ZIP from 
 
 ## Install the VS Code extension from a VSIX
 
-For an offline installation, get the 1.10.0 VSIX for your platform. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the file. Continue with **Set up AIRK**.
+For an offline installation, get the 1.10.1 VSIX for your platform. In VS Code, open **Extensions**, then **…** and **Install from VSIX…**, and choose the file. Continue with **Set up AIRK**.
 
 ## Upgrade from AIRK 1.9
 

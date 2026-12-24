@@ -1,10 +1,10 @@
 # AIRK
 
-> AIRK (Artifact Indexing and Retrieval Kernel) indexes approved code and document folders locally and returns bounded, cited evidence through MCP, the command line, the browser Workbench and VS Code. AIRK 1.10.0 uses deterministic local search. Coding agents connect through their own MCP clients.
+> AIRK (Artifact Indexing and Retrieval Kernel) indexes approved code and document folders locally and returns bounded, cited evidence through MCP, the command line, the browser Workbench and VS Code. AIRK 1.10.1 uses deterministic local search. Coding agents connect through their own MCP clients.
 
 Read `docs/ai/README.md` first. The pages under `docs/ai/` are written for AI agents: they are short, mark each claim as current, plan or historical, and link to the authoritative contracts, decisions and code. Many other documents in this repository are dated records of past work; `docs/ai/current-and-historical.md` says which.
 
-The source implements AIRK 1.10.0. See the [1.10.0 release notes](docs/releases/release-1.10.0.md).
+The source implements AIRK 1.10.1. See the [1.10.1 release notes](docs/releases/release-1.10.1.md).
 
 ## Start here
 
@@ -37,4 +37,4 @@ The source implements AIRK 1.10.0. See the [1.10.0 release notes](docs/releases/
 - [Documentation hub](docs/README.md): the map of every documentation folder
 - [Project history](docs/HISTORY.md): each effort and release in order, with sources
 - [Bearing closure record](docs/history/campaigns/bearing/FAILURE.md): why pushing facts into an agent's context through hooks failed
-- [Known issues](docs/releases/release-1.10.0.md#known-issues) covers limits and workarounds in 1.10.0. The [1.9.0 list](docs/campaigns/workbench-v2/known-issues.md) records the earlier release.
+- [Known issues](docs/releases/release-1.10.1.md#known-issues) covers limits and workarounds in 1.10.1. The [1.9.0 list](docs/campaigns/workbench-v2/known-issues.md) records the earlier release.

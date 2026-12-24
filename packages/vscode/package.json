@@ -1,8 +1,8 @@
 {
   "name": "airk",
   "displayName": "AIRK: Local Search for Coding Agents",
-  "description": "AIRK 1.10.0 searches local code and documents with citations and change maps. Connect Claude Code, Codex, GitHub Copilot, Grok or Antigravity. Install from the Marketplace or a VSIX.",
-  "version": "1.10.0",
+  "description": "AIRK 1.10.1 searches local code and documents with citations and change maps. Connect Claude Code, Codex, GitHub Copilot, Grok or Antigravity. Install from the Marketplace or a VSIX.",
+  "version": "1.10.1",
   "icon": "images/icon.png",
   "galleryBanner": {
     "color": "#112e3c",
