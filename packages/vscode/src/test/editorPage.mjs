@@ -19,6 +19,13 @@ const INSTANCE = '1c'.repeat(16), REVIEWED = new Set(['catalog.preview', 'catalo
 export const RUNNING = { kind: 'ready', sentence: 'AIRK 1.9.201 is running.', starting: false, instance: INSTANCE };
 export const SET_UP = { offer: 'connected', bundle: 'present', platform: 'Windows', sentence: 'AIRK 1.9.201 is running.', update: false, installed: { version: '1.9.201', program: 'C:\\Users\\Public\\airk\\program' }, step: { kind: 'idle' } };
 const kindOf = theme => ({ dark: 'vscode-dark', light: 'vscode-light', contrast: 'vscode-high-contrast', 'contrast-light': 'vscode-high-contrast vscode-high-contrast-light' })[theme];
+// VS Code inserts these webview defaults before the page's own styles.
+const FORMATTED_TEXT_DEFAULTS = `
+  a code { color: var(--vscode-textPreformat-foreground); text-decoration: underline; }
+  code { color: var(--vscode-textPreformat-foreground); background-color: var(--vscode-textPreformat-background); padding: 1px 3px; border-radius: 4px; }
+  pre code { background-color: transparent; padding: 0; }
+  kbd { box-shadow: inset 0 -1px 0 #888; vertical-align: middle; }
+`;
 /** The colours that VS Code gives to a page, for its four kinds of theme. */
 const COLOURS = {
   dark: ['#1f1f1f', '#cccccc', '#4daafc', 'transparent', '#0078d4'], light: ['#ffffff', '#3b3b3b', '#005fb8', 'transparent', '#005fb8'],
@@ -115,7 +122,9 @@ export async function editorPage(browser, name, { state, view = {}, theme = 'dar
 
   const server = createServer((_request, response) => {
     // VS Code puts its theme on the document before the page's script runs.
-    const html = surface.html.replace('<html lang="en">', `<html lang="en" style="${variables(theme)}">`).replace('<body class="', `<body class="${kindOf(theme)} `);
+    const html = surface.html.replace('<html lang="en">', `<html lang="en" style="${variables(theme)}; --vscode-textPreformat-foreground: #ff82ad; --vscode-textPreformat-background: #383838">`)
+      .replace(/(<style nonce="[^"]+">)/, `$1${FORMATTED_TEXT_DEFAULTS}`)
+      .replace('<body class="', `<body class="${kindOf(theme)} `);
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
   });
   server.listen(0, '127.0.0.1');

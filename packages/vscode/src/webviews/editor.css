@@ -4,6 +4,8 @@
 @import '../../../admin/src/browser.css';
 
 body { padding: 0; font-size: 13px; line-height: 1.45; }
+/* Inline code uses the surrounding AIRK text, including links and selected rows. */
+body code { background: transparent; padding: 0; border-radius: 0; color: inherit; }
 h1 { font-size: 20px; }
 h2 { font-size: 16px; }
 h3 { font-size: 14px; }

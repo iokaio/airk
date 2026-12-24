@@ -133,7 +133,10 @@
 .ev-suggestions :is(.ev-suggestion[aria-selected='true'], .ev-current-suggestion-field) code { color: inherit; font-weight: inherit; }
 .ev-suggestion[aria-selected='true'] { outline: 1px solid var(--ev-accent); }
 .ev-suggestion-keys { display: flex; grid-column: 1 / -1; flex-wrap: wrap; gap: 4px 12px; padding: 8px 16px; border-top: 1px solid var(--ev-edge); }
-.ev-suggestion-keys kbd { padding: 1px 4px; border: 1px solid var(--ev-edge); border-radius: 4px; background: var(--ev-well); font: inherit; color: var(--ev-ink); }
+.ev-suggestion-keys kbd {
+  padding: 1px 4px; border: 1px solid var(--ev-edge); border-radius: 4px; background: var(--ev-well);
+  box-shadow: none; vertical-align: baseline; font: inherit; color: var(--ev-ink);
+}
 .ev-query:focus-within { outline: 2px solid var(--ev-accent); }
 .ev-query:has(button:focus-visible) { outline-color: transparent; }
 .ev-submit { min-width: 118px; }
@@ -232,7 +235,7 @@
   font-weight: 400; text-align: end; user-select: none;
 }
 .ev-code td { padding: 0 14px 0 6px; white-space: pre; tab-size: 4; }
-.ev-code code { font: inherit; }
+.ev-code code { background: transparent; padding: 0; border-radius: 0; color: inherit; font: inherit; }
 .ev-code .ev-cited > * { background: var(--ev-selected); }
 .ev-code .ev-cited > th { box-shadow: inset 3px 0 0 var(--ev-accent); color: var(--ev-ink); }
 .ev-cell-lead { display: flex; flex-wrap: wrap; gap: 4px 14px; }

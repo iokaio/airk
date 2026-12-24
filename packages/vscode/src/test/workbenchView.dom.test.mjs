@@ -105,6 +105,21 @@ test('no page runs out of a narrow side bar, also at twice the zoom', options, a
   await fits('Where to search');
 });
 
+test('VS Code preformat defaults do not paint chips on the passage', options, async t => {
+  const { f, w, browser } = await found(t, { size: { width: 900, height: 720 } });
+  await w.open('csv.rs');
+  await f.user.see(`document.querySelector('.ev-code .ev-cited code')`);
+  const lines = await browser.evaluate(`[...document.querySelectorAll('.ev-code td > code')].map(line => {
+    const css = getComputedStyle(line);
+    return { text: line.textContent, background: css.backgroundColor, padding: css.padding,
+      radius: css.borderRadius, inheritsColour: css.color === getComputedStyle(line.parentElement).color };
+  })`);
+  assert.ok(lines.some(line => line.text.trim()));
+  for (const { text, ...style } of lines) {
+    assert.deepEqual(style, { background: 'rgba(0, 0, 0, 0)', padding: '0px', radius: '0px', inheritsColour: true }, text);
+  }
+});
+
 test('a high contrast theme marks the tab, the open row and the cited lines without colour alone', options, async t => {
   const { f, w, browser } = await found(t, { theme: 'contrast', size: { width: 900, height: 720 } });
   await w.open('csv.rs');
